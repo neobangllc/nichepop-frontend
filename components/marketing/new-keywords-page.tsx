@@ -55,7 +55,7 @@ export async function NewKeywordsPage({ locale }: { locale: Locale }) {
                   <ArrowRight className="btn__arrow h-4 w-4" />
                 </Link>
                 <Link href="/start" className="btn btn--soft btn--lg">
-                  {dict.common.startFree}
+                  {dict.common.startTrial}
                 </Link>
               </div>
 

@@ -5,7 +5,7 @@ import type { Metadata } from "next"
 
 export const metadata: Metadata = {
   title: "Terms of Service",
-  description: "Read NichePop's Terms of Service to understand the rules and regulations governing the use of our keyword research platform.",
+  description: "Read NichePop's Terms of Service: the rules for using our daily report on overseas mentions, competitors and trends.",
   alternates: {
     canonical: "/terms",
   },
@@ -29,7 +29,7 @@ export default function TermsPage() {
               Terms of Service
             </h1>
             <p className="text-lg text-muted-foreground">
-              Last updated: January 1, 2026
+              Last updated: November 29, 2026
             </p>
           </div>
 
@@ -47,16 +47,19 @@ export default function TermsPage() {
               <section>
                 <h2 className="text-2xl font-bold text-foreground mb-4">2. Description of Service</h2>
                 <p className="text-muted-foreground leading-relaxed">
-                  NichePop is a keyword research and analysis platform that provides:
+                  NichePop sends teams that sell overseas a daily report on overseas mentions, competitors and trends. Public content from platforms such as X, Reddit, LinkedIn, Hacker News and the app stores is obtained through third-party data services. The Service provides:
                 </p>
                 <ul className="text-muted-foreground space-y-2 list-disc list-inside mt-2">
-                  <li>Real-time keyword trend analysis</li>
-                  <li>Competition and opportunity scoring</li>
-                  <li>Search volume and CPC data</li>
-                  <li>SERP analysis and insights</li>
-                  <li>Profit estimation tools</li>
-                  <li>AI-powered keyword recommendations</li>
+                  <li>A daily report on what people say about your product</li>
+                  <li>Competitor launches, pricing changes and app store reviews</li>
+                  <li>New products and trending topics in your category</li>
+                  <li>Posts worth replying to, with summaries and suggested replies</li>
+                  <li>Delivery to Feishu and email, and past reports on the web</li>
+                  <li>An AI analyst for follow-up questions</li>
                 </ul>
+                <p className="text-muted-foreground leading-relaxed mt-4">
+                  New subscriptions start with a 3-day trial. When the trial ends, your payment method is charged automatically for the plan you chose, and you can cancel anytime before or after that.
+                </p>
               </section>
 
               <section>
@@ -102,9 +105,9 @@ export default function TermsPage() {
                   You may cancel your subscription at any time through your account settings. Cancellation will take effect at the end of your current billing period. You will retain access to paid features until the end of the billing period.
                 </p>
 
-                <h3 className="text-xl font-semibold text-foreground mb-3 mt-6">4.4 Free Trial</h3>
+                <h3 className="text-xl font-semibold text-foreground mb-3 mt-6">4.4 Trial</h3>
                 <p className="text-muted-foreground leading-relaxed">
-                  We may offer a free trial period. At the end of the trial, you will be charged unless you cancel before the trial ends. We reserve the right to modify or cancel free trial offers at any time.
+                  New subscriptions start with a 3-day trial. When the trial ends, your payment method is charged automatically for the plan you chose, and you can cancel anytime before or after that. A payment method is required to start the trial.
                 </p>
               </section>
 
@@ -142,7 +145,7 @@ export default function TermsPage() {
 
                 <h3 className="text-xl font-semibold text-foreground mb-3 mt-6">6.3 Data Usage</h3>
                 <p className="text-muted-foreground leading-relaxed">
-                  The keyword data, analytics, and insights provided by the Service are for your internal business use only. You may not redistribute, resell, or publicly display this data without our written permission.
+                  The reports, analytics, and insights provided by the Service are for your internal business use only. You may not redistribute, resell, or publicly display this data without our written permission.
                 </p>
               </section>
 

@@ -1,31 +1,24 @@
-/* Hallmark · genre: playful · macrostructure: narrative-workflow (F4 knobs: numbering=1.0/2.0/3.0 · layout=vertical stack · connector=dashed rail) · hero: text-top / box-right · design-system: design.md · designed-as-app */
-/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 */
-import type { CSSProperties, ReactNode } from "react"
+/* Hallmark · genre: playful · macrostructure: report-first (hero: text-left / sample report right · six numbered sections · three steps · more) · design-system: design.md */
+import type { CSSProperties } from "react"
 import Link from "next/link"
 import { ArrowRight } from "lucide-react"
 import { Footer } from "@/components/footer"
 import { LocaleProvider } from "@/components/i18n/locale-provider"
-import { AiBox } from "@/components/marketing/ai-box"
-import { ChatPreview, MonitorPreview, TrendPreview } from "@/components/marketing/feature-previews"
+import { SampleReport } from "@/components/marketing/sample-report"
 import { Navbar } from "@/components/navbar"
 import { OrganizationSchema, WebApplicationSchema } from "@/components/seo/structured-data"
-import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
 import { getDictionary, localizedHref, type Locale } from "@/lib/i18n"
-import { cn } from "@/lib/utils"
 
-/** Each stage owns one surface: pear for finding, cream for judging, sky for watching. */
-const STAGES: { href: string; band: string; hl: string; preview: () => ReactNode }[] = [
-  { href: "/trends", band: "bg-pear-soft", hl: "var(--color-pear)", preview: () => <TrendPreview /> },
-  { href: "/ask", band: "bg-paper", hl: "var(--color-pear)", preview: () => <ChatPreview /> },
-  { href: "/monitors", band: "bg-sky-soft", hl: "var(--color-sky)", preview: () => <MonitorPreview /> },
-]
+/** Where each "what else" card leads: the AI analyst, then the workspace with past reports. */
+const MORE_HREFS = ["/ask", "/monitors"]
 
 const reveal = (i: number) => ({ "--i": i }) as CSSProperties
 
-/** Homepage: one big AI box, then the three steps of the workspace as a numbered walk-through. */
+/** Homepage: the daily report up front, what's inside it, how to start, and what else the workspace does. */
 export function HomePage({ locale }: { locale: Locale }) {
   const dict = getDictionary(locale)
   const t = dict.home
+  const pricing = localizedHref("/pricing", locale)
 
   return (
     <LocaleProvider locale={locale} remember>
@@ -35,103 +28,131 @@ export function HomePage({ locale }: { locale: Locale }) {
         <Navbar />
 
         <main>
-          {/* Hero: headline across the top, the AI box offset to the right of the pitch. */}
-          <section className="mx-auto max-w-6xl px-4 pb-20 pt-36 sm:px-6 sm:pt-44 lg:pb-28">
-            <h1 className="display hero-in max-w-5xl text-foreground" style={reveal(0)}>
+          {/* Hero: the promise on the left, a sample report on the right. */}
+          <section className="mx-auto max-w-6xl px-4 pb-20 pt-28 sm:px-6 sm:pt-36 lg:pb-28">
+            <h1 className="display hero-in max-w-5xl text-foreground" style={{ ...reveal(0), fontSize: "clamp(2.1rem, 3vw + 1rem, 3.75rem)" }}>
               {t.h1Lead}
-              {locale === "en" ? " " : <br className="sm:hidden" />}
-              <span className="hl">{t.h1Accent}</span>
+              {locale === "en" ? " " : <br />}
+              {/* Keep each Chinese clause on one line on wide screens, so the break lands after a comma. */}
+              {t.h1Accent.split(/(?<=，)/).map((part) => (
+                <span key={part} className="hl sm:whitespace-nowrap">
+                  {part}
+                </span>
+              ))}
             </h1>
 
-            <div className="mt-10 grid gap-12 lg:mt-14 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-14">
+            <div className="mt-10 grid gap-12 lg:mt-14 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-14">
               <div className="hero-in min-w-0" style={reveal(1)}>
                 <p className="text-lg leading-relaxed text-body">{t.sub}</p>
-                <ol className="mt-8 space-y-2">
-                  {t.stageVerbs.map((verb, i) => (
-                    <li key={verb}>
-                      <a href={`#stage-${i + 1}`} className="group inline-flex items-baseline gap-3 rounded-full text-sm text-body transition-colors hover:text-foreground">
-                        <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">{i + 1}.0</span>
-                        <span className="font-semibold text-foreground">{verb}</span>
-                        <span className="text-muted-foreground">{t.features[i].eyebrow}</span>
-                        <ArrowRight className="h-3.5 w-3.5 self-center opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
-                      </a>
-                    </li>
+
+                <dl className="mt-8 space-y-3 text-sm">
+                  {[
+                    { label: t.sourcesLabel, values: t.sources },
+                    { label: t.deliveryLabel, values: t.delivery },
+                  ].map((row) => (
+                    <div key={row.label} className="flex flex-wrap items-baseline gap-x-3 gap-y-2">
+                      <dt className="mono-label min-w-20 shrink-0 whitespace-nowrap text-ink-3">{row.label}</dt>
+                      <dd className="flex min-w-0 flex-wrap gap-1.5">
+                        {row.values.map((value) => (
+                          <span key={value} className="rounded-full bg-paper-2 px-2.5 py-1 text-xs font-medium text-foreground ring-1 ring-rule">
+                            {value}
+                          </span>
+                        ))}
+                      </dd>
+                    </div>
                   ))}
-                </ol>
+                </dl>
+
+                <div className="mt-9 flex flex-wrap items-center gap-3">
+                  <Link href="/start" className="btn btn--lg">
+                    {dict.common.startTrial}
+                    <ArrowRight className="btn__arrow h-4 w-4" />
+                  </Link>
+                  <Link href={pricing} className="btn btn--soft btn--lg">
+                    {t.ctaPricing}
+                  </Link>
+                </div>
+                <p className="mt-3 text-xs text-muted-foreground">{t.trialNote}</p>
               </div>
-              <div className="hero-in min-w-0 pl-3 sm:pl-6 lg:pl-0" style={reveal(2)}>
-                <AiBox />
+
+              <div id="sample" className="hero-in min-w-0 scroll-mt-28" style={reveal(2)}>
+                <SampleReport t={t.sample} />
               </div>
             </div>
           </section>
 
-          {/* The walk-through: 1.0 find → 2.0 judge → 3.0 watch, joined by a dashed rail on wide screens. */}
-          <section id="features" className="relative scroll-mt-24 border-t-2 border-ink" aria-labelledby="features-title">
-            <div aria-hidden className="pointer-events-none absolute inset-0 hidden xl:block">
-              <div className="relative mx-auto h-full max-w-6xl">
-                <span className="absolute inset-y-24 left-[-1.5rem] border-l-2 border-dashed border-ink/25" />
+          {/* What's inside: the report's six sections, in the order they appear. */}
+          <section id="features" className="scroll-mt-24 border-t-2 border-ink bg-pear-soft py-20 sm:py-24" aria-labelledby="features-title">
+            <div className="mx-auto max-w-6xl px-4 sm:px-6">
+              <div className="mb-12 max-w-2xl">
+                <p className="mono-label text-ink-3">{t.sectionsEyebrow}</p>
+                <h2 id="features-title" className="display-s mt-3 text-foreground">
+                  {t.sectionsTitle}
+                </h2>
+                <p className="mt-4 text-lg leading-relaxed text-body">{t.sectionsText}</p>
+              </div>
+
+              <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {t.sections.map((section, i) => (
+                  <li key={section.label} className="rounded-2xl bg-raised p-6 shadow-card ring-1 ring-rule">
+                    <p className="flex items-baseline gap-3">
+                      <span className="text-3xl font-bold leading-none tracking-[-0.04em] text-ink tabular-nums">{i + 1}</span>
+                      <span className="mono-label text-ink-3">{section.label}</span>
+                    </p>
+                    <h3 className="mt-4 text-lg font-semibold leading-snug text-foreground">{section.title}</h3>
+                    <p className="mt-2 text-sm leading-relaxed text-body">{section.text}</p>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          </section>
+
+          {/* How it starts: three steps from a domain to the first report. */}
+          <section className="border-t-2 border-ink py-20 sm:py-24" aria-labelledby="steps-title">
+            <div className="mx-auto max-w-6xl px-4 sm:px-6">
+              <p className="mono-label text-ink-3">{t.stepsEyebrow}</p>
+              <h2 id="steps-title" className="display-s mt-3 max-w-3xl text-foreground">
+                {t.stepsTitle}
+              </h2>
+              <ol className="mt-12 grid gap-10 md:grid-cols-3 md:gap-8">
+                {t.steps.map((step, i) => (
+                  <li key={step.title} className="border-t-2 border-dashed border-ink/25 pt-5">
+                    <span
+                      className="hl text-5xl font-bold leading-none tracking-[-0.04em] text-ink tabular-nums"
+                      style={{ backgroundSize: "100% 0.16em", backgroundPosition: "0 94%" } as CSSProperties}
+                    >
+                      {i + 1}.0
+                    </span>
+                    <h3 className="mt-5 text-xl font-semibold text-foreground">{step.title}</h3>
+                    <p className="mt-2 leading-relaxed text-body">{step.text}</p>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          </section>
+
+          {/* What else: the AI analyst and the web workspace, after the report. */}
+          <section className="border-t-2 border-ink bg-sky-soft py-16 sm:py-20" aria-labelledby="more-title">
+            <div className="mx-auto max-w-6xl px-4 sm:px-6">
+              <h2 id="more-title" className="mono-label text-ink-3">
+                {t.moreEyebrow}
+              </h2>
+              <div className="mt-6 grid gap-4 md:grid-cols-2">
+                {t.more.map((item, i) => (
+                  <div key={item.title} className="rounded-2xl bg-raised p-6 shadow-card ring-1 ring-rule">
+                    <h3 className="text-xl font-semibold text-foreground">{item.title}</h3>
+                    <p className="mt-2 leading-relaxed text-body">{item.text}</p>
+                    <Link
+                      href={MORE_HREFS[i]}
+                      className="group mt-5 inline-flex items-center gap-1.5 whitespace-nowrap text-sm font-semibold text-sky-ink underline decoration-sky/40 decoration-2 underline-offset-[6px] transition-colors hover:decoration-sky"
+                    >
+                      {item.link}
+                      <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0" />
+                    </Link>
+                  </div>
+                ))}
               </div>
             </div>
-            {t.features.map((feature, index) => {
-              const stage = STAGES[index]
-              return (
-                <div key={feature.title} id={`stage-${index + 1}`} className={cn("scroll-mt-28 py-20 sm:py-24", stage.band)}>
-                  <div className="mx-auto max-w-6xl px-4 sm:px-6">
-                    {index === 0 && (
-                      <div className="mb-14 max-w-2xl">
-                        <h2 id="features-title" className="display-s text-foreground">
-                          {t.featuresTitle}
-                        </h2>
-                        <p className="mt-4 text-lg leading-relaxed text-body">{t.featuresText}</p>
-                      </div>
-                    )}
-
-                    <div className="grid items-center gap-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-16">
-                      <div className="min-w-0">
-                        <p className="relative flex flex-wrap items-baseline gap-x-4 gap-y-1">
-                          <span aria-hidden className="absolute left-[calc(-3rem-7px)] top-1/2 hidden h-4 w-4 -translate-y-1/2 rounded-full bg-ink ring-4 ring-pear xl:block" />
-                          <span
-                            className="hl text-[clamp(3.5rem,6vw+1rem,5.5rem)] font-bold leading-none tracking-[-0.04em] text-ink tabular-nums"
-                            style={{ "--hl": stage.hl, backgroundSize: "100% 0.16em", backgroundPosition: "0 94%" } as CSSProperties}
-                          >
-                            {index + 1}.0
-                          </span>
-                          <span className="mono-label text-ink-3">
-                            {t.stageVerbs[index]} · {feature.eyebrow}
-                          </span>
-                        </p>
-                        <h3 className="mt-6 text-2xl font-semibold leading-tight text-foreground sm:text-3xl">{feature.title}</h3>
-                        <p className="mt-4 text-base leading-relaxed text-body sm:text-lg">{feature.text}</p>
-                        <ul className="mt-6 space-y-2.5">
-                          {feature.bullets.map((bullet) => (
-                            <li key={bullet} className="flex gap-3 text-sm leading-relaxed text-body">
-                              <span aria-hidden className="mt-[0.55em] h-1.5 w-1.5 shrink-0 rounded-full bg-ink/45" />
-                              {bullet}
-                            </li>
-                          ))}
-                        </ul>
-                        <Link
-                          href={stage.href}
-                          className="group mt-8 inline-flex items-center gap-1.5 whitespace-nowrap text-sm font-semibold text-sky-ink underline decoration-sky/40 decoration-2 underline-offset-[6px] transition-colors hover:decoration-sky"
-                        >
-                          {feature.link}
-                          <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0" />
-                        </Link>
-                      </div>
-
-                      <div className="relative min-w-0">
-                        {stage.preview()}
-                        {index === 1 && (
-                          <span className="mono-label absolute -top-3 right-5 -rotate-6 rounded-full bg-lavender-soft px-3 py-1.5 text-lavender-ink shadow-card ring-1 ring-lavender">
-                            {t.demoSticker}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )
-            })}
           </section>
 
           {/* Start strip: one sentence, one push. */}
@@ -139,14 +160,14 @@ export function HomePage({ locale }: { locale: Locale }) {
             <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-14 sm:px-6 sm:py-16 lg:flex-row lg:items-center lg:justify-between">
               <div className="min-w-0 max-w-2xl">
                 <h2 className="text-2xl font-semibold leading-tight text-foreground sm:text-3xl">{t.ctaTitle}</h2>
-                <p className="mt-2 text-body">{t.ctaText(PUBLIC_DELAY_HOURS)}</p>
+                <p className="mt-2 text-body">{t.ctaText}</p>
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 <Link href="/start" className="btn btn--lg">
-                  {dict.common.startFree}
+                  {dict.common.startTrial}
                   <ArrowRight className="btn__arrow h-4 w-4" />
                 </Link>
-                <Link href={localizedHref("/pricing", locale)} className="btn btn--soft btn--lg">
+                <Link href={pricing} className="btn btn--soft btn--lg">
                   {t.ctaPricing}
                 </Link>
               </div>
