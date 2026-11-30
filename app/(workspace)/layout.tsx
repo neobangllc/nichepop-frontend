@@ -4,7 +4,7 @@ import { ChatStoreProvider } from "@/components/workspace/chat-store"
 import { WorkspaceShell } from "@/components/workspace/workspace-shell"
 import { getRequestLocale } from "@/lib/i18n/server"
 
-/** Trends, Ask AI and Monitors share one workspace: the sidebar and chats persist across them. */
+/** Ask AI, Reports and Monitors (and the hidden Trends) share one workspace: the sidebar and chats persist across them. */
 export default async function WorkspaceLayout({ children }: { children: ReactNode }) {
   const locale = await getRequestLocale()
   return (

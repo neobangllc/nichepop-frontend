@@ -598,7 +598,7 @@ export default function BloggersUseCasePage() {
               <p className="text-lg text-muted-foreground max-w-2xl mx-auto font-light">
                 Join thousands of bloggers who use NichePop to find winning topics and grow their traffic
               </p>
-              <Link href="/dashboard">
+              <Link href="/reports">
                 <Button size="lg" className="bg-primary hover:bg-primary text-primary-foreground font-bold text-lg px-10 py-6 rounded-xl hover:-translate-y-0.5 transition-all duration-200">
                   Start Free Trial
                   <ArrowRight className="ml-2 h-5 w-5" />

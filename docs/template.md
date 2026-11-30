@@ -23,7 +23,7 @@
 
 | 文件 | 改了什么 | 原因 |
 |---|---|---|
-| `lib/oauth-flow.ts` | `CUSTOMER_RETURN_PATHS` 加了 `/ask`、`/trends`、`/monitors`、`/usage` | Google 登录后要能回到工作台页面 |
+| `lib/oauth-flow.ts` | `CUSTOMER_RETURN_PATHS` 加了 `/ask`、`/trends`、`/monitors`、`/usage`、`/reports`（含 `/reports/history`、`/reports/settings`） | Google 登录后要能回到工作台页面 |
 | `tests/env.test.ts` | 品牌名断言改成 `NichePop` | 品牌名来自 `content/site.ts` |
 
 `content/site.ts` 是 NichePop 自己的文件，模板的 `lib/env.ts` 从这里读品牌名。

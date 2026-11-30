@@ -1,14 +1,14 @@
 'use client'
 
 import Link from "next/link"
+import { ReportCta } from "@/components/blog/report-cta"
 import { Navbar } from "@/components/navbar"
 import { Footer } from "@/components/footer"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
 import { Breadcrumb } from "@/components/breadcrumb"
-import { ArrowLeft, ArrowRight, Calendar, Clock, Share2 } from "lucide-react"
+import { ArrowLeft, Calendar, Clock, Share2 } from "lucide-react"
 import type { ReactNode } from "react"
 
 interface BlogArticleLayoutProps {
@@ -112,23 +112,7 @@ export function BlogArticleLayout({
 
             <Separator className="my-12 bg-muted" />
 
-            {/* CTA Section */}
-            <Card className="border-2 border-primary/40 bg-card backdrop-blur-xl shadow-2xl">
-              <CardContent className="p-8 text-center space-y-4">
-                <h2 className="text-2xl font-semibold tracking-tight text-foreground">
-                  Ready to Find Your Next Keyword?
-                </h2>
-                <p className="text-muted-foreground font-light">
-                  Use NichePop to discover trending keywords with low competition
-                </p>
-                <Link href="/dashboard">
-                  <Button size="lg" className="bg-primary hover:bg-primary text-primary-foreground font-bold text-lg px-10 py-6 rounded-xl hover:-translate-y-0.5 transition-all duration-200">
-                    Start Free
-                    <ArrowRight className="ml-2 h-5 w-5" />
-                  </Button>
-                </Link>
-              </CardContent>
-            </Card>
+            <ReportCta />
           </article>
         </div>
       </main>

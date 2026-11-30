@@ -4,7 +4,7 @@
 import { Suspense, useEffect, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { usePathname, useSearchParams } from "next/navigation"
-import { ArrowUpRight, Bot, Eye, Lightbulb, LogIn, Map, Menu, MessageSquare, Package, Plus, Search, Sparkles, TrendingUp, X, type LucideIcon } from "lucide-react"
+import { ArrowUpRight, Bot, Eye, Lightbulb, LogIn, Map, Menu, MessageSquare, Newspaper, Package, Plus, Search, Sparkles, X, type LucideIcon } from "lucide-react"
 import { BrandMark } from "@/components/brand-logo"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import LoginDialog from "@/components/LoginDialog"
@@ -24,8 +24,9 @@ const KIND_ICONS: Record<ReportKind, LucideIcon> = { keyword: Search, idea: Ligh
 function useNavItems() {
   const t = useT()
   return [
-    { label: t.appHeader.trends, href: "/trends", icon: TrendingUp },
+    // Trends is hidden for launch (frontend#23): the page stays, the backend's niche APIs are not live yet.
     { label: t.appHeader.ask, href: "/ask", icon: Bot },
+    { label: t.dailyReports.nav, href: "/reports", icon: Newspaper },
     { label: t.appHeader.monitors, href: "/monitors", icon: Eye },
   ]
 }
@@ -174,7 +175,7 @@ function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () =
 }
 
 /**
- * The workspace: Trends, Ask AI and Monitors behind one persistent sidebar (desktop),
+ * The workspace: Ask AI, Reports and Monitors behind one persistent sidebar (desktop),
  * or a top bar, a drawer and bottom tabs (phones).
  */
 export function WorkspaceShell({ children }: { children: ReactNode }) {

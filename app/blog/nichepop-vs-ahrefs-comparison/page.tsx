@@ -272,7 +272,7 @@ export default function BlogPost() {
           The best way to see if NichePop is right for you? Try it free with no credit card required.
         </p>
         <div className="my-8">
-          <Link href="/dashboard">
+          <Link href="/reports">
             <Button size="lg" className="bg-primary hover:bg-primary text-primary-foreground font-bold text-lg px-10 py-6 rounded-xl hover:-translate-y-0.5 transition-all duration-200">
               Start Free Trial
             </Button>

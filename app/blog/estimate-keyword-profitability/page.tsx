@@ -2,6 +2,7 @@
 
 import { BlogArticleLayout } from "@/components/blog/blog-article-layout"
 import { ArticleSchema } from "@/components/seo/article-schema"
+import Link from "next/link"
 
 export default function BlogPost() {
   return (
@@ -257,12 +258,12 @@ export default function BlogPost() {
           <p className="mb-4">
             NichePop analyzes thousands of trending keywords daily to surface opportunities with the best potential ROI. Start finding profitable keywords today.
           </p>
-          <a
-            href="/dashboard"
+          <Link
+            href="/reports"
             className="inline-block bg-primary text-primary-foreground px-6 py-3 rounded-lg font-semibold hover:opacity-90 transition-opacity"
           >
             Explore Keywords Now
-          </a>
+          </Link>
         </div>
       </BlogArticleLayout>
     </>
