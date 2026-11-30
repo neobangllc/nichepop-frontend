@@ -1,11 +1,11 @@
 'use client'
 
 import Link from "next/link"
+import { ReportCta } from "@/components/blog/report-cta"
 import { Navbar } from "@/components/navbar"
 import { Footer } from "@/components/footer"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { ArrowRight, Calendar, Clock } from "lucide-react"
 
 const blogPosts = [
@@ -130,24 +130,8 @@ export default function BlogPage() {
             ))}
           </div>
 
-          {/* CTA Section */}
-          <div className="mt-20 text-center">
-            <Card className="border-2 border-primary/40 bg-card backdrop-blur-xl shadow-2xl">
-              <CardContent className="p-12 space-y-6">
-                <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-foreground">
-                  Ready to Find Your Next Keyword Opportunity?
-                </h2>
-                <p className="text-muted-foreground max-w-2xl mx-auto font-light">
-                  Put these strategies into action with NichePop's real-time keyword research tool
-                </p>
-                <Link href="/dashboard">
-                  <Button size="lg" className="bg-primary hover:bg-primary text-primary-foreground font-bold text-lg px-10 py-6 rounded-xl hover:-translate-y-0.5 transition-all duration-200">
-                    Start Exploring Keywords
-                    <ArrowRight className="ml-2 h-5 w-5" />
-                  </Button>
-                </Link>
-              </CardContent>
-            </Card>
+          <div className="mt-20">
+            <ReportCta />
           </div>
         </div>
       </main>

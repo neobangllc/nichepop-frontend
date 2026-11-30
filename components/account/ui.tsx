@@ -89,7 +89,8 @@ export function ApiErrorNotice({ error, onRetry }: { error: unknown; onRetry?: (
 }
 
 /** Shows children only to a signed-in reader; others get a sign-in prompt. */
-export function AccountGate({ children }: { children: ReactNode }) {
+/** `text` says what signing in shows on this page; the default speaks of the account pages. */
+export function AccountGate({ children, text }: { children: ReactNode; text?: string }) {
   const t = useT().account.gate
   const { ready, isAuthenticated } = useAccount()
   const [open, setOpen] = useState(false)
@@ -98,7 +99,7 @@ export function AccountGate({ children }: { children: ReactNode }) {
     return (
       <div className={cn(cardStyles, "p-8 text-center")}>
         <h2 className="text-lg font-semibold text-foreground">{t.title}</h2>
-        <p className="mt-2 text-sm text-muted-foreground">{t.text}</p>
+        <p className="mt-2 text-sm text-muted-foreground">{text ?? t.text}</p>
         <button type="button" onClick={() => setOpen(true)} className={cn(buttonStyles.primary, "mt-5")}>
           {t.signIn}
         </button>

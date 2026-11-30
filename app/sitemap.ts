@@ -7,10 +7,10 @@ export default function sitemap(): MetadataRoute.Sitemap {
   const currentDate = new Date()
 
   // Pages that exist in English and Chinese, each listed once per language with hreflang alternates.
+  // Hidden on the daily-report positioning (frontend#23), pages kept: /new-keywords, /dashboard, /use-cases.
   const localizedPages = [
     { path: '/', changeFrequency: 'daily', priority: 1 },
     { path: '/pricing', changeFrequency: 'weekly', priority: 0.9 },
-    { path: '/new-keywords', changeFrequency: 'daily', priority: 0.9 },
   ] as const
   const localized: MetadataRoute.Sitemap = localizedPages.flatMap((page) =>
     LOCALES.map((locale) => ({
@@ -29,12 +29,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
 
   return [
     ...localized,
-    {
-      url: `${baseUrl}/dashboard`,
-      lastModified: currentDate,
-      changeFrequency: 'always',
-      priority: 0.8,
-    },
     // Blog
     {
       url: `${baseUrl}/blog`,
@@ -71,37 +65,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
       lastModified: new Date('2026-03-01'),
       changeFrequency: 'monthly',
       priority: 0.8,
-    },
-    // Use cases
-    {
-      url: `${baseUrl}/use-cases`,
-      lastModified: currentDate,
-      changeFrequency: 'weekly',
-      priority: 0.9,
-    },
-    {
-      url: `${baseUrl}/use-cases/bloggers`,
-      lastModified: currentDate,
-      changeFrequency: 'monthly',
-      priority: 0.8,
-    },
-    {
-      url: `${baseUrl}/use-cases/affiliate-marketing`,
-      lastModified: currentDate,
-      changeFrequency: 'monthly',
-      priority: 0.8,
-    },
-    {
-      url: `${baseUrl}/use-cases/ecommerce`,
-      lastModified: currentDate,
-      changeFrequency: 'monthly',
-      priority: 0.7,
-    },
-    {
-      url: `${baseUrl}/use-cases/content-creators`,
-      lastModified: currentDate,
-      changeFrequency: 'monthly',
-      priority: 0.7,
     },
     // Legal pages
     {

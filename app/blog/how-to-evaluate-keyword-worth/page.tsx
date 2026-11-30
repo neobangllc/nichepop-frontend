@@ -2,6 +2,7 @@
 
 import { BlogArticleLayout } from "@/components/blog/blog-article-layout"
 import { ArticleSchema } from "@/components/seo/article-schema"
+import Link from "next/link"
 
 export default function BlogPost() {
   return (
@@ -534,9 +535,9 @@ export default function BlogPost() {
                 <li>✅ <strong className="text-foreground">Affordable Pricing:</strong> Starting at $12.9/month, 87% cheaper than Ahrefs</li>
               </ul>
               <div className="mt-4">
-                <a href="/dashboard" className="inline-block bg-primary hover:bg-primary-hover text-primary-foreground font-bold px-6 py-3 rounded-lg transition-all">
+                <Link href="/reports" className="inline-block bg-primary hover:bg-primary-hover text-primary-foreground font-bold px-6 py-3 rounded-lg transition-all">
                   Try NichePop Free →
-                </a>
+                </Link>
               </div>
             </div>
           </div>
@@ -564,7 +565,7 @@ export default function BlogPost() {
         <ol>
           <li><strong>Use NichePop to quickly discover opportunities:</strong>
             <ul className="mt-2 mb-2">
-              <li>Log into <a href="/dashboard" className="text-success hover:underline">NichePop Dashboard</a></li>
+              <li>Log into <Link href="/reports" className="text-success hover:underline">NichePop Dashboard</Link></li>
               <li>Check "Emerging Keywords" tab for Reddit heat-rising topics</li>
               <li>Filter for comprehensive score 70+ (automatically calculated by system)</li>
               <li>Export 20-50 most relevant keywords</li>
@@ -625,9 +626,9 @@ export default function BlogPost() {
             NichePop has thousands of scored emerging keywords ready for you. No manual analysis needed, no expensive subscriptions—just $12.9/month to get market insights earlier than Ahrefs users.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center items-center">
-            <a href="/dashboard" className="bg-primary hover:bg-primary-hover text-primary-foreground font-bold px-8 py-4 rounded-lg text-lg transition-all inline-block">
+            <Link href="/reports" className="bg-primary hover:bg-primary-hover text-primary-foreground font-bold px-8 py-4 rounded-lg text-lg transition-all inline-block">
               Try NichePop Free
-            </a>
+            </Link>
             <a href="/pricing" className="border-2 border-primary/40 text-foreground hover:bg-primary-soft font-semibold px-8 py-4 rounded-lg text-lg transition-all inline-block">
               View Pricing
             </a>
