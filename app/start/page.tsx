@@ -59,11 +59,12 @@ export default function StartPage() {
   const [error, setError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<unknown>(null)
 
-  // Keep the draft across a Google sign-in round trip; people who already finished go straight to Today.
+  // Keep the draft across a Google sign-in round trip; people who already finished go straight to Ask AI
+  // (Trends is hidden for launch, frontend#23).
   useEffect(() => {
     try {
       if (window.localStorage.getItem(ONBOARDING_KEY) && !window.localStorage.getItem(ONBOARDING_DRAFT_KEY)) {
-        router.replace("/trends")
+        router.replace("/ask")
         return
       }
       const stored = window.localStorage.getItem(ONBOARDING_DRAFT_KEY)
@@ -117,8 +118,8 @@ export default function StartPage() {
       }
       window.localStorage.setItem(ONBOARDING_KEY, draft.role ?? "sites")
       window.localStorage.removeItem(ONBOARDING_DRAFT_KEY)
-      // Product owners start a chat about their product; site builders land on their trends.
-      router.push(wantsProduct ? `/ask?${new URLSearchParams({ q: productDomain }).toString()}` : "/trends")
+      // Product owners start a chat about their product; everyone else lands on Ask AI (Trends is hidden for launch).
+      router.push(wantsProduct ? `/ask?${new URLSearchParams({ q: productDomain }).toString()}` : "/ask")
     } catch (failure) {
       setSaveError(failure)
     }
@@ -188,7 +189,7 @@ export default function StartPage() {
               })}
             </div>
             <div className="mt-8 flex items-center justify-between">
-              <Link href="/trends" className="text-sm text-muted-foreground hover:text-foreground">
+              <Link href="/ask" className="text-sm text-muted-foreground hover:text-foreground">
                 {t.skip}
               </Link>
               <button onClick={() => setStep(2)} disabled={!draft.role} className={cn(buttonStyles.primary, "h-10 px-5")}>
