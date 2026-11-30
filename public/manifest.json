@@ -1,7 +1,7 @@
 {
-  "name": "NichePop - Keyword Research Tool",
+  "name": "NichePop - Daily Mentions, Competitor and Trend Report",
   "short_name": "NichePop",
-  "description": "Discover trending keyword opportunities with real-time data",
+  "description": "A daily report on overseas mentions, competitors and trends, delivered to Feishu and email",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#F7F5EC",

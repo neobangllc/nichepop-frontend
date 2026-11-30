@@ -1,10 +1,10 @@
 "use client"
-/* Hallmark · genre: playful · nav: N12 banner + retract (fill: tint+ink · dismiss: yes · bar: floating pill) · design-system: design.md */
+/* Hallmark · genre: playful · nav: floating pill bar · design-system: design.md */
 
-import { useEffect, useRef, useState } from "react"
+import { useState } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { ArrowRight, Menu, X } from "lucide-react"
+import { Menu, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useAccount } from "@/hooks/use-account"
 import LoginDialog from "@/components/LoginDialog"
@@ -14,89 +14,27 @@ import { LanguageSwitcher } from "@/components/i18n/language-switcher"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { localizedHref } from "@/lib/i18n"
 
-const BANNER_KEY = "np_banner_trends_dismissed"
-/** Banner height in px; the whole header translates by this much to retract it. */
-const BANNER_H = 36
-
 export function Navbar() {
   const pathname = usePathname()
   const { user, isAuthenticated } = useAccount()
   const [loginDialogOpen, setLoginDialogOpen] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
-  const [bannerOpen, setBannerOpen] = useState(false)
-  const [compact, setCompact] = useState(false)
-  const lastY = useRef(0)
   const locale = useLocale()
   const t = useT()
 
   const home = localizedHref("/", locale)
-  const trendsToday = localizedHref("/new-keywords", locale)
+  // Trends (/new-keywords) is hidden for launch: the page stays, the menu no longer links to it.
   const navItems = [
     { label: t.nav.howItWorks, href: `${home}#features` },
-    { label: t.nav.newKeywords, href: trendsToday },
     { label: t.nav.pricing, href: localizedHref("/pricing", locale) },
     { label: t.nav.blog, href: "/blog" },
   ]
 
   const isActive = (href: string) => !href.includes("#") && pathname.startsWith(href)
 
-  useEffect(() => {
-    setBannerOpen(localStorage.getItem(BANNER_KEY) !== "1")
-  }, [])
-
-  // Past 48px going down → retract the banner; going up (or near the top) → bring it back.
-  useEffect(() => {
-    let frame = 0
-    const onScroll = () => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => {
-        const y = window.scrollY
-        if (y < 48) setCompact(false)
-        else if (y > lastY.current + 4) setCompact(true)
-        else if (y < lastY.current - 4) setCompact(false)
-        lastY.current = y
-      })
-    }
-    window.addEventListener("scroll", onScroll, { passive: true })
-    return () => {
-      cancelAnimationFrame(frame)
-      window.removeEventListener("scroll", onScroll)
-    }
-  }, [])
-
-  const dismissBanner = () => {
-    localStorage.setItem(BANNER_KEY, "1")
-    setBannerOpen(false)
-  }
-
-  const retracted = bannerOpen && compact && !mobileMenuOpen
-
   return (
     <>
-      <header
-        className="fixed inset-x-0 top-0 z-50 transition-transform duration-300 ease-out motion-reduce:transition-none"
-        style={{ transform: retracted ? `translateY(-${BANNER_H}px)` : undefined }}
-      >
-        {bannerOpen && (
-          <div className="relative flex items-center justify-center bg-pear-soft px-10 text-sm text-ink" style={{ height: BANNER_H }}>
-            <p className="flex min-w-0 items-center gap-2">
-              <span className="hidden h-2 w-2 shrink-0 rounded-full bg-pear-deep sm:block" aria-hidden />
-              <span className="truncate font-medium">{t.nav.banner}</span>
-              <Link href={trendsToday} className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold underline decoration-pear-deep decoration-2 underline-offset-4 hover:decoration-ink">
-                {t.nav.bannerLink}
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            </p>
-            <button
-              onClick={dismissBanner}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-1.5 text-ink/70 transition-colors hover:bg-pear/60 hover:text-ink cursor-pointer"
-              aria-label={t.nav.dismiss}
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        )}
-
+      <header className="fixed inset-x-0 top-0 z-50">
         <div className="px-3 pt-2 sm:px-4">
           <nav className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 rounded-full bg-raised/95 pl-4 pr-4 shadow-card ring-1 ring-rule backdrop-blur sm:pl-5 lg:pr-5">
             <div className="flex min-w-0 items-center gap-8">
@@ -135,7 +73,7 @@ export function Navbar() {
                     {t.common.signIn}
                   </button>
                   <Link href="/start" className="btn btn--sm">
-                    {t.common.startFree}
+                    {t.common.startTrial}
                   </Link>
                 </>
               )}
@@ -144,7 +82,7 @@ export function Navbar() {
             <div className="flex items-center gap-1.5 lg:hidden">
               {!(isAuthenticated && user) && (
                 <Link href="/start" className="btn btn--sm">
-                  {t.common.startFree}
+                  {t.common.startTrial}
                 </Link>
               )}
               <button

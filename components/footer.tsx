@@ -14,8 +14,8 @@ export function Footer() {
 
   // One run of the tagline; the track holds two copies so a -50% loop is seamless.
   const run = [...f.marquee, "NichePop"]
+  // Trends (/new-keywords) is hidden for launch; the page stays reachable by URL.
   const links = [
-    { label: f.newKeywordsToday, href: localizedHref("/new-keywords", locale) },
     { label: f.pricing, href: localizedHref("/pricing", locale) },
     { label: t.nav.blog, href: "/blog" },
     { label: f.useCases, href: "/use-cases" },

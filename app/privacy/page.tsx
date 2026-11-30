@@ -29,7 +29,7 @@ export default function PrivacyPage() {
               Privacy Policy
             </h1>
             <p className="text-lg text-muted-foreground">
-              Last updated: January 1, 2026
+              Last updated: November 29, 2026
             </p>
           </div>
 
@@ -40,7 +40,7 @@ export default function PrivacyPage() {
               <section>
                 <h2 className="text-2xl font-bold text-foreground mb-4">1. Introduction</h2>
                 <p className="text-muted-foreground leading-relaxed">
-                  Welcome to NichePop ("we," "our," or "us"). We are committed to protecting your privacy and ensuring the security of your personal information. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our keyword research platform and services.
+                  Welcome to NichePop ("we," "our," or "us"). We are committed to protecting your privacy and ensuring the security of your personal information. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our services. NichePop sends teams that sell overseas a daily report on overseas mentions, competitors and trends, built from public content obtained through third-party data services. New subscriptions start with a 3-day trial; when the trial ends you are charged automatically, and you can cancel anytime.
                 </p>
               </section>
 
@@ -58,7 +58,7 @@ export default function PrivacyPage() {
 
                 <h3 className="text-xl font-semibold text-foreground mb-3 mt-6">2.2 Automatically Collected Information</h3>
                 <ul className="text-muted-foreground space-y-2 list-disc list-inside">
-                  <li>Usage data (features used, keywords searched, time spent)</li>
+                  <li>Usage data (features used, products, competitors and keywords you track, time spent)</li>
                   <li>Device information (browser type, operating system, IP address)</li>
                   <li>Cookies and similar tracking technologies</li>
                   <li>Log data (access times, pages viewed, errors)</li>
