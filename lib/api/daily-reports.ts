@@ -4,7 +4,7 @@
  */
 
 import { ApiError } from '../api'
-import { demoConfig, demoHistory, demoReport, demoSetItemState, demoToday, saveDemoConfig } from '../data/daily-reports'
+import { demoConfig, demoGetSuggestion, demoHistory, demoReport, demoSetItemState, demoSuggest, demoToday, saveDemoConfig } from '../data/daily-reports'
 import { demoOr } from '../demo'
 import { apiClient, errorCode, segment } from './client'
 
@@ -202,5 +202,65 @@ export function setItemState(reportId: string, itemId: string, state: ItemState 
     async () => {
       await apiClient.patch(`/reports/${segment(reportId)}/items/${segment(itemId)}`, { state })
     },
+  )
+}
+
+/**
+ * Settings suggested from the reader's domain (backend #93, docs/daily-reports.md「填域名生成配置」):
+ * the fields of ReportSettings the site can tell, plus why each competitor and platform. The
+ * schedule stays the reader's. The reasons are only shown; the save ignores them.
+ */
+export interface SuggestedSettings {
+  brand: { name: string; domain?: string; description?: string }
+  competitors: { name: string; domain?: string; reason?: string }[]
+  keywords: string[]
+  platforms: ReportPlatform[]
+  platform_reasons?: Partial<Record<ReportPlatform, string>>
+  post_languages: string[]
+  locale: 'zh' | 'en'
+}
+
+export type SuggestionStatus = 'queued' | 'running' | 'ready' | 'failed'
+
+export interface ReportSuggestion {
+  id: string
+  domain: string
+  status: SuggestionStatus | (string & {})
+  /** Set when the status is ready. */
+  suggestion: SuggestedSettings | null
+  /** Read from made-up pages: the backend has no Apify or DataForSEO key. */
+  demo: boolean
+  /** The domain was read in the last week; this is a copy. */
+  reused: boolean
+  created_at: string
+  finished_at?: string
+}
+
+/** A suggestion is done when it is ready or failed. */
+export function suggestionDone(s: ReportSuggestion): boolean {
+  return s.status === 'ready' || s.status === 'failed'
+}
+
+/** 429 TOO_MANY: a fourth new domain in 24 hours. */
+export function isTooManySuggestions(error: unknown): boolean {
+  return errorCode(error) === 'TOO_MANY'
+}
+
+/**
+ * POST /reports/config/suggestions. Answers queued (202, then poll getSuggestion) or, for a domain
+ * read in the last week, ready at once.
+ */
+export function requestSuggestion(body: { domain: string; locale: 'zh' | 'en'; post_languages?: string[] }): Promise<ReportSuggestion> {
+  return demoOr(
+    () => demoSuggest(body.domain, body.locale),
+    () => apiClient.post<ReportSuggestion>('/reports/config/suggestions', body),
+  )
+}
+
+/** GET /reports/config/suggestions/:id, polled until it is done. */
+export function getSuggestion(id: string): Promise<ReportSuggestion> {
+  return demoOr(
+    () => demoGetSuggestion(id),
+    () => apiClient.get<ReportSuggestion>(`/reports/config/suggestions/${segment(id)}`),
   )
 }
