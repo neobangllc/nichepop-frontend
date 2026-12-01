@@ -142,6 +142,22 @@ export function HomePage({ locale }: { locale: Locale }) {
                   <div key={item.title} className="rounded-2xl bg-raised p-6 shadow-card ring-1 ring-rule">
                     <h3 className="text-xl font-semibold text-foreground">{item.title}</h3>
                     <p className="mt-2 leading-relaxed text-body">{item.text}</p>
+                    {/* Ask straight from the homepage: /ask?q= asks it once the reader is signed in. */}
+                    {MORE_HREFS[i] === "/ask" && (
+                      <form action="/ask" method="get" className="mt-5 flex gap-2">
+                        <input
+                          name="q"
+                          required
+                          maxLength={500}
+                          aria-label={t.askLabel}
+                          placeholder={t.askPlaceholder}
+                          className="h-11 min-w-0 flex-1 rounded-xl bg-paper px-3.5 text-sm text-foreground ring-1 ring-rule outline-none placeholder:text-ink-3 focus:ring-2 focus:ring-sky"
+                        />
+                        <button type="submit" className="btn btn--sky shrink-0">
+                          {t.askSubmit}
+                        </button>
+                      </form>
+                    )}
                     <Link
                       href={MORE_HREFS[i]}
                       className="group mt-5 inline-flex items-center gap-1.5 whitespace-nowrap text-sm font-semibold text-sky-ink underline decoration-sky/40 decoration-2 underline-offset-[6px] transition-colors hover:decoration-sky"

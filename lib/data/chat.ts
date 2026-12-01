@@ -1,5 +1,6 @@
 import type { ReportOffer, RunEvent } from '../api/agent'
 import type { Locale } from '../i18n'
+import type { MonitorPrefill } from './ask-intents'
 import type { RadarReport, ReportKind } from '../types'
 import { REPORT_KINDS, REPORT_PLANS, getFollowUps, reportFor, reportPoints } from './reports'
 
@@ -50,6 +51,8 @@ export type ChatMessage =
   /** The message was a report subject: the analyst offers a report and what it costs. `kind` is the one picked. */
   | { id: string; role: 'ai'; type: 'offer'; offer: ReportOffer; kind: ReportKind }
   | ({ id: string; role: 'report'; kind: ReportKind; subject: string; reportId?: string; report?: RadarReport } & RunState)
+  /** The message asked for something on a schedule (lib/data/ask-intents.ts): the analyst offers a monitor prefilled from it. */
+  | { id: string; role: 'ai'; type: 'monitor_offer'; question: string; prefill: MonitorPrefill }
   /** After a report: follow-up questions and the offer to add it to monitors. */
   | { id: string; role: 'ai'; type: 'followup'; kind: ReportKind; reportId: string; followUps: string[] }
 

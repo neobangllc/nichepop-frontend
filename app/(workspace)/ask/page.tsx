@@ -7,6 +7,7 @@ import { ArrowUp, Bot, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, 
 import { Markdown } from "@/components/chat/markdown"
 import { MonitorAddCard } from "@/components/chat/monitor-add-card"
 import { RunCard, RunNotices, StepList, usePricing } from "@/components/chat/run-steps"
+import { ScheduleOfferCard } from "@/components/chat/schedule-offer-card"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { usePlan, usePoints } from "@/components/monitors/use-plan"
 import { PricingModal } from "@/components/pricing-modal"
@@ -24,6 +25,7 @@ import { errorCode } from "@/lib/api/client"
 import { listNiches } from "@/lib/api/niches"
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { StreamLostError } from "@/lib/api/run-stream"
+import { detectSchedule } from "@/lib/data/ask-intents"
 import { applyRunEvent, failRun, isRunMessage, newMessageId, newRun, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import { monitorDraftFromReport } from "@/lib/data/monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
@@ -115,8 +117,12 @@ function ChatWorkspace() {
     [locale, refresh, spend, updateConversation],
   )
 
+  /**
+   * Sends a question. A request for something on a schedule is not sent: it is answered with
+   * a monitor offer (`plain` sends it anyway, `echo: false` without showing the question again).
+   */
   const send = useCallback(
-    async (text: string, conversationId: string | null) => {
+    async (text: string, conversationId: string | null, { plain = false, echo = true }: { plain?: boolean; echo?: boolean } = {}) => {
       const value = text.trim()
       if (!value || starting.current) return
       starting.current = true
@@ -131,8 +137,16 @@ function ChatWorkspace() {
         starting.current = false
         return
       }
+      const question: ChatMessage[] = echo ? [{ id: newMessageId(), role: "user", text: value }] : []
+      const schedule = plain ? null : detectSchedule(value)
+      if (schedule) {
+        updateConversation(id, (messages) => [...messages, ...question, { id: newMessageId(), role: "ai", type: "monitor_offer", question: value, prefill: schedule }])
+        starting.current = false
+        if (id !== activeId) router.replace(`/ask?c=${id}`, { scroll: false })
+        return
+      }
       const replyId = newMessageId()
-      updateConversation(id, (messages) => [...messages, { id: newMessageId(), role: "user", text: value }, { id: replyId, role: "ai", type: "text", text: "", sources: [], ...newRun() }])
+      updateConversation(id, (messages) => [...messages, ...question, { id: replyId, role: "ai", type: "text", text: "", sources: [], ...newRun() }])
       starting.current = false
       if (id !== activeId) router.replace(`/ask?c=${id}`, { scroll: false })
       const conversation = id
@@ -192,6 +206,7 @@ function ChatWorkspace() {
                 onSwitchKind={(kind) => switchKind(active.id, message.id, kind)}
                 onGenerate={(kind, subject) => generate(active.id, kind, subject)}
                 onAsk={(text) => ask(text, active.id)}
+                onAnswerPlain={(text) => gate("ask", () => void send(text, active.id, { plain: true, echo: false }))}
                 onStop={stop}
                 onUpgrade={() => setShowPricing(true)}
               />
@@ -339,6 +354,8 @@ interface MessageViewProps {
   onSwitchKind: (kind: ReportKind) => void
   onGenerate: (kind: ReportKind, subject: string) => void
   onAsk: (text: string) => void
+  /** Answer a question that got a monitor offer as an ordinary question. */
+  onAnswerPlain: (text: string) => void
   onStop: (runId?: string) => void
   onUpgrade: () => void
 }
@@ -363,6 +380,13 @@ function MessageView(props: MessageViewProps) {
   }
   if (message.role === "report") return <ReportMessageView {...props} message={message} />
   if (message.type === "offer") return <OfferCard {...props} message={message} />
+  if (message.type === "monitor_offer") {
+    return (
+      <AiBubble>
+        <ScheduleOfferCard prefill={message.prefill} answered={messages.at(-1) !== message} onAnswer={() => props.onAnswerPlain(message.question)} />
+      </AiBubble>
+    )
+  }
   if (message.type === "followup") {
     const report = messages.find((m): m is ReportMessage => m.role === "report" && m.reportId === message.reportId)?.report
     return <FollowUpView message={message} report={report} onAsk={props.onAsk} onUpgrade={props.onUpgrade} />
