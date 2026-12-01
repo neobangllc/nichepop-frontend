@@ -1,5 +1,5 @@
-import { TodayPage } from "@/components/daily-reports/pages"
+import { HistoryPage } from "@/components/daily-reports/pages"
 
 export default function ReportsPage() {
-  return <TodayPage />
+  return <HistoryPage />
 }

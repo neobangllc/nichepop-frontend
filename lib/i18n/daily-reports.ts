@@ -2,10 +2,9 @@
 
 export const dailyReportsEn = {
   nav: 'Reports',
-  metaTitle: 'Reports - Daily mentions, competitors and trends',
-  metaDescription: 'Your daily report of mentions, competitors, launches, trends and posts worth replying to.',
-  tabs: { today: 'Today', history: 'History', settings: 'Settings' },
-  gateText: 'Sign in to see your daily reports and set what they watch.',
+  metaTitle: 'Reports - Every report you have generated',
+  metaDescription: 'The reports you generated in Ask AI, newest first.',
+  gateText: 'Sign in to see the reports you have generated.',
 
   title: 'Today’s report',
   reportOf: (date: string) => `Report for ${date}`,
@@ -68,12 +67,28 @@ export const dailyReportsEn = {
   backToHistory: 'All reports',
 
   history: {
-    title: 'All reports',
+    title: 'Reports',
     empty: 'No reports yet.',
     loadMore: 'Load earlier reports',
     failed: 'Failed',
     demo: 'Test data',
     items: (n: number) => `${n} ${n === 1 ? 'item' : 'items'}`,
+  },
+
+  list: {
+    intro: 'Every report you generate in Ask AI is saved here, newest first.',
+    ask: 'Ask AI for a report',
+    daily: 'Scheduled',
+    all: 'All',
+    filter: 'Filter by kind',
+    noneOfKind: 'No reports of this kind yet.',
+    noneOfKindYet: 'No reports of this kind among the ones loaded. Load earlier reports to look further back.',
+    generating: 'Generating',
+    generatingText: 'This report is being written. It usually takes a few minutes.',
+    failedText: 'This report could not be generated. Nothing was charged; ask again in Ask AI.',
+    openChat: 'Continue in Ask AI',
+    emptyTitle: 'No reports yet',
+    emptyText: 'Ask about your product or a market. When the AI offers a report, confirm it and it is saved here.',
   },
 
   settings: {
@@ -146,10 +161,9 @@ export type DailyReportsDictionary = typeof dailyReportsEn
 
 export const dailyReportsZh: DailyReportsDictionary = {
   nav: '报告',
-  metaTitle: '报告 - 每天的舆情、竞品和热点',
-  metaDescription: '每天一份报告：舆情、竞品、新品、热点和值得回复的帖子。',
-  tabs: { today: '今日', history: '历史', settings: '设置' },
-  gateText: '登录后查看你的每日报告，并设置要盯的品牌和竞品。',
+  metaTitle: '报告 - 你生成过的所有报告',
+  metaDescription: '在问 AI 里生成的报告都存在这里，新的在前。',
+  gateText: '登录后查看你生成过的报告。',
 
   title: '今日报告',
   reportOf: (date: string) => `${date} 的报告`,
@@ -212,12 +226,28 @@ export const dailyReportsZh: DailyReportsDictionary = {
   backToHistory: '全部报告',
 
   history: {
-    title: '全部报告',
+    title: '报告',
     empty: '还没有报告。',
     loadMore: '加载更早的报告',
     failed: '失败',
     demo: '测试数据',
     items: (n: number) => `${n} 条`,
+  },
+
+  list: {
+    intro: '在问 AI 里生成的每一份报告都存在这里，新的在前。',
+    ask: '去问 AI 生成报告',
+    daily: '定时',
+    all: '全部',
+    filter: '按类型筛选',
+    noneOfKind: '还没有这一类报告。',
+    noneOfKindYet: '已加载的报告里没有这一类，可以加载更早的报告继续找。',
+    generating: '生成中',
+    generatingText: '报告正在生成，一般需要几分钟。',
+    failedText: '这份报告没有生成成功，没有扣点。可以回到问 AI 再试一次。',
+    openChat: '在问 AI 里继续追问',
+    emptyTitle: '还没有报告',
+    emptyText: '去问你的产品或一个赛道。AI 建议生成报告时点确认，报告就会存到这里。',
   },
 
   settings: {

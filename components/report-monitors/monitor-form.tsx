@@ -1,0 +1,484 @@
+"use client"
+/* Hallmark · genre: playful · macrostructure: workbench · design-system: design.md · designed-as-app */
+
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react"
+import Link from "next/link"
+import { ArrowRight, Check, Loader2, RefreshCw, Sparkles } from "lucide-react"
+import { ApiErrorNotice } from "@/components/account/ui"
+import { useT } from "@/components/i18n/locale-provider"
+import { TagInput } from "@/components/radar/tag-input"
+import { buttonStyles, cardStyles, inputStyles } from "@/components/radar/ui"
+import { REPORT_PLATFORMS } from "@/lib/api/daily-reports"
+import { EVERY_HOURS, intervalHours, limitCode, MONITOR_CHANNELS, MONITOR_LIMITS, planMonitor, type MonitorSettings } from "@/lib/api/report-monitors"
+import type { Locale } from "@/lib/i18n"
+import { cn } from "@/lib/utils"
+import { browserZone, timeZones } from "@/lib/utils/timezones"
+
+const HOURS = Array.from({ length: 24 }, (_, h) => h)
+type ErrorKey = "question" | "plan" | "platforms" | "time" | "name"
+const ERROR_ORDER: ErrorKey[] = ["question", "plan", "platforms", "time", "name"]
+
+/** A new monitor: every day at 9 in the reader's time zone, by email. Every time field has a value, so switching frequency keeps them. */
+export function newMonitorSettings(locale: Locale, prefill: Partial<MonitorSettings> = {}): MonitorSettings {
+  return {
+    name: "",
+    question: "",
+    brand: { name: "" },
+    competitors: [],
+    keywords: [],
+    platforms: ["x", "reddit", "linkedin"],
+    locale,
+    frequency: "daily",
+    hour: 9,
+    weekdays: [1],
+    every_hours: 6,
+    timezone: browserZone(),
+    channels: ["email"],
+    ...prefill,
+  }
+}
+
+/** What is saved: trimmed, and only the chosen frequency's fields. */
+function cleaned(s: MonitorSettings): MonitorSettings {
+  return {
+    ...s,
+    name: s.name?.trim() || undefined,
+    question: s.question.trim(),
+    brand: { name: s.brand.name.trim(), domain: s.brand.domain?.trim() || undefined },
+    weekdays: s.frequency === "weekly" ? s.weekdays : undefined,
+    every_hours: s.frequency === "hourly" ? s.every_hours : undefined,
+  }
+}
+
+function Required() {
+  return (
+    <span className="ml-0.5 text-destructive" aria-hidden>
+      *
+    </span>
+  )
+}
+
+function Group({ id, title, hint, error, required = false, children }: { id: string; title: string; hint?: string; error?: string; required?: boolean; children: ReactNode }) {
+  return (
+    <fieldset id={id} className="scroll-mt-32 space-y-3 p-5 sm:p-6 lg:scroll-mt-20" aria-invalid={error ? true : undefined}>
+      <legend className="sr-only">{title}</legend>
+      <div>
+        <p className="text-sm font-semibold text-foreground">
+          {title}
+          {required && <Required />}
+        </p>
+        {hint && <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{hint}</p>}
+      </div>
+      {children}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+    </fieldset>
+  )
+}
+
+function Chip({ on, disabled = false, onClick, children }: { on: boolean; disabled?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-sm ring-1 transition-colors disabled:cursor-default disabled:opacity-40",
+        on ? "bg-foreground font-medium text-background ring-foreground" : "bg-raised text-body ring-rule hover:bg-paper-3",
+      )}
+    >
+      {on && <Check className="h-3.5 w-3.5" />}
+      {children}
+    </button>
+  )
+}
+
+/** Where the reader is: saying it, or confirming what the AI made of it. The steps are a real order, so they are numbered. */
+function Steps({ current }: { current: 0 | 1 }) {
+  const steps = useT().reportMonitors.form.steps
+  return (
+    <ol className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      {steps.map((label, i) => (
+        <li key={label} className="flex items-center gap-2" aria-current={i === current ? "step" : undefined}>
+          <span
+            className={cn(
+              "flex h-6 w-6 items-center justify-center rounded-full font-mono text-xs font-medium tabular-nums ring-1",
+              i < current ? "bg-mint-soft text-success ring-mint" : i === current ? "bg-ink text-paper ring-ink" : "bg-raised text-ink-3 ring-rule",
+            )}
+          >
+            {i < current ? <Check className="h-3.5 w-3.5" /> : i + 1}
+          </span>
+          <span className={cn("text-sm", i === current ? "font-semibold text-foreground" : "text-muted-foreground")}>{label}</span>
+          {i < steps.length - 1 && <span aria-hidden className="ml-1 hidden h-px w-8 bg-rule sm:block" />}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/**
+ * A monitor in two steps. First the reader says what to watch in a sentence and the AI reads it;
+ * then they confirm what it will watch (product, competitors, keywords, platforms), when to send
+ * and where. An existing monitor opens on the second step. The page decides what a save does.
+ */
+export function MonitorForm({
+  initial,
+  isNew,
+  minIntervalHours = 1,
+  onSubmit,
+  cancelHref,
+}: {
+  initial: MonitorSettings
+  isNew: boolean
+  /** The plan's fastest schedule. */
+  minIntervalHours?: number
+  onSubmit: (settings: MonitorSettings) => Promise<void>
+  cancelHref: string
+}) {
+  const dict = useT()
+  const t = dict.reportMonitors
+  const tf = t.form
+  const [s, setS] = useState<MonitorSettings>(initial)
+  const [stage, setStage] = useState<"describe" | "confirm">(isNew ? "describe" : "confirm")
+  const [reading, setReading] = useState(false)
+  // The AI's reading in a sentence, or that it could not read the sentence.
+  const [reply, setReply] = useState<{ summary?: string; failed?: boolean } | null>(null)
+  const [errors, setErrors] = useState<Partial<Record<ErrorKey, string>>>({})
+  const [failure, setFailure] = useState<unknown>(null)
+  const [limitMessage, setLimitMessage] = useState("")
+  const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(false)
+  // Bumped on every failed save, so the page scrolls to the problem even when it is the same one again.
+  const [failedSaves, setFailedSaves] = useState(0)
+  const zones = useMemo(() => timeZones(s.timezone), [s.timezone])
+
+  const update = (patch: Partial<MonitorSettings>) => {
+    setS((previous) => ({ ...previous, ...patch }))
+    setSaved(false)
+  }
+  const toggle = <T,>(list: T[], value: T) => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value])
+
+  /** Asks the AI what the sentence comes down to and moves on to confirming it; a failure still moves on, to fill it in by hand. */
+  const read = async () => {
+    const question = s.question.trim()
+    if (!question) {
+      setErrors({ question: tf.errors.question })
+      setFailedSaves((n) => n + 1)
+      return
+    }
+    setErrors({})
+    setReading(true)
+    try {
+      const { summary, ...plan } = await planMonitor(question, s.locale)
+      update(plan)
+      setReply({ summary })
+    } catch {
+      setReply({ failed: true })
+    } finally {
+      setReading(false)
+      setStage("confirm")
+    }
+  }
+
+  const check = (): Partial<Record<ErrorKey, string>> => {
+    const found: Partial<Record<ErrorKey, string>> = {}
+    const question = s.question.trim()
+    if (!question) found.question = tf.errors.question
+    else if (question.length > MONITOR_LIMITS.question) found.question = tf.errors.questionLong(MONITOR_LIMITS.question)
+    if (!s.brand.name.trim() && s.competitors.length === 0 && s.keywords.length === 0) found.plan = tf.errors.plan
+    if (s.platforms.length === 0) found.platforms = tf.errors.platforms
+    if (s.frequency === "weekly" && !s.weekdays?.length) found.time = tf.errors.weekdays
+    else if (intervalHours(s) < minIntervalHours) found.time = tf.errors.tooFrequent(minIntervalHours)
+    if ((s.name ?? "").trim().length > MONITOR_LIMITS.name) found.name = tf.errors.name(MONITOR_LIMITS.name)
+    return found
+  }
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (stage === "describe") return void read()
+    const found = check()
+    setErrors(found)
+    setFailure(null)
+    setLimitMessage("")
+    if (Object.keys(found).length > 0) {
+      setFailedSaves((n) => n + 1)
+      return
+    }
+    setSaving(true)
+    try {
+      await onSubmit(cleaned(s))
+      setSaved(true)
+    } catch (error) {
+      const limit = limitCode(error)
+      if (limit === "TOO_FREQUENT") setErrors({ time: tf.errors.tooFrequent(minIntervalHours) })
+      else if (limit === "MONITOR_LIMIT") setLimitMessage(tf.errors.monitorLimit)
+      else if (limit === "INSUFFICIENT_CREDITS") setLimitMessage(tf.errors.noCredits)
+      else setFailure(error)
+      setFailedSaves((n) => n + 1)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  // After a failed save, bring the first problem into view and put the cursor there.
+  useEffect(() => {
+    if (failedSaves === 0) return
+    const first = ERROR_ORDER.find((key) => errors[key])
+    const target = document.getElementById(first ? `monitor-field-${first}` : "monitor-save-error")
+    if (!target) return
+    target.scrollIntoView({ behavior: "smooth", block: "center" })
+    target.querySelector<HTMLElement>("textarea, input:not([disabled]), select, button[aria-pressed]")?.focus({ preventScroll: true })
+    // Only a new failed save moves the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [failedSaves])
+
+  const sentence = (
+    <textarea
+      className={cn(inputStyles, "min-h-28 py-2.5 text-base leading-relaxed")}
+      value={s.question}
+      maxLength={MONITOR_LIMITS.question}
+      aria-required
+      aria-label={tf.question}
+      onChange={(e) => update({ question: e.target.value })}
+      placeholder={tf.questionPlaceholder}
+    />
+  )
+
+  if (stage === "describe") {
+    return (
+      <form onSubmit={submit} noValidate className="space-y-5">
+        <Steps current={0} />
+        <div id="monitor-field-question" className={cn(cardStyles, "scroll-mt-32 space-y-4 p-5 sm:p-6 lg:scroll-mt-20")}>
+          <div>
+            <p className="text-lg font-semibold tracking-tight text-foreground">
+              {tf.question}
+              <Required />
+            </p>
+            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{tf.questionHint}</p>
+          </div>
+          {sentence}
+          {errors.question && (
+            <p role="alert" className="text-sm text-destructive">
+              {errors.question}
+            </p>
+          )}
+          <div className="space-y-2">
+            <p className="mono-label text-ink-3">{tf.examplesLabel}</p>
+            <ul className="space-y-1.5">
+              {tf.examples.map((example) => (
+                <li key={example}>
+                  <button
+                    type="button"
+                    onClick={() => update({ question: example })}
+                    className="w-full cursor-pointer rounded-lg bg-paper-2 px-3 py-2 text-left text-sm text-body ring-1 ring-rule transition-colors hover:bg-sky-soft hover:text-sky-ink hover:ring-sky"
+                  >
+                    {example}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="submit" disabled={reading} className={cn(buttonStyles.primary, "h-10")}>
+            {reading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+            {reading ? tf.analyzing : tf.analyze}
+            {!reading && <ArrowRight className="btn__arrow h-4 w-4" />}
+          </button>
+          <Link href={cancelHref} className={cn(buttonStyles.ghost, "h-10")}>
+            {t.cancel}
+          </Link>
+        </div>
+      </form>
+    )
+  }
+
+  const competitorNames = s.competitors.map((c) => c.name)
+  return (
+    <form onSubmit={submit} noValidate className="space-y-5">
+      {isNew && <Steps current={1} />}
+
+      {/* The sentence, and the AI's reading of it. */}
+      <div id="monitor-field-question" className={cn(cardStyles, "scroll-mt-32 space-y-3 p-5 sm:p-6 lg:scroll-mt-20")}>
+        <p className="mono-label text-ink-3">{tf.yourSentence}</p>
+        {sentence}
+        {errors.question && (
+          <p role="alert" className="text-sm text-destructive">
+            {errors.question}
+          </p>
+        )}
+        <button type="button" onClick={() => void read()} disabled={reading} className={cn(buttonStyles.secondary, "h-9")}>
+          {reading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+          {reading ? tf.analyzing : tf.reanalyze}
+        </button>
+        {reply?.summary && (
+          <p className="flex items-start gap-2.5 rounded-lg bg-sky-soft px-4 py-3 text-sm leading-relaxed text-foreground">
+            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-sky-ink" />
+            {reply.summary}
+          </p>
+        )}
+        {reply?.failed && <p className="rounded-lg bg-warning-soft px-4 py-3 text-sm leading-relaxed text-body">{tf.planFailed}</p>}
+      </div>
+
+      {/* What it will watch: the plan to confirm. */}
+      <section aria-labelledby="monitor-plan-title">
+        <div className="mb-2 px-1">
+          <h2 id="monitor-plan-title" className="text-base font-semibold text-foreground">
+            {tf.planTitle}
+          </h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">{tf.planHint}</p>
+        </div>
+        <div className={cn(cardStyles, "divide-y divide-border")}>
+          <Group id="monitor-field-plan" title={tf.subject} hint={tf.subjectHint} error={errors.plan}>
+            <input
+              className={inputStyles}
+              value={s.brand.name}
+              maxLength={MONITOR_LIMITS.subject}
+              onChange={(e) => update({ brand: { ...s.brand, name: e.target.value } })}
+              placeholder={tf.subjectPlaceholder}
+            />
+          </Group>
+          <Group id="monitor-field-competitors" title={tf.competitors} hint={tf.competitorsHint(MONITOR_LIMITS.competitors)}>
+            <TagInput
+              values={competitorNames}
+              max={MONITOR_LIMITS.competitors}
+              placeholder={tf.competitorsPlaceholder}
+              onChange={(names) => update({ competitors: names.map((name) => s.competitors.find((c) => c.name === name) ?? { name }) })}
+            />
+          </Group>
+          <Group id="monitor-field-keywords" title={tf.keywords} hint={tf.keywordsHint(MONITOR_LIMITS.keywords)}>
+            <TagInput values={s.keywords} max={MONITOR_LIMITS.keywords} placeholder={tf.keywordsPlaceholder} normalize={(v) => v.trim().slice(0, MONITOR_LIMITS.keyword)} onChange={(keywords) => update({ keywords })} />
+          </Group>
+          <Group id="monitor-field-platforms" required title={tf.platforms} error={errors.platforms}>
+            <div className="flex flex-wrap gap-2">
+              {REPORT_PLATFORMS.map((platform) => (
+                <Chip key={platform} on={s.platforms.includes(platform)} onClick={() => update({ platforms: toggle(s.platforms, platform) })}>
+                  {dict.dailyReports.platforms[platform]}
+                </Chip>
+              ))}
+            </div>
+          </Group>
+        </div>
+      </section>
+
+      {/* When and where. */}
+      <div className={cn(cardStyles, "divide-y divide-border")}>
+        <Group id="monitor-field-time" required title={tf.time} hint={minIntervalHours > 1 ? t.fastest(minIntervalHours) : undefined} error={errors.time}>
+          <div className="flex flex-wrap gap-2">
+            {(["daily", "weekly", "hourly"] as const).map((frequency) => (
+              <Chip key={frequency} on={s.frequency === frequency} onClick={() => update({ frequency })}>
+                {tf[frequency]}
+              </Chip>
+            ))}
+          </div>
+          {s.frequency === "weekly" && (
+            <div className="space-y-1.5">
+              <span className="block text-xs text-muted-foreground">{tf.days}</span>
+              <div className="flex flex-wrap gap-1.5">
+                {t.schedule.weekdaysShort.map((name, day) => (
+                  <Chip key={day} on={Boolean(s.weekdays?.includes(day))} onClick={() => update({ weekdays: toggle(s.weekdays ?? [], day).sort((a, b) => a - b) })}>
+                    {name}
+                  </Chip>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="grid gap-4 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)]">
+            {s.frequency === "hourly" ? (
+              <label className="block space-y-1.5">
+                <span className="block text-xs text-muted-foreground">{tf.every}</span>
+                <select className={cn(inputStyles, "pr-8")} value={s.every_hours ?? 6} onChange={(e) => update({ every_hours: Number(e.target.value) })}>
+                  {EVERY_HOURS.map((n) => (
+                    <option key={n} value={n} disabled={n < minIntervalHours}>
+                      {tf.everyHours(n)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <label className="block space-y-1.5">
+                <span className="block text-xs text-muted-foreground">{tf.at}</span>
+                <select className={cn(inputStyles, "pr-8")} value={s.hour} onChange={(e) => update({ hour: Number(e.target.value) })}>
+                  {HOURS.map((h) => (
+                    <option key={h} value={h}>
+                      {tf.hour(h)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label className="block space-y-1.5">
+              <span className="block text-xs text-muted-foreground">{tf.timezone}</span>
+              <select className={cn(inputStyles, "pr-8")} value={s.timezone} onChange={(e) => update({ timezone: e.target.value })}>
+                {zones.map((zone) => (
+                  <option key={zone} value={zone}>
+                    {zone}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </Group>
+
+        <Group id="monitor-field-channels" title={tf.channels} hint={tf.channelsHint}>
+          <div className="flex flex-wrap gap-2">
+            {MONITOR_CHANNELS.map((channel) => (
+              <Chip key={channel} on={s.channels.includes(channel)} onClick={() => update({ channels: toggle(s.channels, channel) })}>
+                {t.channelNames[channel]}
+              </Chip>
+            ))}
+          </div>
+          {s.channels.length === 0 && <p className="text-xs text-muted-foreground">{t.channelsNone}</p>}
+          {s.channels.includes("feishu") && <p className="text-xs text-muted-foreground">{tf.feishuHint}</p>}
+        </Group>
+
+        <Group id="monitor-field-name" title={tf.name} hint={tf.nameHint} error={errors.name}>
+          <input className={inputStyles} value={s.name ?? ""} maxLength={MONITOR_LIMITS.name} onChange={(e) => update({ name: e.target.value })} />
+        </Group>
+
+        <Group id="monitor-field-language" title={tf.language}>
+          <div className="flex flex-wrap gap-2">
+            <Chip on={s.locale === "zh"} onClick={() => update({ locale: "zh" })}>
+              中文
+            </Chip>
+            <Chip on={s.locale === "en"} onClick={() => update({ locale: "en" })}>
+              English
+            </Chip>
+          </div>
+        </Group>
+      </div>
+
+      <div id="monitor-save-error" className="scroll-mt-32 space-y-3 empty:hidden lg:scroll-mt-20">
+        {limitMessage && (
+          <p role="alert" className="text-sm text-destructive">
+            {limitMessage}{" "}
+            <Link href="/pricing" className="font-medium underline">
+              {t.upgrade}
+            </Link>
+          </p>
+        )}
+        {failure != null && <ApiErrorNotice error={failure} />}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="submit" disabled={saving || reading} className={cn(buttonStyles.primary, "h-10")}>
+          {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+          {saving ? tf.saving : isNew ? tf.create : tf.save}
+        </button>
+        <Link href={cancelHref} className={cn(buttonStyles.ghost, "h-10")}>
+          {t.cancel}
+        </Link>
+        {saved && !isNew && (
+          <p role="status" className="inline-flex items-center gap-1 text-sm text-success">
+            <Check className="h-4 w-4" />
+            {tf.saved}
+          </p>
+        )}
+      </div>
+    </form>
+  )
+}

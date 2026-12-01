@@ -1,20 +1,20 @@
-/* Hallmark · genre: playful · macrostructure: report-first (hero: text-left / sample report right · six numbered sections · three steps · more) · design-system: design.md */
+/* Hallmark · genre: playful · macrostructure: ask-first (hero: text-left / AI box right · three workspace areas · three steps) · design-system: design.md */
 import type { CSSProperties } from "react"
 import Link from "next/link"
 import { ArrowRight } from "lucide-react"
 import { Footer } from "@/components/footer"
 import { LocaleProvider } from "@/components/i18n/locale-provider"
-import { SampleReport } from "@/components/marketing/sample-report"
+import { AiBox } from "@/components/marketing/ai-box"
 import { Navbar } from "@/components/navbar"
 import { OrganizationSchema, WebApplicationSchema } from "@/components/seo/structured-data"
 import { getDictionary, localizedHref, type Locale } from "@/lib/i18n"
 
-/** Where each "what else" card leads: the AI analyst, then the workspace with past reports. */
-const MORE_HREFS = ["/ask", "/monitors"]
+/** The three areas of the workspace, in the order the cards show them. */
+const AREA_HREFS = ["/ask", "/reports", "/monitors"]
 
 const reveal = (i: number) => ({ "--i": i }) as CSSProperties
 
-/** Homepage: the daily report up front, what's inside it, how to start, and what else the workspace does. */
+/** Homepage: ask the AI up front, then the three areas of the workspace and how a question becomes a report or a monitor. */
 export function HomePage({ locale }: { locale: Locale }) {
   const dict = getDictionary(locale)
   const t = dict.home
@@ -28,7 +28,7 @@ export function HomePage({ locale }: { locale: Locale }) {
         <Navbar />
 
         <main>
-          {/* Hero: the promise on the left, a sample report on the right. */}
+          {/* Hero: the promise on the left, the AI box on the right. */}
           <section className="mx-auto max-w-6xl px-4 pb-20 pt-28 sm:px-6 sm:pt-36 lg:pb-28">
             <h1 className="display hero-in max-w-5xl text-foreground" style={{ ...reveal(0), fontSize: "clamp(2.1rem, 3vw + 1rem, 3.75rem)" }}>
               {t.h1Lead}
@@ -45,69 +45,60 @@ export function HomePage({ locale }: { locale: Locale }) {
               <div className="hero-in min-w-0" style={reveal(1)}>
                 <p className="text-lg leading-relaxed text-body">{t.sub}</p>
 
-                <dl className="mt-8 space-y-3 text-sm">
-                  {[
-                    { label: t.sourcesLabel, values: t.sources },
-                    { label: t.deliveryLabel, values: t.delivery },
-                  ].map((row) => (
-                    <div key={row.label} className="flex flex-wrap items-baseline gap-x-3 gap-y-2">
-                      <dt className="mono-label min-w-20 shrink-0 whitespace-nowrap text-ink-3">{row.label}</dt>
-                      <dd className="flex min-w-0 flex-wrap gap-1.5">
-                        {row.values.map((value) => (
-                          <span key={value} className="rounded-full bg-paper-2 px-2.5 py-1 text-xs font-medium text-foreground ring-1 ring-rule">
-                            {value}
-                          </span>
-                        ))}
-                      </dd>
-                    </div>
-                  ))}
+                <dl className="mt-8 text-sm">
+                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-2">
+                    <dt className="mono-label min-w-20 shrink-0 whitespace-nowrap text-ink-3">{t.sourcesLabel}</dt>
+                    <dd className="flex min-w-0 flex-wrap gap-1.5">
+                      {t.sources.map((value) => (
+                        <span key={value} className="rounded-full bg-paper-2 px-2.5 py-1 text-xs font-medium text-foreground ring-1 ring-rule">
+                          {value}
+                        </span>
+                      ))}
+                    </dd>
+                  </div>
                 </dl>
-
-                <div className="mt-9 flex flex-wrap items-center gap-3">
-                  <Link href="/start" className="btn btn--lg">
-                    {dict.common.startTrial}
-                    <ArrowRight className="btn__arrow h-4 w-4" />
-                  </Link>
-                  <Link href={pricing} className="btn btn--soft btn--lg">
-                    {t.ctaPricing}
-                  </Link>
-                </div>
-                <p className="mt-3 text-xs text-muted-foreground">{t.trialNote}</p>
               </div>
 
-              <div id="sample" className="hero-in min-w-0 scroll-mt-28" style={reveal(2)}>
-                <SampleReport t={t.sample} />
+              <div className="hero-in min-w-0 pl-3 sm:pl-6 lg:pl-0" style={reveal(2)}>
+                <AiBox />
               </div>
             </div>
           </section>
 
-          {/* What's inside: the report's six sections, in the order they appear. */}
+          {/* The workspace: ask AI, reports, monitors. */}
           <section id="features" className="scroll-mt-24 border-t-2 border-ink bg-pear-soft py-20 sm:py-24" aria-labelledby="features-title">
             <div className="mx-auto max-w-6xl px-4 sm:px-6">
               <div className="mb-12 max-w-2xl">
-                <p className="mono-label text-ink-3">{t.sectionsEyebrow}</p>
+                <p className="mono-label text-ink-3">{t.areasEyebrow}</p>
                 <h2 id="features-title" className="display-s mt-3 text-foreground">
-                  {t.sectionsTitle}
+                  {t.areasTitle}
                 </h2>
-                <p className="mt-4 text-lg leading-relaxed text-body">{t.sectionsText}</p>
+                <p className="mt-4 text-lg leading-relaxed text-body">{t.areasText}</p>
               </div>
 
-              <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {t.sections.map((section, i) => (
-                  <li key={section.label} className="rounded-2xl bg-raised p-6 shadow-card ring-1 ring-rule">
+              <ol className="grid gap-4 md:grid-cols-3">
+                {t.areas.map((area, i) => (
+                  <li key={area.label} className="flex flex-col rounded-2xl bg-raised p-6 shadow-card ring-1 ring-rule">
                     <p className="flex items-baseline gap-3">
                       <span className="text-3xl font-bold leading-none tracking-[-0.04em] text-ink tabular-nums">{i + 1}</span>
-                      <span className="mono-label text-ink-3">{section.label}</span>
+                      <span className="mono-label text-ink-3">{area.label}</span>
                     </p>
-                    <h3 className="mt-4 text-lg font-semibold leading-snug text-foreground">{section.title}</h3>
-                    <p className="mt-2 text-sm leading-relaxed text-body">{section.text}</p>
+                    <h3 className="mt-4 text-lg font-semibold leading-snug text-foreground">{area.title}</h3>
+                    <p className="mt-2 flex-1 text-sm leading-relaxed text-body">{area.text}</p>
+                    <Link
+                      href={AREA_HREFS[i]}
+                      className="group mt-5 inline-flex items-center gap-1.5 self-start whitespace-nowrap text-sm font-semibold text-sky-ink underline decoration-sky/40 decoration-2 underline-offset-[6px] transition-colors hover:decoration-sky"
+                    >
+                      {area.link}
+                      <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0" />
+                    </Link>
                   </li>
                 ))}
               </ol>
             </div>
           </section>
 
-          {/* How it starts: three steps from a domain to the first report. */}
+          {/* How it works: a question, a one-off report, then a monitor if it should repeat. */}
           <section className="border-t-2 border-ink py-20 sm:py-24" aria-labelledby="steps-title">
             <div className="mx-auto max-w-6xl px-4 sm:px-6">
               <p className="mono-label text-ink-3">{t.stepsEyebrow}</p>
@@ -128,30 +119,6 @@ export function HomePage({ locale }: { locale: Locale }) {
                   </li>
                 ))}
               </ol>
-            </div>
-          </section>
-
-          {/* What else: the AI analyst and the web workspace, after the report. */}
-          <section className="border-t-2 border-ink bg-sky-soft py-16 sm:py-20" aria-labelledby="more-title">
-            <div className="mx-auto max-w-6xl px-4 sm:px-6">
-              <h2 id="more-title" className="mono-label text-ink-3">
-                {t.moreEyebrow}
-              </h2>
-              <div className="mt-6 grid gap-4 md:grid-cols-2">
-                {t.more.map((item, i) => (
-                  <div key={item.title} className="rounded-2xl bg-raised p-6 shadow-card ring-1 ring-rule">
-                    <h3 className="text-xl font-semibold text-foreground">{item.title}</h3>
-                    <p className="mt-2 leading-relaxed text-body">{item.text}</p>
-                    <Link
-                      href={MORE_HREFS[i]}
-                      className="group mt-5 inline-flex items-center gap-1.5 whitespace-nowrap text-sm font-semibold text-sky-ink underline decoration-sky/40 decoration-2 underline-offset-[6px] transition-colors hover:decoration-sky"
-                    >
-                      {item.link}
-                      <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0" />
-                    </Link>
-                  </div>
-                ))}
-              </div>
             </div>
           </section>
 

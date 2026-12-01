@@ -5,17 +5,15 @@ import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowUp, Bot, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Share2, Sparkles, Square, Zap, type LucideIcon } from "lucide-react"
 import { Markdown } from "@/components/chat/markdown"
-import { MonitorAddCard } from "@/components/chat/monitor-add-card"
 import { RunCard, RunNotices, StepList, usePricing } from "@/components/chat/run-steps"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
-import { usePlan, usePoints } from "@/components/monitors/use-plan"
+import { usePoints } from "@/components/monitors/use-plan"
 import { PricingModal } from "@/components/pricing-modal"
-import { isHighIntent } from "@/components/radar/mention-card"
 import { ReportView } from "@/components/radar/report-view"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { useAccount } from "@/hooks/use-account"
 import { useAuthGate } from "@/hooks/use-auth-gate"
-import { useMonitorFeed, useMonitors } from "@/hooks/use-monitors"
+import { useReportMonitors } from "@/hooks/use-report-monitors"
 import { useResource } from "@/hooks/use-resource"
 import { useChatStore } from "@/components/workspace/chat-store"
 import { ApiError } from "@/lib/api"
@@ -25,12 +23,12 @@ import { listNiches } from "@/lib/api/niches"
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { StreamLostError } from "@/lib/api/run-stream"
 import { applyRunEvent, failRun, isRunMessage, newMessageId, newRun, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
-import { monitorDraftFromReport } from "@/lib/data/monitors"
+import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
-import { REPORT_KINDS, REPORT_PLANS } from "@/lib/data/reports"
+import { OFFERED_KINDS, REPORT_PLANS } from "@/lib/data/reports"
 import { cn } from "@/lib/utils"
 import { isDomain } from "@/lib/utils/domain"
-import type { Monitor, RadarReport, ReportKind } from "@/lib/types"
+import type { RadarReport, ReportKind } from "@/lib/types"
 
 const KIND_ICONS: Record<ReportKind, LucideIcon> = { keyword: Search, idea: Lightbulb, product: Package, market: Map }
 
@@ -253,7 +251,9 @@ function ChatWorkspace() {
 function Welcome({ onSend }: { onSend: (text: string) => void }) {
   const locale = useLocale()
   const t = useT().ask
-  const { monitors } = useMonitors()
+  const monitors = useReportMonitors().data?.monitors ?? []
+  // Monitors whose latest run found something new.
+  const alerts = monitors.filter((m) => m.last_run && m.last_run.status === "ready" && !foundNothing(m.last_run)).slice(0, 3)
   const loadWords = useCallback(() => listNiches({ locale }), [locale])
   // Before the trend library is live (backend #16) there is simply no highlight.
   const words = useResource(loadWords).data?.items ?? []
@@ -267,7 +267,7 @@ function Welcome({ onSend }: { onSend: (text: string) => void }) {
       <h1 className="mt-4 text-3xl font-semibold tracking-tight text-foreground">{t.welcomeTitle}</h1>
       <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">{t.welcomeText}</p>
 
-      <h2 className="mb-3 mt-8 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t.todayTitle}</h2>
+      {(freshest || alerts.length > 0) && <h2 className="mb-3 mt-8 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t.todayTitle}</h2>}
       <div className="grid gap-3 sm:grid-cols-2">
         {freshest && (
           <button
@@ -278,14 +278,14 @@ function Welcome({ onSend }: { onSend: (text: string) => void }) {
             <span className="text-sm text-foreground">{t.todayTrend(freshest.keyword, freshest.firstSeenHoursAgo)}</span>
           </button>
         )}
-        {monitors.slice(0, 3).map((monitor) => (
+        {alerts.map((monitor) => (
           <MonitorAlert key={monitor.id} monitor={monitor} />
         ))}
       </div>
 
       <h2 className="mb-3 mt-8 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t.startersTitle}</h2>
       <div className="grid gap-2 sm:grid-cols-2">
-        {REPORT_KINDS.map((kind) => {
+        {OFFERED_KINDS.map((kind) => {
           const Icon = KIND_ICONS[kind]
           return (
             <button
@@ -303,16 +303,16 @@ function Welcome({ onSend }: { onSend: (text: string) => void }) {
   )
 }
 
-/** High-intent posts a monitor found, when it found any. */
-function MonitorAlert({ monitor }: { monitor: Monitor }) {
-  const t = useT().ask
-  const { data: feed } = useMonitorFeed(monitor.id)
-  const count = feed?.mentions.filter(isHighIntent).length ?? 0
-  if (count === 0) return null
+/** What a monitor's latest run found, in a line; it opens the monitor. */
+function MonitorAlert({ monitor }: { monitor: ReportMonitor }) {
+  const first = monitor.last_run?.highlights?.[0]
   return (
-    <Link href={`/monitors/${monitor.id}`} className={cn(cardStyles, "flex items-start gap-3 p-4 transition-colors hover:border-primary/40")}>
+    <Link href={`/monitors/${encodeURIComponent(monitor.id)}`} className={cn(cardStyles, "flex items-start gap-3 p-4 transition-colors hover:border-primary/40")}>
       <Eye className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-      <span className="text-sm text-foreground">{t.todayPosts(count, monitor.name)}</span>
+      <span className="min-w-0 text-sm text-foreground">
+        <span className="font-medium">{monitor.name}</span>
+        {first && <span className="mt-0.5 block text-body">{first}</span>}
+      </span>
     </Link>
   )
 }
@@ -384,7 +384,8 @@ function OfferCard({ message, answered, balance, cap, estimates, onSwitchKind, o
   const estimate = kind === offer.kind ? offer.estimate_credits : estimates?.[kind]
   // Starting needs the top of the estimate in the balance; the server checks it again.
   const enough = balance === null || !estimate || balance >= estimate[1]
-  const others = (offer.kinds.length ? offer.kinds : REPORT_KINDS).filter((k) => k !== kind && (k !== "product" || isDomain(offer.subject)))
+  // Only a product and a market report are offered; a subject the backend files under another kind may still be switched to one of these.
+  const others = OFFERED_KINDS.filter((k) => k !== kind && (k !== "product" || isDomain(offer.subject)))
   return (
     <AiBubble>
       <p className="text-sm leading-relaxed text-foreground">{ta.intro[kind](offer.subject)}</p>
@@ -554,23 +555,19 @@ function ReportMessageView({ message, latestReport, cap, onGenerate, onStop, onU
   )
 }
 
-/** After a report: offer to monitor it, and the follow-ups the analyst suggests. */
-function FollowUpView({ message, report, onAsk, onUpgrade }: { message: FollowUpMessage; report?: RadarReport; onAsk: (text: string) => void; onUpgrade: () => void }) {
+/** After a report: offer to keep watching its subject (a new monitor with the sentence filled in), and the follow-ups the analyst suggests. */
+function FollowUpView({ message, report, onAsk }: { message: FollowUpMessage; report?: RadarReport; onAsk: (text: string) => void; onUpgrade: () => void }) {
   const ta = useT().ask
-  const { limits } = usePlan()
-  const [monitoring, setMonitoring] = useState(false)
+  const watch = report ? (report.kind === "product" ? ta.watchPrompt.product(report.query) : ta.watchPrompt.market(report.query)) : ""
   return (
     <AiBubble>
       <p className="text-sm leading-relaxed text-foreground">{ta.after[message.kind]}</p>
-      {report &&
-        (monitoring ? (
-          <MonitorAddCard draft={monitorDraftFromReport(report, limits.xPosts > 0)} onCancel={() => setMonitoring(false)} onUpgrade={onUpgrade} />
-        ) : (
-          <button onClick={() => setMonitoring(true)} className={cn(buttonStyles.secondary, "h-9")}>
-            <Eye className="h-3.5 w-3.5 text-primary" />
-            {ta.addMonitor}
-          </button>
-        ))}
+      {report && (
+        <Link href={`/monitors/new?${new URLSearchParams({ prompt: watch }).toString()}`} className={cn(buttonStyles.secondary, "h-9 w-fit")}>
+          <Eye className="h-3.5 w-3.5 text-primary" />
+          {ta.addMonitor}
+        </Link>
+      )}
       {message.followUps.length > 0 && (
         <div>
           <p className="mb-1.5 text-xs text-muted-foreground">

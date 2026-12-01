@@ -2,7 +2,7 @@ import type { Pricing, RunEvent, RunEventData, RunEventType, StreamOptions } fro
 import type { Locale } from '../i18n'
 import type { ReportKind } from '../types'
 import { TASK_POINT_CAP } from './plans'
-import { REPORT_KINDS, REPORT_PLANS, classifyMessage, getFollowUps, reportFor, reportPoints, subjectOf } from './reports'
+import { OFFERED_KINDS, REPORT_KINDS, REPORT_PLANS, classifyMessage, getFollowUps, isReportSubject, reportFor, reportPoints, subjectOf } from './reports'
 
 // Demo builds only (lib/demo.ts): the AI analyst played from the sample reports, as the same
 // events the backend streams, so /ask runs one code path. A regex stands in for the agent
@@ -17,7 +17,7 @@ const FALLBACK: Record<Locale, string> = {
 }
 
 /** Conversations with a report, so a question about it gets the demo answer. Seeded chats have one. */
-const reported = new Set<string>(REPORT_KINDS.map((kind) => `c-${kind}`))
+const reported = new Set<string>(OFFERED_KINDS.map((kind) => `c-${kind}`))
 const stops = new Map<string, () => void>()
 let sequence = 0
 
@@ -78,7 +78,7 @@ export function demoSendMessage(conversationId: string, content: string, options
   const locale = options.locale ?? 'en'
   return play(conversationId, options, async (run) => {
     const known = followUpAnswer(content, locale)
-    if (known || (reported.has(conversationId) && QUESTION.test(content) && classifyMessage(content) === 'keyword')) {
+    if (known || (reported.has(conversationId) && QUESTION.test(content) && !isReportSubject(content))) {
       const text = known ?? FALLBACK[locale]
       const characters = Array.from(text)
       for (let i = 0; i < characters.length; i += 24) {
@@ -90,7 +90,7 @@ export function demoSendMessage(conversationId: string, content: string, options
       return
     }
     const kind = classifyMessage(content)
-    run.emit('report.offer', { kind, subject: subjectOf(content, kind), estimate_credits: REPORT_PLANS[kind].estimate, kinds: REPORT_KINDS })
+    run.emit('report.offer', { kind, subject: subjectOf(content, kind), estimate_credits: REPORT_PLANS[kind].estimate, kinds: OFFERED_KINDS })
     run.emit('run.completed', { credits_charged: 0 })
   })
 }

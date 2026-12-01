@@ -1,5 +1,6 @@
-import { HistoryPage } from "@/components/daily-reports/pages"
+import { redirect } from "next/navigation"
 
+// The list of reports is /reports itself.
 export default function ReportHistoryPage() {
-  return <HistoryPage />
+  redirect("/reports")
 }

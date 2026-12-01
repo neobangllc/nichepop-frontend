@@ -533,6 +533,8 @@ export interface MarketReport {
   trend: (number | null)[]
   players: CompetitorRow[]
   rising: { keyword: string; growth: string; volume: number | null; kd: number | null }[]
+  /** What people say about the current solutions, close to their words. Not in the backend's market schema yet: absent until it is. */
+  complaints?: { text: string; source: string; count: string }[]
   openings: string[]
   sources?: ReportSource[]
 }

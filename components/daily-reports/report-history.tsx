@@ -1,79 +1,133 @@
 "use client"
 
+import { useState } from "react"
 import Link from "next/link"
-import { ArrowLeft, ChevronRight, Loader2 } from "lucide-react"
+import { ArrowLeft, ArrowRight, ChevronRight, Loader2, MessageSquare } from "lucide-react"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
+import { ReportView as OneOffReportView } from "@/components/radar/report-view"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { EmptyState, ErrorState, LoadingState } from "@/components/workspace/resource-states"
 import { useReport, useReportConfig, useReportHistory } from "@/hooks/use-daily-reports"
-import { SECTION_KEYS, type ReportSummary } from "@/lib/api/daily-reports"
+import { SECTION_KEYS } from "@/lib/api/daily-reports"
+import type { OneOffReport, ReportRow, ReportRowKind } from "@/lib/api/report-list"
 import { cn } from "@/lib/utils"
-import { formatReportDate } from "./report-frame"
+import { formatMoment, formatReportDate } from "./report-frame"
 import { Tag } from "./report-item"
 import { ReportNotices } from "./today-report"
-import { ReportView } from "./report-view"
+import { ReportView as DailyReportView } from "./report-view"
 
-function SetUpFirst() {
+/** Reports are made in Ask AI: the way to a new one. */
+function AskLink({ className }: { className?: string }) {
   const t = useT().dailyReports
   return (
-    <EmptyState
-      title={t.setupTitle}
-      text={t.setupText}
-      action={
-        <Link href="/reports/settings" className={cn(buttonStyles.primary, "h-9")}>
-          {t.setupButton}
-        </Link>
-      }
-    />
+    <Link href="/ask" className={cn(buttonStyles.primary, "h-9", className)}>
+      {t.list.ask}
+      <ArrowRight className="h-4 w-4" />
+    </Link>
   )
 }
 
-function HistoryRow({ report }: { report: ReportSummary }) {
+function StatusTag({ status }: { status: string }) {
   const t = useT().dailyReports
+  if (status === "generating") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md bg-primary-soft px-1.5 py-0.5 text-[11px] font-semibold text-primary">
+        <Loader2 className="h-3 w-3 animate-spin" />
+        {t.list.generating}
+      </span>
+    )
+  }
+  if (status === "failed") return <Tag tone="bad">{t.history.failed}</Tag>
+  return null
+}
+
+function HistoryRow({ report }: { report: ReportRow }) {
+  const dict = useT()
+  const t = dict.dailyReports
   const locale = useLocale()
-  const failed = report.status === "failed"
-  const counts = SECTION_KEYS.filter((key) => key !== "actions" && (report.counts[key] ?? 0) > 0)
+  const daily = report.kind === "daily"
+  const counts = daily ? SECTION_KEYS.filter((key) => key !== "actions" && (report.counts?.[key] ?? 0) > 0) : []
+  const title = daily ? (report.date ? formatReportDate(report.date, locale) : formatMoment(report.created_at, locale)) : report.subject
+  const detail = daily
+    ? counts.map((key) => `${t.sections[key]} ${t.history.items(report.counts?.[key] ?? 0)}`).join(" · ")
+    : report.status === "generating"
+      ? t.list.generatingText
+      : report.status === "failed"
+        ? t.list.failedText
+        : report.headline
 
   return (
     <li>
       <Link href={`/reports/${encodeURIComponent(report.id)}`} className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-paper-3 sm:px-5">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-semibold text-foreground">{formatReportDate(report.date, locale)}</span>
-            {failed && <Tag tone="bad">{t.history.failed}</Tag>}
+            <Tag>{daily ? t.list.daily : dict.reports.kinds[report.kind as Exclude<ReportRow["kind"], "daily">]?.label ?? report.kind}</Tag>
+            <span className="min-w-0 truncate text-sm font-semibold text-foreground">{title}</span>
+            <StatusTag status={report.status} />
             {report.demo && <Tag>{t.history.demo}</Tag>}
           </div>
-          {!failed && counts.length > 0 && (
-            <p className="mt-1 truncate text-xs text-muted-foreground">
-              {counts.map((key) => `${t.sections[key]} ${t.history.items(report.counts[key] ?? 0)}`).join(" · ")}
-            </p>
-          )}
+          {detail && <p className="mt-1 truncate text-xs text-muted-foreground">{detail}</p>}
         </div>
+        <span className="hidden shrink-0 text-xs text-muted-foreground tabular-nums sm:block">{formatMoment(report.created_at, locale)}</span>
         <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
       </Link>
     </li>
   )
 }
 
-/** /reports/history: every report, newest first. */
-export function ReportHistory() {
-  const t = useT().dailyReports
-  const config = useReportConfig()
-  const history = useReportHistory()
+/** The filter's order. Product and market are always there; the kinds no longer offered and the scheduled ones only when the list has some. */
+const FILTER_KINDS: ReportRowKind[] = ["product", "market", "keyword", "idea"]
+const ALWAYS: ReportRowKind[] = ["product", "market"]
 
-  const error = config.error ?? history.error
-  if (error) return <ErrorState error={error} onRetry={() => void Promise.all([config.reload(), history.reload()])} />
-  if (config.loading || history.loading) return <LoadingState />
-  if (config.data === null && history.reports.length === 0) return <SetUpFirst />
-  if (history.reports.length === 0) return <p className={cn(cardStyles, "px-5 py-8 text-center text-sm text-muted-foreground")}>{t.history.empty}</p>
+/** /reports: every report, newest first, with a filter by kind. */
+export function ReportHistory() {
+  const dict = useT()
+  const t = dict.dailyReports
+  const history = useReportHistory()
+  const [kind, setKind] = useState<ReportRowKind | "all">("all")
+
+  if (history.error) return <ErrorState error={history.error} onRetry={() => void history.reload()} />
+  if (history.loading && history.reports.length === 0) return <LoadingState />
+  if (history.reports.length === 0) return <EmptyState title={t.list.emptyTitle} text={t.list.emptyText} action={<AskLink />} />
+
+  // The filter works on the rows loaded so far: the API lists every kind together.
+  const shown = kind === "all" ? history.reports : history.reports.filter((report) => report.kind === kind)
+  const present = new Set(history.reports.map((report) => report.kind))
+  const filters: { id: ReportRowKind | "all"; label: string }[] = [
+    { id: "all", label: t.list.all },
+    ...FILTER_KINDS.filter((k) => ALWAYS.includes(k) || present.has(k)).map((k) => ({ id: k, label: dict.reports.kinds[k as Exclude<ReportRowKind, "daily">].short })),
+  ]
 
   return (
     <div className="space-y-4">
-      <ul className={cn(cardStyles, "divide-y divide-border overflow-hidden")}>
-        {history.reports.map((report) => (
-          <HistoryRow key={report.id} report={report} />
+      <div role="group" aria-label={t.list.filter} className="flex flex-wrap gap-1.5">
+        {filters.map((filter) => (
+          <button
+            key={filter.id}
+            type="button"
+            aria-pressed={kind === filter.id}
+            onClick={() => setKind(filter.id)}
+            className={cn(
+              "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-sm ring-1 transition-colors",
+              kind === filter.id ? "bg-foreground font-medium text-background ring-foreground" : "bg-card text-body ring-rule hover:bg-paper-3",
+            )}
+          >
+            {filter.label}
+            <span className={cn("text-xs tabular-nums", kind === filter.id ? "opacity-70" : "text-muted-foreground")}>
+              {filter.id === "all" ? history.reports.length : history.reports.filter((report) => report.kind === filter.id).length}
+            </span>
+          </button>
         ))}
-      </ul>
+      </div>
+      {shown.length === 0 ? (
+        <p className={cn(cardStyles, "px-5 py-8 text-center text-sm text-muted-foreground")}>{history.exhausted ? t.list.noneOfKind : t.list.noneOfKindYet}</p>
+      ) : (
+        <ul className={cn(cardStyles, "divide-y divide-border overflow-hidden")}>
+          {shown.map((report) => (
+            <HistoryRow key={report.id} report={report} />
+          ))}
+        </ul>
+      )}
       {history.moreError != null && <ErrorState error={history.moreError} onRetry={() => void history.loadMore()} />}
       {!history.exhausted && (
         <button type="button" onClick={() => void history.loadMore()} disabled={history.loadingMore} className={cn(buttonStyles.secondary, "h-9 w-full")}>
@@ -85,7 +139,44 @@ export function ReportHistory() {
   )
 }
 
-/** /reports/:id: one report from the history. */
+/** A one-off report of the four kinds: being written, failed, or the report itself. */
+function OneOff({ report }: { report: OneOffReport }) {
+  const dict = useT()
+  const t = dict.dailyReports
+  const locale = useLocale()
+  const chat = report.conversation_id && report.conversation_id !== "demo" ? `/ask?c=${encodeURIComponent(report.conversation_id)}` : "/ask"
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs text-muted-foreground">
+            {dict.reports.kinds[report.kind]?.label ?? report.kind} · {formatMoment(report.created_at, locale)}
+          </p>
+          <h2 className="mt-1 truncate text-lg font-semibold text-foreground">{report.subject}</h2>
+        </div>
+        <Link href={chat} className={cn(buttonStyles.secondary, "h-9")}>
+          <MessageSquare className="h-4 w-4" />
+          {t.list.openChat}
+        </Link>
+      </div>
+      {report.status === "ready" && report.report ? (
+        <div className={cn(cardStyles, "p-5 sm:p-6")}>
+          <OneOffReportView report={report.report} />
+        </div>
+      ) : report.status === "generating" ? (
+        <p className={cn(cardStyles, "flex items-center gap-2 px-5 py-8 text-sm text-muted-foreground")}>
+          <Loader2 className="h-4 w-4 animate-spin" />
+          {t.list.generatingText}
+        </p>
+      ) : (
+        <EmptyState title={t.history.failed} text={t.list.failedText} action={<AskLink />} />
+      )}
+    </div>
+  )
+}
+
+/** /reports/:id: one report from the list. */
 export function SingleReport({ id }: { id: string }) {
   const t = useT().dailyReports
   const locale = useLocale()
@@ -93,14 +184,14 @@ export function SingleReport({ id }: { id: string }) {
   const config = useReportConfig()
 
   const back = (
-    <Link href="/reports/history" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+    <Link href="/reports" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
       <ArrowLeft className="h-4 w-4" />
       {t.backToHistory}
     </Link>
   )
 
   if (report.error) return <ErrorState error={report.error} onRetry={() => void report.reload()} />
-  if (report.loading) return <LoadingState />
+  if (report.loading && !report.data) return <LoadingState />
   if (!report.data) {
     return (
       <div className="space-y-4">
@@ -109,12 +200,21 @@ export function SingleReport({ id }: { id: string }) {
       </div>
     )
   }
+  if (report.data.kind !== "daily") {
+    return (
+      <div className="space-y-5">
+        {back}
+        <OneOff report={report.data.oneOff} />
+      </div>
+    )
+  }
+  const daily = report.data.daily
   return (
     <div className="space-y-5">
       {back}
-      <h2 className="text-lg font-semibold text-foreground">{t.reportOf(formatReportDate(report.data.date, locale))}</h2>
-      <ReportNotices report={report.data} config={config.data} />
-      {report.data.status !== "failed" && <ReportView report={report.data} />}
+      <h2 className="text-lg font-semibold text-foreground">{t.reportOf(formatReportDate(daily.date, locale))}</h2>
+      <ReportNotices report={daily} config={config.data} />
+      {daily.status !== "failed" && <DailyReportView report={daily} />}
     </div>
   )
 }

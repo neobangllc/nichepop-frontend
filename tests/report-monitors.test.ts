@@ -1,0 +1,128 @@
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import { reportMonitorsEn, reportMonitorsZh } from "../lib/i18n/report-monitors";
+
+// Monitors (lib/api/report-monitors.ts): one sentence, a time and channels; every run kept in the monitor's history.
+
+const originalFetch = globalThis.fetch;
+
+function loadLayer({ demo = false } = {}): typeof import("../lib/api/report-monitors") {
+  process.env.NEXT_PUBLIC_API_BASE_URL = "https://api.example.com/api/v1";
+  if (demo) process.env.NEXT_PUBLIC_DEMO_MODE = "true";
+  else delete process.env.NEXT_PUBLIC_DEMO_MODE;
+  for (const mod of ["../lib/env", "../lib/api", "../lib/auth", "../lib/demo", "../lib/api/client", "../lib/data/daily-reports", "../lib/api/report-monitors"]) {
+    delete require.cache[require.resolve(mod)];
+  }
+  return require("../lib/api/report-monitors");
+}
+
+function recordFetch(respond: (url: string, init?: RequestInit) => unknown) {
+  const calls: { url: string; method: string; body: unknown }[] = [];
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(input), method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    return new Response(JSON.stringify({ code: 200, msg: "ok", data: respond(String(input), init) }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  return calls;
+}
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  delete process.env.NEXT_PUBLIC_DEMO_MODE;
+});
+
+const settings = { name: "", question: "Tell me when Pingward changes its pricing", brand: { name: "" }, competitors: [{ name: "Pingward" }], keywords: ["pricing"], platforms: ["x" as const], locale: "en" as const, frequency: "hourly" as const, hour: 9, every_hours: 6, timezone: "UTC", channels: ["feishu" as const] };
+
+test("the shortest time between runs, and a monitor's name from its sentence", () => {
+  const layer = loadLayer();
+  assert.equal(layer.intervalHours({ frequency: "daily" }), 24);
+  assert.equal(layer.intervalHours({ frequency: "hourly", every_hours: 6 }), 6);
+  assert.equal(layer.intervalHours({ frequency: "weekly", weekdays: [1] }), 168);
+  assert.equal(layer.intervalHours({ frequency: "weekly", weekdays: [1, 3] }), 24);
+  assert.equal(layer.monitorName({ name: " Pricing ", question: "x" }), "Pricing");
+  assert.equal(layer.monitorName({ name: "", question: "Tell me when Pingward changes its pricing" }), "Tell me when Pingward ch…");
+});
+
+test("a run that found nothing is told apart from one that found something or failed", () => {
+  const layer = loadLayer();
+  const run = { id: "r", monitor_id: "m", created_at: "2026-12-01T00:00:00Z" };
+  assert.equal(layer.foundNothing({ ...run, status: "ready", counts: { leads: 0, actions: 0 } }), true);
+  assert.equal(layer.foundNothing({ ...run, status: "ready", counts: { leads: 2 } }), false);
+  assert.equal(layer.foundNothing({ ...run, status: "failed", counts: {} }), false);
+});
+
+test("the backend's monitor (#152) reads as a sentence, a time and channels; its last report is the latest run", async () => {
+  const layer = loadLayer();
+  const row = {
+    id: "rcfg_1", name: "", paused: true, paused_reason: "credits", created_at: "2026-11-01T00:00:00Z", updated_at: "2026-11-02T00:00:00Z",
+    settings: { name: "", question: "Who is asking for a Pingward alternative", brand: { name: "PagePulse" }, platforms: ["x"], locale: "zh", frequency: "custom", hour: 9, timezone: "", channels: ["email", "slack"] },
+    last_report: { id: "rpt_1", status: "ready", created_at: "2026-12-01T01:00:00Z", counts: { leads: 2 } },
+  };
+  const calls = recordFetch((url, init) => {
+    if (url.includes("/reports/monitors")) {
+      return init?.method && init.method !== "GET" ? row : { monitors: [row], limits: { plan: "growth", monitors: 10, used: 1, min_interval_hours: 6, run_credits: 5 } };
+    }
+    return { reports: [
+      { id: "rpt_1", kind: "daily", monitor_id: "rcfg_1", status: "ready", created_at: "2026-12-01T01:00:00Z", counts: { leads: 2 } },
+      { id: "rpt_2", kind: "daily", monitor_id: "rcfg_other", status: "ready", created_at: "2026-12-01T00:30:00Z" },
+      { id: "rpt_3", kind: "market", status: "ready", created_at: "2026-12-01T00:00:00Z" },
+    ] };
+  });
+  const { monitors, limits } = await layer.listMonitors();
+  assert.equal(limits.min_interval_hours, 6);
+  const [monitor] = monitors;
+  assert.equal(monitor.name, "Who is asking for a Ping…");
+  assert.deepEqual(monitor.settings, { name: "", question: "Who is asking for a Pingward alternative", brand: { name: "PagePulse", domain: undefined }, competitors: [], keywords: [], platforms: ["x"], locale: "zh", frequency: "daily", hour: 9, weekdays: undefined, every_hours: undefined, timezone: "UTC", channels: ["email"] });
+  assert.deepEqual(monitor.last_run, { id: "rpt_1", monitor_id: "rcfg_1", status: "ready", created_at: "2026-12-01T01:00:00Z", counts: { leads: 2 }, highlights: undefined });
+
+  // A monitor's history: its own scheduled runs only.
+  const runs = await layer.listRuns("rcfg_1");
+  assert.deepEqual(runs.map((r) => r.id), ["rpt_1"]);
+  assert.match(calls[calls.length - 1].url, /\/reports\?.*monitor_id=rcfg_1/);
+
+  await layer.createMonitor(settings);
+  await layer.pauseMonitor("rcfg_1");
+  assert.deepEqual(calls.slice(-2).map((c) => [c.method, new URL(c.url).pathname]), [["POST", "/api/v1/reports/monitors"], ["POST", "/api/v1/reports/monitors/rcfg_1/pause"]]);
+  assert.equal((calls[calls.length - 2].body as { question: string }).question, settings.question);
+});
+
+test("demo: monitors with their latest finding, a history each, and a new one that has not run", async () => {
+  const layer = loadLayer({ demo: true });
+  const { monitors } = await layer.listMonitors("zh");
+  assert.equal(monitors.length, 3);
+  assert.ok(monitors.some((m) => m.paused && m.paused_reason === "credits"));
+  assert.ok(monitors.some((m) => m.settings.channels.includes("feishu")));
+  for (const monitor of monitors) {
+    const runs = await layer.listRuns(monitor.id);
+    assert.ok(runs.length > 0, monitor.id);
+    assert.equal(monitor.last_run?.id, runs[0].id);
+    assert.deepEqual(runs.map((r) => r.created_at), [...runs.map((r) => r.created_at)].sort().reverse());
+    assert.ok(await layer.getRun(monitor.id, runs[0].id));
+  }
+  assert.ok((await layer.listRuns(monitors[1].id)).some((run) => layer.foundNothing(run)));
+  const created = await layer.createMonitor({ ...settings, locale: "zh" });
+  assert.equal(created.last_run, null);
+  assert.equal((await layer.listMonitors("zh")).monitors.length, 4);
+  assert.deepEqual(await layer.listRuns(created.id), []);
+});
+
+test("demo: a sentence is read into a plan the reader confirms", () => {
+  const layer = loadLayer({ demo: true });
+  const own = layer.demoPlan("海外有谁在讨论 pagepulse.dev，有没有人在找这类工具，顺便看看 Pingward", "zh");
+  assert.deepEqual([own.brand, own.competitors.map((c) => c.name), own.platforms], [{ name: "Pagepulse", domain: "pagepulse.dev" }, ["Pingward"], ["x", "reddit", "linkedin"]]);
+  const rivals = layer.demoPlan("Tell me when Pingward or StatusCake change their pricing on Reddit", "en");
+  assert.deepEqual([rivals.brand.name, rivals.competitors.map((c) => c.name), rivals.platforms], ["", ["Pingward", "StatusCake"], ["reddit"]]);
+  const topic = layer.demoPlan("每周一总结 AI agent 可观测性这个方向的新产品和讨论", "zh");
+  assert.equal(topic.brand.name, "");
+  assert.equal(topic.competitors.length, 0);
+  assert.equal(topic.keywords.length, 1);
+  for (const plan of [own, rivals, topic]) assert.ok(plan.summary.length > 10);
+});
+
+test("schedules in a few words, in both languages", () => {
+  // The page's describeSchedule is a client component's export; the words it uses are checked here.
+  assert.equal(reportMonitorsZh.schedule.daily(9), "每天 09:00");
+  assert.equal(reportMonitorsZh.schedule.weekly("周一", 10), "每周一 10:00");
+  assert.equal(reportMonitorsZh.schedule.hourly(6), "每 6 小时");
+  assert.equal(reportMonitorsEn.schedule.weekly("Mon, Wed", 10), "Every Mon, Wed 10:00");
+  assert.equal(reportMonitorsEn.schedule.hourly(1), "Every hour");
+});
