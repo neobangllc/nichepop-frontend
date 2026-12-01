@@ -1,7 +1,6 @@
-import { MonitorDetail } from "@/components/monitors/monitor-detail"
+import { MonitorPage } from "@/components/report-monitors/pages"
 
-export default async function MonitorPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string }> }) {
+export default async function MonitorRoute({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const { tab } = await searchParams
-  return <MonitorDetail id={id} initialTab={tab} />
+  return <MonitorPage id={id} />
 }

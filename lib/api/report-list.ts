@@ -1,0 +1,143 @@
+/**
+ * The Reports page: one list of every report, newest first (backend docs/agent-reports.md,
+ * "一次性报告", backend #155). One-off reports of the four kinds are generated in Ask AI; reports
+ * of kind `daily` are written by a schedule. A backend before #155 lists daily reports only and
+ * sends no `kind`: those rows read as `daily`.
+ */
+
+import { ApiError } from '../api'
+import { demoReport } from '../data/daily-reports'
+import { OFFERED_KINDS, findReport, getReports } from '../data/reports'
+import { demoOr } from '../demo'
+import type { Locale } from '../i18n'
+import type { RadarReport, ReportKind } from '../types'
+import { apiClient, errorCode, segment } from './client'
+import type { DailyReport, SectionKey } from './daily-reports'
+
+export type ReportRowKind = 'daily' | ReportKind
+/** One-off reports are listed while `generating` and when `failed`; a canceled one is not listed. */
+export type ReportRowStatus = 'generating' | 'ready' | 'failed' | 'canceled'
+
+/** One row of GET /reports. Daily rows carry date and counts; one-off rows the subject and the verdict. */
+export interface ReportRow {
+  id: string
+  kind: ReportRowKind
+  status: ReportRowStatus | (string & {})
+  created_at: string
+  date?: string
+  demo?: boolean
+  counts?: Partial<Record<SectionKey, number>>
+  subject?: string
+  language?: string
+  /** The report's one-line verdict, once it is ready. */
+  headline?: string
+  /** The Ask AI conversation the report was written in. */
+  conversation_id?: string
+  run_id?: string
+}
+
+/** GET /reports/:id for a one-off report: `report` is there once the status is `ready`. */
+export interface OneOffReport extends ReportRow {
+  kind: ReportKind
+  subject: string
+  report?: RadarReport
+  share_id?: string
+  finished_at?: string
+}
+
+export type AnyReport = { kind: 'daily'; daily: DailyReport } | { kind: ReportKind; oneOff: OneOffReport }
+
+const HOUR = 3_600_000
+const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString()
+
+/** How long ago each demo one-off report was made, newest first. */
+const DEMO_AGES = [2, 7, 26, 31, 52, 75, 99]
+
+const SPARSE_ID = 'rpt-demo-new-site'
+
+/**
+ * A product report as the API writes it for a site launched days ago (backend docs/agent-data-gaps.md,
+ * the yogurt.so run): search data is empty, so figures come back as "unknown" and the lists short.
+ * It shows what the report page does with missing data.
+ */
+function demoSparseReport(locale: Locale): RadarReport | undefined {
+  const full = findReport('rpt-pagepulse', locale)
+  if (!full || full.kind !== 'product') return undefined
+  const zh = locale === 'zh'
+  const unknown = zh ? '未知' : 'unknown'
+  return {
+    ...full,
+    id: SPARSE_ID,
+    query: 'statusnest.io',
+    headline: zh
+      ? '刚上线 6 天，搜索数据还没有收录；Reddit 和 X 上已经有人在讨论，先从这些帖子和竞品的关键词空位入手。'
+      : 'Launched 6 days ago, so search data has not caught up yet. People already talk about it on Reddit and X: start from those posts and the competitors’ keyword gaps.',
+    ownerMetrics: full.ownerMetrics.map((metric) => ({ ...metric, value: unknown, delta: '' })),
+    competitors: full.competitors.slice(0, 2).map((row, i) => ({ ...row, pricing: unknown, traffic: i === 0 ? row.traffic : unknown })),
+    gaps: full.gaps.slice(0, 2).map((gap) => ({ ...gap, kd: null })),
+    channels: full.channels.slice(0, 1),
+    mentions: full.mentions.slice(0, 3),
+    actions: full.actions.slice(0, 1),
+  }
+}
+
+/**
+ * Demo rows in the API's shape: the sample product and market reports, one still being written and
+ * one that failed. What monitors find on a schedule is not here: it is in each monitor's history.
+ */
+function demoRows(locale: Locale): ReportRow[] {
+  const zh = locale === 'zh'
+  const oneOff: ReportRow[] = getReports(locale).filter((report) => OFFERED_KINDS.includes(report.kind)).map((report, i) => ({
+    id: report.id,
+    kind: report.kind,
+    status: 'ready',
+    created_at: ago(DEMO_AGES[i % DEMO_AGES.length] + Math.floor(i / DEMO_AGES.length) * 120),
+    subject: report.query,
+    language: locale,
+    headline: report.headline,
+    conversation_id: 'demo',
+  }))
+  const sparse = demoSparseReport(locale)
+  if (sparse) oneOff.push({ id: sparse.id, kind: 'product', status: 'ready', created_at: ago(15), subject: sparse.query, language: locale, headline: sparse.headline, conversation_id: 'demo' })
+  const pending: ReportRow[] = [
+    { id: 'rpt-demo-generating', kind: 'market', status: 'generating', created_at: ago(0.05), subject: zh ? 'AI 客服这个赛道' : 'AI customer support', language: locale, conversation_id: 'demo', run_id: 'run_demo' },
+    { id: 'rpt-demo-failed', kind: 'product', status: 'failed', created_at: ago(40), subject: 'uptimely.app', language: locale, conversation_id: 'demo' },
+  ]
+  return [...oneOff, ...pending].sort((a, b) => b.created_at.localeCompare(a.created_at))
+}
+
+/** One page of the list, newest first; `before` is the last row's `created_at`. */
+export function listAllReports(params: { limit?: number; before?: string } = {}, locale: Locale = 'en'): Promise<ReportRow[]> {
+  return demoOr(
+    () => demoRows(locale).filter((r) => !params.before || r.created_at < params.before).slice(0, params.limit ?? 30),
+    async () => {
+      const data = await apiClient.get<{ reports: (Omit<ReportRow, 'kind'> & { kind?: ReportRowKind })[] | null }>('/reports', { limit: params.limit ?? 30, before: params.before })
+      return (data.reports ?? []).map((row) => ({ ...row, kind: row.kind ?? 'daily' }))
+    },
+  )
+}
+
+function demoAny(id: string, locale: Locale): AnyReport | null {
+  const daily = demoReport(id)
+  if (daily) return { kind: 'daily', daily }
+  const row = demoRows(locale).find((r) => r.id === id)
+  if (!row || row.kind === 'daily') return null
+  return { kind: row.kind, oneOff: { ...row, kind: row.kind, subject: row.subject ?? '', report: id === SPARSE_ID ? demoSparseReport(locale) : findReport(id, locale) } }
+}
+
+/** One report of either sort; null when the reader has no such report. */
+export function getAnyReport(id: string, locale: Locale = 'en'): Promise<AnyReport | null> {
+  return demoOr(
+    () => demoAny(id, locale),
+    async () => {
+      try {
+        const data = await apiClient.get<(DailyReport & { kind?: 'daily' }) | OneOffReport>(`/reports/${segment(id)}`)
+        if (!data.kind || data.kind === 'daily') return { kind: 'daily', daily: data as DailyReport }
+        return { kind: data.kind, oneOff: data as OneOffReport }
+      } catch (error) {
+        if ((error instanceof ApiError && error.status === 404) || errorCode(error) === 'NOT_FOUND') return null
+        throw error
+      }
+    },
+  )
+}

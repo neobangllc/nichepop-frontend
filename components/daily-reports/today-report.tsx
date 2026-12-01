@@ -8,7 +8,7 @@ import { PricingModal } from "@/components/pricing-modal"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { EmptyState, ErrorState, LoadingState } from "@/components/workspace/resource-states"
 import { useAccount } from "@/hooks/use-account"
-import { useReport, useReportConfig, useTodayReport } from "@/hooks/use-daily-reports"
+import { useDailyReport, useReportConfig, useTodayReport } from "@/hooks/use-daily-reports"
 import { useResource } from "@/hooks/use-resource"
 import { listReports, type DailyReport, type ReportConfig } from "@/lib/api/daily-reports"
 import { SAMPLE_REPORT } from "@/lib/data/daily-reports"
@@ -95,7 +95,7 @@ function LatestReport({ config }: { config: ReportConfig | null }) {
   const loadList = useCallback(() => listReports({ limit: 1 }), [])
   const list = useResource(loadList)
   const latestId = list.data?.[0]?.id ?? ""
-  const latest = useReport(latestId)
+  const latest = useDailyReport(latestId)
 
   if (list.error) return <ErrorState error={list.error} onRetry={() => void list.reload()} />
   if (list.loading) return <LoadingState />

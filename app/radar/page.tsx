@@ -2,7 +2,7 @@ import { redirect } from "next/navigation"
 
 export const dynamic = "force-dynamic"
 
-// Radar was renamed to Trends.
+// Radar became Trends, which is hidden for now: send readers to Ask AI.
 export default function RadarRedirect() {
-  redirect("/trends")
+  redirect("/ask")
 }

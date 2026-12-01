@@ -8,12 +8,12 @@ import {
   getReport,
   getReportConfig,
   getTodayReport,
-  listReports,
   setItemState,
   type DailyReport,
   type ItemState,
-  type ReportSummary,
 } from "@/lib/api/daily-reports"
+import { getAnyReport, listAllReports, type ReportRow } from "@/lib/api/report-list"
+import { useLocale } from "@/components/i18n/locale-provider"
 import { DEMO_MODE } from "@/lib/demo"
 
 /** While a report is being made, the page asks again this often. */
@@ -42,33 +42,52 @@ export function useTodayReport() {
   return today
 }
 
-/** One report; data null when there is no such report. An empty id asks nothing. */
-export function useReport(id: string) {
+/** One scheduled report; data null when there is no such report. An empty id asks nothing. */
+export function useDailyReport(id: string) {
   const load = useCallback(() => getReport(id), [id])
   return useResource(useSignedIn() && id ? load : null)
 }
 
-/** The history, newest first, a page at a time. */
+/** One report of either sort, polled while it is being written; data null when there is no such report. */
+export function useReport(id: string) {
+  const locale = useLocale()
+  const load = useCallback(() => getAnyReport(id, locale), [id, locale])
+  const report = useResource(useSignedIn() && id ? load : null)
+  const reload = report.reload
+  const tick = useCallback(() => void reload(), [reload])
+  const data = report.data
+  usePolling(Boolean(data && data.kind !== "daily" && data.oneOff.status === "generating"), tick, GENERATING_POLL_MS)
+  return report
+}
+
+/** Every report, newest first, a page at a time; asked again while one is being written. */
 export function useReportHistory() {
-  const load = useCallback(() => listReports({ limit: HISTORY_PAGE }), [])
+  const locale = useLocale()
+  const load = useCallback(() => listAllReports({ limit: HISTORY_PAGE }, locale), [locale])
   const first = useResource(useSignedIn() ? load : null)
+  const reloadFirst = first.reload
+  const tick = useCallback(() => void reloadFirst(), [reloadFirst])
+  usePolling(Boolean(first.data?.some((r) => r.status === "generating")), tick, GENERATING_POLL_MS)
   // Later pages belong to the first page they continue; a fresh first page starts again.
-  const [more, setMore] = useState<{ after: ReportSummary[] | null; reports: ReportSummary[]; done: boolean }>({ after: null, reports: [], done: false })
+  const [more, setMore] = useState<{ after: ReportRow[] | null; reports: ReportRow[]; done: boolean }>({ after: null, reports: [], done: false })
   const [loadingMore, setLoadingMore] = useState(false)
   const [moreError, setMoreError] = useState<unknown>(null)
 
   const later = more.after === first.data ? more : { reports: [], done: false }
-  const reports = useMemo(() => [...(first.data ?? []), ...later.reports], [first.data, later.reports])
+  // Pages are counted on every row the API lists; the page shows the reports made in Ask AI. What a monitor
+  // found on its schedule (kind `daily`) is in that monitor's own history.
+  const all = useMemo(() => [...(first.data ?? []), ...later.reports], [first.data, later.reports])
+  const reports = useMemo(() => all.filter((r) => r.kind !== "daily"), [all])
   const exhausted = later.done || (first.data !== null && first.data.length < HISTORY_PAGE)
 
   const loadMore = useCallback(async () => {
-    const last = reports[reports.length - 1]
+    const last = all[all.length - 1]
     if (!last || loadingMore) return
     const base = first.data
     setLoadingMore(true)
     setMoreError(null)
     try {
-      const page = await listReports({ limit: HISTORY_PAGE, before: last.created_at })
+      const page = await listAllReports({ limit: HISTORY_PAGE, before: last.created_at }, locale)
       setMore((previous) => ({
         after: base,
         reports: [...(previous.after === base ? previous.reports : []), ...page],
@@ -79,7 +98,7 @@ export function useReportHistory() {
     } finally {
       setLoadingMore(false)
     }
-  }, [reports, loadingMore, first.data])
+  }, [all, loadingMore, first.data, locale])
 
   return { ...first, reports, exhausted, loadMore, loadingMore, moreError }
 }

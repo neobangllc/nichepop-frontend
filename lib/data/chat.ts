@@ -1,7 +1,7 @@
 import type { ReportOffer, RunEvent } from '../api/agent'
 import type { Locale } from '../i18n'
 import type { RadarReport, ReportKind } from '../types'
-import { REPORT_KINDS, REPORT_PLANS, getFollowUps, reportFor, reportPoints } from './reports'
+import { OFFERED_KINDS, REPORT_PLANS, getFollowUps, offeredKind, reportFor, reportPoints } from './reports'
 
 // A conversation as the Ask AI page shows it. Replies and reports are runs on the backend:
 // their events (lib/api/agent.ts) are folded into the message they belong to by applyRunEvent.
@@ -154,7 +154,7 @@ export function applyRunEvent(messages: ChatMessage[], messageId: string, event:
   if (!message || !isRunMessage(message)) return messages
   // A report subject is answered with an offer instead of text.
   if (event.type === 'report.offer' && message.role === 'ai') {
-    return messages.map((m, i) => (i === index ? { id: m.id, role: 'ai', type: 'offer', offer: event.data, kind: event.data.kind } : m))
+    return messages.map((m, i) => (i === index ? { id: m.id, role: 'ai', type: 'offer', offer: event.data, kind: offeredKind(event.data.kind) } : m))
   }
   if (event.type === 'report.followup' && message.role === 'report') {
     const id = `${message.id}-followup`
@@ -174,9 +174,7 @@ export function failRun(messages: ChatMessage[], messageId: string, error: RunEr
 /* ---------- Demo conversations ---------- */
 
 const SEEDS: { kind: ReportKind; query: string; hoursAgo: number }[] = [
-  { kind: 'keyword', query: 'driftbound codes', hoursAgo: 2 },
   { kind: 'product', query: 'pagepulse.dev', hoursAgo: 20 },
-  { kind: 'idea', query: '', hoursAgo: 30 },
   { kind: 'market', query: '', hoursAgo: 50 },
 ]
 
@@ -191,7 +189,7 @@ export function getSeedConversations(locale: Locale = 'en', now = Date.UTC(2026,
       updatedAt: now - hoursAgo * 3_600_000,
       messages: [
         { id: `c-${kind}-1`, role: 'user', starter: kind },
-        { id: `c-${kind}-2`, role: 'ai', type: 'offer', kind, offer: { kind, subject: report.query, estimate_credits: REPORT_PLANS[kind].estimate, kinds: REPORT_KINDS } },
+        { id: `c-${kind}-2`, role: 'ai', type: 'offer', kind, offer: { kind, subject: report.query, estimate_credits: REPORT_PLANS[kind].estimate, kinds: OFFERED_KINDS } },
         { id: `c-${kind}-3`, role: 'report', kind, subject: report.query, reportId: report.id, report, ...newRun(), status: 'done', points },
         { id: `c-${kind}-4`, role: 'ai', type: 'followup', kind, reportId: report.id, followUps: getFollowUps(kind, locale).map((f) => f.question) },
       ],

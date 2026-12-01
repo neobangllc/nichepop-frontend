@@ -1,6 +1,6 @@
-import { MonitorEdit } from "@/components/monitors/monitor-edit"
+import { EditMonitorPage } from "@/components/report-monitors/pages"
 
-export default async function EditMonitorPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function EditMonitorRoute({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  return <MonitorEdit id={id} />
+  return <EditMonitorPage id={id} />
 }

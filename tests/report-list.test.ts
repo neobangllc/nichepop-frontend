@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+
+// The Reports list (lib/api/report-list.ts): scheduled and one-off reports in one list (backend #155).
+
+const originalFetch = globalThis.fetch;
+
+function loadLayer({ demo = false } = {}): typeof import("../lib/api/report-list") {
+  process.env.NEXT_PUBLIC_API_BASE_URL = "https://api.example.com/api/v1";
+  if (demo) process.env.NEXT_PUBLIC_DEMO_MODE = "true";
+  else delete process.env.NEXT_PUBLIC_DEMO_MODE;
+  for (const mod of ["../lib/env", "../lib/api", "../lib/auth", "../lib/demo", "../lib/api/client", "../lib/data/daily-reports", "../lib/api/report-list"]) {
+    delete require.cache[require.resolve(mod)];
+  }
+  return require("../lib/api/report-list");
+}
+
+function respondWith(status: number, data: unknown) {
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ code: status, msg: "ok", data }), { status, headers: { "content-type": "application/json" } })) as typeof fetch;
+}
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  delete process.env.NEXT_PUBLIC_DEMO_MODE;
+});
+
+test("a list row without a kind (a backend before #155) is a scheduled report", async () => {
+  const layer = loadLayer();
+  respondWith(200, {
+    reports: [
+      { id: "rpt_1", status: "ready", date: "2026-12-01", counts: { leads: 2 }, created_at: "2026-12-01T01:00:00Z" },
+      { id: "rpt_2", kind: "market", status: "generating", subject: "AI video", conversation_id: "conv_1", run_id: "run_1", created_at: "2026-12-01T00:00:00Z" },
+    ],
+  });
+  const rows = await layer.listAllReports();
+  assert.deepEqual(rows.map((r) => [r.id, r.kind, r.status]), [["rpt_1", "daily", "ready"], ["rpt_2", "market", "generating"]]);
+});
+
+test("one report: scheduled and one-off answers are told apart by kind, 404 is null", async () => {
+  const layer = loadLayer();
+  respondWith(200, { id: "rpt_1", date: "2026-12-01", status: "ready", content: {} });
+  assert.equal((await layer.getAnyReport("rpt_1"))?.kind, "daily");
+  respondWith(200, { id: "rpt_2", kind: "product", subject: "pagepulse.dev", status: "ready", report: { kind: "product" }, conversation_id: "conv_1", created_at: "2026-12-01T00:00:00Z" });
+  const oneOff = await layer.getAnyReport("rpt_2");
+  assert.ok(oneOff && oneOff.kind !== "daily");
+  assert.deepEqual([oneOff.kind, oneOff.oneOff.subject], ["product", "pagepulse.dev"]);
+  respondWith(404, { code: "NOT_FOUND" });
+  assert.equal(await layer.getAnyReport("rpt_missing"), null);
+});
+
+test("demo: product and market reports and nothing a monitor made, one being written and one failed, newest first, each with a report to open", async () => {
+  const layer = loadLayer({ demo: true });
+  const rows = await layer.listAllReports({}, "zh");
+  for (const kind of ["product", "market"]) assert.ok(rows.some((r) => r.kind === kind), kind);
+  assert.ok(!rows.some((r) => r.kind === "daily"));
+  assert.ok(rows.some((r) => r.status === "generating") && rows.some((r) => r.status === "failed"));
+  assert.deepEqual(rows.map((r) => r.created_at), [...rows.map((r) => r.created_at)].sort().reverse());
+  for (const row of rows.filter((r) => r.status === "ready")) {
+    const report = await layer.getAnyReport(row.id, "zh");
+    assert.ok(report, row.id);
+    if (report.kind !== "daily") assert.ok(report.oneOff.report, row.id);
+  }
+});

@@ -21,6 +21,10 @@ const TREND_TONE = { up: "text-warning", down: "text-success", flat: "text-muted
 const KIND_ICON = { keyword: Search, idea: Lightbulb, product: Package, market: Map }
 const IDEA_VERDICT = { go: "bg-success-soft text-success", pivot: "bg-warning-soft text-warning", no: "bg-muted text-muted-foreground" }
 
+/** A figure or text the data did not have: empty, null, or the backend's "unknown" / "未知". */
+const UNKNOWN = /^(unknown|未知|n\/?a|none|无|暂无|[-–—?？]+)$/i
+export const isMissing = (value: string | number | null | undefined) => value === null || value === undefined || (typeof value === "string" && (value.trim() === "" || UNKNOWN.test(value.trim())))
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
@@ -72,18 +76,34 @@ function CompetitorList({ rows }: { rows: CompetitorRow[] }) {
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <p className="text-sm font-semibold text-foreground">{row.domain}</p>
               <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                <span className="inline-flex items-center gap-0.5 tabular-nums">
-                  <Trend className={cn("h-3.5 w-3.5", TREND_TONE[row.trend])} />
-                  {row.traffic}
-                </span>
-                <span>{row.pricing}</span>
-                <span>{row.overlap}</span>
+                {!isMissing(row.traffic) && (
+                  <span className="inline-flex items-center gap-0.5 tabular-nums">
+                    <Trend className={cn("h-3.5 w-3.5", TREND_TONE[row.trend])} />
+                    {row.traffic}
+                  </span>
+                )}
+                {!isMissing(row.pricing) && <span>{row.pricing}</span>}
+                {!isMissing(row.overlap) && <span>{row.overlap}</span>}
               </p>
             </div>
-            <p className="mt-1 text-sm leading-relaxed text-body">{row.note}</p>
+            {!isMissing(row.note) && <p className="mt-1 text-sm leading-relaxed text-body">{row.note}</p>}
           </li>
         )
       })}
+    </ul>
+  )
+}
+
+/** What people say, close to their words, with where it was said and how often. */
+function ComplaintList({ items }: { items: { text: string; source: string; count: string }[] }) {
+  return (
+    <ul className="space-y-2">
+      {items.map((complaint) => (
+        <li key={complaint.text} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 rounded-lg bg-subtle px-3 py-2.5 text-sm">
+          <span className="text-foreground">“{complaint.text}”</span>
+          <span className="text-xs text-muted-foreground">{[complaint.source, complaint.count].filter((part) => !isMissing(part)).join(" · ")}</span>
+        </li>
+      ))}
     </ul>
   )
 }
@@ -103,15 +123,18 @@ function NumberedList({ items }: { items: string[] }) {
   )
 }
 
+/** Only the figures the data had; the caller lists the ones left out. */
 function MetricGrid({ metrics }: { metrics: { label: string; value: string; note?: string; delta?: string }[] }) {
+  const known = metrics.filter((metric) => !isMissing(metric.value))
+  if (known.length === 0) return null
   return (
     <dl className="grid gap-3 sm:grid-cols-3">
-      {metrics.map((metric) => (
+      {known.map((metric) => (
         <div key={metric.label} className="rounded-xl border border-border bg-card p-4">
           <dt className="text-xs text-muted-foreground">{metric.label}</dt>
           <dd className="mt-1 text-lg font-semibold tabular-nums text-foreground">
             {metric.value}
-            {metric.delta && <span className="ml-1.5 text-xs font-medium text-success">{metric.delta}</span>}
+            {!isMissing(metric.delta) && <span className="ml-1.5 text-xs font-medium text-success">{metric.delta}</span>}
           </dd>
           {metric.note && <p className="mt-1 text-xs leading-relaxed text-body">{metric.note}</p>}
         </div>
@@ -138,14 +161,33 @@ function Sparkline({ data }: { data: (number | null)[] }) {
   )
 }
 
-/** Monthly searches and difficulty; a figure the data did not have reads as unknown. */
+/** Monthly searches and difficulty; a figure the data did not have is left out. */
 function VolumeKd({ volume, kd }: { volume: number | null; kd: number | null }) {
+  const parts = [volume === null ? null : `${volume.toLocaleString("en-US")}/mo`, kd === null ? null : `KD ${kd}`].filter(Boolean)
+  return <>{parts.join(" · ")}</>
+}
+
+/** What the lookups did not find, said once at the end instead of "unknown" in every empty slot. */
+function MissingNote({ items }: { items: string[] }) {
   const t = useT().report
+  const locale = useLocale()
+  if (items.length === 0) return null
   return (
-    <>
-      {volume === null ? t.unknown : `${volume.toLocaleString("en-US")}/mo`} · KD {kd ?? t.unknown}
-    </>
+    <p className="rounded-lg border border-dashed border-border bg-subtle px-4 py-3 text-sm leading-relaxed text-muted-foreground">
+      <span className="font-medium text-body">{t.notFound}</span> {items.join(locale === "zh" ? "、" : ", ")}
+    </p>
   )
+}
+
+/** The rows' fields nobody had a figure for, as "domain: field" labels. */
+function missingOfRows(rows: CompetitorRow[], labels: { traffic: string; pricing: string }) {
+  const gaps: string[] = []
+  for (const [field, label] of [["traffic", labels.traffic], ["pricing", labels.pricing]] as const) {
+    const without = rows.filter((row) => isMissing(row[field]))
+    if (without.length === 0) continue
+    gaps.push(without.length === rows.length ? label : `${label} (${without.map((row) => row.domain).join(", ")})`)
+  }
+  return gaps
 }
 
 /** Reports from the API carry an RFC 3339 time; demo reports a display date. */
@@ -237,16 +279,7 @@ function IdeaReportBody({ report, shared }: { report: IdeaReport; shared: boolea
       ) : (
         <>
           <Section title={t.complaints}>
-            <ul className="space-y-2">
-              {report.complaints.map((complaint) => (
-                <li key={complaint.text} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 rounded-lg bg-subtle px-3 py-2.5 text-sm">
-                  <span className="text-foreground">“{complaint.text}”</span>
-                  <span className="text-xs text-muted-foreground">
-                    {complaint.source} · {complaint.count}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <ComplaintList items={report.complaints} />
           </Section>
           <Section title={t.monetization}>
             <NumberedList items={report.monetization} />
@@ -260,104 +293,166 @@ function IdeaReportBody({ report, shared }: { report: IdeaReport; shared: boolea
   )
 }
 
+/**
+ * A product: what people say first (the posts are the evidence), then competitors, keyword gaps,
+ * the product's own figures and what to do. Sections and figures without data are left out and
+ * named once at the end.
+ */
 function ProductReportBody({ report, shared }: { report: ProductReport; shared: boolean }) {
   const t = useT().report
   const locale = useLocale()
+  const metrics = report.ownerMetrics.filter((metric) => !isMissing(metric.value))
+  const channels = report.channels.filter((channel) => !isMissing(channel.volume) || !isMissing(channel.note))
+  const competitors = shared ? report.competitors.slice(0, 2) : report.competitors
+  const missing = [
+    ...report.ownerMetrics.filter((metric) => isMissing(metric.value)).map((metric) => metric.label),
+    ...(report.mentions.length === 0 ? [t.mentions] : []),
+    ...(report.competitors.length === 0 ? [t.competitors] : missingOfRows(report.competitors, { traffic: t.missing.traffic, pricing: t.missing.pricing })),
+    ...(report.gaps.length === 0 ? [t.gaps] : []),
+  ]
   return (
     <div className="space-y-8">
-      <Section title={t.ownerMetrics}>
-        <MetricGrid metrics={report.ownerMetrics} />
-      </Section>
-      <Section title={t.competitors}>
-        <CompetitorList rows={shared ? report.competitors.slice(0, 2) : report.competitors} />
-      </Section>
-      {shared ? (
-        <LockedNote>{t.moreLocked}</LockedNote>
-      ) : (
-        <>
-          <Section title={t.gaps}>
-            <div className="overflow-x-auto rounded-xl border border-border">
-              <table className="w-full min-w-[560px] text-sm">
-                <tbody className="divide-y divide-border">
-                  {report.gaps.map((gap) => (
-                    <tr key={gap.keyword}>
-                      <td className="px-4 py-2.5 font-medium text-foreground">{gap.keyword}</td>
-                      <td className="px-2 py-2.5 tabular-nums text-muted-foreground">
-                        <VolumeKd volume={gap.volume} kd={gap.kd} />
-                      </td>
-                      <td className="px-2 py-2.5 text-muted-foreground">{gap.owner}</td>
-                      <td className="px-4 py-2.5 text-body">{gap.note}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Section>
-          <Section title={t.channels}>
-            <div className="grid gap-3 sm:grid-cols-3">
-              {report.channels.map((channel, index) => (
+      {!shared && (report.mentions.length > 0 || channels.length > 0) && (
+        <Section title={t.mentions}>
+          {channels.length > 0 && (
+            <div className="mb-3 grid gap-3 sm:grid-cols-3">
+              {channels.map((channel, index) => (
                 <div key={`${channel.source}-${index}`} className="rounded-xl border border-border bg-card p-4">
                   <p className="text-xs font-medium text-muted-foreground">{channel.label}</p>
-                  <p className="mt-1.5 text-base font-semibold text-foreground">{channel.volume}</p>
-                  <p className="mt-1 text-xs leading-relaxed text-body">{channel.note}</p>
+                  {!isMissing(channel.volume) && <p className="mt-1.5 text-base font-semibold text-foreground">{channel.volume}</p>}
+                  {!isMissing(channel.note) && <p className="mt-1 text-xs leading-relaxed text-body">{channel.note}</p>}
                 </div>
               ))}
             </div>
-          </Section>
-          <Section title={t.mentions}>
+          )}
+          {report.mentions.length > 0 && (
             <ul className="divide-y divide-border rounded-xl border border-border">
               {report.mentions.map((mention) => (
                 <MentionCard key={mention.id} mention={mention} />
               ))}
             </ul>
-          </Section>
-          <Section title={t.moves}>
-            <ActionList actions={report.actions} locked={false} onUpgrade={() => (window.location.href = localizedHref("/pricing", locale))} />
-          </Section>
+          )}
+        </Section>
+      )}
+      {competitors.length > 0 && (
+        <Section title={t.competitors}>
+          <CompetitorList rows={competitors} />
+        </Section>
+      )}
+      {shared ? (
+        <>
+          {metrics.length > 0 && (
+            <Section title={t.ownerMetrics}>
+              <MetricGrid metrics={metrics} />
+            </Section>
+          )}
+          <LockedNote>{t.moreLocked}</LockedNote>
+        </>
+      ) : (
+        <>
+          {report.gaps.length > 0 && (
+            <Section title={t.gaps}>
+              <div className="overflow-x-auto rounded-xl border border-border">
+                <table className="w-full min-w-[560px] text-sm">
+                  <tbody className="divide-y divide-border">
+                    {report.gaps.map((gap) => (
+                      <tr key={gap.keyword}>
+                        <td className="px-4 py-2.5 font-medium text-foreground">{gap.keyword}</td>
+                        <td className="px-2 py-2.5 tabular-nums text-muted-foreground">
+                          <VolumeKd volume={gap.volume} kd={gap.kd} />
+                        </td>
+                        <td className="px-2 py-2.5 text-muted-foreground">{isMissing(gap.owner) ? "" : gap.owner}</td>
+                        <td className="px-4 py-2.5 text-body">{isMissing(gap.note) ? "" : gap.note}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Section>
+          )}
+          {metrics.length > 0 && (
+            <Section title={t.ownerMetrics}>
+              <MetricGrid metrics={metrics} />
+            </Section>
+          )}
+          {report.actions.length > 0 && (
+            <Section title={t.moves}>
+              <ActionList actions={report.actions} locked={false} onUpgrade={() => (window.location.href = localizedHref("/pricing", locale))} />
+            </Section>
+          )}
+          <MissingNote items={missing} />
         </>
       )}
     </div>
   )
 }
 
+/** A market: the headline figures and trend, who leads, what is rising, where the openings are; empty parts are left out. */
 function MarketReportBody({ report, shared }: { report: MarketReport; shared: boolean }) {
   const t = useT().report
+  const metrics = report.metrics.filter((metric) => !isMissing(metric.value))
+  const hasTrend = report.trend.filter((point) => point !== null).length >= 2
+  const players = shared ? report.players.slice(0, 2) : report.players
+  const complaints = report.complaints ?? []
+  const rising = report.rising.filter((row) => !isMissing(row.growth) || row.volume !== null || row.kd !== null)
+  const missing = [
+    ...report.metrics.filter((metric) => isMissing(metric.value)).map((metric) => metric.label),
+    ...(hasTrend ? [] : [t.trend30]),
+    ...(report.players.length === 0 ? [t.players] : missingOfRows(report.players, { traffic: t.missing.traffic, pricing: t.missing.pricing })),
+    ...(rising.length === 0 ? [t.rising] : []),
+  ]
   return (
     <div className="space-y-8">
-      <Section title={t.metrics}>
-        <MetricGrid metrics={report.metrics} />
-        <div className="mt-3 rounded-xl border border-border bg-card px-4 pb-2 pt-3">
-          <p className="text-xs text-muted-foreground">{t.trend30}</p>
-          <Sparkline data={report.trend} />
-        </div>
-      </Section>
-      <Section title={t.players}>
-        <CompetitorList rows={shared ? report.players.slice(0, 2) : report.players} />
-      </Section>
+      {(metrics.length > 0 || hasTrend) && (
+        <Section title={t.metrics}>
+          <MetricGrid metrics={metrics} />
+          {hasTrend && (
+            <div className={cn("rounded-xl border border-border bg-card px-4 pb-2 pt-3", metrics.length > 0 && "mt-3")}>
+              <p className="text-xs text-muted-foreground">{t.trend30}</p>
+              <Sparkline data={report.trend} />
+            </div>
+          )}
+        </Section>
+      )}
+      {players.length > 0 && (
+        <Section title={t.players}>
+          <CompetitorList rows={players} />
+        </Section>
+      )}
       {shared ? (
         <LockedNote>{t.moreLocked}</LockedNote>
       ) : (
         <>
-          <Section title={t.rising}>
-            <div className="overflow-x-auto rounded-xl border border-border">
-              <table className="w-full min-w-[480px] text-sm">
-                <tbody className="divide-y divide-border">
-                  {report.rising.map((row) => (
-                    <tr key={row.keyword}>
-                      <td className="px-4 py-2.5 font-medium text-foreground">{row.keyword}</td>
-                      <td className="px-2 py-2.5 font-medium text-success">{row.growth}</td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-muted-foreground">
-                        <VolumeKd volume={row.volume} kd={row.kd} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Section>
-          <Section title={t.openings}>
-            <NumberedList items={report.openings} />
-          </Section>
+          {rising.length > 0 && (
+            <Section title={t.rising}>
+              <div className="overflow-x-auto rounded-xl border border-border">
+                <table className="w-full min-w-[480px] text-sm">
+                  <tbody className="divide-y divide-border">
+                    {rising.map((row) => (
+                      <tr key={row.keyword}>
+                        <td className="px-4 py-2.5 font-medium text-foreground">{row.keyword}</td>
+                        <td className="px-2 py-2.5 font-medium text-success">{isMissing(row.growth) ? "" : row.growth}</td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-muted-foreground">
+                          <VolumeKd volume={row.volume} kd={row.kd} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Section>
+          )}
+          {complaints.length > 0 && (
+            <Section title={t.complaints}>
+              <ComplaintList items={complaints} />
+            </Section>
+          )}
+          {report.openings.length > 0 && (
+            <Section title={t.openings}>
+              <NumberedList items={report.openings} />
+            </Section>
+          )}
+          <MissingNote items={missing} />
         </>
       )}
     </div>

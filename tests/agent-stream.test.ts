@@ -135,7 +135,11 @@ test("a reply streams its text, its lookups and their charges, and its sources",
 test("a report subject is answered with an offer in place of the reply", () => {
   const offer = { kind: "keyword" as const, subject: "driftbound codes", estimate_credits: [5, 7] as [number, number], kinds: ["keyword" as const, "idea" as const] };
   const messages = applyRunEvent([{ id: "m1", role: "ai", type: "text", text: "", sources: [], ...newRun() }], "m1", ev("report.offer", offer));
-  assert.deepEqual(messages, [{ id: "m1", role: "ai", type: "offer", offer, kind: "keyword" }]);
+  // Only product and market reports are offered now: a subject the backend files under keyword (or idea) is offered as a market report.
+  assert.deepEqual(messages, [{ id: "m1", role: "ai", type: "offer", offer, kind: "market" }]);
+  const product = { kind: "product" as const, subject: "pagepulse.dev", estimate_credits: [7, 10] as [number, number], kinds: ["product" as const, "market" as const] };
+  const kept = applyRunEvent([{ id: "m2", role: "ai", type: "text", text: "", sources: [], ...newRun() }], "m2", ev("report.offer", product));
+  assert.deepEqual(kept, [{ id: "m2", role: "ai", type: "offer", offer: product, kind: "product" }]);
 });
 
 test("a report collects its steps, then the report and its follow-ups; a failed one shows the refund", () => {

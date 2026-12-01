@@ -74,15 +74,24 @@ export const REPORT_PLANS: Record<ReportKind, ReportPlan> = {
 
 export const REPORT_KINDS: ReportKind[] = ['keyword', 'idea', 'product', 'market']
 
+/**
+ * The kinds the app offers now: a product (or a competitor) and a market. Keyword and idea reports
+ * made before still open; a subject the backend would file under them is offered as a market report.
+ */
+export const OFFERED_KINDS: ReportKind[] = ['product', 'market']
+export const offeredKind = (kind: ReportKind): ReportKind => (OFFERED_KINDS.includes(kind) ? kind : 'market')
+
 export const reportPoints = (kind: ReportKind) => REPORT_PLANS[kind].steps.reduce((sum, step) => sum + step.points, 0)
 
-/** Demo stand-in for the agent deciding which report fits a message. */
+const names = (text: string) => isDomain(text) || /\b[\w-]+\.(com|io|dev|app|ai|net|org|co)\b/.test(text.toLowerCase())
+const MARKET_WORDS = /赛道|市场|行业|还能进|想做|点子|做一个|做个|\bmarket\b|\bniche\b|\bindustry\b|\bspace\b|\bcategory\b|\bidea\b|\bbuild an?\b|\bstartup\b|\bapp for\b/
+
+/** Demo: the message names a product or a market (an idea counts as its market), so it is a new report subject. */
+export const isReportSubject = (text: string) => names(text) || MARKET_WORDS.test(text.toLowerCase())
+
+/** Demo stand-in for the agent deciding which report fits a message: a domain is a product, anything else a market. */
 export function classifyMessage(text: string): ReportKind {
-  const value = text.toLowerCase()
-  if (isDomain(text) || /\b[\w-]+\.(com|io|dev|app|ai|net|org|co)\b/.test(value)) return 'product'
-  if (/赛道|市场|行业|还能进|\bmarket\b|\bniche\b|\bindustry\b|\bspace\b|\bcategory\b/.test(value)) return 'market'
-  if (/想做|点子|做一个|做个|\bidea\b|\bbuild an?\b|\bstartup\b|\bapp for\b/.test(value)) return 'idea'
-  return 'keyword'
+  return names(text) ? 'product' : 'market'
 }
 
 /** The subject a report is about, pulled out of a chat message. */
@@ -518,6 +527,18 @@ function marketReport(locale: Locale): MarketReport {
       { keyword: 'text to video no watermark', growth: locale === 'zh' ? '30 天 +90%' : '+90% · 30d', volume: 2900, kd: 31 },
       { keyword: 'ai video for real estate', growth: locale === 'zh' ? '30 天内新出现' : 'new · 30d', volume: 480, kd: 6 },
     ],
+    complaints:
+      locale === 'zh'
+        ? [
+            { text: '免费版导出的视频都带水印，没法直接发', source: 'Reddit、X', count: '23 条帖子' },
+            { text: '生成一条 30 秒的视频要排队十几分钟', source: 'Reddit', count: '11 条帖子' },
+            { text: '按点数计费算不清一条视频到底多少钱', source: 'Hacker News', count: '7 条帖子' },
+          ]
+        : [
+            { text: 'Every export on the free plan has a watermark, so I can’t post it', source: 'Reddit, X', count: '23 posts' },
+            { text: 'A 30-second clip sits in the queue for ten minutes or more', source: 'Reddit', count: '11 posts' },
+            { text: 'With credits I can’t tell what one video actually costs', source: 'Hacker News', count: '7 posts' },
+          ],
     openings: c.openings,
     sources: [
       { tool: 'nichepop', calls: 1 },

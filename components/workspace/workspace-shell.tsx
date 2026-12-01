@@ -24,7 +24,7 @@ const KIND_ICONS: Record<ReportKind, LucideIcon> = { keyword: Search, idea: Ligh
 function useNavItems() {
   const t = useT()
   return [
-    // Trends is hidden for launch (frontend#23): the page stays, the backend's niche APIs are not live yet.
+    // Trends is hidden (frontend#23): its pages stay in the code, and /trends redirects to Ask AI (next.config.mjs).
     { label: t.appHeader.ask, href: "/ask", icon: Bot },
     { label: t.dailyReports.nav, href: "/reports", icon: Newspaper },
     { label: t.appHeader.monitors, href: "/monitors", icon: Eye },
@@ -84,8 +84,11 @@ function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () =
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-14 shrink-0 items-center gap-2 px-4">
-        <BrandMark className="h-7 w-7" />
-        <span className="text-[15px] font-semibold tracking-tight text-foreground">NichePop</span>
+        {/* The logo leaves the workspace for the homepage. */}
+        <Link href={localizedHref("/", locale)} onClick={onNavigate} className="flex items-center gap-2 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <BrandMark className="h-7 w-7" />
+          <span className="text-[15px] font-semibold tracking-tight text-foreground">NichePop</span>
+        </Link>
         <span className="rounded-full bg-raised px-2 py-0.5 text-[11px] font-medium text-muted-foreground ring-1 ring-rule">{t.workspace.name}</span>
       </div>
 
@@ -180,6 +183,7 @@ function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () =
  */
 export function WorkspaceShell({ children }: { children: ReactNode }) {
   const t = useT()
+  const locale = useLocale()
   const pathname = usePathname()
   const navItems = useNavItems()
   const { user, isAuthenticated } = useAccount()
@@ -200,7 +204,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         <button onClick={() => setDrawer(true)} className="-ml-1 rounded-md p-1.5 text-muted-foreground hover:text-foreground cursor-pointer" aria-label={t.workspace.menu}>
           <Menu className="h-5 w-5" />
         </button>
-        <Link href="/ask" className="flex items-center gap-2">
+        <Link href={localizedHref("/", locale)} className="flex items-center gap-2">
           <BrandMark className="h-7 w-7" />
           <span className="text-[15px] font-semibold tracking-tight text-foreground">NichePop</span>
         </Link>

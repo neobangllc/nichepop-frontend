@@ -153,6 +153,23 @@ function makeReport(daysAgo: number): DailyReport {
   }
 }
 
+/**
+ * A monitor's run for the demo monitors (lib/api/report-monitors.ts): the full sample, only the
+ * posts worth replying to, nothing new, or a failed run.
+ */
+export function demoRunReport(id: string, monitorId: string, hoursAgoRun: number, variant: 'full' | 'leads' | 'empty' | 'failed'): DailyReport {
+  const body = content()
+  const none = <T,>(): { summary: string; items: T[] } => ({ summary: '', items: [] })
+  const shown: DailyReport['content'] =
+    variant === 'full'
+      ? body
+      : variant === 'leads'
+        ? { sentiment: none(), competitors: none(), launches: none(), trends: none(), leads: body.leads, actions: { items: body.actions.items.slice(0, 1) } }
+        : { sentiment: none(), competitors: none(), launches: none(), trends: none(), leads: none(), actions: { items: [] } }
+  const at = new Date(Date.now() - hoursAgoRun * 3_600_000)
+  return { id, config_id: monitorId, date: at.toISOString().slice(0, 10), status: variant === 'failed' ? 'failed' : 'ready', demo: false, content: shown, counts: countsOf(shown), created_at: at.toISOString() }
+}
+
 /** The example report free readers see before they set one up. */
 export const SAMPLE_REPORT: DailyReport = { ...makeReport(0), id: 'rpt_sample' }
 

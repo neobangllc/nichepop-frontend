@@ -48,6 +48,9 @@ const nextConfig = {
       // The old keyword dashboard is hidden on the daily-report positioning (frontend#23); its code stays.
       { source: '/dashboard', destination: '/reports', permanent: false },
       { source: '/dashboard/:path*', destination: '/reports', permanent: false },
+      // Trends is hidden too: the workspace is Ask AI, Reports and Monitors. The pages under app/(workspace)/trends stay.
+      { source: '/trends', destination: '/ask', permanent: false },
+      { source: '/trends/:path*', destination: '/ask', permanent: false },
     ]
     // The admin dashboard is the go-modules template deployed on its own (docs/template.md).
     const admin = process.env.NEXT_PUBLIC_ADMIN_URL?.trim().replace(/\/+$/, '')
