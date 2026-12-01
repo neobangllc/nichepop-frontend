@@ -20,7 +20,7 @@ function SetUpFirst() {
       title={t.setupTitle}
       text={t.setupText}
       action={
-        <Link href="/reports/settings" className={cn(buttonStyles.primary, "h-9")}>
+        <Link href="/monitors/new" className={cn(buttonStyles.primary, "h-9")}>
           {t.setupButton}
         </Link>
       }

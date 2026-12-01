@@ -52,7 +52,7 @@ export function ReportNotices({ report, config }: { report: DailyReport; config?
       {free && <FreeNotice />}
       {config?.settings.paused && (
         <Notice icon={<PauseCircle className="h-4 w-4" />}>
-          <Link href="/reports/settings" className="hover:underline">
+          <Link href="/monitors" className="hover:underline">
             {t.paused}
           </Link>
         </Notice>
@@ -130,7 +130,7 @@ function NotSetUp() {
         title={t.setupTitle}
         text={t.setupText}
         action={
-          <Link href="/reports/settings" className={cn(buttonStyles.primary, "h-9")}>
+          <Link href="/monitors/new" className={cn(buttonStyles.primary, "h-9")}>
             {t.setupButton}
           </Link>
         }
@@ -148,7 +148,7 @@ function NotSetUp() {
           <button type="button" onClick={() => setOpen(true)} className={cn(buttonStyles.primary, "h-9")}>
             {t.startTrial}
           </button>
-          <Link href="/reports/settings" className={cn(buttonStyles.secondary, "h-9")}>
+          <Link href="/monitors/new" className={cn(buttonStyles.secondary, "h-9")}>
             {t.orSetUp}
           </Link>
         </div>

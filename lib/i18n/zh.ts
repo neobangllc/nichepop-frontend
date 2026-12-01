@@ -5,6 +5,7 @@ import { referralsZh } from './referrals'
 import { statesZh } from './states'
 import { monitorManageZh } from './monitors'
 import { dailyReportsZh } from './daily-reports'
+import { reportMonitorsZh } from './report-monitors'
 
 const growthWindow: Record<string, string> = { '24h': '24 小时', '48h': '48 小时', '72h': '72 小时', '7d': '7 天', '30d': '30 天' }
 
@@ -824,6 +825,7 @@ export const zh: Dictionary = {
   states: statesZh,
   monitorManage: monitorManageZh,
   dailyReports: dailyReportsZh,
+  reportMonitors: reportMonitorsZh,
   switcher: {
     label: '语言',
   },

@@ -96,6 +96,8 @@ export interface TodayView {
 /** A report in the history list. */
 export interface ReportSummary {
   id: string
+  /** The monitor that made it (backend #152). */
+  monitor_id?: string
   date: string
   status: DailyReport['status']
   demo: boolean
@@ -103,18 +105,39 @@ export interface ReportSummary {
   created_at: string
 }
 
+/** Where a monitor's reports go (backend #135 email, #25 Feishu). */
+export type ReportChannel = 'email' | 'feishu'
+export const REPORT_CHANNELS: ReportChannel[] = ['email', 'feishu']
+
+/** daily / weekly at `hour`; hourly every `every_hours`; custom at `hours` on `weekdays` (backend #152). */
+export type ReportFrequency = 'daily' | 'weekly' | 'hourly' | 'custom'
+/** An hourly monitor runs every N hours from local midnight: N divides 24. */
+export const EVERY_HOURS = [1, 2, 3, 4, 6, 8, 12] as const
+
 export interface ReportSettings {
+  /** The monitor's name in the list; the brand's when empty (backend #152). */
+  name?: string
+  /** What the reader asked the monitor to watch, in their words; with it, competitors and keywords may be empty. */
+  question?: string
   brand: { name: string; domain?: string; description?: string }
   competitors: { name: string; domain?: string }[]
   keywords: string[]
   platforms: ReportPlatform[]
   post_languages: string[]
   locale: 'zh' | 'en'
-  frequency: 'daily' | 'weekly'
+  frequency: ReportFrequency
   hour: number
+  /** Before #152: the one day of a weekly report. */
   weekday?: number
+  /** weekly and custom: 0 = Sunday; custom without any runs every day. */
+  weekdays?: number[]
+  every_hours?: number
+  /** custom: the local hours. */
+  hours?: number[]
   timezone: string
   paused?: boolean
+  /** Unset: email. [] sends nothing: the reports stay on the web. */
+  channels?: ReportChannel[]
 }
 
 export interface ReportConfig {
@@ -126,7 +149,7 @@ export interface ReportConfig {
   updated_at: string
 }
 
-export const REPORT_LIMITS = { competitors: [2, 5], keywords: [1, 10], languages: [1, 3], brandName: 80, keyword: 60 } as const
+export const REPORT_LIMITS = { competitors: [2, 5], keywords: [1, 10], languages: [1, 3], brandName: 80, keyword: 60, question: 1000 } as const
 
 /** NOT_FOUND from the reports API, e.g. no config before the first save. */
 export function isNotFound(error: unknown): boolean {

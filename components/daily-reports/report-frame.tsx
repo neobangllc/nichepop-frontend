@@ -9,18 +9,18 @@ import type { Locale } from "@/lib/i18n"
 import { DEMO_MODE } from "@/lib/demo"
 import { cn } from "@/lib/utils"
 
+// What a report watches, when and where it goes is set on /monitors (backend #152).
 const TABS = [
   { key: "today", href: "/reports" },
   { key: "history", href: "/reports/history" },
-  { key: "settings", href: "/reports/settings" },
 ] as const
 
-/** The frame of every report page: title, the Today / History / Settings tabs, and the sign-in gate. */
+/** The frame of every report page: title, the Today / History tabs, and the sign-in gate. */
 export function ReportFrame({ title, intro, children }: { title: string; intro?: ReactNode; children: ReactNode }) {
   const t = useT()
   const pathname = usePathname()
   // A single report (/reports/:id) belongs to the history tab.
-  const active = pathname === "/reports" ? "today" : pathname.startsWith("/reports/settings") ? "settings" : "history"
+  const active = pathname === "/reports" ? "today" : "history"
 
   return (
     <div className="min-h-dvh">

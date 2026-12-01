@@ -1,25 +1,24 @@
 "use client"
 
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react"
-import { useRouter } from "next/navigation"
+import Link from "next/link"
 import { Check, Loader2, Plus, X } from "lucide-react"
 import { ApiErrorNotice } from "@/components/account/ui"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
-import { Toggle } from "@/components/radar/form"
 import { TagInput } from "@/components/radar/tag-input"
 import { buttonStyles, cardStyles, inputStyles } from "@/components/radar/ui"
-import { ErrorState, LoadingState } from "@/components/workspace/resource-states"
-import { useReportConfig } from "@/hooks/use-daily-reports"
 import {
+  EVERY_HOURS,
   FAKE_ONLY_PLATFORMS,
   invalidField,
+  REPORT_CHANNELS,
   REPORT_LIMITS,
   REPORT_PLATFORMS,
-  saveReportConfig,
-  type ReportConfig,
   type ReportPlatform,
   type ReportSettings,
 } from "@/lib/api/daily-reports"
+import { limitCode, limitsOf } from "@/lib/api/report-monitors"
+import { intervalHours } from "@/lib/data/monitor-schedule"
 import type { Locale } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import { cleanDomain } from "@/lib/utils/domain"
@@ -29,7 +28,7 @@ const LANGUAGES = ["en", "ja", "es", "de", "fr", "pt", "ko", "zh"]
 const HOURS = Array.from({ length: 24 }, (_, h) => h)
 const FALLBACK_ZONES = ["UTC", "Asia/Shanghai", "Asia/Tokyo", "Asia/Singapore", "Europe/London", "Europe/Berlin", "America/New_York", "America/Los_Angeles"]
 
-type ErrorKey = "brand" | "competitors" | "keywords" | "platforms" | "languages" | "timezone" | "other"
+type ErrorKey = "name" | "question" | "brand" | "competitors" | "keywords" | "platforms" | "languages" | "schedule" | "channels" | "timezone" | "other"
 
 function browserZone(): string {
   try {
@@ -50,8 +49,11 @@ function timeZones(current: string): string[] {
   return zones.includes(current) ? zones : [current, ...zones]
 }
 
-function defaults(locale: Locale): ReportSettings {
+/** A new monitor's settings. Every schedule field has a value, so switching frequency keeps them; `cleaned` sends only the chosen one's. */
+export function defaults(locale: Locale): ReportSettings {
   return {
+    name: "",
+    question: "",
     brand: { name: "", domain: "", description: "" },
     competitors: [{ name: "", domain: "" }, { name: "", domain: "" }],
     keywords: [],
@@ -60,14 +62,20 @@ function defaults(locale: Locale): ReportSettings {
     locale,
     frequency: "daily",
     hour: 9,
-    weekday: 1,
+    weekdays: [1],
+    every_hours: 6,
+    hours: [9, 18],
     timezone: browserZone(),
-    paused: false,
+    channels: ["email"],
   }
 }
 
 /** Which group a 400's `data.field` points at, e.g. `competitors[1].name` → competitors. */
 function errorKeyOf(field: string): ErrorKey {
+  if (field === "name") return "name"
+  if (field === "question") return "question"
+  if (["frequency", "hour", "weekday", "weekdays", "every_hours", "hours"].includes(field)) return "schedule"
+  if (field.startsWith("channels")) return "channels"
   if (field.startsWith("brand")) return "brand"
   if (field.startsWith("competitors")) return "competitors"
   if (field.startsWith("keywords")) return "keywords"
@@ -77,31 +85,56 @@ function errorKeyOf(field: string): ErrorKey {
   return "other"
 }
 
-/** The same rules as the API (backend docs/daily-reports.md), so most mistakes show before saving. */
-function check(s: ReportSettings): ErrorKey | null {
+/** The same rules as the API (backend docs/daily-reports.md, docs/report-monitors.md), so most mistakes show before saving. */
+function check(s: ReportSettings, minIntervalHours: number): ErrorKey | null {
+  if ((s.name ?? "").trim().length > REPORT_LIMITS.brandName) return "name"
+  const question = (s.question ?? "").trim()
+  if (question.length > REPORT_LIMITS.question) return "question"
   const brand = s.brand.name.trim()
   if (!brand || brand.length > REPORT_LIMITS.brandName) return "brand"
   const names = s.competitors.map((c) => c.name.trim().toLowerCase())
-  const [minC, maxC] = REPORT_LIMITS.competitors
+  // A question says what to watch: competitors and keywords may be left out.
+  const [minC, maxC] = question ? [0, REPORT_LIMITS.competitors[1]] : REPORT_LIMITS.competitors
   if (names.length < minC || names.length > maxC || names.some((n) => !n) || new Set(names).size !== names.length || names.includes(brand.toLowerCase())) return "competitors"
-  const [minK, maxK] = REPORT_LIMITS.keywords
+  const [minK, maxK] = question ? [0, REPORT_LIMITS.keywords[1]] : REPORT_LIMITS.keywords
   if (s.keywords.length < minK || s.keywords.length > maxK || s.keywords.some((k) => k.length > REPORT_LIMITS.keyword)) return "keywords"
   if (s.platforms.length === 0) return "platforms"
   const [minL, maxL] = REPORT_LIMITS.languages
   if (s.post_languages.length < minL || s.post_languages.length > maxL) return "languages"
+  if (s.frequency === "weekly" && !s.weekdays?.length) return "schedule"
+  if (s.frequency === "custom" && !s.hours?.length) return "schedule"
+  if (intervalHours(s) < minIntervalHours) return "schedule"
   if (!s.timezone) return "timezone"
   return null
 }
 
-/** What the API is sent: trimmed, empty optional fields left out. */
+/** What the API is sent: trimmed, empty optional fields and other frequencies' fields left out. */
 function cleaned(s: ReportSettings): ReportSettings {
   const optional = (value?: string) => (value && value.trim() ? value.trim() : undefined)
+  const schedule: Partial<ReportSettings> = { weekday: undefined, weekdays: undefined, every_hours: undefined, hours: undefined }
+  if (s.frequency === "weekly") schedule.weekdays = s.weekdays
+  if (s.frequency === "hourly") schedule.every_hours = s.every_hours
+  if (s.frequency === "custom") Object.assign(schedule, { weekdays: s.weekdays, hours: s.hours })
   return {
     ...s,
+    ...schedule,
+    name: optional(s.name),
+    question: optional(s.question),
     brand: { name: s.brand.name.trim(), domain: optional(s.brand.domain && cleanDomain(s.brand.domain)), description: optional(s.brand.description) },
     competitors: s.competitors.map((c) => ({ name: c.name.trim(), domain: optional(c.domain && cleanDomain(c.domain)) })),
-    weekday: s.frequency === "weekly" ? s.weekday ?? 1 : undefined,
+    // Paused has its own calls (pause / resume).
+    paused: undefined,
   }
+}
+
+/** A saved monitor's settings in the form: weekly ones from before #152 carry one weekday. */
+export function formSettings(saved: ReportSettings, locale: Locale): ReportSettings {
+  const base = defaults(locale)
+  const settings = { ...base, ...saved, name: saved.name ?? "", question: saved.question ?? "", channels: saved.channels ?? ["email"] }
+  if (!saved.weekdays?.length) settings.weekdays = saved.frequency === "weekly" ? [saved.weekday ?? 1] : base.weekdays
+  if (!saved.every_hours) settings.every_hours = base.every_hours
+  if (!saved.hours?.length) settings.hours = base.hours
+  return settings
 }
 
 /** Marks a field the form cannot be saved without. */
@@ -151,49 +184,87 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
   )
 }
 
-function SettingsForm({ saved, onSaved }: { saved: ReportConfig | null; onSaved: (config: ReportConfig, first: boolean) => void }) {
-  const t = useT().dailyReports
+
+const sorted = (list: number[]) => [...list].sort((a, b) => a - b)
+
+/** What a save answers: when the monitor runs next. */
+export interface SavedMonitor {
+  next_run_at?: string
+  paused?: boolean
+}
+
+/**
+ * A monitor's settings (backend #152): what it watches, when it runs and where its reports go.
+ * The page decides what a save does (create, update, or the first report config).
+ */
+export function MonitorSettingsForm({
+  initial,
+  isNew,
+  submitLabel,
+  minIntervalHours = 1,
+  onSubmit,
+  onSaved,
+}: {
+  initial: ReportSettings
+  isNew: boolean
+  submitLabel: string
+  /** The plan's fastest frequency. */
+  minIntervalHours?: number
+  onSubmit: (settings: ReportSettings) => Promise<SavedMonitor>
+  onSaved?: (saved: SavedMonitor) => void
+}) {
+  const dict = useT()
+  const t = dict.dailyReports
   const ts = t.settings
+  const tm = dict.reportMonitors
+  const tf = tm.form
   const locale = useLocale()
-  const first = saved === null
-  const [s, setS] = useState<ReportSettings>(() => {
-    if (!saved) return defaults(locale)
-    const settings = { ...defaults(locale), ...saved.settings }
-    // The API answers weekday 0 for daily reports: switching to weekly then starts on Monday, not Sunday.
-    return saved.settings.frequency === "weekly" ? settings : { ...settings, weekday: 1 }
-  })
+  const [s, setS] = useState<ReportSettings>(initial)
   const [errorKey, setErrorKey] = useState<ErrorKey | null>(null)
   const [failure, setFailure] = useState<unknown>(null)
+  const [limitMessage, setLimitMessage] = useState<string>("")
   const [saving, setSaving] = useState(false)
-  const [savedAt, setSavedAt] = useState<ReportConfig | null>(null)
+  const [savedAt, setSavedAt] = useState<SavedMonitor | null>(null)
   // Bumped on every failed save, so the page scrolls to the problem even when it is the same one again.
   const [failedSaves, setFailedSaves] = useState(0)
   const zones = useMemo(() => timeZones(s.timezone), [s.timezone])
+  const question = (s.question ?? "").trim()
 
   const update = (patch: Partial<ReportSettings>) => {
     setS((previous) => ({ ...previous, ...patch }))
     setSavedAt(null)
   }
-  const errorOf = (key: ErrorKey) => (errorKey === key ? ts.errors[key] : undefined)
+  const scheduleError = intervalHours(s) < minIntervalHours ? tf.planFastest(minIntervalHours) : tf.errors.schedule
+  const errorOf = (key: ErrorKey) => {
+    if (errorKey !== key) return undefined
+    if (key === "schedule") return scheduleError
+    if (key === "name" || key === "question" || key === "channels") return tf.errors[key]
+    return ts.errors[key as keyof typeof ts.errors]
+  }
   const toggle = <T,>(list: T[], value: T) => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value])
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    const problem = check(s)
+    const problem = check(s, minIntervalHours)
     setErrorKey(problem)
     setFailure(null)
+    setLimitMessage("")
     if (problem) {
       setFailedSaves((n) => n + 1)
       return
     }
     setSaving(true)
     try {
-      const config = await saveReportConfig(cleaned(s))
-      setSavedAt(config)
-      onSaved(config, first)
+      const saved = await onSubmit(cleaned(s))
+      setSavedAt(saved)
+      onSaved?.(saved)
     } catch (error) {
       const field = invalidField(error)
+      const limit = limitCode(error)
       if (field) setErrorKey(errorKeyOf(field))
+      else if (limit === "TOO_FREQUENT") setErrorKey("schedule")
+      else if (limit === "MONITOR_LIMIT") setLimitMessage(tf.errors.monitorLimit(limitsOf(error)?.monitors ?? 0))
+      else if (limit === "INSUFFICIENT_CREDITS") setLimitMessage(tf.errors.noCredits)
       else setFailure(error)
       setFailedSaves((n) => n + 1)
     } finally {
@@ -207,17 +278,31 @@ function SettingsForm({ saved, onSaved }: { saved: ReportConfig | null; onSaved:
     const target = document.getElementById(errorKey && errorKey !== "other" ? `report-field-${errorKey}` : "report-save-error")
     if (!target) return
     target.scrollIntoView({ behavior: "smooth", block: "center" })
-    const input = target.querySelector<HTMLElement>("input:not([disabled]), select, button[aria-pressed]")
+    const input = target.querySelector<HTMLElement>("input:not([disabled]), textarea, select, button[aria-pressed]")
     input?.focus({ preventScroll: true })
     // Only a new failed save moves the page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [failedSaves])
 
-  const [minC, maxC] = REPORT_LIMITS.competitors
+  const [minC, maxC] = question ? [0, REPORT_LIMITS.competitors[1]] : REPORT_LIMITS.competitors
 
   return (
     <form onSubmit={submit} noValidate className="space-y-5">
       <div className={cn(cardStyles, "divide-y divide-border")}>
+        <Group id="report-field-name" title={tf.name} hint={tf.nameHint} error={errorOf("name")}>
+          <input className={inputStyles} value={s.name ?? ""} maxLength={REPORT_LIMITS.brandName} onChange={(e) => update({ name: e.target.value })} placeholder={s.brand.name || "PagePulse"} />
+        </Group>
+
+        <Group id="report-field-question" title={tf.question} hint={tf.questionHint} error={errorOf("question")}>
+          <textarea
+            className={cn(inputStyles, "min-h-20 py-2")}
+            value={s.question ?? ""}
+            maxLength={REPORT_LIMITS.question}
+            onChange={(e) => update({ question: e.target.value })}
+            placeholder={tf.questionPlaceholder}
+          />
+        </Group>
+
         <Group id="report-field-brand" required title={ts.brand} error={errorOf("brand")}>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block space-y-1.5">
@@ -238,7 +323,7 @@ function SettingsForm({ saved, onSaved }: { saved: ReportConfig | null; onSaved:
           </label>
         </Group>
 
-        <Group id="report-field-competitors" required title={ts.competitors} hint={ts.competitorsHint} error={errorOf("competitors")}>
+        <Group id="report-field-competitors" required={!question} title={ts.competitors} hint={question ? `0–${maxC}` : ts.competitorsHint} error={errorOf("competitors")}>
           <ul className="space-y-2">
             {s.competitors.map((c, i) => (
               <li key={i} className="flex items-center gap-2">
@@ -278,7 +363,7 @@ function SettingsForm({ saved, onSaved }: { saved: ReportConfig | null; onSaved:
           )}
         </Group>
 
-        <Group id="report-field-keywords" required title={ts.keywords} hint={ts.keywordsHint} error={errorOf("keywords")}>
+        <Group id="report-field-keywords" required={!question} title={ts.keywords} hint={ts.keywordsHint} error={errorOf("keywords")}>
           <TagInput values={s.keywords} onChange={(keywords) => update({ keywords })} max={REPORT_LIMITS.keywords[1]} placeholder={ts.keywordsPlaceholder} normalize={(v) => v.trim().slice(0, REPORT_LIMITS.keyword)} />
         </Group>
 
@@ -318,39 +403,67 @@ function SettingsForm({ saved, onSaved }: { saved: ReportConfig | null; onSaved:
           </div>
         </Group>
 
-        <Group id="report-field-timezone" title={ts.schedule} error={errorOf("timezone")}>
+        <Group id="report-field-schedule" title={ts.schedule} hint={minIntervalHours > 1 ? tm.fastest(minIntervalHours) : undefined} error={errorOf("schedule")}>
           <div className="flex flex-wrap gap-2">
-            <Chip on={s.frequency === "daily"} onClick={() => update({ frequency: "daily" })}>
-              {ts.daily}
-            </Chip>
-            <Chip on={s.frequency === "weekly"} onClick={() => update({ frequency: "weekly", weekday: s.weekday ?? 1 })}>
-              {ts.weekly}
-            </Chip>
+            {(["daily", "weekly", "hourly", "custom"] as const).map((frequency) => (
+              <Chip key={frequency} on={s.frequency === frequency} onClick={() => update({ frequency })}>
+                {frequency === "daily" ? ts.daily : frequency === "weekly" ? ts.weekly : tf[frequency]}
+              </Chip>
+            ))}
           </div>
-          <div className="grid gap-4 sm:grid-cols-[minmax(0,10rem)_minmax(0,10rem)_minmax(0,1fr)]">
-            {s.frequency === "weekly" && (
+          {(s.frequency === "weekly" || s.frequency === "custom") && (
+            <div className="space-y-1.5">
+              <span className="block text-xs text-muted-foreground">
+                {tf.days}
+                {s.frequency === "custom" && ` · ${tf.daysAll}`}
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {tm.scheduleWords.weekdaysShort.map((name, day) => (
+                  <Chip key={day} on={Boolean(s.weekdays?.includes(day))} onClick={() => update({ weekdays: sorted(toggle(s.weekdays ?? [], day)) })}>
+                    {name}
+                  </Chip>
+                ))}
+              </div>
+            </div>
+          )}
+          {s.frequency === "custom" && (
+            <div className="space-y-1.5">
+              <span className="block text-xs text-muted-foreground">{tf.times}</span>
+              <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-8">
+                {HOURS.map((h) => (
+                  <Chip key={h} on={Boolean(s.hours?.includes(h))} onClick={() => update({ hours: sorted(toggle(s.hours ?? [], h)) })}>
+                    {tf.hour(h)}
+                  </Chip>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="grid gap-4 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)]">
+            {(s.frequency === "daily" || s.frequency === "weekly") && (
               <label className="block space-y-1.5">
-                <span className="block text-xs text-muted-foreground">{ts.on}</span>
-                <select className={cn(inputStyles, "pr-8")} value={s.weekday ?? 1} onChange={(e) => update({ weekday: Number(e.target.value) })}>
-                  {t.weekdays.map((name, day) => (
-                    <option key={day} value={day}>
-                      {name}
+                <span className="block text-xs text-muted-foreground">{ts.at}</span>
+                <select className={cn(inputStyles, "pr-8")} value={s.hour} onChange={(e) => update({ hour: Number(e.target.value) })}>
+                  {HOURS.map((h) => (
+                    <option key={h} value={h}>
+                      {tf.hour(h)}
                     </option>
                   ))}
                 </select>
               </label>
             )}
-            <label className="block space-y-1.5">
-              <span className="block text-xs text-muted-foreground">{ts.at}</span>
-              <select className={cn(inputStyles, "pr-8")} value={s.hour} onChange={(e) => update({ hour: Number(e.target.value) })}>
-                {HOURS.map((h) => (
-                  <option key={h} value={h}>
-                    {String(h).padStart(2, "0")}:00
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className={cn("block space-y-1.5", s.frequency !== "weekly" && "sm:col-span-2")}>
+            {s.frequency === "hourly" && (
+              <label className="block space-y-1.5">
+                <span className="block text-xs text-muted-foreground">{tf.every}</span>
+                <select className={cn(inputStyles, "pr-8")} value={s.every_hours ?? 6} onChange={(e) => update({ every_hours: Number(e.target.value) })}>
+                  {EVERY_HOURS.map((n) => (
+                    <option key={n} value={n} disabled={n < minIntervalHours}>
+                      {tf.everyHours(n)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label id="report-field-timezone" className={cn("block space-y-1.5", s.frequency === "custom" && "sm:col-span-2")}>
               <span className="block text-xs text-muted-foreground">{ts.timezone}</span>
               <select className={cn(inputStyles, "pr-8")} value={s.timezone} onChange={(e) => update({ timezone: e.target.value })}>
                 {zones.map((zone) => (
@@ -361,17 +474,24 @@ function SettingsForm({ saved, onSaved }: { saved: ReportConfig | null; onSaved:
               </select>
             </label>
           </div>
+          {errorKey === "timezone" && (
+            <p role="alert" className="text-sm text-destructive">
+              {ts.errors.timezone}
+            </p>
+          )}
         </Group>
 
-        {!first && (
-          <div className="flex items-center justify-between gap-4 p-5">
-            <div>
-              <p className="text-sm font-semibold text-foreground">{ts.pausedLabel}</p>
-              <p className="mt-0.5 text-xs text-muted-foreground">{ts.pausedHint}</p>
-            </div>
-            <Toggle checked={Boolean(s.paused)} onChange={(paused) => update({ paused })} label={ts.pausedLabel} />
+        <Group id="report-field-channels" title={tf.channels} hint={tf.channelsHint} error={errorOf("channels")}>
+          <div className="flex flex-wrap gap-2">
+            {REPORT_CHANNELS.map((channel) => (
+              <Chip key={channel} on={Boolean(s.channels?.includes(channel))} onClick={() => update({ channels: toggle(s.channels ?? [], channel) })}>
+                {tf.channelNames[channel]}
+              </Chip>
+            ))}
           </div>
-        )}
+          {s.channels?.length === 0 && <p className="text-xs text-muted-foreground">{tm.channelsNone}</p>}
+          {s.channels?.includes("feishu") && <p className="text-xs text-muted-foreground">{tf.feishuHint}</p>}
+        </Group>
       </div>
 
       <div id="report-save-error" className="scroll-mt-32 space-y-3 empty:hidden lg:scroll-mt-20">
@@ -380,47 +500,30 @@ function SettingsForm({ saved, onSaved }: { saved: ReportConfig | null; onSaved:
             {ts.errors.other}
           </p>
         )}
+        {limitMessage && (
+          <p role="alert" className="text-sm text-destructive">
+            {limitMessage}{" "}
+            <Link href="/pricing" className="font-medium underline">
+              {tm.upgrade}
+            </Link>
+          </p>
+        )}
         {failure != null && <ApiErrorNotice error={failure} />}
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
         <button type="submit" disabled={saving} className={cn(buttonStyles.primary, "h-10")}>
           {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-          {saving ? ts.saving : first ? ts.saveFirst : ts.save}
+          {saving ? ts.saving : submitLabel}
         </button>
-        {savedAt && !first && (
+        {savedAt && !isNew && (
           <p role="status" className="inline-flex items-center gap-1 text-sm text-success">
             <Check className="h-4 w-4" />
             {ts.saved}
-            {savedAt.next_run_at && !savedAt.settings.paused && <span className="text-muted-foreground"> {t.nextRun(formatMoment(savedAt.next_run_at, locale))}</span>}
+            {savedAt.next_run_at && !savedAt.paused && <span className="text-muted-foreground"> {tm.nextRun(formatMoment(savedAt.next_run_at, locale))}</span>}
           </p>
         )}
       </div>
     </form>
-  )
-}
-
-/** /reports/settings: the first set-up and every later change. */
-export function ReportSettingsPage() {
-  const t = useT().dailyReports.settings
-  const router = useRouter()
-  const config = useReportConfig()
-
-  if (config.error) return <ErrorState error={config.error} onRetry={() => void config.reload()} />
-  if (config.loading) return <LoadingState />
-
-  return (
-    <div className="space-y-5">
-      <p className="text-sm text-muted-foreground">{config.data ? t.intro : t.introFirst}</p>
-      <SettingsForm
-        // A fresh form for another account or after the first save.
-        key={config.data?.id ?? "new"}
-        saved={config.data}
-        onSaved={(_, first) => {
-          // The first save queues the first report: watch it arrive on /reports.
-          if (first) router.push("/reports")
-        }}
-      />
-    </div>
   )
 }

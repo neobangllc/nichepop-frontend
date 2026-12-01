@@ -4,7 +4,7 @@ import { getDictionary } from '@/lib/i18n'
 import { getRequestLocale } from '@/lib/i18n/server'
 
 export async function generateMetadata(): Promise<Metadata> {
-  const t = getDictionary(await getRequestLocale()).monitors
+  const t = getDictionary(await getRequestLocale()).reportMonitors
   return {
     title: t.metaTitle,
     description: t.metaDescription,

@@ -3,10 +3,9 @@
 import { useT } from "@/components/i18n/locale-provider"
 import { ReportFrame } from "./report-frame"
 import { ReportHistory, SingleReport } from "./report-history"
-import { ReportSettingsPage } from "./report-settings"
 import { TodayReport } from "./today-report"
 
-// The four report pages (frontend#23), each in the shared frame.
+// The report pages (frontend#23), each in the shared frame. Their settings moved to /monitors (backend #152).
 
 export function TodayPage() {
   const t = useT().dailyReports
@@ -31,15 +30,6 @@ export function ReportPage({ id }: { id: string }) {
   return (
     <ReportFrame title={t.nav}>
       <SingleReport id={id} />
-    </ReportFrame>
-  )
-}
-
-export function SettingsPage() {
-  const t = useT().dailyReports
-  return (
-    <ReportFrame title={t.settings.title}>
-      <ReportSettingsPage />
     </ReportFrame>
   )
 }

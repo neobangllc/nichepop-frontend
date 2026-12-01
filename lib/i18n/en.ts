@@ -4,6 +4,7 @@ import { referralsEn } from './referrals'
 import { statesEn } from './states'
 import { monitorManageEn } from './monitors'
 import { dailyReportsEn } from './daily-reports'
+import { reportMonitorsEn } from './report-monitors'
 
 const growthWindow: Record<string, string> = { '24h': '24h', '48h': '48h', '72h': '72h', '7d': '7d', '30d': '30d' }
 
@@ -843,6 +844,7 @@ export const en = {
   states: statesEn,
   monitorManage: monitorManageEn,
   dailyReports: dailyReportsEn,
+  reportMonitors: reportMonitorsEn,
   switcher: {
     label: 'Language',
   },

@@ -1,7 +1,7 @@
-import { MonitorDetail } from "@/components/monitors/monitor-detail"
+import { redirect } from "next/navigation"
 
-export default async function MonitorPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string }> }) {
+// A monitor's page is its settings; its reports are in Reports (backend #152).
+export default async function MonitorRoute({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const { tab } = await searchParams
-  return <MonitorDetail id={id} initialTab={tab} />
+  redirect(`/monitors/${encodeURIComponent(id)}/edit`)
 }
