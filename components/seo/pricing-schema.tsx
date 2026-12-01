@@ -1,36 +1,27 @@
 'use client'
 
+import { PLANS } from '@/lib/plans'
+
 export function PricingSchema() {
   const schema = {
     '@context': 'https://schema.org',
     '@type': 'Product',
     name: 'NichePop',
-    description: 'A new-keyword radar and AI analyst for indie developers who build sites.',
+    description: 'A daily report on what people overseas say about your product, what your competitors are doing and which trends to ride.',
     brand: {
       '@type': 'Brand',
       name: 'NichePop',
     },
-    // Keep in sync with the tiers in components/pricing-cards.tsx.
-    offers: [
-      { name: 'Free', price: '0', description: 'New keywords 48h late, opportunity score, AI filter, 20 AI points a month' },
-      { name: 'Pro Monthly', price: '29', billingDuration: 'P1M', description: 'Real-time new keywords, 300 AI points, 5 monitors with X discussions' },
-      { name: 'Pro Yearly', price: '290', billingDuration: 'P1Y', description: 'Pro billed annually - save 17%' },
-      { name: 'Premium Monthly', price: '59', billingDuration: 'P1M', description: 'Everything in Pro, 800 AI points, 15 monitors, growth plans with Search Console' },
-      { name: 'Premium Yearly', price: '590', billingDuration: 'P1Y', description: 'Premium billed annually - save 17%' },
-    ].map((offer) => ({
+    // Built from lib/plans.ts so the prices here always match the page.
+    offers: PLANS.flatMap((plan) => [
+      { name: `${plan.name} Monthly`, price: String(plan.monthlyPrice), billingDuration: 'P1M', description: `${plan.monthlyPoints} points and up to ${plan.monitors} monitors a month. 3-day free trial.` },
+      { name: `${plan.name} Yearly`, price: String(plan.yearlyMonthlyPrice * 12), billingDuration: 'P1Y', description: `${plan.name} billed yearly - save 20%. 3-day free trial.` },
+    ]).map((offer) => ({
       '@type': 'Offer',
       priceCurrency: 'USD',
       availability: 'https://schema.org/InStock',
-      priceValidUntil: '2026-12-31',
       ...offer,
     })),
-    aggregateRating: {
-      '@type': 'AggregateRating',
-      ratingValue: '4.8',
-      reviewCount: '127',
-      bestRating: '5',
-      worstRating: '1',
-    },
   }
 
   return (

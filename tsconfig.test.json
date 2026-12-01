@@ -43,6 +43,7 @@
     "lib/request-generation.ts",
     "lib/format.ts",
     "lib/pricing-subscription-cache.ts",
+    "lib/plans.ts",
     "tests/**/*.ts"
   ],
   "exclude": [

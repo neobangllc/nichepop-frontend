@@ -1,6 +1,6 @@
 "use client"
 
-// YOURS. Buying Pro or Premium from the pricing table and the upgrade dialog,
+// YOURS. Buying Starter, Growth or Team (lib/plans.ts) from the pricing table and the upgrade dialog,
 // on the template's checkout rules (lib/pricing-checkout.ts, as used by its
 // components/use-pricing-checkout.ts): the plan must be on sale
 // (GET /capabilities), a subscriber changes plans in place instead of paying
@@ -9,7 +9,6 @@
 
 import Link from "next/link"
 import { useCallback, useEffect, useRef, useState } from "react"
-import { useRouter } from "next/navigation"
 import LoginDialog from "@/components/LoginDialog"
 import { Notice } from "@/components/account/ui"
 import { SubscriptionChangeDialog } from "@/components/account/subscription-change-dialog"
@@ -21,18 +20,18 @@ import { subscriptionRestrictionText } from "@/lib/billing-presentation"
 import type { BillingIntent } from "@/lib/billing-intent"
 import { appUrl } from "@/lib/env"
 import { preparePricingCheckout, pricingCheckoutFailure, pricingCheckoutURLs, pricingPurchaseHref, readPricingPurchase, type PricingCheckoutResult } from "@/lib/pricing-checkout"
+import { planByCode, PLANS, type PlanKey } from "@/lib/plans"
 import { subscriptionChangeBlocker } from "@/lib/subscription-change"
 
 /** The purchase a signed-out reader started in this tab, resumed after Google sign-in (as in the template). */
 const RESUME_KEY = "go-modules.pricing-purchase"
 
-export type PlanTier = "Free" | "Pro" | "Premium"
+export type PlanTier = PlanKey
 
 type Feedback = { tone: "info" | "error"; message: string; requestId?: string; manage?: boolean }
 type SubscriptionIntent = Extract<BillingIntent, { product: "subscription" }>
 
 export function usePlanCheckout() {
-  const router = useRouter()
   const locale = useLocale()
   const pick = usePick()
   const t = useT().pricing
@@ -51,7 +50,7 @@ export function usePlanCheckout() {
     if (inFlight.current) return
     inFlight.current = true
     setBusy(true)
-    setProcessingTier(intent.plan === "premium" ? "Premium" : "Pro")
+    setProcessingTier(planByCode(intent.plan)?.key ?? null)
     setFeedback(null)
     const current = () => mounted.current && readSession()?.token === signedIn.token
     try {
@@ -111,12 +110,10 @@ export function usePlanCheckout() {
   }, [run])
 
   const handleUpgrade = (tier: PlanTier) => {
-    if (tier === "Free") {
-      router.push("/start")
-      return
-    }
     if (inFlight.current) return
-    const intent: SubscriptionIntent = { product: "subscription", plan: tier.toLowerCase(), interval: isYearly ? "yearly" : "monthly" }
+    const plan = PLANS.find((p) => p.key === tier)
+    if (!plan) return
+    const intent: SubscriptionIntent = { product: "subscription", plan: plan.code, interval: isYearly ? "yearly" : "monthly" }
     const signedIn = readSession()
     if (signedIn) {
       void run(intent, signedIn)

@@ -4,7 +4,9 @@ import { hasOngoingRecurringSubscription } from "./billing-state";
 export type SubscriptionSelection = { plan: string; interval: string };
 export type SubscriptionPlanAction = "subscribe" | "current" | "keep" | "upgrade" | "downgrade" | "interval" | "manage" | "lifetime";
 
-const ranks: Record<string, number> = { starter: 1, pro: 2, premium: 3 };
+// Plans sold since 2026-12 are starter, growth and team (lib/plans.ts); pro and premium are the
+// earlier plans existing subscribers may still hold. Both are below growth, so moving to growth is an upgrade.
+const ranks: Record<string, number> = { starter: 1, pro: 2, premium: 3, growth: 4, team: 5 };
 
 export function canKeepCurrentPlan(current: SubscriptionView | null): boolean {
   return Boolean(current && ranks[current.plan] && current.scheduled_change

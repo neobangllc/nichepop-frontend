@@ -1,24 +1,12 @@
 "use client"
 
-import { Loader2, Check, Minus } from "lucide-react"
+import { Loader2, Check, ArrowRight } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { usePlanCheckout, type PlanTier } from "@/components/payment/use-plan-checkout"
+import { usePlanCheckout } from "@/components/payment/use-plan-checkout"
 import { useT } from "@/components/i18n/locale-provider"
+import { MONTHLY_EXAMPLES, PLANS, formatUSD } from "@/lib/plans"
 
-/** Description, features and CTA for each tier live in the dictionaries under pricing.tiers[name]. */
-interface Tier {
-  name: PlanTier
-  monthlyPrice: number
-  yearlyPrice: number
-  popular: boolean
-}
-
-// Prices are shown here; what Stripe charges comes from the API's billing.stripe.prices.
-const tiers: Tier[] = [
-  { name: "Free", monthlyPrice: 0, yearlyPrice: 0, popular: false },
-  { name: "Pro", monthlyPrice: 29, yearlyPrice: 290, popular: true }, // yearly: 2 months free
-  { name: "Premium", monthlyPrice: 59, yearlyPrice: 590, popular: false },
-]
+export const SALES_EMAIL = "support@nichepop.app"
 
 function BillingToggle({ isYearly, onChange, className }: { isYearly: boolean; onChange: (yearly: boolean) => void; className?: string }) {
   const t = useT().pricing
@@ -30,6 +18,7 @@ function BillingToggle({ isYearly, onChange, className }: { isYearly: boolean; o
       ].map((option) => (
         <button
           key={option.label}
+          type="button"
           onClick={() => onChange(option.yearly)}
           aria-pressed={isYearly === option.yearly}
           className={cn(
@@ -38,80 +27,97 @@ function BillingToggle({ isYearly, onChange, className }: { isYearly: boolean; o
           )}
         >
           {option.label}
-          {option.yearly && <span className="rounded-full bg-mint-soft px-1.5 py-0.5 text-[11px] font-semibold text-success">-17%</span>}
+          {option.yearly && <span className="rounded-full bg-mint-soft px-1.5 py-0.5 text-[11px] font-semibold text-success">{t.yearlySave}</span>}
         </button>
       ))}
     </div>
   )
 }
 
-const formatPrice = (price: number) => `$${Number.isInteger(price) ? price : price.toFixed(2)}`
-
+/**
+ * Starter, Growth and Team with the monthly/yearly switch, then the Enterprise row.
+ * Used on the pricing page and in the upgrade dialog. Every button starts the
+ * 3-day trial through the template's checkout (components/payment/use-plan-checkout.tsx).
+ */
 export function PricingCards() {
   const t = useT().pricing
-  const freeLabel = useT().plans.free
   const { isYearly, setIsYearly, loading, processingTier, handleUpgrade, dialogs, notice } = usePlanCheckout()
 
   return (
     <>
-      <div className="mb-10 flex justify-center">
+      <div className="mb-8 flex flex-col items-center gap-3">
         <BillingToggle isYearly={isYearly} onChange={setIsYearly} />
+        <p className="text-center text-sm text-muted-foreground">{t.trialNote}</p>
       </div>
       {notice && <div className="mb-6">{notice}</div>}
 
-      {/* Pricing Cards */}
       <div className="grid gap-6 md:grid-cols-3">
-        {tiers.map((tier) => {
-          const price = isYearly ? tier.yearlyPrice : tier.monthlyPrice
-          const originalPrice = isYearly ? tier.monthlyPrice * 12 : tier.monthlyPrice
-          const period = isYearly ? t.perYear : t.perMonth
-          const copy = t.tiers[tier.name]
-          const showDiscount = isYearly && tier.yearlyPrice > 0
+        {PLANS.map((plan) => {
+          const price = isYearly ? plan.yearlyMonthlyPrice : plan.monthlyPrice
+          const example = MONTHLY_EXAMPLES[plan.key]
+          const exampleLines = [
+            ...example.monitors.map((m) => t.example.monitor(m.count, m.every)),
+            t.example.reports(example.reports),
+            t.example.questions(example.questions),
+          ]
 
           return (
             <div
-              key={tier.name}
+              key={plan.key}
               className={cn(
                 "relative flex flex-col rounded-2xl bg-card p-7 text-left",
-                tier.popular ? "shadow-lift ring-2 ring-pear-deep" : "shadow-card ring-1 ring-rule",
+                plan.popular ? "shadow-lift ring-2 ring-pear-deep" : "shadow-card ring-1 ring-rule",
               )}
             >
               <div className="flex items-center justify-between">
-                <h3 className="text-base font-semibold text-foreground">{tier.name === "Free" ? freeLabel : tier.name}</h3>
-                {tier.popular && (
-                  <span className="rounded-full bg-pear px-2.5 py-0.5 text-xs font-semibold text-ink">{t.mostPopular}</span>
-                )}
+                <h3 className="text-base font-semibold text-foreground">{plan.name}</h3>
+                {plan.popular && <span className="rounded-full bg-pear px-2.5 py-0.5 text-xs font-semibold text-ink">{t.mostPopular}</span>}
               </div>
-              <p className="mt-1 text-sm text-muted-foreground">{copy.description}</p>
+              <p className="mt-1 min-h-10 text-sm text-muted-foreground">{t.tiers[plan.key].description}</p>
 
-              <div className="mt-6 flex items-baseline gap-1">
-                <span className="text-4xl font-semibold tracking-tight tabular-nums text-foreground">
-                  {formatPrice(price)}
-                </span>
-                <span className="text-sm text-muted-foreground">{period}</span>
+              <div className="mt-5 flex items-baseline gap-1">
+                <span className="text-4xl font-semibold tracking-tight tabular-nums text-foreground">{formatUSD(price)}</span>
+                <span className="text-sm text-muted-foreground">{t.perMonth}</span>
               </div>
-              <p className={cn("mt-1 h-5 text-xs text-muted-foreground", !showDiscount && "invisible")}>
-                <span className="line-through">{formatPrice(originalPrice)}</span> {t.billedMonthly}
+              <p className="mt-1 h-5 text-xs text-muted-foreground tabular-nums">
+                {isYearly ? (
+                  <>
+                    <span className="mr-1 line-through">{formatUSD(plan.monthlyPrice)}</span>
+                    {t.billedYearly(formatUSD(plan.yearlyMonthlyPrice * 12))}
+                  </>
+                ) : (
+                  t.billedMonthlyNote
+                )}
               </p>
 
               <button
-                onClick={() => handleUpgrade(tier.name)}
+                type="button"
+                onClick={() => handleUpgrade(plan.key)}
                 disabled={loading}
-                className={cn("btn mt-6 w-full", !tier.popular && "btn--soft")}
+                className={cn("btn mt-6 w-full", !plan.popular && "btn--soft")}
               >
-                {loading && processingTier === tier.name ? (
+                {loading && processingTier === plan.key ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
                     {t.processing}
                   </>
                 ) : (
-                  copy.cta
+                  t.trialCta
                 )}
               </button>
 
-              <ul className="mt-7 flex-1 space-y-3 border-t border-rule pt-6">
-                {copy.features.map((feature) => (
-                  <li key={feature} className="flex items-start gap-3 text-sm text-body">
+              <div className="mt-6 rounded-xl bg-paper-2 p-4">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t.monthLabel}</p>
+                <ul className="mt-2 space-y-1 text-sm text-foreground">
+                  {exampleLines.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </div>
+
+              <ul className="mt-5 flex-1 space-y-3 text-sm text-body tabular-nums">
+                {[t.points(plan.monthlyPoints.toLocaleString("en-US")), t.monitorsUpTo(plan.monitors), t.fastest[plan.fastestCheck]].map((feature) => (
+                  <li key={feature} className="flex items-start gap-3">
                     <Check className="mt-0.5 h-4 w-4 shrink-0 text-sky-ink" />
                     {feature}
                   </li>
@@ -121,88 +127,73 @@ export function PricingCards() {
           )
         })}
       </div>
+
+      <div className="mt-6 flex flex-col gap-4 rounded-2xl bg-card p-6 shadow-card ring-1 ring-rule sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h3 className="text-base font-semibold text-foreground">{t.enterprise.name}</h3>
+          <p className="mt-1 text-sm text-muted-foreground">{t.enterprise.text}</p>
+        </div>
+        <a href={`mailto:${SALES_EMAIL}?subject=NichePop%20Enterprise`} className="btn btn--soft shrink-0">
+          {t.enterprise.cta}
+          <ArrowRight className="h-4 w-4" />
+        </a>
+      </div>
+
+      <p className="mt-6 text-center text-sm text-muted-foreground">{t.pointCosts}</p>
       {dialogs}
     </>
   )
 }
 
-function TableCell({ value }: { value: string | boolean }) {
-  const t = useT().plans
-  if (value === true) return <Check className="h-4 w-4 text-success" aria-label={t.included} />
-  if (value === false) return <Minus className="h-4 w-4 text-faint" aria-label={t.notIncluded} />
-  return <>{value}</>
-}
-
-/**
- * The pricing page's one surface: every plan side by side, with the price and the
- * call to action in the column heads. Pro's column carries the pear tint.
- */
-export function PricingTable({ delayHours }: { delayHours: number }) {
+/** The feature comparison under the cards: what differs per plan, then what every plan gets. */
+export function PricingTable() {
   const t = useT().pricing
-  const freeLabel = useT().plans.free
-  const { isYearly, setIsYearly, loading, processingTier, handleUpgrade, dialogs, notice } = usePlanCheckout()
-  const rows = t.tableRows(delayHours)
-  const columns = ["free", "pro", "premium"] as const
+  const tt = t.table
+  const included = useT().plans.included
+  const rows: { label: string; values: string[] }[] = [
+    { label: tt.price, values: PLANS.map((p) => `${tt.pricePerMonth(formatUSD(p.monthlyPrice))} · ${t.yearly} ${tt.pricePerMonth(formatUSD(p.yearlyMonthlyPrice))}`) },
+    { label: tt.points, values: PLANS.map((p) => p.monthlyPoints.toLocaleString("en-US")) },
+    { label: tt.monitors, values: PLANS.map((p) => String(p.monitors)) },
+    { label: tt.frequency, values: PLANS.map((p) => tt.frequencies[p.fastestCheck]) },
+  ]
 
   return (
-    <>
-      <BillingToggle isYearly={isYearly} onChange={setIsYearly} />
-      {notice && <div className="mt-6">{notice}</div>}
-
-      <div className="mt-8 overflow-x-auto rounded-2xl bg-card shadow-card ring-1 ring-rule">
-        <table className="w-full min-w-[680px] border-collapse text-left text-sm tabular-nums">
-          <caption className="sr-only">{t.tableCaption}</caption>
-          <thead>
-            <tr className="align-top">
-              <th scope="col" className="w-[28%] p-5" />
-              {tiers.map((tier, i) => {
-                const price = isYearly ? tier.yearlyPrice : tier.monthlyPrice
-                const copy = t.tiers[tier.name]
-                return (
-                  <th key={tier.name} scope="col" className={cn("w-[24%] p-5 font-normal", tier.popular && "bg-pear-soft")}>
-                    <div className="flex items-center gap-2">
-                      <span className="text-base font-semibold text-foreground">{tier.name === "Free" ? freeLabel : tier.name}</span>
-                      {tier.popular && <span className="rounded-full bg-pear px-2 py-0.5 text-[11px] font-semibold text-ink">{t.mostPopular}</span>}
-                    </div>
-                    <p className="mt-1 min-h-10 text-xs leading-relaxed text-muted-foreground">{copy.description}</p>
-                    <p className="mt-3 flex items-baseline gap-1">
-                      <span className="text-3xl font-semibold tracking-tight text-foreground">{formatPrice(price)}</span>
-                      <span className="text-xs text-muted-foreground">{isYearly ? t.perYear : t.perMonth}</span>
-                    </p>
-                    <button
-                      onClick={() => handleUpgrade(tier.name)}
-                      disabled={loading}
-                      className={cn("btn mt-4 w-full", columns[i] !== "pro" && "btn--soft")}
-                    >
-                      {loading && processingTier === tier.name ? (
-                        <>
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                          {t.processing}
-                        </>
-                      ) : (
-                        copy.cta
-                      )}
-                    </button>
-                  </th>
-                )
-              })}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.label} className="border-t border-rule">
-                <th scope="row" className="px-5 py-3.5 font-medium text-body">{row.label}</th>
-                {columns.map((column) => (
-                  <td key={column} className={cn("px-5 py-3.5 text-body", column === "pro" && "bg-pear-soft font-medium text-foreground")}>
-                    <TableCell value={row[column]} />
-                  </td>
-                ))}
-              </tr>
+    <div className="overflow-x-auto rounded-2xl bg-card shadow-card ring-1 ring-rule">
+      <table className="w-full min-w-[640px] border-collapse text-left text-sm tabular-nums">
+        <caption className="sr-only">{t.tableCaption}</caption>
+        <thead>
+          <tr>
+            <th scope="col" className="w-[34%] p-5" />
+            {PLANS.map((plan) => (
+              <th key={plan.key} scope="col" className={cn("w-[22%] p-5 text-base font-semibold text-foreground", plan.popular && "bg-pear-soft")}>
+                {plan.name}
+              </th>
             ))}
-          </tbody>
-        </table>
-      </div>
-      {dialogs}
-    </>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.label} className="border-t border-rule">
+              <th scope="row" className="px-5 py-3.5 font-medium text-body">{row.label}</th>
+              {row.values.map((value, i) => (
+                <td key={PLANS[i].key} className={cn("px-5 py-3.5 text-body", PLANS[i].popular && "bg-pear-soft font-medium text-foreground")}>
+                  {value}
+                </td>
+              ))}
+            </tr>
+          ))}
+          {tt.included.map((label) => (
+            <tr key={label} className="border-t border-rule">
+              <th scope="row" className="px-5 py-3.5 font-medium text-body">{label}</th>
+              {PLANS.map((plan) => (
+                <td key={plan.key} className={cn("px-5 py-3.5", plan.popular && "bg-pear-soft")}>
+                  <Check className="h-4 w-4 text-success" aria-label={included} />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
