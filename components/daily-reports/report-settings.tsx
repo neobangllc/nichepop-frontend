@@ -19,10 +19,12 @@ import {
   type ReportConfig,
   type ReportPlatform,
   type ReportSettings,
+  type SuggestedSettings,
 } from "@/lib/api/daily-reports"
 import type { Locale } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import { cleanDomain } from "@/lib/utils/domain"
+import { DomainSuggest } from "./domain-suggest"
 import { formatMoment } from "./report-frame"
 
 const LANGUAGES = ["en", "ja", "es", "de", "fr", "pt", "ko", "zh"]
@@ -104,6 +106,26 @@ function cleaned(s: ReportSettings): ReportSettings {
   }
 }
 
+/**
+ * The form with a suggestion filled in (backend #93): the site's brand, competitors, keywords,
+ * platforms and languages; the schedule, report language and pause stay as they were. Competitors
+ * get empty rows up to the minimum, so a site with one known competitor asks for another.
+ */
+export function withSuggestion(s: ReportSettings, suggested: SuggestedSettings): ReportSettings {
+  const competitors = suggested.competitors.slice(0, REPORT_LIMITS.competitors[1]).map((c) => ({ name: c.name, domain: c.domain ?? "" }))
+  while (competitors.length < REPORT_LIMITS.competitors[0]) competitors.push({ name: "", domain: "" })
+  const platforms = suggested.platforms.filter((p) => REPORT_PLATFORMS.includes(p))
+  const languages = suggested.post_languages.slice(0, REPORT_LIMITS.languages[1])
+  return {
+    ...s,
+    brand: { name: suggested.brand.name, domain: suggested.brand.domain ?? s.brand.domain ?? "", description: suggested.brand.description ?? "" },
+    competitors,
+    keywords: suggested.keywords.slice(0, REPORT_LIMITS.keywords[1]),
+    platforms: platforms.length > 0 ? platforms : s.platforms,
+    post_languages: languages.length > 0 ? languages : s.post_languages,
+  }
+}
+
 /** Marks a field the form cannot be saved without. */
 function Required() {
   return (
@@ -169,6 +191,19 @@ function SettingsForm({ saved, onSaved }: { saved: ReportConfig | null; onSaved:
   // Bumped on every failed save, so the page scrolls to the problem even when it is the same one again.
   const [failedSaves, setFailedSaves] = useState(0)
   const zones = useMemo(() => timeZones(s.timezone), [s.timezone])
+  // Why each suggested competitor (by name) and platform, shown until the reader changes them.
+  const [reasons, setReasons] = useState<{ competitors: Record<string, string>; platforms: Partial<Record<ReportPlatform, string>> }>({ competitors: {}, platforms: {} })
+
+  const applySuggestion = (suggested: SuggestedSettings) => {
+    setS((previous) => withSuggestion(previous, suggested))
+    setReasons({
+      competitors: Object.fromEntries(suggested.competitors.filter((c) => c.reason).map((c) => [c.name.toLowerCase(), c.reason as string])),
+      platforms: suggested.platform_reasons ?? {},
+    })
+    setErrorKey(null)
+    setFailure(null)
+    setSavedAt(null)
+  }
 
   const update = (patch: Partial<ReportSettings>) => {
     setS((previous) => ({ ...previous, ...patch }))
@@ -216,187 +251,204 @@ function SettingsForm({ saved, onSaved }: { saved: ReportConfig | null; onSaved:
   const [minC, maxC] = REPORT_LIMITS.competitors
 
   return (
-    <form onSubmit={submit} noValidate className="space-y-5">
-      <div className={cn(cardStyles, "divide-y divide-border")}>
-        <Group id="report-field-brand" required title={ts.brand} error={errorOf("brand")}>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block space-y-1.5">
-              <span className="text-xs text-muted-foreground">
-                {ts.brandName}
-                <Required />
-              </span>
-              <input className={inputStyles} value={s.brand.name} maxLength={REPORT_LIMITS.brandName} onChange={(e) => update({ brand: { ...s.brand, name: e.target.value } })} placeholder="PagePulse" />
-            </label>
-            <label className="block space-y-1.5">
-              <span className="text-xs text-muted-foreground">{ts.brandDomain}</span>
-              <input className={inputStyles} value={s.brand.domain ?? ""} onChange={(e) => update({ brand: { ...s.brand, domain: e.target.value } })} placeholder="pagepulse.dev" inputMode="url" />
-            </label>
-          </div>
-          <label className="block space-y-1.5">
-            <span className="text-xs text-muted-foreground">{ts.brandDescription}</span>
-            <input className={inputStyles} value={s.brand.description ?? ""} onChange={(e) => update({ brand: { ...s.brand, description: e.target.value } })} />
-          </label>
-        </Group>
-
-        <Group id="report-field-competitors" required title={ts.competitors} hint={ts.competitorsHint} error={errorOf("competitors")}>
-          <ul className="space-y-2">
-            {s.competitors.map((c, i) => (
-              <li key={i} className="flex items-center gap-2">
-                <input
-                  className={cn(inputStyles, "min-w-0 flex-1")}
-                  aria-label={`${ts.competitorName} ${i + 1}`}
-                  aria-required
-                  placeholder={`${ts.competitorName} *`}
-                  value={c.name}
-                  onChange={(e) => update({ competitors: s.competitors.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })}
-                />
-                <input
-                  className={cn(inputStyles, "min-w-0 flex-1")}
-                  aria-label={`${ts.competitorDomain} ${i + 1}`}
-                  placeholder={ts.competitorDomain}
-                  inputMode="url"
-                  value={c.domain ?? ""}
-                  onChange={(e) => update({ competitors: s.competitors.map((x, j) => (j === i ? { ...x, domain: e.target.value } : x)) })}
-                />
-                <button
-                  type="button"
-                  aria-label={ts.remove}
-                  disabled={s.competitors.length <= minC}
-                  onClick={() => update({ competitors: s.competitors.filter((_, j) => j !== i) })}
-                  className="shrink-0 cursor-pointer rounded-md p-2 text-muted-foreground hover:bg-paper-3 hover:text-foreground disabled:cursor-default disabled:opacity-30"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </li>
-            ))}
-          </ul>
-          {s.competitors.length < maxC && (
-            <button type="button" onClick={() => update({ competitors: [...s.competitors, { name: "", domain: "" }] })} className={cn(buttonStyles.ghost, "h-8 px-2")}>
-              <Plus className="h-4 w-4" />
-              {ts.addCompetitor}
-            </button>
-          )}
-        </Group>
-
-        <Group id="report-field-keywords" required title={ts.keywords} hint={ts.keywordsHint} error={errorOf("keywords")}>
-          <TagInput values={s.keywords} onChange={(keywords) => update({ keywords })} max={REPORT_LIMITS.keywords[1]} placeholder={ts.keywordsPlaceholder} normalize={(v) => v.trim().slice(0, REPORT_LIMITS.keyword)} />
-        </Group>
-
-        <Group id="report-field-platforms" required title={ts.platforms} error={errorOf("platforms")}>
-          <div className="flex flex-wrap gap-2">
-            {REPORT_PLATFORMS.map((p: ReportPlatform) => (
-              <Chip key={p} on={s.platforms.includes(p)} onClick={() => update({ platforms: toggle(s.platforms, p) })}>
-                {t.platforms[p]}
-                {FAKE_ONLY_PLATFORMS.includes(p) && <span className="text-xs opacity-70">· {ts.testOnly}</span>}
-              </Chip>
-            ))}
-          </div>
-        </Group>
-
-        <Group id="report-field-languages" required title={ts.languages} hint={ts.languagesHint} error={errorOf("languages")}>
-          <div className="flex flex-wrap gap-2">
-            {LANGUAGES.map((code) => {
-              const on = s.post_languages.includes(code)
-              const full = !on && s.post_languages.length >= REPORT_LIMITS.languages[1]
-              return (
-                <Chip key={code} on={on} onClick={() => !full && update({ post_languages: toggle(s.post_languages, code) })}>
-                  {t.languageNames[code] ?? code}
-                </Chip>
-              )
-            })}
-          </div>
-        </Group>
-
-        <Group title={ts.reportLanguage} hint={ts.reportLanguageHint}>
-          <div className="flex flex-wrap gap-2">
-            <Chip on={s.locale === "zh"} onClick={() => update({ locale: "zh" })}>
-              中文
-            </Chip>
-            <Chip on={s.locale === "en"} onClick={() => update({ locale: "en" })}>
-              English
-            </Chip>
-          </div>
-        </Group>
-
-        <Group id="report-field-timezone" title={ts.schedule} error={errorOf("timezone")}>
-          <div className="flex flex-wrap gap-2">
-            <Chip on={s.frequency === "daily"} onClick={() => update({ frequency: "daily" })}>
-              {ts.daily}
-            </Chip>
-            <Chip on={s.frequency === "weekly"} onClick={() => update({ frequency: "weekly", weekday: s.weekday ?? 1 })}>
-              {ts.weekly}
-            </Chip>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-[minmax(0,10rem)_minmax(0,10rem)_minmax(0,1fr)]">
-            {s.frequency === "weekly" && (
+    <div className="space-y-5">
+      {first && <DomainSuggest locale={s.locale} initialDomain={s.brand.domain} onSuggested={applySuggestion} />}
+      <form onSubmit={submit} noValidate className="space-y-5">
+        <div className={cn(cardStyles, "divide-y divide-border")}>
+          <Group id="report-field-brand" required title={ts.brand} error={errorOf("brand")}>
+            <div className="grid gap-3 sm:grid-cols-2">
               <label className="block space-y-1.5">
-                <span className="block text-xs text-muted-foreground">{ts.on}</span>
-                <select className={cn(inputStyles, "pr-8")} value={s.weekday ?? 1} onChange={(e) => update({ weekday: Number(e.target.value) })}>
-                  {t.weekdays.map((name, day) => (
-                    <option key={day} value={day}>
-                      {name}
+                <span className="text-xs text-muted-foreground">
+                  {ts.brandName}
+                  <Required />
+                </span>
+                <input className={inputStyles} value={s.brand.name} maxLength={REPORT_LIMITS.brandName} onChange={(e) => update({ brand: { ...s.brand, name: e.target.value } })} placeholder="PagePulse" />
+              </label>
+              <label className="block space-y-1.5">
+                <span className="text-xs text-muted-foreground">{ts.brandDomain}</span>
+                <input className={inputStyles} value={s.brand.domain ?? ""} onChange={(e) => update({ brand: { ...s.brand, domain: e.target.value } })} placeholder="pagepulse.dev" inputMode="url" />
+              </label>
+            </div>
+            <label className="block space-y-1.5">
+              <span className="text-xs text-muted-foreground">{ts.brandDescription}</span>
+              <input className={inputStyles} value={s.brand.description ?? ""} onChange={(e) => update({ brand: { ...s.brand, description: e.target.value } })} />
+            </label>
+          </Group>
+
+          <Group id="report-field-competitors" required title={ts.competitors} hint={ts.competitorsHint} error={errorOf("competitors")}>
+            <ul className="space-y-2">
+              {s.competitors.map((c, i) => (
+                <li key={i} className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <input
+                      className={cn(inputStyles, "min-w-0 flex-1")}
+                      aria-label={`${ts.competitorName} ${i + 1}`}
+                      aria-required
+                      placeholder={`${ts.competitorName} *`}
+                      value={c.name}
+                      onChange={(e) => update({ competitors: s.competitors.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })}
+                    />
+                    <input
+                      className={cn(inputStyles, "min-w-0 flex-1")}
+                      aria-label={`${ts.competitorDomain} ${i + 1}`}
+                      placeholder={ts.competitorDomain}
+                      inputMode="url"
+                      value={c.domain ?? ""}
+                      onChange={(e) => update({ competitors: s.competitors.map((x, j) => (j === i ? { ...x, domain: e.target.value } : x)) })}
+                    />
+                    <button
+                      type="button"
+                      aria-label={ts.remove}
+                      disabled={s.competitors.length <= minC}
+                      onClick={() => update({ competitors: s.competitors.filter((_, j) => j !== i) })}
+                      className="shrink-0 cursor-pointer rounded-md p-2 text-muted-foreground hover:bg-paper-3 hover:text-foreground disabled:cursor-default disabled:opacity-30"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  {reasons.competitors[c.name.trim().toLowerCase()] && <p className="px-1 text-xs text-muted-foreground">{reasons.competitors[c.name.trim().toLowerCase()]}</p>}
+                </li>
+              ))}
+            </ul>
+            {s.competitors.length < maxC && (
+              <button type="button" onClick={() => update({ competitors: [...s.competitors, { name: "", domain: "" }] })} className={cn(buttonStyles.ghost, "h-8 px-2")}>
+                <Plus className="h-4 w-4" />
+                {ts.addCompetitor}
+              </button>
+            )}
+          </Group>
+
+          <Group id="report-field-keywords" required title={ts.keywords} hint={ts.keywordsHint} error={errorOf("keywords")}>
+            <TagInput values={s.keywords} onChange={(keywords) => update({ keywords })} max={REPORT_LIMITS.keywords[1]} placeholder={ts.keywordsPlaceholder} normalize={(v) => v.trim().slice(0, REPORT_LIMITS.keyword)} />
+          </Group>
+
+          <Group id="report-field-platforms" required title={ts.platforms} error={errorOf("platforms")}>
+            <div className="flex flex-wrap gap-2">
+              {REPORT_PLATFORMS.map((p: ReportPlatform) => (
+                <Chip key={p} on={s.platforms.includes(p)} onClick={() => update({ platforms: toggle(s.platforms, p) })}>
+                  {t.platforms[p]}
+                  {FAKE_ONLY_PLATFORMS.includes(p) && <span className="text-xs opacity-70">· {ts.testOnly}</span>}
+                </Chip>
+              ))}
+            </div>
+            {s.platforms.some((p) => reasons.platforms[p]) && (
+              <ul className="space-y-0.5 text-xs text-muted-foreground">
+                {s.platforms
+                  .filter((p) => reasons.platforms[p])
+                  .map((p) => (
+                    <li key={p}>
+                      {t.platforms[p]} · {reasons.platforms[p]}
+                    </li>
+                  ))}
+              </ul>
+            )}
+          </Group>
+
+          <Group id="report-field-languages" required title={ts.languages} hint={ts.languagesHint} error={errorOf("languages")}>
+            <div className="flex flex-wrap gap-2">
+              {LANGUAGES.map((code) => {
+                const on = s.post_languages.includes(code)
+                const full = !on && s.post_languages.length >= REPORT_LIMITS.languages[1]
+                return (
+                  <Chip key={code} on={on} onClick={() => !full && update({ post_languages: toggle(s.post_languages, code) })}>
+                    {t.languageNames[code] ?? code}
+                  </Chip>
+                )
+              })}
+            </div>
+          </Group>
+
+          <Group title={ts.reportLanguage} hint={ts.reportLanguageHint}>
+            <div className="flex flex-wrap gap-2">
+              <Chip on={s.locale === "zh"} onClick={() => update({ locale: "zh" })}>
+                中文
+              </Chip>
+              <Chip on={s.locale === "en"} onClick={() => update({ locale: "en" })}>
+                English
+              </Chip>
+            </div>
+          </Group>
+
+          <Group id="report-field-timezone" title={ts.schedule} error={errorOf("timezone")}>
+            <div className="flex flex-wrap gap-2">
+              <Chip on={s.frequency === "daily"} onClick={() => update({ frequency: "daily" })}>
+                {ts.daily}
+              </Chip>
+              <Chip on={s.frequency === "weekly"} onClick={() => update({ frequency: "weekly", weekday: s.weekday ?? 1 })}>
+                {ts.weekly}
+              </Chip>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-[minmax(0,10rem)_minmax(0,10rem)_minmax(0,1fr)]">
+              {s.frequency === "weekly" && (
+                <label className="block space-y-1.5">
+                  <span className="block text-xs text-muted-foreground">{ts.on}</span>
+                  <select className={cn(inputStyles, "pr-8")} value={s.weekday ?? 1} onChange={(e) => update({ weekday: Number(e.target.value) })}>
+                    {t.weekdays.map((name, day) => (
+                      <option key={day} value={day}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label className="block space-y-1.5">
+                <span className="block text-xs text-muted-foreground">{ts.at}</span>
+                <select className={cn(inputStyles, "pr-8")} value={s.hour} onChange={(e) => update({ hour: Number(e.target.value) })}>
+                  {HOURS.map((h) => (
+                    <option key={h} value={h}>
+                      {String(h).padStart(2, "0")}:00
                     </option>
                   ))}
                 </select>
               </label>
-            )}
-            <label className="block space-y-1.5">
-              <span className="block text-xs text-muted-foreground">{ts.at}</span>
-              <select className={cn(inputStyles, "pr-8")} value={s.hour} onChange={(e) => update({ hour: Number(e.target.value) })}>
-                {HOURS.map((h) => (
-                  <option key={h} value={h}>
-                    {String(h).padStart(2, "0")}:00
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className={cn("block space-y-1.5", s.frequency !== "weekly" && "sm:col-span-2")}>
-              <span className="block text-xs text-muted-foreground">{ts.timezone}</span>
-              <select className={cn(inputStyles, "pr-8")} value={s.timezone} onChange={(e) => update({ timezone: e.target.value })}>
-                {zones.map((zone) => (
-                  <option key={zone} value={zone}>
-                    {zone}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        </Group>
-
-        {!first && (
-          <div className="flex items-center justify-between gap-4 p-5">
-            <div>
-              <p className="text-sm font-semibold text-foreground">{ts.pausedLabel}</p>
-              <p className="mt-0.5 text-xs text-muted-foreground">{ts.pausedHint}</p>
+              <label className={cn("block space-y-1.5", s.frequency !== "weekly" && "sm:col-span-2")}>
+                <span className="block text-xs text-muted-foreground">{ts.timezone}</span>
+                <select className={cn(inputStyles, "pr-8")} value={s.timezone} onChange={(e) => update({ timezone: e.target.value })}>
+                  {zones.map((zone) => (
+                    <option key={zone} value={zone}>
+                      {zone}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
-            <Toggle checked={Boolean(s.paused)} onChange={(paused) => update({ paused })} label={ts.pausedLabel} />
-          </div>
-        )}
-      </div>
+          </Group>
 
-      <div id="report-save-error" className="scroll-mt-32 space-y-3 empty:hidden lg:scroll-mt-20">
-        {errorKey === "other" && (
-          <p role="alert" className="text-sm text-destructive">
-            {ts.errors.other}
-          </p>
-        )}
-        {failure != null && <ApiErrorNotice error={failure} />}
-      </div>
+          {!first && (
+            <div className="flex items-center justify-between gap-4 p-5">
+              <div>
+                <p className="text-sm font-semibold text-foreground">{ts.pausedLabel}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{ts.pausedHint}</p>
+              </div>
+              <Toggle checked={Boolean(s.paused)} onChange={(paused) => update({ paused })} label={ts.pausedLabel} />
+            </div>
+          )}
+        </div>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <button type="submit" disabled={saving} className={cn(buttonStyles.primary, "h-10")}>
-          {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-          {saving ? ts.saving : first ? ts.saveFirst : ts.save}
-        </button>
-        {savedAt && !first && (
-          <p role="status" className="inline-flex items-center gap-1 text-sm text-success">
-            <Check className="h-4 w-4" />
-            {ts.saved}
-            {savedAt.next_run_at && !savedAt.settings.paused && <span className="text-muted-foreground"> {t.nextRun(formatMoment(savedAt.next_run_at, locale))}</span>}
-          </p>
-        )}
-      </div>
-    </form>
+        <div id="report-save-error" className="scroll-mt-32 space-y-3 empty:hidden lg:scroll-mt-20">
+          {errorKey === "other" && (
+            <p role="alert" className="text-sm text-destructive">
+              {ts.errors.other}
+            </p>
+          )}
+          {failure != null && <ApiErrorNotice error={failure} />}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="submit" disabled={saving} className={cn(buttonStyles.primary, "h-10")}>
+            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+            {saving ? ts.saving : first ? ts.saveFirst : ts.save}
+          </button>
+          {savedAt && !first && (
+            <p role="status" className="inline-flex items-center gap-1 text-sm text-success">
+              <Check className="h-4 w-4" />
+              {ts.saved}
+              {savedAt.next_run_at && !savedAt.settings.paused && <span className="text-muted-foreground"> {t.nextRun(formatMoment(savedAt.next_run_at, locale))}</span>}
+            </p>
+          )}
+        </div>
+      </form>
+    </div>
   )
 }
 

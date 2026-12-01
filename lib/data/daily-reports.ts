@@ -4,7 +4,7 @@
  * shown to free readers who have not set up a report yet.
  */
 
-import type { DailyReport, ItemState, ReportConfig, ReportSettings, ReportSummary, SectionKey, TodayView } from '../api/daily-reports'
+import type { DailyReport, ItemState, ReportConfig, ReportSettings, ReportSuggestion, ReportSummary, SectionKey, TodayView } from '../api/daily-reports'
 
 const DAY = 86_400_000
 
@@ -226,4 +226,42 @@ function nextRun(settings: ReportSettings): string {
   next.setUTCHours(settings.hour, 0, 0, 0)
   if (next.getTime() <= Date.now()) next.setTime(next.getTime() + DAY)
   return next.toISOString()
+}
+
+let demoSuggestion: ReportSuggestion | null = null
+
+/** A suggestion of PagePulse's settings for any domain, ready at once (backend #93's shape). */
+export function demoSuggest(domain: string, locale: 'zh' | 'en'): ReportSuggestion {
+  const host = domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0] || 'pagepulse.dev'
+  const zh = locale === 'zh'
+  demoSuggestion = {
+    id: 'sug_demo',
+    domain: host,
+    status: 'ready',
+    demo: true,
+    reused: false,
+    created_at: new Date().toISOString(),
+    finished_at: new Date().toISOString(),
+    suggestion: {
+      brand: { name: SETTINGS.brand.name, domain: host, description: zh ? '面向独立开发者的网站可用性监控和状态页' : 'Uptime monitoring and status pages for indie hackers' },
+      competitors: [
+        { name: 'Pingward', domain: 'pingward.com', reason: zh ? '同样做网站可用性监控，价格更高' : 'Same uptime monitoring, priced higher' },
+        { name: 'UptimeBot', domain: 'uptimebot.io', reason: zh ? '同类监控工具，免费版更大方' : 'A similar monitor with a bigger free tier' },
+        { name: 'StatusCake', domain: 'statuscake.com', reason: zh ? '老牌监控，用户在找更便宜的替代' : 'An older monitor whose users look for cheaper options' },
+      ],
+      keywords: ['uptime monitoring', 'status page', 'website monitoring'],
+      platforms: ['x', 'reddit', 'hn'],
+      platform_reasons: zh
+        ? { x: '独立开发者常在 X 上讨论工具', reddit: 'r/SaaS、r/selfhosted 常有人求推荐', hn: '开发者工具常在 HN 上被讨论' }
+        : { x: 'Indie hackers talk tools on X', reddit: 'r/SaaS and r/selfhosted ask for picks', hn: 'Developer tools get discussed on HN' },
+      post_languages: ['en'],
+      locale,
+    },
+  }
+  return demoSuggestion
+}
+
+export function demoGetSuggestion(id: string): ReportSuggestion {
+  if (demoSuggestion && demoSuggestion.id === id) return demoSuggestion
+  return demoSuggest('pagepulse.dev', 'zh')
 }
