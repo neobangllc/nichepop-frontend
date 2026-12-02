@@ -1,9 +1,8 @@
 "use client"
 
 import Link from "next/link"
-import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, Eye, Lock, Sparkles } from "lucide-react"
+import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, Lock, Sparkles } from "lucide-react"
 import { useT } from "@/components/i18n/locale-provider"
-import { monitorParamsFromWord } from "@/lib/data/monitors"
 import { cn } from "@/lib/utils"
 import type { RadarConfidence, RadarVerdict, RadarWord } from "@/lib/types"
 
@@ -121,8 +120,6 @@ interface WordRowProps {
   /** Public digest: show how much earlier Pro members saw the word. */
   showTimeGap?: boolean
   askHref?: string
-  /** Show "Monitor", which turns the word into a monitor. */
-  showBuild?: boolean
   /** Free plan: the commercial value breakdown is locked. */
   valueLocked?: boolean
   onUpgrade?: () => void
@@ -130,7 +127,7 @@ interface WordRowProps {
   onToggle?: () => void
 }
 
-export function WordRow({ word, showTimeGap = false, askHref, showBuild = false, valueLocked = false, onUpgrade, expanded = false, onToggle }: WordRowProps) {
+export function WordRow({ word, showTimeGap = false, askHref, valueLocked = false, onUpgrade, expanded = false, onToggle }: WordRowProps) {
   const t = useT()
   return (
     <li className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 px-5 py-4 md:grid-cols-[auto_minmax(0,1fr)_auto_auto] md:items-center md:gap-x-6">
@@ -192,7 +189,7 @@ export function WordRow({ word, showTimeGap = false, askHref, showBuild = false,
 
       <div className="col-start-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 md:col-start-auto md:w-28 md:flex-col md:items-end md:gap-1.5">
         <SitesEntered then={word.sitesThen} now={word.sitesNow} />
-        {(askHref || showBuild) && (
+        {askHref && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 md:flex-col md:items-end md:gap-1">
             {askHref && (
               <Link
@@ -201,15 +198,6 @@ export function WordRow({ word, showTimeGap = false, askHref, showBuild = false,
               >
                 {t.word.askAi}
                 <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-            )}
-            {showBuild && word.verdict !== "skip" && (
-              <Link
-                href={`/monitors/new?${monitorParamsFromWord(word)}`}
-                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md text-sm font-medium text-body hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
-              >
-                <Eye className="h-3.5 w-3.5" />
-                {t.word.buildIt}
               </Link>
             )}
           </div>

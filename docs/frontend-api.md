@@ -1,0 +1,268 @@
+# 前端调用的后端接口（MVP 主流程）
+
+写给后端。这份清单从前端代码里整理出来（`lib/api/*.ts`），列的是新结构下前端**真实在调用**的接口：地址、入参、前端读取的返回字段。后端按这份来对。
+
+- 所有地址前面都有 `/api/v1`。返回照常包在 `{ code, msg, data }` 里，下面写的都是 `data` 的内容。
+- 字段名用后端的 snake_case（四类报告的正文除外，它沿用现有的 camelCase 结构）。
+- 状态一列：**已有** = 后端 main 上有；**PR** = 在未合并的后端 PR 里；**新增** = 后端还没有，需要做；**要改** = 后端有，但和前端的要求不一样。
+- 前端的示例数据和这份清单是同一套结构，示例模式（`NEXT_PUBLIC_DEMO_MODE=true`）下能看到每个字段在页面上的样子。
+
+## 已经定下来的规则
+
+1. **报告只有两类：产品（`product`）和赛道（`market`）。** 报告是调研类的东西：把一个产品或一个赛道讲清楚。后端判断一句话该建议哪类报告时，只应判出这两类；关键词、想法不再建议。以前生成的关键词、想法报告仍要能按 id 打开。
+2. **报告是一次性的。** 没有设置，不定时，不推送。
+3. **监控是所有定时的东西。** 没有产品 / 赛道 / 关键词之分。
+4. **监控的产出不进报告列表。** 每次运行的结果只属于那个监控，在监控自己的历史里看。`GET /reports` 只返回问 AI 里生成的报告。
+5. **监控盯的东西叫"对象"（`targets`），必填，至少一个。** 可以是产品、竞品、人、话题，不限于"品牌和竞品"。由 AI 从用户那句话里分析出来，用户可以改。
+6. **推送只针对监控。** 渠道在账号下设置一次（邮件、飞书），每个监控各自选用哪些。飞书用用户自建应用。
+
+---
+
+## 1. 问 AI
+
+对话和回答的接口后端都已有，前端没有新要求。
+
+| 方法 | 地址 | 用途 | 状态 |
+|---|---|---|---|
+| POST | `/agent/platform/conversations` | 新建对话 | 已有 |
+| GET | `/agent/platform/conversations?limit=100` | 账号的对话列表，进工作台时读一次 | 已有 |
+| GET | `/agent/platform/conversations/:id/messages` | 打开一个对话时读它的消息 | 已有 |
+| PATCH | `/agent/platform/conversations/:id` | 改名，入参 `{ title }` | 已有 |
+| DELETE | `/agent/platform/conversations/:id` | 删除 | 已有 |
+| POST | `/agent/platform/conversations/:id/messages` | 发问，SSE 跟进度 | 已有 |
+| POST | `/agent/platform/conversations/:id/reports` | 确认生成报告，入参 `{ kind, subject, request_id }` | 已有 |
+| POST | `/agent/platform/runs/:id/cancel` | 停止 | 已有 |
+| GET | `/agent/platform/pricing` | 各类报告的预计点数 | 已有 |
+
+**前端怎么读历史消息**（`lib/data/chat.ts` 的 `messagesFromServer`）。按 `sequence` 排序后：
+
+| 消息的 `type` | 前端读的 `payload` | 显示成 |
+|---|---|---|
+| `text`，`role: user` | — | 用户的提问 |
+| `text`，其他 role | — | AI 的回答（`content`） |
+| `report_offer` | `kind`、`subject`、`estimate_credits`、`kinds` | 建议生成报告的卡片 |
+| `report_request` | — | 不显示 |
+| `report` | `report_id`、`kind`、`subject` | 报告；正文再用 `GET /agent/platform/reports/:report_id` 读 |
+| `report_followup` | `follow_ups`（没有时按换行拆 `content`） | 追问建议 |
+
+**要改：只建议两类报告。** `report.offer` 事件和 `report_offer` 消息的 `kind` 只应是 `product` 或 `market`。现在后端还会判出 `keyword`、`idea`，前端收到时一律按 `market` 显示。
+
+**前端自己处理、后端不用管的：** 用户说"每天提醒我…"这类定时需求时，前端识别出来（`lib/data/ask-intents.ts`），不发给后端，直接出一张"要不要设成监控"的卡片，确认后跳到新建监控页并带上那句话、时间和渠道。
+
+---
+
+## 2. 报告
+
+| 方法 | 地址 | 用途 | 状态 |
+|---|---|---|---|
+| GET | `/reports?limit=30&before=<created_at>` | 报告列表，新的在前 | PR #155，**要改** |
+| GET | `/reports/:id` | 报告详情 | PR #155 |
+| DELETE | `/reports/:id` | 删除一份报告 | **新增** |
+| GET | `/agent/platform/reports/:id` | 对话里读报告正文 | 已有 |
+| POST / DELETE | `/agent/platform/reports/:id/share` | 分享、取消分享 | 已有 |
+
+### `GET /reports`
+
+```json
+{ "reports": [
+  { "id": "rpt_…", "kind": "product", "status": "ready", "subject": "pagepulse.dev",
+    "headline": "流量稳定增长，但被 Pingward 在定价词上压着。", "language": "zh",
+    "conversation_id": "conv_…", "run_id": "run_…", "created_at": "2026-12-01T09:00:00Z" }
+] }
+```
+
+- `kind`：`product` 或 `market`（旧报告可能是 `keyword`、`idea`）。
+- `status`：`generating`、`ready`、`failed`。取消的不列。列表里有 `generating` 的行时，前端每 15 秒重新读一次。
+- **要改：不要返回监控的产出。** PR #155 现在把定时报告（`kind: "daily"`）也合进这个列表，按上面第 4 条规则应该去掉。在后端改之前，前端会自己把 `kind: "daily"` 的行过滤掉。
+- 筛选和搜索目前是前端在已加载的行里做的。报告多了以后需要 `kind` 和 `q` 参数，不急。
+
+### `GET /reports/:id`
+
+一份四类报告：
+
+```json
+{ "id": "rpt_…", "kind": "product", "status": "ready", "subject": "pagepulse.dev",
+  "conversation_id": "conv_…", "run_id": "run_…", "created_at": "…",
+  "report": { /* 报告正文，和 GET /agent/platform/reports/:id 的 report 相同 */ } }
+```
+
+- `status` 是 `generating` 时没有 `report`，前端每 15 秒重新读一次。
+- 这个地址也要能读监控某次运行的六节结果（见 3.4），飞书卡片上的"看全文"链接指向的是它。
+
+### 报告正文里前端希望有、现在没有的
+
+这两条不挡流程，有数据前端才显示：
+
+- **赛道报告加 `complaints`**（用户在吐槽什么）：`[{ "text": "…", "source": "Reddit、X", "count": "23 条帖子" }]`。想法报告并进赛道后，这一节没有地方放了。
+- **产品报告的 `mentions[]` 加 `url`**（原帖链接）。现在只有原文和作者。
+
+报告里值是 `"未知"` / `"unknown"` / 空 / `null` 的字段，前端不显示，在末尾统一列一句"这次没查到"。后端照现在这样返回即可。
+
+---
+
+## 3. 监控
+
+基于后端 PR #153 的 `/reports/monitors`，下面标出和它不同的地方。
+
+| 方法 | 地址 | 用途 | 状态 |
+|---|---|---|---|
+| POST | `/reports/monitors/plan` | 把一句话分析成要盯的内容 | **新增** |
+| GET | `/reports/monitors` | 列表和套餐限制 | PR #153，**要改** |
+| POST | `/reports/monitors` | 新建 | PR #153，**要改** |
+| GET | `/reports/monitors/:id` | 单个 | PR #153，**要改** |
+| PUT | `/reports/monitors/:id` | 修改 | PR #153，**要改** |
+| POST | `/reports/monitors/:id/pause`、`…/resume` | 暂停、恢复 | PR #153 |
+| DELETE | `/reports/monitors/:id` | 删除 | PR #153 |
+| POST | `/reports/monitors/:id/run` | 立即运行一次 | **新增** |
+| GET | `/reports?monitor_id=:id&limit=20&before=…` | 这个监控的运行历史 | **新增**（参数） |
+| GET | `/reports/:runId` | 某次运行的六节结果 | 已有 |
+| PATCH | `/reports/:runId/items/:itemId` | 把一条帖子标成已处理 / 忽略，入参 `{ state }` | 已有 |
+
+### 3.1 `POST /reports/monitors/plan`（新增）
+
+新建监控的第一步：用户写一句话，AI 分析出要盯什么，前端把结果填进表单让用户确认或修改。
+
+入参：
+
+```json
+{ "question": "每天看看海外有谁在讨论 PagePulse，有没有人在找这类工具的替代品，顺便看看 Pingward", "locale": "zh" }
+```
+
+返回：
+
+```json
+{ "targets": [ { "name": "PagePulse", "domain": "pagepulse.dev" }, { "name": "Pingward" } ],
+  "keywords": ["找替代品"],
+  "platforms": ["x", "reddit", "linkedin"],
+  "summary": "我理解你想盯 PagePulse、Pingward，特别留意：找替代品。我会在 X、Reddit、LinkedIn 上找。" }
+```
+
+- `targets`：至少一个。句子里没有点名任何产品时，对象就是那个话题本身，例如 `[{ "name": "AI agent 可观测性" }]`。`domain` 能确定时才给。
+- `keywords`：用户特别想知道的事，可以为空。
+- `platforms`：句子里点了平台就用点的，没点就给默认的。取值见 3.3。
+- `summary`：AI 用一句话复述它的理解，按 `locale` 的语言写，显示在表单上方。
+- 这个接口失败时，前端提示"AI 暂时没能读懂"，用户可以手填，流程不断。
+
+### 3.2 监控的结构
+
+```json
+{ "id": "rcfg_…", "name": "PagePulse",
+  "settings": {
+    "name": "",
+    "question": "每天看看海外有谁在讨论 PagePulse，有没有人在找这类监控工具，竞品有什么新动作",
+    "targets": [ { "name": "PagePulse", "domain": "pagepulse.dev" }, { "name": "Pingward", "domain": "pingward.com" } ],
+    "keywords": ["找替代品", "求推荐"],
+    "platforms": ["x", "reddit", "linkedin"],
+    "locale": "zh",
+    "frequency": "daily", "hour": 9, "weekdays": [1], "every_hours": 6,
+    "timezone": "Asia/Shanghai",
+    "channels": ["email", "feishu"] },
+  "paused": false, "paused_reason": "",
+  "next_run_at": "2026-12-03T01:00:00Z", "last_run_at": "2026-12-02T01:00:00Z",
+  "last_run": { "id": "rpt_…", "monitor_id": "rcfg_…", "status": "ready", "created_at": "…",
+                "counts": { "leads": 2, "sentiment": 3, "competitors": 1, "launches": 0, "trends": 0, "actions": 2 },
+                "highlights": ["回复找 Pingward 替代品的帖子", "Pingward 入门版涨价，X 上有 20 多条不满"] },
+  "created_at": "…", "updated_at": "…" }
+```
+
+`GET /reports/monitors` 返回 `{ "monitors": [ …上面的结构 ], "limits": { … } }`。
+
+**和 PR #153 不同的地方（要改）：**
+
+| 字段 | 前端的要求 | PR #153 现在 |
+|---|---|---|
+| `settings.targets` | 必填，至少 1 个，最多 6 个。每个是 `{ name, domain? }` | 没有。用的是必填的 `brand` 加 `competitors`（有 `question` 时竞品可以为 0） |
+| `settings.keywords` | 可以为空，最多 10 个 | 没有 `question` 时至少 1 个 |
+| `last_run` | 最近一次运行，含 `counts` 和 `highlights` | 叫 `last_report`，没有 `highlights` |
+| `settings.post_languages` | 前端不传 | 请给默认值 |
+
+**过渡期的兼容**：在后端支持 `targets` 之前，前端保存时会同时带上 `brand`（第一个对象）和 `competitors`（其余的对象），读取时如果没有 `targets` 就把 `brand` 和 `competitors` 合成对象列表。所以 PR #153 不改也能存，但"盯一个话题"时品牌名会是那个话题。`last_report` 前端也认。
+
+### 3.3 字段取值
+
+- `frequency`：`daily`（每天 `hour` 点）、`weekly`（`weekdays` 里的每一天的 `hour` 点，0 是周日）、`hourly`（每 `every_hours` 小时，取值 1、2、3、4、6、8、12）。只按整点运行。前端目前不用 `custom`。
+- `channels`：`email`、`feishu`，可以都选，也可以是 `[]`（只在网页看）。
+- `platforms`：`x`、`reddit`、`linkedin`、`hn`、`bluesky`、`producthunt`。
+- `locale`：结果用什么语言写，`zh` 或 `en`。
+- `paused_reason`：`customer`（用户暂停）或 `credits`（点数用完）。
+- `limits`：`{ plan, monitors, used, min_interval_hours, run_credits, balance }`。`monitors` 为 `-1` 表示不限。
+- 被拒绝时的错误码：403 `MONITOR_LIMIT`、403 `TOO_FREQUENT`、402 `INSUFFICIENT_CREDITS`。前端各有对应的提示。
+
+### 3.4 运行历史
+
+`GET /reports?monitor_id=:id` 返回这个监控的每次运行，新的在前：
+
+```json
+{ "reports": [
+  { "id": "rpt_…", "monitor_id": "rcfg_…", "status": "ready", "created_at": "…",
+    "counts": { "leads": 2, "sentiment": 0, "competitors": 1, "launches": 0, "trends": 0, "actions": 1 },
+    "highlights": ["回复找 Pingward 替代品的帖子"] }
+] }
+```
+
+- `status`：`ready` 或 `failed`。
+- **没有新内容的运行也要有一条记录**，各项 `counts` 为 0。前端显示成"没有新情况"，连续几次会合并成一行。
+- `highlights`（新增）：这次运行最重要的发现，一行一条，最多取前 3 条。没有这个字段时前端只显示各节的条数。
+- 点开某次运行，前端用 `GET /reports/:runId` 读六节内容（舆情、竞品、市面新品、热点、值得回复、今日建议），结构是后端现有的定时报告结构，不用改。
+
+### 3.5 `POST /reports/monitors/:id/run`（新增）
+
+立即运行一次，不等到点。用户建完监控想马上看到它能找到什么。返回这次运行（3.4 里的一行）。暂停的监控也可以手动运行。点数不够时返回 402 `INSUFFICIENT_CREDITS`。
+
+运行要几分钟的话，可以先返回 `status: "generating"` 的一行，前端再去读历史；这种情况请告诉前端，现在前端是等这个请求返回后才刷新历史。
+
+### 3.6 推送的规则（后端行为，不是接口）
+
+- **没有新内容的运行不要推送。** 现在后端照样生成空报告并推到飞书和邮箱。
+- 每次运行按这个监控的 `channels` 推送，不看别的设置。
+
+---
+
+## 4. 连接与推送
+
+| 方法 | 地址 | 用途 | 状态 |
+|---|---|---|---|
+| GET | `/feishu/binding` | 飞书连接状态 | 已有 |
+| PUT | `/feishu/binding` | 保存应用，入参 `{ app_id, app_secret }` | 已有 |
+| GET | `/feishu/chats` | 机器人所在的群 | 已有 |
+| PUT | `/feishu/binding/chat` | 选群，入参 `{ chat_id }` | 已有 |
+| POST | `/feishu/binding/test` | 发一张测试卡片 | 已有 |
+| DELETE | `/feishu/binding` | 断开 | 已有 |
+
+前端读的字段：`bound`、`app_id`、`state`（`pending` / `active`）、`chat_id`、`chat_name`、`connected`、`connection_error`。错误码 `BAD_CREDENTIALS`、`APP_TAKEN`、`CHAT_NOT_FOUND`、`NOT_BOUND`、`INVALID`、`FEISHU_ERROR` 前端各有提示。这部分按 `docs/feishu.md` 写的，没有新要求。
+
+邮件发到登录邮箱，前端没有调用任何接口。
+
+---
+
+## 5. 新结构下前端不再调用的接口
+
+这些接口对应的页面和代码已经从前端删掉，后端可以不再为网页维护：
+
+| 接口 | 原来的用途 |
+|---|---|
+| `GET/POST /monitors`、`GET/PATCH/DELETE /monitors/:id`、`…/feed`、`…/pause`、`…/resume`、X 帖子估算 | 旧的线索监控 |
+| `GET/PUT /reports/config` | 报告设置（报告现在没有设置） |
+| `GET /reports/today` | 今日报告 |
+| `POST /reports/config/suggestions`、`GET …/:id` | 填域名生成报告配置（由 3.1 的一句话分析取代） |
+| `GET/PUT /push/settings` | 旧监控的通知设置 |
+
+仓库里还留着、但只被**已隐藏的趋势页**使用的接口（`/niches`、`/niche-trends/month`、`/niche-tracks`、`/watchlist`、`/digest-subscriptions`、`/digest-reports`）：不属于 MVP 主流程，趋势功能已经去掉，这些页面没有入口。
+
+账户、订阅、点数、付费相关的接口不在这份清单里，由负责账户基建的同学维护。
+
+---
+
+## 6. 需要后端做的事，按对主流程的影响排
+
+| 顺序 | 事项 | 不做的后果 |
+|---|---|---|
+| 1 | 合并 #154、#153、#155 | 报告列表和监控在真实环境下都没有接口 |
+| 2 | 监控支持 `targets`（3.2） | 盯一个话题时只能把话题当品牌名存 |
+| 3 | 一句话分析接口（3.1） | 新建监控时用户要手填所有内容 |
+| 4 | `GET /reports` 不返回监控的产出，支持 `monitor_id`（2、3.4） | 监控历史由前端自己筛，运行多了会漏 |
+| 5 | 立即运行（3.5） | 建完监控只能等到点才知道有没有用 |
+| 6 | 只建议产品和赛道两类报告（1） | 前端一律当赛道报告显示，后端白判 |
+| 7 | 没有新内容时不推送（3.6） | 用户会收到空的推送 |
+| 8 | `highlights`、`last_run`（3.2、3.4） | 历史里只有条数，没有要点 |
+| 9 | 删除报告、赛道报告的 `complaints`、提及的 `url`（2） | 对应的按钮报错或对应的内容不显示 |

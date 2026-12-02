@@ -10,11 +10,9 @@ import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { usePageReturn } from "@/components/use-page-return"
 import { useAccount } from "@/hooks/use-account"
 import { useAccountResource } from "@/hooks/use-account-resource"
-import { useMonitors } from "@/hooks/use-monitors"
 import { creditNote, creditSource } from "@/lib/account"
 import { signedCredits } from "@/lib/customer-records"
 import { DEMO_MODE } from "@/lib/demo"
-import { getMonitorFeed } from "@/lib/data/monitors"
 import { DEMO_POINTS_USED, demoPointHistory } from "@/lib/data/plans"
 import { listCreditTransactions } from "@/lib/operations-api"
 import { cn } from "@/lib/utils"
@@ -97,12 +95,7 @@ function DemoUsage() {
   const t = useT()
   const tu = t.usage
   const { plan, limits, xPostsUsed } = usePlan()
-  const { monitors } = useMonitors()
   const dateFormat = new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en-US", { month: "short", day: "numeric" })
-  const xByMonitor = monitors.flatMap((monitor) => {
-    const feed = getMonitorFeed(monitor.id, locale)
-    return feed && monitor.tracks.includes("mentions") ? [{ monitor, posts: feed.postsThisMonth }] : []
-  })
 
   return (
     <>
@@ -136,20 +129,6 @@ function DemoUsage() {
           </table>
         </div>
       </section>
-
-      {limits.xPosts > 0 && xByMonitor.length > 0 && (
-        <section className="mt-8">
-          <h2 className="mb-3 text-sm font-semibold text-foreground">{tu.byMonitor}</h2>
-          <ul className={cn(cardStyles, "divide-y divide-border text-sm")}>
-            {xByMonitor.map(({ monitor, posts }) => (
-              <li key={monitor.id} className="flex items-center justify-between gap-4 px-4 py-3">
-                <span className="min-w-0 truncate text-foreground">{monitor.name}</span>
-                <span className="shrink-0 tabular-nums text-muted-foreground">{tu.posts(posts)}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
 
       <p className="mt-8 text-xs text-muted-foreground">{t.common.demoNote}</p>
     </>

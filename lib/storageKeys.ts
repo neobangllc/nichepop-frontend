@@ -28,7 +28,7 @@ export const LEGACY_USER_KEY = createStorageKey('user');
 export const RADAR_WATCHLIST_KEY = createStorageKey('radar_watchlist');
 export const RADAR_VIEWS_KEY = createStorageKey('radar_views');
 export const RADAR_MONITORS_KEY = createStorageKey('radar_monitors');
-export const ONBOARDING_KEY = createStorageKey('onboarding');
-export const ONBOARDING_DRAFT_KEY = createStorageKey('onboarding_draft');
 // Demo chats; v2 since messages became runs (frontend#10), older ones are dropped.
 export const CHAT_KEY = createStorageKey('chat_v2');
+// Demo chats the reader deleted, so a deleted example does not come back.
+export const CHAT_REMOVED_KEY = createStorageKey('chat_removed');

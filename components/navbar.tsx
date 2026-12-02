@@ -72,7 +72,7 @@ export function Navbar() {
                   <button onClick={() => setLoginDialogOpen(true)} className="btn btn--ghost btn--sm">
                     {t.common.signIn}
                   </button>
-                  <Link href="/start" className="btn btn--sm">
+                  <Link href="/ask" className="btn btn--sm">
                     {t.common.startTrial}
                   </Link>
                 </>
@@ -81,7 +81,7 @@ export function Navbar() {
 
             <div className="flex items-center gap-1.5 lg:hidden">
               {!(isAuthenticated && user) && (
-                <Link href="/start" className="btn btn--sm">
+                <Link href="/ask" className="btn btn--sm">
                   {t.common.startTrial}
                 </Link>
               )}

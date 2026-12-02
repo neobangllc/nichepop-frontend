@@ -85,6 +85,9 @@ function demoSparseReport(locale: Locale): RadarReport | undefined {
  * Demo rows in the API's shape: the sample product and market reports, one still being written and
  * one that failed. What monitors find on a schedule is not here: it is in each monitor's history.
  */
+// Demo: the reports the reader deleted in this visit.
+const demoDeleted = new Set<string>()
+
 function demoRows(locale: Locale): ReportRow[] {
   const zh = locale === 'zh'
   const oneOff: ReportRow[] = getReports(locale).filter((report) => OFFERED_KINDS.includes(report.kind)).map((report, i) => ({
@@ -103,7 +106,7 @@ function demoRows(locale: Locale): ReportRow[] {
     { id: 'rpt-demo-generating', kind: 'market', status: 'generating', created_at: ago(0.05), subject: zh ? 'AI 客服这个赛道' : 'AI customer support', language: locale, conversation_id: 'demo', run_id: 'run_demo' },
     { id: 'rpt-demo-failed', kind: 'product', status: 'failed', created_at: ago(40), subject: 'uptimely.app', language: locale, conversation_id: 'demo' },
   ]
-  return [...oneOff, ...pending].sort((a, b) => b.created_at.localeCompare(a.created_at))
+  return [...oneOff, ...pending].filter((row) => !demoDeleted.has(row.id)).sort((a, b) => b.created_at.localeCompare(a.created_at))
 }
 
 /** One page of the list, newest first; `before` is the last row's `created_at`. */
@@ -118,11 +121,27 @@ export function listAllReports(params: { limit?: number; before?: string } = {},
 }
 
 function demoAny(id: string, locale: Locale): AnyReport | null {
+  if (demoDeleted.has(id)) return null
   const daily = demoReport(id)
   if (daily) return { kind: 'daily', daily }
   const row = demoRows(locale).find((r) => r.id === id)
   if (!row || row.kind === 'daily') return null
   return { kind: row.kind, oneOff: { ...row, kind: row.kind, subject: row.subject ?? '', report: id === SPARSE_ID ? demoSparseReport(locale) : findReport(id, locale) } }
+}
+
+/**
+ * Deletes a report from the reader's list. `DELETE /reports/:id` is what the page calls; the
+ * backend does not have it yet.
+ */
+export function deleteReport(id: string): Promise<void> {
+  return demoOr(
+    () => {
+      demoDeleted.add(id)
+    },
+    async () => {
+      await apiClient.delete(`/reports/${segment(id)}`)
+    },
+  )
 }
 
 /** One report of either sort; null when the reader has no such report. */

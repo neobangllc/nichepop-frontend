@@ -3,14 +3,16 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { ArrowUp, Bot, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Sparkles, Square, Zap, type LucideIcon } from "lucide-react"
+import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Sparkles, Square, type LucideIcon } from "lucide-react"
 import { Markdown } from "@/components/chat/markdown"
+import { ScheduleOfferCard } from "@/components/chat/schedule-offer-card"
 import { RunCard, RunNotices, StepList, usePricing } from "@/components/chat/run-steps"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { usePoints } from "@/components/monitors/use-plan"
 import { PricingModal } from "@/components/pricing-modal"
 import { ReportView } from "@/components/radar/report-view"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
+import { EmptyState } from "@/components/workspace/resource-states"
 import { useAccount } from "@/hooks/use-account"
 import { getFeishuBinding } from "@/lib/api/channels"
 import { DEMO_MODE } from "@/lib/demo"
@@ -21,10 +23,10 @@ import { useChatStore } from "@/components/workspace/chat-store"
 import { ApiError } from "@/lib/api"
 import { cancelRun, createConversation, streamMessage, type RunEvent, type StreamOptions } from "@/lib/api/agent"
 import { errorCode } from "@/lib/api/client"
-import { listNiches } from "@/lib/api/niches"
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { StreamLostError } from "@/lib/api/run-stream"
-import { applyRunEvent, failRun, isRunMessage, newMessageId, newRun, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
+import { detectSchedule } from "@/lib/data/ask-intents"
+import { SCHEDULE_EXAMPLE, applyRunEvent, failRun, isRunMessage, newMessageId, newRun, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
 import { OFFERED_KINDS, REPORT_PLANS } from "@/lib/data/reports"
@@ -66,9 +68,9 @@ function ChatWorkspace() {
   const locale = useLocale()
   const t = useT()
   const ta = t.ask
-  const { ready, refresh } = useAccount()
+  const { ready, refresh, isAuthenticated } = useAccount()
   const { gate, dialog } = useAuthGate()
-  const { conversations, updateConversation, spent, spend } = useChatStore()
+  const { conversations, updateConversation, openConversation, spent, spend } = useChatStore()
   const pricing = usePricing()
 
   const [draft, setDraft] = useState("")
@@ -80,7 +82,21 @@ function ChatWorkspace() {
 
   // The open chat lives in the URL (?c=), so the sidebar and links can point at it.
   const activeId = searchParams.get("c")
-  const active = conversations.find((c) => c.id === activeId) ?? null
+  const found = conversations.find((c) => c.id === activeId) ?? null
+  // A saved conversation shows once its messages are here.
+  const active = found && !found.remote ? found : null
+  // The conversation the link names that could not be read.
+  const [missing, setMissing] = useState<string | null>(null)
+  useEffect(() => {
+    if (!activeId || DEMO_MODE || !ready || !isAuthenticated) return
+    let stale = false
+    openConversation(activeId).catch(() => !stale && setMissing(activeId))
+    return () => {
+      stale = true
+    }
+  }, [activeId, ready, isAuthenticated, openConversation])
+  // Opening: a saved conversation whose messages are on their way, or one the list has not brought yet.
+  const opening = !DEMO_MODE && Boolean(activeId) && !active && missing !== activeId && isAuthenticated
   // The ledger balance from the server (GET /usage), the same number /credits shows.
   const { balance } = usePoints(spent)
   const runningMessage = active?.messages.find((m): m is RunMessage => isRunMessage(m) && m.status === "running")
@@ -115,8 +131,12 @@ function ChatWorkspace() {
     [locale, refresh, spend, updateConversation],
   )
 
+  /**
+   * Sends a question. A request for something on a schedule ("每天提醒我…") is not sent: it is
+   * answered with a monitor offer (`plain` sends it anyway, `echo: false` without showing the question again).
+   */
   const send = useCallback(
-    async (text: string, conversationId: string | null) => {
+    async (text: string, conversationId: string | null, { plain = false, echo = true }: { plain?: boolean; echo?: boolean } = {}) => {
       const value = text.trim()
       if (!value || starting.current) return
       starting.current = true
@@ -131,8 +151,16 @@ function ChatWorkspace() {
         starting.current = false
         return
       }
+      const question: ChatMessage[] = echo ? [{ id: newMessageId(), role: "user", text: value }] : []
+      const schedule = plain ? null : detectSchedule(value)
+      if (schedule) {
+        updateConversation(id, (messages) => [...messages, ...question, { id: newMessageId(), role: "ai", type: "monitor_offer", question: value, prefill: schedule }])
+        starting.current = false
+        if (id !== activeId) router.replace(`/ask?c=${id}`, { scroll: false })
+        return
+      }
       const replyId = newMessageId()
-      updateConversation(id, (messages) => [...messages, { id: newMessageId(), role: "user", text: value }, { id: replyId, role: "ai", type: "text", text: "", sources: [], ...newRun() }])
+      updateConversation(id, (messages) => [...messages, ...question, { id: replyId, role: "ai", type: "text", text: "", sources: [], ...newRun() }])
       starting.current = false
       if (id !== activeId) router.replace(`/ask?c=${id}`, { scroll: false })
       const conversation = id
@@ -175,7 +203,14 @@ function ChatWorkspace() {
   return (
     <main className="mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-3xl flex-col px-4 pt-6 sm:px-6 lg:min-h-dvh lg:pt-10">
       <div className="flex-1">
-        {!active ? (
+        {!active && activeId && missing === activeId ? (
+          <EmptyState title={t.workspace.chatNotFound} action={<Link href="/ask" className={cn(buttonStyles.secondary, "h-9")}>{t.workspace.newChat}</Link>} />
+        ) : !active && opening ? (
+          <p className="flex items-center gap-2 py-10 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {t.workspace.openingChat}
+          </p>
+        ) : !active ? (
           <Welcome onSend={(text) => ask(text, null)} />
         ) : (
           <div className="space-y-5 pb-6">
@@ -192,6 +227,7 @@ function ChatWorkspace() {
                 onSwitchKind={(kind) => switchKind(active.id, message.id, kind)}
                 onGenerate={(kind, subject) => generate(active.id, kind, subject)}
                 onAsk={(text) => ask(text, active.id)}
+                onAnswerPlain={(text) => gate("ask", () => void send(text, active.id, { plain: true, echo: false }))}
                 onStop={stop}
                 onUpgrade={() => setShowPricing(true)}
               />
@@ -249,17 +285,13 @@ function ChatWorkspace() {
   )
 }
 
-/** Empty chat: today's highlights from Trends and monitors, plus a starter per report kind. */
+/** Empty chat: what the monitors found lately, and questions to start from. */
 function Welcome({ onSend }: { onSend: (text: string) => void }) {
   const locale = useLocale()
   const t = useT().ask
   const monitors = useReportMonitors().data?.monitors ?? []
   // Monitors whose latest run found something new.
   const alerts = monitors.filter((m) => m.last_run && m.last_run.status === "ready" && !foundNothing(m.last_run)).slice(0, 3)
-  const loadWords = useCallback(() => listNiches({ locale }), [locale])
-  // Before the trend library is live (backend #16) there is simply no highlight.
-  const words = useResource(loadWords).data?.items ?? []
-  const freshest = words.filter((w) => w.verdict === "build" && w.firstSeenHoursAgo < PUBLIC_DELAY_HOURS).sort((a, b) => a.firstSeenHoursAgo - b.firstSeenHoursAgo)[0]
 
   return (
     <div className="py-6 sm:py-10">
@@ -270,17 +302,8 @@ function Welcome({ onSend }: { onSend: (text: string) => void }) {
       <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">{t.welcomeText}</p>
       <FeishuHint />
 
-      {(freshest || alerts.length > 0) && <h2 className="mb-3 mt-8 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t.todayTitle}</h2>}
+      {alerts.length > 0 && <h2 className="mb-3 mt-8 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t.todayTitle}</h2>}
       <div className="grid gap-3 sm:grid-cols-2">
-        {freshest && (
-          <button
-            onClick={() => onSend(t.todayTrend(freshest.keyword, freshest.firstSeenHoursAgo))}
-            className={cn(cardStyles, "flex items-start gap-3 p-4 text-left transition-colors hover:border-primary/40 cursor-pointer")}
-          >
-            <Zap className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-            <span className="text-sm text-foreground">{t.todayTrend(freshest.keyword, freshest.firstSeenHoursAgo)}</span>
-          </button>
-        )}
         {alerts.map((monitor) => (
           <MonitorAlert key={monitor.id} monitor={monitor} />
         ))}
@@ -301,6 +324,14 @@ function Welcome({ onSend }: { onSend: (text: string) => void }) {
             </button>
           )
         })}
+        {/* A request on a schedule: answered with the offer to make it a monitor. */}
+        <button
+          onClick={() => onSend(SCHEDULE_EXAMPLE[locale])}
+          className="flex items-center gap-2.5 rounded-lg border border-border bg-card px-3 py-2.5 text-left text-sm text-body transition-colors hover:border-primary/40 hover:text-primary cursor-pointer sm:col-span-2"
+        >
+          <CalendarClock className="h-4 w-4 shrink-0 text-muted-foreground" />
+          {SCHEDULE_EXAMPLE[locale]}
+        </button>
       </div>
     </div>
   )
@@ -367,6 +398,8 @@ interface MessageViewProps {
   onSwitchKind: (kind: ReportKind) => void
   onGenerate: (kind: ReportKind, subject: string) => void
   onAsk: (text: string) => void
+  /** Answer a question that got a monitor offer as an ordinary question. */
+  onAnswerPlain: (text: string) => void
   onStop: (runId?: string) => void
   onUpgrade: () => void
 }
@@ -391,6 +424,13 @@ function MessageView(props: MessageViewProps) {
   }
   if (message.role === "report") return <ReportMessageView {...props} message={message} />
   if (message.type === "offer") return <OfferCard {...props} message={message} />
+  if (message.type === "monitor_offer") {
+    return (
+      <AiBubble>
+        <ScheduleOfferCard prefill={message.prefill} answered={messages.at(-1) !== message} onAnswer={() => props.onAnswerPlain(message.question)} />
+      </AiBubble>
+    )
+  }
   if (message.type === "followup") {
     const report = messages.find((m): m is ReportMessage => m.role === "report" && m.reportId === message.reportId)?.report
     return <FollowUpView message={message} report={report} onAsk={props.onAsk} onUpgrade={props.onUpgrade} />

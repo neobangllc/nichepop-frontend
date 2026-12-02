@@ -2,18 +2,20 @@
 
 import { useState } from "react"
 import Link from "next/link"
-import { ArrowLeft, ArrowRight, ChevronRight, Loader2, MessageSquare } from "lucide-react"
+import { useRouter } from "next/navigation"
+import { ArrowLeft, ArrowRight, ChevronRight, Loader2, MessageSquare, Search, Trash2 } from "lucide-react"
+import { ApiErrorNotice } from "@/components/account/ui"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { ReportView as OneOffReportView } from "@/components/radar/report-view"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { EmptyState, ErrorState, LoadingState } from "@/components/workspace/resource-states"
-import { useReport, useReportConfig, useReportHistory } from "@/hooks/use-daily-reports"
+import { useReport, useReportHistory } from "@/hooks/use-daily-reports"
 import { SECTION_KEYS } from "@/lib/api/daily-reports"
-import type { OneOffReport, ReportRow, ReportRowKind } from "@/lib/api/report-list"
+import { deleteReport, type OneOffReport, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
 import { cn } from "@/lib/utils"
 import { formatMoment, formatReportDate } from "./report-frame"
 import { Tag } from "./report-item"
-import { ReportNotices } from "./today-report"
+import { ReportNotices } from "./report-notices"
 import { ReportView as DailyReportView } from "./report-view"
 
 /** Reports are made in Ask AI: the way to a new one. */
@@ -85,13 +87,15 @@ export function ReportHistory() {
   const t = dict.dailyReports
   const history = useReportHistory()
   const [kind, setKind] = useState<ReportRowKind | "all">("all")
+  const [query, setQuery] = useState("")
 
   if (history.error) return <ErrorState error={history.error} onRetry={() => void history.reload()} />
   if (history.loading && history.reports.length === 0) return <LoadingState />
   if (history.reports.length === 0) return <EmptyState title={t.list.emptyTitle} text={t.list.emptyText} action={<AskLink />} />
 
   // The filter works on the rows loaded so far: the API lists every kind together.
-  const shown = kind === "all" ? history.reports : history.reports.filter((report) => report.kind === kind)
+  const q = query.trim().toLowerCase()
+  const shown = history.reports.filter((report) => (kind === "all" || report.kind === kind) && (!q || `${report.subject ?? ""} ${report.headline ?? ""}`.toLowerCase().includes(q)))
   const present = new Set(history.reports.map((report) => report.kind))
   const filters: { id: ReportRowKind | "all"; label: string }[] = [
     { id: "all", label: t.list.all },
@@ -100,6 +104,16 @@ export function ReportHistory() {
 
   return (
     <div className="space-y-4">
+      <label className="relative block">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t.list.search}
+          aria-label={t.list.search}
+          className="h-10 w-full rounded-lg bg-raised pl-9 pr-3 text-sm text-foreground outline-none ring-1 ring-rule placeholder:text-faint focus:ring-2 focus:ring-sky"
+        />
+      </label>
       <div role="group" aria-label={t.list.filter} className="flex flex-wrap gap-1.5">
         {filters.map((filter) => (
           <button
@@ -120,7 +134,7 @@ export function ReportHistory() {
         ))}
       </div>
       {shown.length === 0 ? (
-        <p className={cn(cardStyles, "px-5 py-8 text-center text-sm text-muted-foreground")}>{history.exhausted ? t.list.noneOfKind : t.list.noneOfKindYet}</p>
+        <p className={cn(cardStyles, "px-5 py-8 text-center text-sm text-muted-foreground")}>{q ? (history.exhausted ? t.list.noneFound : t.list.noneFoundYet) : history.exhausted ? t.list.noneOfKind : t.list.noneOfKindYet}</p>
       ) : (
         <ul className={cn(cardStyles, "divide-y divide-border overflow-hidden")}>
           {shown.map((report) => (
@@ -145,6 +159,21 @@ function OneOff({ report }: { report: OneOffReport }) {
   const t = dict.dailyReports
   const locale = useLocale()
   const chat = report.conversation_id && report.conversation_id !== "demo" ? `/ask?c=${encodeURIComponent(report.conversation_id)}` : "/ask"
+  const router = useRouter()
+  const [confirming, setConfirming] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [failure, setFailure] = useState<unknown>(null)
+  const remove = async () => {
+    setDeleting(true)
+    setFailure(null)
+    try {
+      await deleteReport(report.id)
+      router.push("/reports")
+    } catch (error) {
+      setFailure(error)
+      setDeleting(false)
+    }
+  }
 
   return (
     <div className="space-y-5">
@@ -155,11 +184,32 @@ function OneOff({ report }: { report: OneOffReport }) {
           </p>
           <h2 className="mt-1 truncate text-lg font-semibold text-foreground">{report.subject}</h2>
         </div>
-        <Link href={chat} className={cn(buttonStyles.secondary, "h-9")}>
-          <MessageSquare className="h-4 w-4" />
-          {t.list.openChat}
-        </Link>
+        {confirming ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm text-body">{t.list.deleteConfirm}</span>
+            <button type="button" onClick={() => void remove()} disabled={deleting} className={cn(buttonStyles.secondary, "h-9 text-destructive")}>
+              {deleting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {t.list.delete}
+            </button>
+            <button type="button" onClick={() => setConfirming(false)} disabled={deleting} className={cn(buttonStyles.ghost, "h-9")}>
+              {t.list.cancel}
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href={chat} className={cn(buttonStyles.secondary, "h-9")}>
+              <MessageSquare className="h-4 w-4" />
+              {t.list.openChat}
+            </Link>
+            {report.status !== "generating" && (
+              <button type="button" onClick={() => setConfirming(true)} aria-label={t.list.delete} title={t.list.delete} className={cn(buttonStyles.ghost, "h-9 px-2.5")}>
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        )}
       </div>
+      {failure != null && <ApiErrorNotice error={failure} />}
       {report.status === "ready" && report.report ? (
         <div className={cn(cardStyles, "p-5 sm:p-6")}>
           <OneOffReportView report={report.report} />
@@ -181,7 +231,6 @@ export function SingleReport({ id }: { id: string }) {
   const t = useT().dailyReports
   const locale = useLocale()
   const report = useReport(id)
-  const config = useReportConfig()
 
   const back = (
     <Link href="/reports" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
@@ -213,7 +262,7 @@ export function SingleReport({ id }: { id: string }) {
     <div className="space-y-5">
       {back}
       <h2 className="text-lg font-semibold text-foreground">{t.reportOf(formatReportDate(daily.date, locale))}</h2>
-      <ReportNotices report={daily} config={config.data} />
+      <ReportNotices report={daily} />
       {daily.status !== "failed" && <DailyReportView report={daily} />}
     </div>
   )

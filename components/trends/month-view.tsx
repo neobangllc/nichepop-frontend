@@ -2,7 +2,7 @@
 
 import { useCallback } from "react"
 import Link from "next/link"
-import { ArrowRight, Eye } from "lucide-react"
+import { ArrowRight } from "lucide-react"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { cardStyles } from "@/components/radar/ui"
 import { ComingSoon, ErrorState, LoadingState } from "@/components/workspace/resource-states"
@@ -96,13 +96,6 @@ export function TrendsMonthView() {
                 <Link href={`/ask?${new URLSearchParams({ q: trend.keyword }).toString()}`} className="inline-flex items-center gap-1 font-medium text-primary hover:text-primary-hover">
                   {t.word.askAi}
                   <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-                <Link
-                  href={`/monitors/new?${new URLSearchParams({ kind: "keyword", name: trend.keyword }).toString()}`}
-                  className="inline-flex items-center gap-1 font-medium text-body hover:text-foreground"
-                >
-                  <Eye className="h-3.5 w-3.5" />
-                  {t.word.buildIt}
                 </Link>
               </div>
             </li>

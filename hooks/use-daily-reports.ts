@@ -2,12 +2,9 @@
 
 import { useCallback, useMemo, useState } from "react"
 import { useAccount } from "@/hooks/use-account"
-import { usePolling } from "@/hooks/use-monitors"
+import { usePolling } from "@/hooks/use-polling"
 import { useResource } from "@/hooks/use-resource"
 import {
-  getReport,
-  getReportConfig,
-  getTodayReport,
   setItemState,
   type DailyReport,
   type ItemState,
@@ -24,28 +21,6 @@ const NO_MARKS: Record<string, ItemState | ""> = {}
 function useSignedIn() {
   const { isAuthenticated } = useAccount()
   return DEMO_MODE || isAuthenticated
-}
-
-/** The reader's report config; data null before the first save. */
-export function useReportConfig() {
-  const load = useCallback(() => getReportConfig(), [])
-  return useResource(useSignedIn() ? load : null)
-}
-
-/** Today's report, polled while it is being made; data null before the first save. */
-export function useTodayReport() {
-  const load = useCallback(() => getTodayReport(), [])
-  const today = useResource(useSignedIn() ? load : null)
-  const reload = today.reload
-  const tick = useCallback(() => void reload(), [reload])
-  usePolling(Boolean(today.data?.generating), tick, GENERATING_POLL_MS)
-  return today
-}
-
-/** One scheduled report; data null when there is no such report. An empty id asks nothing. */
-export function useDailyReport(id: string) {
-  const load = useCallback(() => getReport(id), [id])
-  return useResource(useSignedIn() && id ? load : null)
 }
 
 /** One report of either sort, polled while it is being written; data null when there is no such report. */

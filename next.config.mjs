@@ -49,6 +49,10 @@ const nextConfig = {
       { source: '/dashboard', destination: '/reports', permanent: false },
       { source: '/dashboard/:path*', destination: '/reports', permanent: false },
       // Trends is hidden too: the workspace is Ask AI, Reports and Monitors. The pages under app/(workspace)/trends stay.
+      // There is no first-run page any more: the workspace starts from a question, so old links to /start open Ask AI.
+      { source: '/start', destination: '/ask', permanent: false },
+      // Reports have no settings: anything on a schedule is a monitor.
+      { source: '/reports/settings', destination: '/monitors', permanent: false },
       { source: '/trends', destination: '/ask', permanent: false },
       { source: '/trends/:path*', destination: '/ask', permanent: false },
     ]

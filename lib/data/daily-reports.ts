@@ -1,10 +1,8 @@
 /**
- * Demo data for the scheduled reports (frontend#23), in the API's shape (lib/api/daily-reports.ts).
- * Demo builds answer every call from here; real builds use SAMPLE_REPORT only as the example
- * shown to free readers who have not set up a report yet.
+ * Demo data for what a monitor's run finds, in the API's shape (lib/api/daily-reports.ts).
  */
 
-import type { DailyReport, ItemState, ReportConfig, ReportSettings, ReportSuggestion, ReportSummary, SectionKey, TodayView } from '../api/daily-reports'
+import type { DailyReport, ItemState, SectionKey } from '../api/daily-reports'
 
 const DAY = 86_400_000
 
@@ -14,19 +12,6 @@ function isoDate(daysAgo: number): string {
 
 function hoursAgo(hours: number): string {
   return new Date(Date.now() - hours * 3_600_000).toISOString()
-}
-
-const SETTINGS: ReportSettings = {
-  brand: { name: 'PagePulse', domain: 'pagepulse.dev', description: 'Uptime monitoring for indie hackers' },
-  competitors: [{ name: 'Pingward', domain: 'pingward.com' }, { name: 'UptimeBot' }, { name: 'StatusCake', domain: 'statuscake.com' }],
-  keywords: ['uptime monitoring', 'status page'],
-  platforms: ['x', 'reddit', 'linkedin'],
-  post_languages: ['en'],
-  locale: 'zh',
-  frequency: 'daily',
-  hour: 9,
-  timezone: 'Asia/Shanghai',
-  paused: false,
 }
 
 function content(): DailyReport['content'] {
@@ -170,11 +155,6 @@ export function demoRunReport(id: string, monitorId: string, hoursAgoRun: number
   return { id, config_id: monitorId, date: at.toISOString().slice(0, 10), status: variant === 'failed' ? 'failed' : 'ready', demo: false, content: shown, counts: countsOf(shown), created_at: at.toISOString() }
 }
 
-/** The example report free readers see before they set one up. */
-export const SAMPLE_REPORT: DailyReport = { ...makeReport(0), id: 'rpt_sample' }
-
-// Demo builds: what this visit changed, in memory only.
-let demoSettings: ReportSettings = SETTINGS
 const demoStates = new Map<string, ItemState | ''>()
 
 function withStates(report: DailyReport): DailyReport {
@@ -202,83 +182,11 @@ function withStates(report: DailyReport): DailyReport {
   }
 }
 
-const HISTORY_DAYS = 12
-
-function summaryOf(report: DailyReport): ReportSummary {
-  const { id, date, status, demo, counts, created_at } = report
-  return { id, date, status, demo, counts, created_at }
-}
-
-export function demoConfig(): ReportConfig {
-  return { id: 'rcfg_demo', settings: demoSettings, next_run_at: nextRun(demoSettings), last_report_id: 'rpt_demo_0', created_at: isoDate(HISTORY_DAYS), updated_at: isoDate(1) }
-}
-
-export function saveDemoConfig(settings: ReportSettings): ReportConfig {
-  demoSettings = settings
-  return demoConfig()
-}
-
-export function demoToday(): TodayView {
-  return { date: isoDate(0), generating: false, next_run_at: nextRun(demoSettings), report: withStates(makeReport(0)) }
-}
-
-export function demoHistory({ limit = 30, before }: { limit?: number; before?: string }): ReportSummary[] {
-  const all = Array.from({ length: HISTORY_DAYS }, (_, i) => summaryOf(makeReport(i)))
-  return all.filter((r) => !before || r.created_at < before).slice(0, limit)
-}
-
 export function demoReport(id: string): DailyReport | null {
   const match = /^rpt_demo_(\d+)$/.exec(id)
-  const days = match ? Number(match[1]) : -1
-  return days >= 0 && days < HISTORY_DAYS ? withStates(makeReport(days)) : null
+  return match && Number(match[1]) < 12 ? withStates(makeReport(Number(match[1]))) : null
 }
 
 export function demoSetItemState(itemId: string, state: ItemState | ''): void {
   demoStates.set(itemId, state)
-}
-
-/** The next time the demo config's hour comes round, in UTC; close enough for a demo. */
-function nextRun(settings: ReportSettings): string {
-  const next = new Date()
-  next.setUTCHours(settings.hour, 0, 0, 0)
-  if (next.getTime() <= Date.now()) next.setTime(next.getTime() + DAY)
-  return next.toISOString()
-}
-
-let demoSuggestion: ReportSuggestion | null = null
-
-/** A suggestion of PagePulse's settings for any domain, ready at once (backend #93's shape). */
-export function demoSuggest(domain: string, locale: 'zh' | 'en'): ReportSuggestion {
-  const host = domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0] || 'pagepulse.dev'
-  const zh = locale === 'zh'
-  demoSuggestion = {
-    id: 'sug_demo',
-    domain: host,
-    status: 'ready',
-    demo: true,
-    reused: false,
-    created_at: new Date().toISOString(),
-    finished_at: new Date().toISOString(),
-    suggestion: {
-      brand: { name: SETTINGS.brand.name, domain: host, description: zh ? '面向独立开发者的网站可用性监控和状态页' : 'Uptime monitoring and status pages for indie hackers' },
-      competitors: [
-        { name: 'Pingward', domain: 'pingward.com', reason: zh ? '同样做网站可用性监控，价格更高' : 'Same uptime monitoring, priced higher' },
-        { name: 'UptimeBot', domain: 'uptimebot.io', reason: zh ? '同类监控工具，免费版更大方' : 'A similar monitor with a bigger free tier' },
-        { name: 'StatusCake', domain: 'statuscake.com', reason: zh ? '老牌监控，用户在找更便宜的替代' : 'An older monitor whose users look for cheaper options' },
-      ],
-      keywords: ['uptime monitoring', 'status page', 'website monitoring'],
-      platforms: ['x', 'reddit', 'hn'],
-      platform_reasons: zh
-        ? { x: '独立开发者常在 X 上讨论工具', reddit: 'r/SaaS、r/selfhosted 常有人求推荐', hn: '开发者工具常在 HN 上被讨论' }
-        : { x: 'Indie hackers talk tools on X', reddit: 'r/SaaS and r/selfhosted ask for picks', hn: 'Developer tools get discussed on HN' },
-      post_languages: ['en'],
-      locale,
-    },
-  }
-  return demoSuggestion
-}
-
-export function demoGetSuggestion(id: string): ReportSuggestion {
-  if (demoSuggestion && demoSuggestion.id === id) return demoSuggestion
-  return demoSuggest('pagepulse.dev', 'zh')
 }

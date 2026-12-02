@@ -183,7 +183,6 @@ export default function TrendsPage() {
                       key={word.id}
                       word={word}
                       askHref={`/ask?q=${encodeURIComponent(word.keyword)}`}
-                      showBuild
                       expanded={expandedId === word.id}
                       onToggle={() => setExpandedId(expandedId === word.id ? null : word.id)}
                     />

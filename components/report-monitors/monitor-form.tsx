@@ -23,8 +23,7 @@ export function newMonitorSettings(locale: Locale, prefill: Partial<MonitorSetti
   return {
     name: "",
     question: "",
-    brand: { name: "" },
-    competitors: [],
+    targets: [],
     keywords: [],
     platforms: ["x", "reddit", "linkedin"],
     locale,
@@ -44,7 +43,6 @@ function cleaned(s: MonitorSettings): MonitorSettings {
     ...s,
     name: s.name?.trim() || undefined,
     question: s.question.trim(),
-    brand: { name: s.brand.name.trim(), domain: s.brand.domain?.trim() || undefined },
     weekdays: s.frequency === "weekly" ? s.weekdays : undefined,
     every_hours: s.frequency === "hourly" ? s.every_hours : undefined,
   }
@@ -122,18 +120,21 @@ function Steps({ current }: { current: 0 | 1 }) {
 
 /**
  * A monitor in two steps. First the reader says what to watch in a sentence and the AI reads it;
- * then they confirm what it will watch (product, competitors, keywords, platforms), when to send
+ * then they confirm what it will watch (the targets, what to look out for, the platforms), when to send
  * and where. An existing monitor opens on the second step. The page decides what a save does.
  */
 export function MonitorForm({
   initial,
   isNew,
+  readAtOnce = false,
   minIntervalHours = 1,
   onSubmit,
   cancelHref,
 }: {
   initial: MonitorSettings
   isNew: boolean
+  /** The sentence came from Ask AI: the AI reads it right away, and the page opens on what it made of it. */
+  readAtOnce?: boolean
   /** The plan's fastest schedule. */
   minIntervalHours?: number
   onSubmit: (settings: MonitorSettings) => Promise<void>
@@ -189,7 +190,7 @@ export function MonitorForm({
     const question = s.question.trim()
     if (!question) found.question = tf.errors.question
     else if (question.length > MONITOR_LIMITS.question) found.question = tf.errors.questionLong(MONITOR_LIMITS.question)
-    if (!s.brand.name.trim() && s.competitors.length === 0 && s.keywords.length === 0) found.plan = tf.errors.plan
+    if (s.targets.length === 0) found.plan = tf.errors.plan
     if (s.platforms.length === 0) found.platforms = tf.errors.platforms
     if (s.frequency === "weekly" && !s.weekdays?.length) found.time = tf.errors.weekdays
     else if (intervalHours(s) < minIntervalHours) found.time = tf.errors.tooFrequent(minIntervalHours)
@@ -223,6 +224,15 @@ export function MonitorForm({
       setSaving(false)
     }
   }
+
+  // A sentence handed over by Ask AI is read without another click.
+  useEffect(() => {
+    if (!readAtOnce || !isNew || !initial.question.trim()) return
+    const timer = setTimeout(() => void read(), 0)
+    return () => clearTimeout(timer)
+    // Once, when the page opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // After a failed save, bring the first problem into view and put the cursor there.
   useEffect(() => {
@@ -297,7 +307,7 @@ export function MonitorForm({
     )
   }
 
-  const competitorNames = s.competitors.map((c) => c.name)
+  const targetNames = s.targets.map((target) => target.name)
   return (
     <form onSubmit={submit} noValidate className="space-y-5">
       {isNew && <Steps current={1} />}
@@ -333,21 +343,13 @@ export function MonitorForm({
           <p className="mt-0.5 text-sm text-muted-foreground">{tf.planHint}</p>
         </div>
         <div className={cn(cardStyles, "divide-y divide-border")}>
-          <Group id="monitor-field-plan" title={tf.subject} hint={tf.subjectHint} error={errors.plan}>
-            <input
-              className={inputStyles}
-              value={s.brand.name}
-              maxLength={MONITOR_LIMITS.subject}
-              onChange={(e) => update({ brand: { ...s.brand, name: e.target.value } })}
-              placeholder={tf.subjectPlaceholder}
-            />
-          </Group>
-          <Group id="monitor-field-competitors" title={tf.competitors} hint={tf.competitorsHint(MONITOR_LIMITS.competitors)}>
+          <Group id="monitor-field-plan" required title={tf.targets} hint={tf.targetsHint(MONITOR_LIMITS.targets)} error={errors.plan}>
             <TagInput
-              values={competitorNames}
-              max={MONITOR_LIMITS.competitors}
-              placeholder={tf.competitorsPlaceholder}
-              onChange={(names) => update({ competitors: names.map((name) => s.competitors.find((c) => c.name === name) ?? { name }) })}
+              values={targetNames}
+              max={MONITOR_LIMITS.targets}
+              placeholder={tf.targetsPlaceholder}
+              normalize={(v) => v.trim().slice(0, MONITOR_LIMITS.target)}
+              onChange={(names) => update({ targets: names.map((name) => s.targets.find((target) => target.name === name) ?? { name }) })}
             />
           </Group>
           <Group id="monitor-field-keywords" title={tf.keywords} hint={tf.keywordsHint(MONITOR_LIMITS.keywords)}>
