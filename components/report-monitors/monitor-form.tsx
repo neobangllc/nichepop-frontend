@@ -433,7 +433,14 @@ export function MonitorForm({
             ))}
           </div>
           {s.channels.length === 0 && <p className="text-xs text-muted-foreground">{t.channelsNone}</p>}
-          {s.channels.includes("feishu") && <p className="text-xs text-muted-foreground">{tf.feishuHint}</p>}
+          {s.channels.includes("feishu") && (
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {tf.feishuHint}{" "}
+              <Link href="/channels" className="font-medium text-sky-ink underline decoration-sky/40 underline-offset-4 hover:decoration-sky">
+                {dict.channels.nav}
+              </Link>
+            </p>
+          )}
         </Group>
 
         <Group id="monitor-field-name" title={tf.name} hint={tf.nameHint} error={errors.name}>

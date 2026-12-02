@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useEffect, useRef, useState } from "react"
-import { User, LogOut, Gift, CreditCard, Crown, TrendingUp, Check, ChevronsUpDown, Coins, Receipt, UserRound, Users, Shield } from "lucide-react"
+import { Bell, User, LogOut, Gift, CreditCard, Crown, TrendingUp, Check, ChevronsUpDown, Coins, Receipt, UserRound, Users, Shield } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -32,6 +32,7 @@ export function UserMenu({ variant = "icon", side, className }: UserMenuProps) {
   const { session, user, usage, plan, signOut } = useAccount()
   const t = useT().userMenu
   const nav = useT().account.nav
+  const channelsNav = useT().channels.nav
   const [loggingOut, setLoggingOut] = useState(false)
   const [copied, setCopied] = useState(false)
   const [copying, setCopying] = useState(false)
@@ -111,6 +112,7 @@ export function UserMenu({ variant = "icon", side, className }: UserMenuProps) {
 
   const links = [
     { href: "/account", label: nav.account, icon: UserRound },
+    { href: "/channels", label: channelsNav, icon: Bell },
     { href: "/billing", label: nav.billing, icon: Receipt },
     { href: "/credits", label: nav.credits, icon: Coins },
     { href: "/referrals", label: nav.referrals, icon: Users },

@@ -11,7 +11,7 @@ const ADMIN_RETURN_PATHS = [
 ] as const;
 // NICHEPOP: NichePop's workspace pages are customer destinations too
 // (docs/template.md lists every change to template files).
-const CUSTOMER_RETURN_PATHS = ["/account", "/billing", "/referrals", "/credits", "/pricing", "/zh/pricing", "/ask", "/trends", "/monitors", "/usage", "/reports", "/reports/history", "/reports/settings"] as const;
+const CUSTOMER_RETURN_PATHS = ["/account", "/channels", "/billing", "/referrals", "/credits", "/pricing", "/zh/pricing", "/ask", "/trends", "/monitors", "/usage", "/reports", "/reports/history", "/reports/settings"] as const;
 type CustomerReturnPath = (typeof CUSTOMER_RETURN_PATHS)[number];
 type CustomerReturnTo = CustomerReturnPath | `${CustomerReturnPath}?${string}` | `${CustomerReturnPath}#${string}`;
 export type OAuthReturnTo = (typeof ADMIN_RETURN_PATHS)[number] | CustomerReturnTo;

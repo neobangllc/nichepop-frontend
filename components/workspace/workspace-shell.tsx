@@ -4,7 +4,7 @@
 import { Suspense, useEffect, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { usePathname, useSearchParams } from "next/navigation"
-import { ArrowUpRight, Bot, Eye, Lightbulb, LogIn, Map, Menu, MessageSquare, Newspaper, Package, Plus, Search, Sparkles, X, type LucideIcon } from "lucide-react"
+import { ArrowUpRight, Bell, Bot, Eye, Lightbulb, LogIn, Map, Menu, MessageSquare, Newspaper, Package, Plus, Search, Sparkles, X, type LucideIcon } from "lucide-react"
 import { BrandMark } from "@/components/brand-logo"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import LoginDialog from "@/components/LoginDialog"
@@ -14,6 +14,7 @@ import { usePlan, usePoints } from "@/components/monitors/use-plan"
 import { PricingModal } from "@/components/pricing-modal"
 import { buttonStyles } from "@/components/radar/ui"
 import type { Conversation } from "@/lib/data/chat"
+import { DEMO_MODE } from "@/lib/demo"
 import { localizedHref } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import type { ReportKind } from "@/lib/types"
@@ -147,6 +148,13 @@ function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () =
             </button>
           )}
         </div>
+        {/* Signed-in readers reach push channels from the account menu; a demo has no account, so the link sits here. */}
+        {DEMO_MODE && !isAuthenticated && (
+          <Link href="/channels" onClick={onNavigate} className="flex items-center gap-2.5 rounded-xl px-2 py-1.5 text-sm text-body transition-colors hover:bg-paper-3 hover:text-foreground">
+            <Bell className="h-4 w-4 text-muted-foreground" />
+            {t.channels.nav}
+          </Link>
+        )}
         <div className="flex items-center gap-1">
           <div className="min-w-0 flex-1">
             {isAuthenticated && user ? (
@@ -195,8 +203,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   useEffect(() => setDrawer(false), [pathname])
 
   return (
-    <div className="radar-theme min-h-dvh bg-radar-bg text-radar-text lg:flex">
-      <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 border-r border-rule bg-paper-2 lg:block">
+    <div className="radar-theme min-h-dvh bg-radar-bg text-radar-text">
+      {/* Fixed, not sticky: opening the account menu or a dialog locks scrolling on <body>, which unsticks sticky elements and let the sidebar slide away on a scrolled page. */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-rule bg-paper-2 lg:block">
         <SidebarContent onUpgrade={() => setShowPricing(true)} onSignIn={() => setShowLogin(true)} />
       </aside>
 
@@ -234,7 +243,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         </div>
       )}
 
-      <div className="min-w-0 flex-1">{children}</div>
+      <div className="min-w-0 lg:pl-64">{children}</div>
 
       <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-3 border-t border-rule bg-paper/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden" aria-label="NichePop">
         {navItems.map((item) => {
