@@ -4,6 +4,7 @@ import { billingZh } from './billing'
 import { referralsZh } from './referrals'
 import { statesZh } from './states'
 import { monitorManageZh } from './monitors'
+import { channelsZh } from './channels'
 import { dailyReportsZh } from './daily-reports'
 import { reportMonitorsZh } from './report-monitors'
 
@@ -75,7 +76,7 @@ export const zh: Dictionary = {
     areasTitle: '问 AI、报告、监控',
     areasText: '从一句提问开始。要深入就生成报告，要持续就交给监控。',
     areas: [
-      { label: '问 AI', title: '随便问，回答都带来源', text: '问你的产品、一个竞品或一个赛道。问到值得细看的问题，AI 会建议生成一份报告，由你确认。', link: '去问 AI' },
+      { label: '问 AI', title: '随便问，回答都带来源', text: '问你的产品、一个竞品或一个赛道。问到值得细看的问题，AI 会建议生成一份报告，由你确认。接进飞书群后，团队在群里 @ 它也能问。', link: '去问 AI' },
       { label: '报告', title: '生成过的报告都在这里', text: '每份报告都是一次性生成的，自动存进历史报告，可以按时间回看。', link: '看历史报告' },
       { label: '监控', title: '定时的事都交给监控', text: '告诉 AI“每天提醒我”，它会建好监控并填上品牌、竞品和关键词。接收时间和渠道（邮件、飞书）由你定。', link: '打开监控' },
     ],
@@ -805,6 +806,7 @@ export const zh: Dictionary = {
   referrals: referralsZh,
   states: statesZh,
   monitorManage: monitorManageZh,
+  channels: channelsZh,
   dailyReports: dailyReportsZh,
   reportMonitors: reportMonitorsZh,
   switcher: {

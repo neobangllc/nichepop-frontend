@@ -3,7 +3,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { ArrowUp, Bot, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Share2, Sparkles, Square, Zap, type LucideIcon } from "lucide-react"
+import { ArrowUp, Bot, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Sparkles, Square, Zap, type LucideIcon } from "lucide-react"
 import { Markdown } from "@/components/chat/markdown"
 import { RunCard, RunNotices, StepList, usePricing } from "@/components/chat/run-steps"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
@@ -12,6 +12,8 @@ import { PricingModal } from "@/components/pricing-modal"
 import { ReportView } from "@/components/radar/report-view"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { useAccount } from "@/hooks/use-account"
+import { getFeishuBinding } from "@/lib/api/channels"
+import { DEMO_MODE } from "@/lib/demo"
 import { useAuthGate } from "@/hooks/use-auth-gate"
 import { useReportMonitors } from "@/hooks/use-report-monitors"
 import { useResource } from "@/hooks/use-resource"
@@ -266,6 +268,7 @@ function Welcome({ onSend }: { onSend: (text: string) => void }) {
       </span>
       <h1 className="mt-4 text-3xl font-semibold tracking-tight text-foreground">{t.welcomeTitle}</h1>
       <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">{t.welcomeText}</p>
+      <FeishuHint />
 
       {(freshest || alerts.length > 0) && <h2 className="mb-3 mt-8 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t.todayTitle}</h2>}
       <div className="grid gap-3 sm:grid-cols-2">
@@ -300,6 +303,31 @@ function Welcome({ onSend }: { onSend: (text: string) => void }) {
         })}
       </div>
     </div>
+  )
+}
+
+/** The same analyst answers in the team's Feishu group: where that is, or how to connect it. */
+function FeishuHint() {
+  const t = useT().channels.feishu
+  const { isAuthenticated } = useAccount()
+  const load = useCallback(() => getFeishuBinding(), [])
+  const binding = useResource(DEMO_MODE || isAuthenticated ? load : null).data
+  if (!binding) return null
+  const connected = binding.bound && binding.state === "active"
+  return (
+    <p className="mt-3 flex max-w-2xl flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+      <Send className="h-3.5 w-3.5 shrink-0" />
+      {connected ? (
+        t.askHintConnected(binding.chat_name || binding.chat_id || "")
+      ) : (
+        <>
+          {t.askHint}
+          <Link href="/channels" className="font-medium text-primary hover:text-primary-hover">
+            {t.askConnect}
+          </Link>
+        </>
+      )}
+    </p>
   )
 }
 

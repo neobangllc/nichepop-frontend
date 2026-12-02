@@ -3,6 +3,7 @@ import { billingEn } from './billing'
 import { referralsEn } from './referrals'
 import { statesEn } from './states'
 import { monitorManageEn } from './monitors'
+import { channelsEn } from './channels'
 import { dailyReportsEn } from './daily-reports'
 import { reportMonitorsEn } from './report-monitors'
 
@@ -74,7 +75,7 @@ export const en = {
     areasTitle: 'Ask AI, Reports, Monitors',
     areasText: 'Start with a question. Get a report when you want depth, and a monitor when you want it to keep going.',
     areas: [
-      { label: 'Ask AI', title: 'Ask anything, get answers with sources', text: 'Ask about your product, a competitor or a market. When a question deserves a closer look, the AI offers to write a report and you confirm.', link: 'Ask AI' },
+      { label: 'Ask AI', title: 'Ask anything, get answers with sources', text: 'Ask about your product, a competitor or a market. When a question deserves a closer look, the AI offers to write a report and you confirm. Connect Feishu and your team can ask it in the group too.', link: 'Ask AI' },
       { label: 'Reports', title: 'Every report you have generated', text: 'Each report is generated once and saved to your report history, so you can go back through them by date.', link: 'See past reports' },
       { label: 'Monitors', title: 'Anything on a schedule', text: 'Tell the AI “remind me every day” and it sets up a monitor with your brand, competitors and keywords filled in. You choose when it arrives and where: email or Feishu.', link: 'Open monitors' },
     ],
@@ -824,6 +825,7 @@ export const en = {
   referrals: referralsEn,
   states: statesEn,
   monitorManage: monitorManageEn,
+  channels: channelsEn,
   dailyReports: dailyReportsEn,
   reportMonitors: reportMonitorsEn,
   switcher: {
