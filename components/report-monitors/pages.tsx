@@ -4,7 +4,7 @@
 import { Suspense, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { ArrowLeft, Check, ChevronRight, Clock, Loader2, Mail, MessageSquare, Pause, Pencil, Play, Plus, Send, Trash2 } from "lucide-react"
+import { ArrowLeft, Check, ChevronRight, Clock, Loader2, Mail, MessageSquare, Pause, Pencil, Play, Plus, Send, Trash2, Zap } from "lucide-react"
 import { AccountGate, ApiErrorNotice } from "@/components/account/ui"
 import { ReportFrame, formatMoment } from "@/components/daily-reports/report-frame"
 import { ReportView } from "@/components/daily-reports/report-view"
@@ -16,16 +16,20 @@ import type { SectionKey } from "@/lib/api/daily-reports"
 import {
   createMonitor,
   deleteMonitor,
+  EVERY_HOURS,
+  MONITOR_LIMITS,
   foundNothing,
   limitCode,
   pauseMonitor,
   resumeMonitor,
+  runMonitorNow,
   updateMonitor,
   type MonitorChannel,
   type MonitorRun,
   type MonitorSettings,
   type ReportMonitor,
 } from "@/lib/api/report-monitors"
+import { parseMonitorPrefill } from "@/lib/data/ask-intents"
 import { DEMO_MODE } from "@/lib/demo"
 import type { Dictionary } from "@/lib/i18n/en"
 import { cn } from "@/lib/utils"
@@ -96,11 +100,12 @@ type RunKind = "found" | "quiet" | "failed"
 const kindOf = (run: MonitorRun): RunKind => (run.status !== "ready" ? "failed" : foundNothing(run) ? "quiet" : "found")
 
 /** Pause or resume, edit and delete; delete asks once more in place. */
-function MonitorActions({ monitor, onChanged, onDeleted }: { monitor: ReportMonitor; onChanged: () => void; onDeleted: () => void }) {
+function MonitorActions({ monitor, onChanged, onDeleted, onRan }: { monitor: ReportMonitor; onChanged: () => void; onDeleted: () => void; onRan: () => void }) {
   const t = useT().reportMonitors
   const locale = useLocale()
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  const [running, setRunning] = useState(false)
   const [problem, setProblem] = useState<{ error?: unknown; message?: string } | null>(null)
 
   const run = async (action: () => Promise<unknown>, after: () => void) => {
@@ -133,6 +138,26 @@ function MonitorActions({ monitor, onChanged, onDeleted }: { monitor: ReportMoni
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={busy || running}
+          onClick={async () => {
+            setRunning(true)
+            setProblem(null)
+            try {
+              await runMonitorNow(monitor.id, locale)
+              onRan()
+            } catch (error) {
+              setProblem(limitCode(error) === "INSUFFICIENT_CREDITS" ? { message: t.form.errors.noCredits } : { error })
+            } finally {
+              setRunning(false)
+            }
+          }}
+          className={cn(buttonStyles.secondary, "h-9")}
+        >
+          {running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+          {running ? t.runningNow : t.runNow}
+        </button>
         <button
           type="button"
           disabled={busy}
@@ -313,34 +338,33 @@ function Missing({ back, text }: { back: ReactNode; text: string }) {
 }
 
 /**
- * What the sentence came down to, as the reader confirmed it: the product, competitors, keywords
- * and platforms. Quiet on purpose: labels in a narrow column, values as paper pills, two columns
+ * What the sentence came down to, as the reader confirmed it: what is watched, what to look out
+ * for, and where. Quiet on purpose: labels in a narrow column, values as paper pills, two columns
  * on a wide card. The sentence above stays the loudest thing in the card.
  */
 function PlanFacts({ settings }: { settings: MonitorSettings }) {
   const dict = useT()
   const t = dict.reportMonitors
+  const pill = "inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-full bg-paper-2 px-2.5 text-xs text-foreground ring-1 ring-rule"
   const lists: [string, string[]][] = [
-    [t.plan.competitors, settings.competitors.map((c) => c.name)],
     [t.plan.keywords, settings.keywords],
     [t.plan.platforms, settings.platforms.map((p) => dict.dailyReports.platforms[p] ?? p)],
   ]
-  const pill = "inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-full bg-paper-2 px-2.5 text-xs text-foreground ring-1 ring-rule"
   return (
     <dl className="grid gap-x-8 gap-y-2.5 border-t border-border pt-3.5 sm:grid-cols-2">
-      <div className="flex items-baseline gap-3">
-        <dt className="w-12 shrink-0 text-xs text-muted-foreground">{t.plan.subject}</dt>
-        <dd className="min-w-0">
-          {settings.brand.name ? (
-            <span className={pill}>
-              <span className="font-medium">{settings.brand.name}</span>
-              {settings.brand.domain && <span className="text-muted-foreground">{settings.brand.domain}</span>}
-            </span>
-          ) : (
-            <span className="text-xs text-muted-foreground">{t.plan.topic}</span>
-          )}
-        </dd>
-      </div>
+      {settings.targets.length > 0 && (
+        <div className="flex items-baseline gap-3 sm:col-span-2">
+          <dt className="w-12 shrink-0 text-xs text-muted-foreground">{t.plan.targets}</dt>
+          <dd className="flex min-w-0 flex-wrap gap-1.5">
+            {settings.targets.map((target) => (
+              <span key={target.name} className={pill}>
+                <span className="font-medium">{target.name}</span>
+                {target.domain && <span className="text-muted-foreground">{target.domain}</span>}
+              </span>
+            ))}
+          </dd>
+        </div>
+      )}
       {lists
         .filter(([, values]) => values.length > 0)
         .map(([label, values]) => (
@@ -470,9 +494,23 @@ export function MonitorPage({ id }: { id: string }) {
   const back = <BackLink href="/monitors">{t.back}</BackLink>
   const m = monitor.data
   const credits = m?.paused && m.paused_reason === "credits"
+  // Bumped after a run started by hand, so the history is read again.
+  const [ranAt, setRanAt] = useState(0)
 
   return (
-    <Frame title={m?.name ?? t.title} action={m ? <MonitorActions monitor={m} onChanged={() => void monitor.reload()} onDeleted={() => router.push("/monitors")} /> : undefined}>
+    <Frame title={m?.name ?? t.title} action={
+        m ? (
+          <MonitorActions
+            monitor={m}
+            onChanged={() => void monitor.reload()}
+            onDeleted={() => router.push("/monitors")}
+            onRan={() => {
+              void monitor.reload()
+              setRanAt((n) => n + 1)
+            }}
+          />
+        ) : undefined
+      }>
       {monitor.error ? (
         <ErrorState error={monitor.error} onRetry={() => void monitor.reload()} />
       ) : monitor.loading && !m ? (
@@ -519,7 +557,7 @@ export function MonitorPage({ id }: { id: string }) {
             <h2 id="monitor-history-title" className="mb-3 text-xl font-semibold tracking-tight text-foreground">
               {t.history}
             </h2>
-            <History monitorId={id} />
+            <History key={ranAt} monitorId={id} />
           </section>
         </div>
       )}
@@ -557,14 +595,29 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
   )
 }
 
-/** The sentence Ask AI passes along when it offers to watch something (`?prompt=`). */
+/** What a link from Ask AI carries (lib/data/ask-intents.ts): the sentence, and the time and channels when the request named them. */
+function settingsFromLink(params: URLSearchParams): { prefill: Partial<MonitorSettings>; fromAsk: boolean } {
+  const link = parseMonitorPrefill(params)
+  if (!link) return { prefill: {}, fromAsk: false }
+  const prefill: Partial<MonitorSettings> = { question: link.prompt.slice(0, MONITOR_LIMITS.question) }
+  if (link.schedule) prefill.frequency = link.schedule
+  // Runs are on the hour: the minute is dropped.
+  if (link.hour !== undefined) prefill.hour = link.hour
+  if (link.weekdays?.length) prefill.weekdays = [...link.weekdays].sort((a, b) => a - b)
+  // An interval the backend does not run (5 hours) becomes the next one it does (6).
+  if (link.every) prefill.every_hours = EVERY_HOURS.find((h) => h >= (link.every as number)) ?? 12
+  if (link.channels.length) prefill.channels = link.channels
+  return { prefill, fromAsk: Boolean(link.prompt) }
+}
+
 function NewMonitor() {
   const t = useT().reportMonitors
   const locale = useLocale()
   const router = useRouter()
   const params = useSearchParams()
   const list = useReportMonitors()
-  const [initial] = useState(() => newMonitorSettings(locale, { question: (params.get("prompt") ?? "").trim().slice(0, 1000) }))
+  const [link] = useState(() => settingsFromLink(new URLSearchParams(params.toString())))
+  const [initial] = useState(() => newMonitorSettings(locale, link.prefill))
 
   return (
     <Frame title={t.form.newTitle} intro={t.intro}>
@@ -573,6 +626,7 @@ function NewMonitor() {
         <MonitorForm
           initial={initial}
           isNew
+          readAtOnce={link.fromAsk}
           minIntervalHours={list.data?.limits.min_interval_hours}
           cancelHref="/monitors"
           onSubmit={async (settings) => {

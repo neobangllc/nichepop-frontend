@@ -61,4 +61,9 @@ test("demo: product and market reports and nothing a monitor made, one being wri
     assert.ok(report, row.id);
     if (report.kind !== "daily") assert.ok(report.oneOff.report, row.id);
   }
+  // A deleted report leaves the list and can no longer be opened.
+  const gone = rows.find((r) => r.status === "ready")!;
+  await layer.deleteReport(gone.id);
+  assert.ok(!(await layer.listAllReports({}, "zh")).some((r) => r.id === gone.id));
+  assert.equal(await layer.getAnyReport(gone.id, "zh"), null);
 });

@@ -30,7 +30,7 @@ afterEach(() => {
   delete process.env.NEXT_PUBLIC_DEMO_MODE;
 });
 
-const settings = { name: "", question: "Tell me when Pingward changes its pricing", brand: { name: "" }, competitors: [{ name: "Pingward" }], keywords: ["pricing"], platforms: ["x" as const], locale: "en" as const, frequency: "hourly" as const, hour: 9, every_hours: 6, timezone: "UTC", channels: ["feishu" as const] };
+const settings = { name: "", question: "Tell me when Pingward changes its pricing", targets: [{ name: "Pingward" }], keywords: ["pricing"], platforms: ["x" as const], locale: "en" as const, frequency: "hourly" as const, hour: 9, every_hours: 6, timezone: "UTC", channels: ["feishu" as const] };
 
 test("the shortest time between runs, and a monitor's name from its sentence", () => {
   const layer = loadLayer();
@@ -71,7 +71,7 @@ test("the backend's monitor (#152) reads as a sentence, a time and channels; its
   assert.equal(limits.min_interval_hours, 6);
   const [monitor] = monitors;
   assert.equal(monitor.name, "Who is asking for a Ping…");
-  assert.deepEqual(monitor.settings, { name: "", question: "Who is asking for a Pingward alternative", brand: { name: "PagePulse", domain: undefined }, competitors: [], keywords: [], platforms: ["x"], locale: "zh", frequency: "daily", hour: 9, weekdays: undefined, every_hours: undefined, timezone: "UTC", channels: ["email"] });
+  assert.deepEqual(monitor.settings, { name: "", question: "Who is asking for a Pingward alternative", targets: [{ name: "PagePulse", domain: undefined }], keywords: [], platforms: ["x"], locale: "zh", frequency: "daily", hour: 9, weekdays: undefined, every_hours: undefined, timezone: "UTC", channels: ["email"] });
   assert.deepEqual(monitor.last_run, { id: "rpt_1", monitor_id: "rcfg_1", status: "ready", created_at: "2026-12-01T01:00:00Z", counts: { leads: 2 }, highlights: undefined });
 
   // A monitor's history: its own scheduled runs only.
@@ -103,19 +103,39 @@ test("demo: monitors with their latest finding, a history each, and a new one th
   assert.equal(created.last_run, null);
   assert.equal((await layer.listMonitors("zh")).monitors.length, 4);
   assert.deepEqual(await layer.listRuns(created.id), []);
+
+  // Running a monitor by hand adds a run to the front of its history and becomes its latest.
+  const before = await layer.listRuns(monitors[0].id);
+  const run = await layer.runMonitorNow(monitors[0].id, "zh");
+  const after = await layer.listRuns(monitors[0].id);
+  assert.deepEqual([after.length, after[0].id], [before.length + 1, run.id]);
+  assert.equal((await layer.getMonitor(monitors[0].id, "zh"))?.last_run?.id, run.id);
+  assert.ok(await layer.getRun(monitors[0].id, run.id));
 });
 
-test("demo: a sentence is read into a plan the reader confirms", () => {
+test("demo: a sentence is read into what to watch, what to look out for and where", () => {
   const layer = loadLayer({ demo: true });
-  const own = layer.demoPlan("海外有谁在讨论 pagepulse.dev，有没有人在找这类工具，顺便看看 Pingward", "zh");
-  assert.deepEqual([own.brand, own.competitors.map((c) => c.name), own.platforms], [{ name: "Pagepulse", domain: "pagepulse.dev" }, ["Pingward"], ["x", "reddit", "linkedin"]]);
+  const own = layer.demoPlan("海外有谁在讨论 pagepulse.dev，有没有人在找这类工具的替代品，顺便看看 Pingward", "zh");
+  assert.deepEqual([own.targets, own.keywords, own.platforms], [[{ name: "Pagepulse", domain: "pagepulse.dev" }, { name: "Pingward", domain: undefined }], ["找替代品"], ["x", "reddit", "linkedin"]]);
   const rivals = layer.demoPlan("Tell me when Pingward or StatusCake change their pricing on Reddit", "en");
-  assert.deepEqual([rivals.brand.name, rivals.competitors.map((c) => c.name), rivals.platforms], ["", ["Pingward", "StatusCake"], ["reddit"]]);
+  assert.deepEqual([rivals.targets.map((t) => t.name), rivals.keywords, rivals.platforms], [["Pingward", "StatusCake"], ["pricing"], ["reddit"]]);
+  // A sentence that names nobody is about a topic: the topic is what is watched.
   const topic = layer.demoPlan("每周一总结 AI agent 可观测性这个方向的新产品和讨论", "zh");
-  assert.equal(topic.brand.name, "");
-  assert.equal(topic.competitors.length, 0);
-  assert.equal(topic.keywords.length, 1);
-  for (const plan of [own, rivals, topic]) assert.ok(plan.summary.length > 10);
+  assert.deepEqual([topic.targets, topic.keywords], [[{ name: "AI agent 可观测性" }], ["新产品"]]);
+  for (const plan of [own, rivals, topic]) {
+    assert.ok(plan.targets.length > 0);
+    assert.ok(plan.summary.includes(plan.targets[0].name));
+  }
+});
+
+test("a save sends the targets, and also as the backend's brand and competitors", async () => {
+  const layer = loadLayer();
+  const row = { id: "rcfg_9", name: "", paused: false, created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", settings: { question: "q", targets: [{ name: "A" }, { name: "B", domain: "b.com" }], platforms: ["x"], locale: "en", frequency: "daily", hour: 9, timezone: "UTC", channels: [] } };
+  const calls = recordFetch(() => row);
+  const saved = await layer.createMonitor({ ...settings, targets: [{ name: "A" }, { name: "B", domain: "b.com" }] });
+  const body = calls[0].body as { targets: unknown; brand: unknown; competitors: unknown };
+  assert.deepEqual([body.targets, body.brand, body.competitors], [[{ name: "A" }, { name: "B", domain: "b.com" }], { name: "A" }, [{ name: "B", domain: "b.com" }]]);
+  assert.deepEqual(saved.settings.targets.map((t) => t.name), ["A", "B"]);
 });
 
 test("schedules in a few words, in both languages", () => {

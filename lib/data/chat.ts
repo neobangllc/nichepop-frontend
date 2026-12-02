@@ -1,5 +1,6 @@
-import type { ReportOffer, RunEvent } from '../api/agent'
+import type { Message, ReportOffer, RunEvent } from '../api/agent'
 import type { Locale } from '../i18n'
+import { detectSchedule, type MonitorPrefill } from './ask-intents'
 import type { RadarReport, ReportKind } from '../types'
 import { OFFERED_KINDS, REPORT_PLANS, getFollowUps, offeredKind, reportFor, reportPoints } from './reports'
 
@@ -50,6 +51,8 @@ export type ChatMessage =
   /** The message was a report subject: the analyst offers a report and what it costs. `kind` is the one picked. */
   | { id: string; role: 'ai'; type: 'offer'; offer: ReportOffer; kind: ReportKind }
   | ({ id: string; role: 'report'; kind: ReportKind; subject: string; reportId?: string; report?: RadarReport } & RunState)
+  /** The message asked for something on a schedule (lib/data/ask-intents.ts): the analyst offers a monitor prefilled from it. */
+  | { id: string; role: 'ai'; type: 'monitor_offer'; question: string; prefill: MonitorPrefill }
   /** After a report: follow-up questions and the offer to add it to monitors. */
   | { id: string; role: 'ai'; type: 'followup'; kind: ReportKind; reportId: string; followUps: string[] }
 
@@ -57,9 +60,45 @@ export type RunMessage = Extract<ChatMessage, RunState>
 
 export interface Conversation {
   id: string
+  /** The name the reader gave it, or the account's saved title; without one the first question names it. */
+  title?: string
   messages: ChatMessage[]
   updatedAt: number
   demo?: boolean
+  /** Saved on the account and not opened in this visit yet: its messages are fetched when it is opened. */
+  remote?: boolean
+}
+
+const done = (points = 0): RunState => ({ status: 'done', steps: [], notices: [], points, refunded: 0 })
+const payloadOf = (message: Message) => (message.payload && typeof message.payload === 'object' ? (message.payload as Record<string, unknown>) : {})
+const isKind = (value: unknown): value is ReportKind => value === 'keyword' || value === 'idea' || value === 'product' || value === 'market'
+
+/**
+ * A saved conversation's messages (GET …/conversations/:id/messages) as the page shows them:
+ * questions and replies, a report offer, the report (its body is fetched by id afterwards), and
+ * the follow-ups. The request that confirmed an offer is not shown: the report stands for it.
+ */
+export function messagesFromServer(messages: Message[]): ChatMessage[] {
+  const out: ChatMessage[] = []
+  for (const message of [...messages].sort((a, b) => a.sequence - b.sequence)) {
+    const payload = payloadOf(message)
+    if (message.type === 'report_request') continue
+    if (message.type === 'report_offer' && isKind(payload.kind)) {
+      const offer = payload as unknown as ReportOffer
+      out.push({ id: message.id, role: 'ai', type: 'offer', offer: { ...offer, kinds: offer.kinds ?? [] }, kind: offeredKind(offer.kind) })
+    } else if (message.type === 'report' && isKind(payload.kind) && typeof payload.report_id === 'string') {
+      out.push({ id: message.id, role: 'report', kind: payload.kind, subject: String(payload.subject ?? message.content), reportId: payload.report_id, runId: message.run_id, ...done() })
+    } else if (message.type === 'report_followup') {
+      const report = [...out].reverse().find((m) => m.role === 'report')
+      const followUps = Array.isArray(payload.follow_ups) ? payload.follow_ups.map(String) : message.content.split('\n').filter(Boolean)
+      if (report && report.role === 'report' && report.reportId) out.push({ id: message.id, role: 'ai', type: 'followup', kind: report.kind, reportId: report.reportId, followUps })
+    } else if (message.role === 'user') {
+      out.push({ id: message.id, role: 'user', text: message.content })
+    } else if (message.content) {
+      out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, sources: [], runId: message.run_id, ...done() })
+    }
+  }
+  return out
 }
 
 export const newMessageId = () => `m-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
@@ -178,8 +217,35 @@ const SEEDS: { kind: ReportKind; query: string; hoursAgo: number }[] = [
   { kind: 'market', query: '', hoursAgo: 50 },
 ]
 
-/** Demo builds: one finished conversation per report kind, so the chat never starts empty-handed. */
+/** Demo: a request for something on a schedule, answered with the offer to make it a monitor. */
+export const SCHEDULE_EXAMPLE: Record<Locale, string> = {
+  zh: '每天早上 9 点提醒我 Pingward 和 StatusCake 有没有调价或发新版本，发到飞书',
+  en: 'Every morning at 9am tell me if Pingward or StatusCake changed their pricing or shipped a release, via Feishu',
+}
+
+function scheduleSeed(locale: Locale, now: number): Conversation[] {
+  const question = SCHEDULE_EXAMPLE[locale]
+  const prefill = detectSchedule(question)
+  if (!prefill) return []
+  return [
+    {
+      id: 'c-schedule',
+      demo: true,
+      updatedAt: now - 5 * 3_600_000,
+      messages: [
+        { id: 'c-schedule-1', role: 'user', text: question },
+        { id: 'c-schedule-2', role: 'ai', type: 'monitor_offer', question, prefill },
+      ],
+    },
+  ]
+}
+
+/** Demo builds: one finished conversation per report kind and one scheduled request, so the chat never starts empty-handed. */
 export function getSeedConversations(locale: Locale = 'en', now = Date.UTC(2026, 9, 18, 12)): Conversation[] {
+  return [...scheduleSeed(locale, now), ...reportSeeds(locale, now)]
+}
+
+function reportSeeds(locale: Locale, now: number): Conversation[] {
   return SEEDS.map(({ kind, query, hoursAgo }) => {
     const report = reportFor(query, kind, locale)
     const points = reportPoints(kind)

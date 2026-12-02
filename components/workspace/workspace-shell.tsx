@@ -3,8 +3,8 @@
 
 import { Suspense, useEffect, useState, type ReactNode } from "react"
 import Link from "next/link"
-import { usePathname, useSearchParams } from "next/navigation"
-import { ArrowUpRight, Bell, Bot, Eye, Lightbulb, LogIn, Map, Menu, MessageSquare, Newspaper, Package, Plus, Search, Sparkles, X, type LucideIcon } from "lucide-react"
+import { usePathname } from "next/navigation"
+import { ArrowUpRight, Bell, Bot, Eye, LogIn, Menu, Newspaper, Plus, Sparkles, X } from "lucide-react"
 import { BrandMark } from "@/components/brand-logo"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import LoginDialog from "@/components/LoginDialog"
@@ -13,14 +13,12 @@ import { useAccount } from "@/hooks/use-account"
 import { usePlan, usePoints } from "@/components/monitors/use-plan"
 import { PricingModal } from "@/components/pricing-modal"
 import { buttonStyles } from "@/components/radar/ui"
-import type { Conversation } from "@/lib/data/chat"
 import { DEMO_MODE } from "@/lib/demo"
 import { localizedHref } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
-import type { ReportKind } from "@/lib/types"
+import { RecentChats } from "./chat-list"
 import { useChatStore } from "./chat-store"
 
-const KIND_ICONS: Record<ReportKind, LucideIcon> = { keyword: Search, idea: Lightbulb, product: Package, market: Map }
 
 function useNavItems() {
   const t = useT()
@@ -30,45 +28,6 @@ function useNavItems() {
     { label: t.dailyReports.nav, href: "/reports", icon: Newspaper },
     { label: t.appHeader.monitors, href: "/monitors", icon: Eye },
   ]
-}
-
-/** First user message of a conversation, in the reader's language for seeded starters. */
-export function conversationTitle(conversation: Conversation, starters: Record<string, string>, fallback: string) {
-  const first = conversation.messages.find((m) => m.role === "user")
-  if (!first || first.role !== "user") return fallback
-  return "starter" in first ? starters[first.starter] : first.text
-}
-
-function RecentChats({ onNavigate }: { onNavigate?: () => void }) {
-  const t = useT()
-  const pathname = usePathname()
-  const searchParams = useSearchParams()
-  const { conversations } = useChatStore()
-  const activeId = pathname === "/ask" ? searchParams.get("c") : null
-
-  return (
-    <ul className="space-y-0.5">
-      {conversations.slice(0, 8).map((c) => {
-        const report = [...c.messages].reverse().find((m) => m.role === "report")
-        const Icon = report && report.role === "report" ? KIND_ICONS[report.kind] : MessageSquare
-        return (
-          <li key={c.id}>
-            <Link
-              href={`/ask?c=${c.id}`}
-              onClick={onNavigate}
-              className={cn(
-                "flex items-center gap-2 rounded-full px-3 py-1.5 text-sm transition-colors",
-                c.id === activeId ? "bg-raised font-medium text-foreground ring-1 ring-rule" : "text-body hover:bg-paper-3 hover:text-foreground",
-              )}
-            >
-              <Icon className="h-3.5 w-3.5 shrink-0 opacity-70" />
-              <span className="min-w-0 truncate">{conversationTitle(c, t.ask.starters, t.workspace.newChat)}</span>
-            </Link>
-          </li>
-        )
-      })}
-    </ul>
-  )
 }
 
 function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () => void; onUpgrade: () => void; onSignIn: () => void }) {
@@ -264,7 +223,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         })}
       </nav>
 
-      <PricingModal open={showPricing} onOpenChange={setShowPricing} feature={t.radar.upgradeFeature} />
+      <PricingModal open={showPricing} onOpenChange={setShowPricing} />
       <LoginDialog open={showLogin} onClose={() => setShowLogin(false)} />
     </div>
   )

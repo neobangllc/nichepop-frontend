@@ -5,9 +5,11 @@
  *
  * The calls follow backend #152 (docs/report-monitors.md): /reports/monitors, with the sentence
  * in `question`. Four things this page is designed for are not in that backend yet:
- *  - reading the sentence into a plan (`POST /reports/monitors/plan`): who or what it is about,
- *    competitors, keywords and platforms, which the reader confirms before the monitor starts,
- *  - a monitor about a topic, with no brand (the backend still asks for a brand name),
+ *  - reading the sentence into a plan (`POST /reports/monitors/plan`): what to watch, what to look
+ *    out for and where, which the reader confirms before the monitor starts,
+ *  - `targets`: what is watched can be a product, a competitor, a person or a topic, so it is one
+ *    list and not "a brand and its competitors". Until the backend takes `targets`, a save also
+ *    sends the first target as `brand` and the others as `competitors`,
  *  - a monitor's own history (`GET /reports?monitor_id=`; until then rows are filtered here),
  *  - `highlights` on a run (until then the page shows the counts of each section).
  * The lead monitors of lib/api/monitors.ts are another, older thing.
@@ -28,16 +30,21 @@ export type MonitorFrequency = 'daily' | 'weekly' | 'hourly'
 /** The intervals the backend runs: divisors of 24, so the hours are the same every day. */
 export const EVERY_HOURS = [1, 2, 3, 4, 6, 8, 12] as const
 
-export const MONITOR_LIMITS = { name: 80, question: 1000, subject: 80, competitors: 5, keywords: 10, keyword: 60 } as const
+export const MONITOR_LIMITS = { name: 80, question: 1000, targets: 6, target: 80, keywords: 10, keyword: 60 } as const
+
+/** Something a monitor watches: a product, a competitor, a person, a topic. Its site when it has one. */
+export interface MonitorTarget {
+  name: string
+  domain?: string
+}
 
 /**
- * What the sentence comes down to, worked out by the AI and confirmed (or changed) by the reader.
- * The fields are the backend's: a brand, competitors, keywords and platforms.
+ * What the sentence comes down to, worked out by the AI and confirmed (or changed) by the reader:
+ * what to watch (at least one target), what to look out for, and where.
  */
 export interface MonitorPlan {
-  /** The product or brand it is about; no name when the sentence is about a topic. */
-  brand: { name: string; domain?: string }
-  competitors: { name: string; domain?: string }[]
+  targets: MonitorTarget[]
+  /** What to look out for about them: "pricing", "alternative", "新版本". May be empty. */
   keywords: string[]
   platforms: ReportPlatform[]
 }
@@ -164,8 +171,14 @@ const DEMO_RUNS: Record<string, [number, Variant][]> = {
 }
 
 const demoReports = new Map<string, DailyReport>()
+// Runs the reader started by hand in this visit, newest first.
+const demoManualRuns = new Map<string, DailyReport[]>()
 
 function demoReportsOf(monitorId: string): DailyReport[] {
+  return [...(demoManualRuns.get(monitorId) ?? []), ...demoScheduledRuns(monitorId)]
+}
+
+function demoScheduledRuns(monitorId: string): DailyReport[] {
   return (DEMO_RUNS[monitorId] ?? []).map(([hours, variant], i) => {
     const id = `${monitorId}_run_${i}`
     let report = demoReports.get(id)
@@ -215,9 +228,8 @@ function demoList(locale: Locale): ReportMonitor[] {
           ...base,
           name: 'PagePulse',
           question: zh ? '每天看看海外有谁在讨论 PagePulse，有没有人在找这类监控工具，竞品有什么新动作' : 'Every day, who is talking about PagePulse, who is looking for a tool like it, and what its competitors are up to',
-          brand: { name: 'PagePulse', domain: 'pagepulse.dev' },
-          competitors: [{ name: 'Pingward', domain: 'pingward.com' }, { name: 'StatusCake', domain: 'statuscake.com' }],
-          keywords: ['uptime monitoring', 'status page'],
+          targets: [{ name: 'PagePulse', domain: 'pagepulse.dev' }, { name: 'Pingward', domain: 'pingward.com' }, { name: 'StatusCake', domain: 'statuscake.com' }],
+          keywords: zh ? ['找替代品', '求推荐'] : ['alternative', 'recommendation'],
           frequency: 'daily',
           channels: ['email', 'feishu'],
         },
@@ -229,9 +241,8 @@ function demoList(locale: Locale): ReportMonitor[] {
           ...base,
           name: zh ? '竞品调价和新版本' : 'Competitor pricing and releases',
           question: zh ? 'Pingward 和 StatusCake 有没有调价或发新版本，有的话提醒我' : 'Tell me when Pingward or StatusCake change their pricing or ship a new version',
-          brand: { name: 'PagePulse', domain: 'pagepulse.dev' },
-          competitors: [{ name: 'Pingward', domain: 'pingward.com' }, { name: 'StatusCake', domain: 'statuscake.com' }],
-          keywords: ['pricing', 'changelog'],
+          targets: [{ name: 'Pingward', domain: 'pingward.com' }, { name: 'StatusCake', domain: 'statuscake.com' }],
+          keywords: zh ? ['调价', '新版本'] : ['pricing', 'release'],
           platforms: ['x', 'reddit'],
           frequency: 'hourly',
           every_hours: 6,
@@ -245,9 +256,8 @@ function demoList(locale: Locale): ReportMonitor[] {
           ...base,
           name: zh ? 'AI agent 可观测性周报' : 'AI agent observability, weekly',
           question: zh ? '每周一总结 AI agent 可观测性这个方向的新产品和讨论' : 'Every Monday, sum up the new products and discussions around AI agent observability',
-          brand: { name: '' },
-          competitors: [],
-          keywords: ['ai agent observability', 'llm tracing'],
+          targets: [{ name: zh ? 'AI agent 可观测性' : 'AI agent observability' }],
+          keywords: zh ? ['新产品', '融资'] : ['new product', 'funding'],
           platforms: ['x', 'linkedin', 'hn'],
           frequency: 'weekly',
           weekdays: [1],
@@ -288,9 +298,15 @@ const notFound = (error: unknown) => (error instanceof ApiError && error.status 
 
 /** The backend's monitor: its settings carry more than this page sets, and its latest run is `last_report`. */
 type ApiMonitor = Omit<ReportMonitor, 'last_run' | 'settings'> & {
-  settings: Partial<Omit<MonitorSettings, 'platforms'>> & { frequency?: string; channels?: string[] | null; platforms?: string[] | null }
+  settings: Partial<Omit<MonitorSettings, 'platforms'>> & { frequency?: string; channels?: string[] | null; platforms?: string[] | null; brand?: MonitorTarget | null; competitors?: MonitorTarget[] | null }
   last_report?: { id: string; status: string; created_at: string; counts?: MonitorRun['counts']; highlights?: string[] } | null
   last_run?: MonitorRun | null
+}
+
+/** What is sent on a save: the settings, with the targets also as the backend's `brand` and `competitors`. */
+function toApi(settings: MonitorSettings) {
+  const [first, ...rest] = settings.targets
+  return { ...settings, brand: first ?? { name: '' }, competitors: rest }
 }
 
 function fromApi(row: ApiMonitor): ReportMonitor {
@@ -298,8 +314,8 @@ function fromApi(row: ApiMonitor): ReportMonitor {
   const settings: MonitorSettings = {
     name: s.name ?? '',
     question: s.question ?? '',
-    brand: { name: s.brand?.name ?? '', domain: s.brand?.domain },
-    competitors: s.competitors ?? [],
+    // A backend that does not know `targets` yet: its brand and competitors are the targets.
+    targets: (s.targets?.length ? s.targets : [s.brand, ...(s.competitors ?? [])]).filter((t): t is MonitorTarget => Boolean(t?.name?.trim())).map((t) => ({ name: t.name, domain: t.domain || undefined })),
     keywords: s.keywords ?? [],
     platforms: (s.platforms ?? []).filter((p): p is ReportPlatform => (REPORT_PLATFORMS as string[]).includes(p)),
     locale: s.locale === 'zh' ? 'zh' : 'en',
@@ -329,9 +345,9 @@ const DOMAIN = /\b([a-z0-9][a-z0-9-]*)\.(com|io|dev|app|ai|net|org|co)\b/gi
 const NOT_NAMES = /^(I|AI|Tell|Who|What|When|Every|New|Is|Are|The|A|An|And|Or|On|In|X|Twitter|Reddit|LinkedIn|Hacker|News|HN|Bluesky|Product|Hunt|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Feishu|Email)$/
 
 /**
- * Demo stand-in for the AI reading a sentence: domains and capitalised names are the product and
- * its competitors, platforms named in the sentence are the ones watched, and a sentence that names
- * nobody is about a topic.
+ * Demo stand-in for the AI reading a sentence: domains and capitalised names are the targets, a
+ * sentence that names nobody is about a topic (the topic is the target), and platforms named in
+ * the sentence are the ones watched.
  */
 export function demoPlan(question: string, locale: Locale): PlanSuggestion {
   const zh = locale === 'zh'
@@ -346,29 +362,31 @@ export function demoPlan(question: string, locale: Locale): PlanSuggestion {
   })
   const named = PLATFORM_WORDS.filter(([word]) => word.test(text)).map(([, platform]) => platform)
   const platforms: ReportPlatform[] = named.length > 0 ? named : ['x', 'reddit', 'linkedin']
-  // A sentence about a rival's pricing or releases has no product of the reader's own: every name is a competitor.
-  const aboutRivals = /调价|涨价|新版本|发布|pricing|price|release|ship|launch/i.test(text) && subjects.length > 0 && !/我的|我们|\bmy\b|\bour\b/i.test(text)
-  const brand = aboutRivals ? { name: '' } : subjects[0] ?? { name: '' }
-  const competitors = (aboutRivals ? subjects : subjects.slice(1)).slice(0, MONITOR_LIMITS.competitors)
+  // What the sentence wants to hear about, when it says so.
+  const WATCH: [RegExp, string, string][] = [
+    [/调价|涨价|降价|pricing|price/i, '调价', 'pricing'],
+    [/新版本|发布|上线|release|ship|launch/i, '新版本', 'release'],
+    [/替代|alternative/i, '找替代品', 'alternative'],
+    [/推荐|recommend/i, '求推荐', 'recommendation'],
+    [/吐槽|抱怨|差评|complain/i, '吐槽', 'complaint'],
+    [/新产品|new products?/i, '新产品', 'new product'],
+  ]
+  const keywords = WATCH.filter(([word]) => word.test(text)).map(([, zhWord, enWord]) => (zh ? zhWord : enWord))
+  // A sentence that names nobody is about a topic: the topic is the target.
   const topic = withoutDomains
-    .replace(/^(每天|每周[一二三四五六日天]?|每隔?\s*\d+\s*小时|every (day|week|monday|\d+ hours?)|tell me when|告诉我|提醒我)[，,:：\s]*/i, '')
+    .replace(/^(每天|每周[一二三四五六日天]?|每隔?\s*\d+\s*小时|every (day|week|monday|\d+ hours?)|tell me (when|about)|告诉我|提醒我)[，,:：\s]*/i, '')
+    .replace(/^(总结|看看|关注|盯着?|new products and discussions (around|about|on)|what is new (in|about))\s*/i, '')
+    .replace(/(这个)?(方向|赛道|领域|话题)?(的|上)?(新产品|讨论|动态|情况|进展)(和(新产品|讨论|动态))?$/u, '')
+    .replace(/(这个)?(方向|赛道|领域)$/u, '')
     .replace(/[。.!！?？]+$/u, '')
     .trim()
-  const keywords = subjects.length === 0 && topic ? [topic.slice(0, MONITOR_LIMITS.keyword)] : aboutRivals ? (zh ? ['调价', '新版本'] : ['pricing', 'release']) : []
+  const targets: MonitorTarget[] = (subjects.length > 0 ? subjects : topic ? [{ name: topic.slice(0, MONITOR_LIMITS.target) }] : []).slice(0, MONITOR_LIMITS.targets)
   const list = (items: string[]) => items.join(zh ? '、' : ', ')
   const where = list(platforms.map((p) => ({ x: 'X', reddit: 'Reddit', linkedin: 'LinkedIn', hn: 'Hacker News', bluesky: 'Bluesky', producthunt: 'Product Hunt' })[p]))
-  const summary = brand.name
-    ? zh
-      ? `我理解你想盯 ${brand.name}${competitors.length ? `，同时留意 ${list(competitors.map((c) => c.name))}` : ''}。我会在 ${where} 上找提到它们的帖子、在找这类产品的人，以及竞品的新动作。`
-      : `You want to keep an eye on ${brand.name}${competitors.length ? `, with ${list(competitors.map((c) => c.name))} as competitors` : ''}. I will look on ${where} for posts that mention them, people looking for a product like it, and what the competitors do.`
-    : competitors.length
-      ? zh
-        ? `我理解你想盯 ${list(competitors.map((c) => c.name))} 的动作。我会在 ${where} 上找它们的调价、新版本，以及用户的反应。`
-        : `You want to follow what ${list(competitors.map((c) => c.name))} do. I will look on ${where} for their pricing changes, releases, and how people react.`
-      : zh
-        ? `我理解你想盯一个方向，而不是某个产品。我会在 ${where} 上按下面的关键词找新产品和讨论。`
-        : `You want to follow a topic, not one product. I will look on ${where} for new products and discussions matching the keywords below.`
-  return { brand, competitors, keywords, platforms, summary }
+  const who = list(targets.map((t) => t.name))
+  const what = keywords.length ? list(keywords) : zh ? '相关的新讨论' : 'new discussions about it'
+  const summary = zh ? `我理解你想盯 ${who}，特别留意：${what}。我会在 ${where} 上找。有不对的地方直接在下面改。` : `You want to watch ${who}, looking out for: ${what}. I will look on ${where}. Change anything below that is off.`
+  return { targets, keywords, platforms, summary }
 }
 
 /**
@@ -410,7 +428,7 @@ export function getMonitor(id: string, locale: Locale = 'en'): Promise<ReportMon
 export function createMonitor(settings: MonitorSettings): Promise<ReportMonitor> {
   return demoOr(
     () => demoSave(null, settings, settings.locale),
-    async () => fromApi(await apiClient.post<ApiMonitor>('/reports/monitors', settings)),
+    async () => fromApi(await apiClient.post<ApiMonitor>('/reports/monitors', toApi(settings))),
   )
 }
 
@@ -418,7 +436,7 @@ export function createMonitor(settings: MonitorSettings): Promise<ReportMonitor>
 export function updateMonitor(id: string, settings: MonitorSettings): Promise<ReportMonitor> {
   return demoOr(
     () => demoSave(id, settings, settings.locale),
-    async () => fromApi(await apiClient.put<ApiMonitor>(`/reports/monitors/${segment(id)}`, settings)),
+    async () => fromApi(await apiClient.put<ApiMonitor>(`/reports/monitors/${segment(id)}`, toApi(settings))),
   )
 }
 
@@ -447,6 +465,27 @@ export function deleteMonitor(id: string, locale: Locale = 'en'): Promise<void> 
       await apiClient.delete(`/reports/monitors/${segment(id)}`)
     },
   )
+}
+
+/**
+ * Runs a monitor once now, without waiting for its time, and answers the run. A new monitor is
+ * worth nothing until its first run shows what it finds. `POST /reports/monitors/:id/run` is what
+ * the page calls; the backend does not have it yet. A paused monitor can be run by hand too.
+ */
+export function runMonitorNow(id: string, locale: Locale = 'en'): Promise<MonitorRun> {
+  if (DEMO_MODE) {
+    return new Promise((resolve) =>
+      setTimeout(() => {
+        const manual = demoManualRuns.get(id) ?? []
+        const report = demoRunReport(`${id}_manual_${manual.length}`, id, 0, manual.length % 2 === 0 ? 'leads' : 'empty')
+        demoManualRuns.set(id, [report, ...manual])
+        const run = runOf(report, id)
+        if (demoList(locale).some((m) => m.id === id)) demoPatch(id, { last_run: run, last_run_at: run.created_at }, locale)
+        resolve(run)
+      }, 1400),
+    )
+  }
+  return apiClient.post<MonitorRun>(`/reports/monitors/${segment(id)}/run`)
 }
 
 /** A monitor's runs, newest first; `before` is the last row's `created_at`. */
