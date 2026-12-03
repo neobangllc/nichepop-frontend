@@ -63,6 +63,11 @@ export interface FollowOptions {
   retries?: number
   /** Waits before reopening; tests make it instant. */
   wait?: (attempt: number) => Promise<void>
+  /** A run picked up again from an event on: its id (no `run.created` will come) and that event's id. */
+  runId?: string
+  after?: string
+  /** Closing it ends the reading quietly: no reopening, no error. The run goes on. */
+  signal?: AbortSignal
 }
 
 /** Thrown when the stream dropped and could not be picked up again. */
@@ -80,9 +85,9 @@ const pause = (attempt: number) => new Promise<void>((resolve) => setTimeout(res
  * (`run.created`); without it a dropped stream cannot be picked up.
  */
 export async function followRun(first: Response, options: FollowOptions): Promise<void> {
-  const { onMessage, reopen, retries = 5, wait = pause } = options
-  let runId = ''
-  let after = ''
+  const { onMessage, reopen, retries = 5, wait = pause, signal } = options
+  let runId = options.runId ?? ''
+  let after = options.after ?? ''
   let response = first
   let failures = 0
   while (true) {
@@ -106,11 +111,12 @@ export async function followRun(first: Response, options: FollowOptions): Promis
     } catch {
       // A dropped connection: reopened below.
     }
-    if (ended) return
+    if (ended || signal?.aborted) return
     if (!runId) throw new StreamLostError()
     failures = progressed ? 1 : failures + 1
     if (failures > retries) throw new StreamLostError()
     await wait(failures)
+    if (signal?.aborted) return
     try {
       response = await reopen(runId, after)
     } catch {

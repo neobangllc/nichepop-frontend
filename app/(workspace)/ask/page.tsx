@@ -21,12 +21,12 @@ import { useReportMonitors } from "@/hooks/use-report-monitors"
 import { useResource } from "@/hooks/use-resource"
 import { useChatStore } from "@/components/workspace/chat-store"
 import { ApiError } from "@/lib/api"
-import { cancelRun, createConversation, resumeRun, streamMessage, type RunEvent, type StreamOptions } from "@/lib/api/agent"
+import { cancelRun, createConversation, resumeRun, streamMessage, type StreamOptions } from "@/lib/api/agent"
 import { errorCode } from "@/lib/api/client"
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { StreamLostError } from "@/lib/api/run-stream"
 import { monitorFor } from "@/lib/data/ask-intents"
-import { SCHEDULE_EXAMPLE, applyRunEvent, failRun, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
+import { SCHEDULE_EXAMPLE, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
 import { OFFERED_KINDS, REPORT_PLANS } from "@/lib/data/reports"
@@ -65,12 +65,11 @@ export default function AskPage() {
 function ChatWorkspace() {
   const searchParams = useSearchParams()
   const router = useRouter()
-  const locale = useLocale()
   const t = useT()
   const ta = t.ask
-  const { ready, refresh, isAuthenticated } = useAccount()
+  const { ready, isAuthenticated } = useAccount()
   const { gate, dialog } = useAuthGate()
-  const { conversations, updateConversation, openConversation, spent, spend } = useChatStore()
+  const { conversations, updateConversation, openConversation, spent, followRun, isFollowing } = useChatStore()
   const pricing = usePricing()
 
   const [draft, setDraft] = useState("")
@@ -112,41 +111,21 @@ function ChatWorkspace() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" })
   }, [progress])
 
-  // Messages whose run this page is reading, so a run is never followed twice.
-  const following = useRef(new Set<string>())
-
-  /** Follows a run into the message it writes, then reloads the balance from the server. */
+  /** Follows a run into the message it writes: once for the whole workspace (components/workspace/chat-store.tsx). */
   const follow = useCallback(
-    async (conversationId: string, messageId: string, start: (options: StreamOptions) => Promise<void>) => {
-      following.current.add(messageId)
-      let last = ""
-      const onEvent = (event: RunEvent) => {
-        last = event.type
-        updateConversation(conversationId, (messages) => applyRunEvent(messages, messageId, event))
-        if (event.type === "run.completed" && event.data.credits_charged) spend(event.data.credits_charged)
-      }
-      try {
-        await start({ onEvent, locale })
-      } catch (error) {
-        updateConversation(conversationId, (messages) => failRun(messages, messageId, runError(error)))
-      } finally {
-        following.current.delete(messageId)
-        void refresh()
-        // A lookup still running when a run stops is charged and refunded after its last event; read the balance again.
-        if (last === "run.canceled" || last === "run.failed") setTimeout(() => void refresh(), 15_000)
-      }
-    },
-    [locale, refresh, spend, updateConversation],
+    (conversationId: string, messageId: string, start: (options: StreamOptions, after?: string) => Promise<void>) => followRun(conversationId, messageId, start, runError),
+    [followRun],
   )
 
   // A run still going when the conversation was opened (a reload, another tab): read its events again
   // from the start, so its steps and text come back and the reply or report arrives here when it is done.
-  const pending = active?.messages.find((m): m is RunMessage => isRunMessage(m) && m.status === "running" && Boolean(m.runId) && !following.current.has(m.id))
+  // One already being read (this visit started it, or the page was left and opened again) is not read twice.
+  const pending = active?.messages.find((m): m is RunMessage => isRunMessage(m) && m.status === "running" && Boolean(m.runId) && !isFollowing(m.id))
   useEffect(() => {
-    if (!active || !pending?.runId || following.current.has(pending.id)) return
+    if (!active || !pending?.runId || isFollowing(pending.id)) return
     const runId = pending.runId
-    void follow(active.id, pending.id, (options) => resumeRun(runId, options))
-  }, [active, pending, follow])
+    void follow(active.id, pending.id, (options, after) => resumeRun(runId, options, after))
+  }, [active, pending, follow, isFollowing])
 
   /**
    * Sends a question. Everything goes to the backend, which decides whether to answer, suggest a

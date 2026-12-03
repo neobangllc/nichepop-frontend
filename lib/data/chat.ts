@@ -133,9 +133,13 @@ export const newRun = (): RunState => ({ status: 'running', steps: [], notices: 
  * The run a saved conversation still has going (GET …/conversations/:id `active_run`), as the message
  * it is writing: a report, or a reply. Empty until its events are read again from the start
  * (GET …/runs/:id/events), so a reloaded page shows it running and then delivered, not missing.
+ * `saved`: the messages read with it.
  */
-export function activeRunMessage(run: Run | null | undefined): RunMessage | null {
+export function activeRunMessage(run: Run | null | undefined, saved: Message[] = []): RunMessage | null {
   if (!run || (run.status !== 'running' && run.status !== 'queued')) return null
+  // The conversation and its messages are read side by side: a run that ended in between has its
+  // reply (or report, or offer) saved already, and is not shown a second time.
+  if (saved.some((message) => message.run_id === run.id && message.role !== 'user')) return null
   const id = `run-${run.id}`
   if (run.purpose === 'report' && isKind(run.report_kind)) return { id, role: 'report', kind: run.report_kind, subject: run.subject ?? '', ...newRun(), runId: run.id }
   return { id, role: 'ai', type: 'text', text: '', sources: [], ...newRun(), runId: run.id }

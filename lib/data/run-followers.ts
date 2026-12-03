@@ -1,0 +1,90 @@
+import type { RunEvent } from '../api/agent'
+
+/** What a reading needs: where to start (the last event already shown) and how to stop. */
+export interface FollowStart {
+  signal: AbortSignal
+  onEvent: (event: RunEvent) => void
+  /** The last event of this run already shown: a reading picked up again starts after it. */
+  after?: string
+}
+
+export interface FollowHandlers {
+  onEvent: (event: RunEvent) => void
+  /** The reading failed (a refusal, a lost stream). Not called when it was closed on purpose. */
+  onError: (error: unknown) => void
+  /** The reading reached its end (not closed on purpose); `last` is the type of the last event. */
+  onEnd: (last: string) => void
+}
+
+interface Reading {
+  conversationId: string
+  controller: AbortController
+}
+
+/**
+ * The runs being read, for the whole workspace (components/workspace/chat-store.tsx), not one page:
+ * each message's run is read by one stream at most, however often the reader leaves the
+ * conversation and comes back. Leaving closes the streams of that conversation; coming back picks
+ * each run up after the last event already shown, so nothing is applied twice.
+ */
+export class RunFollowers {
+  private readings = new Map<string, Reading>()
+  private lastEvent = new Map<string, string>()
+
+  isFollowing(messageId: string): boolean {
+    return this.readings.has(messageId)
+  }
+
+  /** The last event shown for a message whose reading was closed, if any. */
+  lastEventId(messageId: string): string | undefined {
+    return this.lastEvent.get(messageId)
+  }
+
+  /** Reads a message's run unless it is already being read. Resolves when the reading ends or is closed. */
+  async follow(conversationId: string, messageId: string, start: (options: FollowStart) => Promise<void>, handlers: FollowHandlers): Promise<void> {
+    if (this.readings.has(messageId)) return
+    const controller = new AbortController()
+    this.readings.set(messageId, { conversationId, controller })
+    let last = ''
+    try {
+      await start({
+        signal: controller.signal,
+        after: this.lastEvent.get(messageId),
+        onEvent: (event) => {
+          // A late event of a closed reading would be shown again when the run is picked up.
+          if (controller.signal.aborted) return
+          if (event.id) this.lastEvent.set(messageId, event.id)
+          last = event.type
+          handlers.onEvent(event)
+        },
+      })
+    } catch (error) {
+      if (!controller.signal.aborted) handlers.onError(error)
+    } finally {
+      if (this.readings.get(messageId)?.controller === controller) this.readings.delete(messageId)
+      if (!controller.signal.aborted) {
+        this.lastEvent.delete(messageId)
+        handlers.onEnd(last)
+      }
+    }
+  }
+
+  /**
+   * Closes the readings of a conversation the reader left. One with no event yet is left open:
+   * without the run's id it could not be picked up again.
+   */
+  close(conversationId: string): void {
+    for (const [messageId, reading] of this.readings) {
+      if (reading.conversationId !== conversationId || !this.lastEvent.has(messageId)) continue
+      reading.controller.abort()
+      this.readings.delete(messageId)
+    }
+  }
+
+  /** Closes every reading and forgets where they were (signing out, another account). */
+  closeAll(): void {
+    for (const reading of this.readings.values()) reading.controller.abort()
+    this.readings.clear()
+    this.lastEvent.clear()
+  }
+}

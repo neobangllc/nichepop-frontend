@@ -57,7 +57,7 @@ export function generateReport(conversationId: string, kind: ReportKind, subject
 export function streamReport(conversationId: string, kind: ReportKind, subject: string, requestId: string, options: StreamOptions): Promise<void> {
   if (DEMO_MODE) return demoStartReport(conversationId, kind, subject, options)
   return followStream(
-    apiClient.stream(`/agent/platform/conversations/${segment(conversationId)}/reports`, { method: 'POST', data: { kind, subject, request_id: requestId } }),
+    apiClient.stream(`/agent/platform/conversations/${segment(conversationId)}/reports`, { method: 'POST', data: { kind, subject, request_id: requestId }, signal: options.signal }),
     options,
   )
 }

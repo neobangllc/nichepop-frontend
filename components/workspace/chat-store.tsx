@@ -3,9 +3,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useLocale } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
-import { deleteConversation, getConversation, listConversations, listMessages, renameConversation as renameOnAccount } from "@/lib/api/agent"
+import { deleteConversation, getConversation, listConversations, listMessages, renameConversation as renameOnAccount, type StreamOptions } from "@/lib/api/agent"
 import { getReport } from "@/lib/api/reports"
-import { activeRunMessage, fromStored, getSeedConversations, messagesFromServer, type ChatMessage, type Conversation } from "@/lib/data/chat"
+import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversations, messagesFromServer, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
+import { RunFollowers } from "@/lib/data/run-followers"
 import { DEMO_MODE } from "@/lib/demo"
 import { CHAT_KEY, CHAT_REMOVED_KEY } from "@/lib/storageKeys"
 
@@ -27,6 +28,14 @@ interface ChatStore {
   /** Demo builds: points spent in this session, on top of the plan's demo usage. */
   spent: number
   spend: (points: number) => void
+  /**
+   * Reads a run into the message it writes, once for the whole workspace: a page that is left and
+   * opened again does not read it a second time, and the reply keeps coming while the reader is
+   * elsewhere. `toError` says why a reading failed; the balance is read again when it ends.
+   */
+  followRun: (conversationId: string, messageId: string, start: (options: StreamOptions, after?: string) => Promise<void>, toError: (error: unknown) => RunError) => Promise<void>
+  /** The message's run is being read. */
+  isFollowing: (messageId: string) => boolean
 }
 
 const ChatStoreContext = createContext<ChatStore | null>(null)
@@ -39,7 +48,9 @@ const ChatStoreContext = createContext<ChatStore | null>(null)
  */
 export function ChatStoreProvider({ children }: { children: ReactNode }) {
   const locale = useLocale()
-  const { isAuthenticated, session } = useAccount()
+  const { isAuthenticated, session, refresh } = useAccount()
+  // The runs being read, kept here so leaving the Ask AI page and coming back never reads one twice.
+  const runs = useRef(new RunFollowers())
   const seeds = useMemo(() => (DEMO_MODE ? getSeedConversations(locale) : []), [locale])
   const [custom, setCustom] = useState<Conversation[]>([])
   const [spent, setSpent] = useState(0)
@@ -67,6 +78,7 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (DEMO_MODE || !token) return
     let stale = false
+    const followers = runs.current
     listConversations({ limit: HISTORY_LIMIT })
       .then((page) => {
         if (stale) return
@@ -84,6 +96,7 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
       // Signing out, or another account: its conversations leave with it.
       stale = true
       opening.current.clear()
+      followers.closeAll()
       setCustom([])
     }
   }, [token])
@@ -133,7 +146,7 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
           const base = prev.find((c) => c.id === id)
           // The reader may have asked something here while the messages were on their way: keep what was added.
           if (base && !base.remote) return prev
-          const running = activeRunMessage(detail.active_run)
+          const running = activeRunMessage(detail.active_run, saved)
           const title = base?.title ?? (detail.conversation.title || undefined)
           const updatedAt = base?.updatedAt ?? (Date.parse(detail.conversation.updated_at) || Date.now())
           const next: Conversation = { id, title, updatedAt, messages: running ? [...filled, running] : filled, remote: false }
@@ -149,6 +162,7 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
   const removeConversation = useCallback(
     async (id: string) => {
       if (!DEMO_MODE) await deleteConversation(id)
+      runs.current.close(id)
       setCustom((prev) => {
         const list = prev.filter((c) => c.id !== id)
         persist(list)
@@ -184,14 +198,38 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
 
   const spend = useCallback((points: number) => setSpent((value) => value + points), [])
 
+  // Leaving the workspace (signing out, another account) closes every reading.
+  useEffect(() => {
+    const followers = runs.current
+    return () => followers.closeAll()
+  }, [])
+
+  const followRun = useCallback(
+    (conversationId: string, messageId: string, start: (options: StreamOptions, after?: string) => Promise<void>, toError: (error: unknown) => RunError) =>
+      runs.current.follow(conversationId, messageId, ({ signal, onEvent, after }) => start({ signal, onEvent, locale }, after), {
+        onEvent: (event) => {
+          updateConversation(conversationId, (messages) => applyRunEvent(messages, messageId, event))
+          if (event.type === "run.completed" && event.data.credits_charged) spend(event.data.credits_charged)
+        },
+        onError: (error) => updateConversation(conversationId, (messages) => failRun(messages, messageId, toError(error))),
+        onEnd: (last) => {
+          void refresh()
+          // A lookup still running when a run stops is charged and refunded after its last event; read the balance again.
+          if (last === "run.canceled" || last === "run.failed") setTimeout(() => void refresh(), 15_000)
+        },
+      }),
+    [locale, refresh, spend, updateConversation],
+  )
+  const isFollowing = useCallback((messageId: string) => runs.current.isFollowing(messageId), [])
+
   const conversations = useMemo(
     () => [...custom, ...seeds.filter((seed) => !removed.includes(seed.id) && !custom.some((c) => c.id === seed.id))].sort((a, b) => b.updatedAt - a.updatedAt),
     [custom, seeds, removed],
   )
 
   const value = useMemo(
-    () => ({ conversations, updateConversation, removeConversation, renameConversation, openConversation, loadingHistory, spent, spend }),
-    [conversations, updateConversation, removeConversation, renameConversation, openConversation, loadingHistory, spent, spend],
+    () => ({ conversations, updateConversation, removeConversation, renameConversation, openConversation, loadingHistory, spent, spend, followRun, isFollowing }),
+    [conversations, updateConversation, removeConversation, renameConversation, openConversation, loadingHistory, spent, spend, followRun, isFollowing],
   )
   return <ChatStoreContext.Provider value={value}>{children}</ChatStoreContext.Provider>
 }
