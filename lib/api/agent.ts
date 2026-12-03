@@ -249,6 +249,11 @@ export interface Pricing {
   report_analysis: number
   /** The most one reply or report spends. */
   task_cap: number
+  /**
+   * One flat price per reply and per report (backend #94): lookups are not charged on their own, so
+   * an estimate is that price at both ends and `task_cap` does not apply.
+   */
+  flat?: boolean
   estimates: Partial<Record<ReportKind, [number, number]>>
   /** Each research tool: its data source (`ask_tool`) and what a call costs. */
   tools: { name: string; title: string; ask_tool: string; credits: number }[]

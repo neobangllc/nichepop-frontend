@@ -34,6 +34,12 @@ export const DEMO_POINT_HISTORY: PointCharge[] = [
 
 export const demoPointHistory = (plan: PlanId) => (plan === 'free' ? DEMO_POINT_HISTORY.slice(0, 1) : DEMO_POINT_HISTORY)
 
+/**
+ * Demo: the points a reader without a plan starts with, the backend's signup bonus (host.signup_credits,
+ * backend docs/plans.md). It covers a flat-price report, so the demo can show one being made.
+ */
+export const DEMO_SIGNUP_POINTS = 100
+
 /** Demo balances so the app shows realistic usage. */
 export const DEMO_POINTS_USED: Record<PlanId, number> = {
   free: demoPointHistory('free').reduce((sum, c) => sum + c.points, 0),

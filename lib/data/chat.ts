@@ -3,7 +3,7 @@ import type { Locale } from '../i18n'
 import { demoAnswer } from './ask-demo-answers'
 import { detectSchedule, type MonitorPrefill } from './ask-intents'
 import type { RadarReport, ReportKind } from '../types'
-import { OFFERED_KINDS, REPORT_PLANS, getFollowUps, offeredKind, reportFor, reportPoints } from './reports'
+import { OFFERED_KINDS, REPORT_PLANS, REPORT_PRICE, getFollowUps, offeredKind, reportFor } from './reports'
 
 // A conversation as the Ask AI page shows it. Replies and reports are runs on the backend:
 // their events (lib/api/agent.ts) are folded into the message they belong to by applyRunEvent.
@@ -274,7 +274,7 @@ export function getSeedConversations(locale: Locale = 'en', now = Date.UTC(2026,
 function reportSeeds(locale: Locale, now: number): Conversation[] {
   return SEEDS.map(({ kind, query, hoursAgo }) => {
     const report = reportFor(query, kind, locale)
-    const points = reportPoints(kind)
+    const points = REPORT_PRICE
     return {
       id: `c-${kind}`,
       demo: true,

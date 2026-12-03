@@ -309,7 +309,7 @@ export const en = {
       market: (q: string) => `Here is the market report on "${q}": its momentum, the main players, what is rising and where the openings are. It starts once you confirm.`,
     } as Record<string, (q: string) => string>,
     generate: (label: string) => `Generate ${label}`,
-    estimate: (min: number, max: number) => `Estimated ${min}–${max} points`,
+    estimate: (min: number, max: number) => (min === max ? `${min} ${min === 1 ? 'point' : 'points'}` : `Estimated ${min}–${max} points`),
     cap: (n: number) => `capped at ${n}`,
     noChargeOnFail: 'nothing charged if it fails',
     switchTo: 'Or:',

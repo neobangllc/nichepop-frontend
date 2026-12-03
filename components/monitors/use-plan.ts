@@ -1,7 +1,7 @@
 "use client"
 
 import { useAccount } from "@/hooks/use-account"
-import { DEMO_POINTS_USED, DEMO_X_POSTS_USED, PLAN_LIMITS, type PlanLimits } from "@/lib/data/plans"
+import { DEMO_POINTS_USED, DEMO_SIGNUP_POINTS, DEMO_X_POSTS_USED, PLAN_LIMITS, type PlanLimits } from "@/lib/data/plans"
 import { DEMO_MODE } from "@/lib/demo"
 
 /**
@@ -29,5 +29,7 @@ export function usePoints(spent = 0) {
   if (usage) return { balance: usage.credits.balance, monthly: usage.credits.monthly }
   if (isAuthenticated) return { balance: null, monthly: limits.points }
   if (!DEMO_MODE) return { balance: limits.points, monthly: limits.points }
-  return { balance: limits.points - DEMO_POINTS_USED[plan] - spent, monthly: limits.points }
+  // Demo without a plan: the signup bonus, so a report (a flat 20 points) can be tried.
+  const start = plan === "free" ? Math.max(limits.points, DEMO_SIGNUP_POINTS) : limits.points
+  return { balance: start - DEMO_POINTS_USED[plan] - spent, monthly: start }
 }

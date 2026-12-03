@@ -70,3 +70,16 @@ test("demo: answer then suggest, follow-ups and repeats only answered, an explic
   assert.ok(isEmptyReply(explicit.added[0]));
   assert.equal(explicit.charged, 0);
 });
+
+test("demo prices are the backend's flat ones, and a flat estimate reads as one price", async () => {
+  const { demoPricing } = await import("../lib/data/agent-demo");
+  const { zh } = await import("../lib/i18n/zh");
+  const { en } = await import("../lib/i18n/en");
+  const pricing = demoPricing();
+  assert.equal(pricing.flat, true);
+  assert.equal(pricing.report_analysis, 20);
+  assert.deepEqual([pricing.estimates.product, pricing.estimates.market], [[20, 20], [20, 20]]);
+  assert.equal(zh.ask.estimate(20, 20), "20 点");
+  assert.equal(en.ask.estimate(20, 20), "20 points");
+  assert.equal(zh.ask.estimate(5, 7), "预计 5–7 点");
+});

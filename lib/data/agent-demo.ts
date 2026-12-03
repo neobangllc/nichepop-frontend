@@ -4,7 +4,7 @@ import type { ReportKind } from '../types'
 import { TASK_POINT_CAP } from './plans'
 import { cleanDomain, isDomain } from '../utils/domain'
 import { DEMO_GENERAL, demoAnswer } from './ask-demo-answers'
-import { OFFERED_KINDS, REPORT_KINDS, REPORT_PLANS, getFollowUps, isReportSubject, reportFor, reportPoints, subjectOf } from './reports'
+import { OFFERED_KINDS, REPORT_KINDS, REPORT_PLANS, REPORT_PRICE, getFollowUps, isReportSubject, reportFor, subjectOf } from './reports'
 
 // Demo builds only (lib/demo.ts): the AI analyst played from the sample reports, as the same
 // events the backend streams, so /ask runs one code path. Regexes stand in for the model deciding
@@ -106,14 +106,12 @@ class Stopped extends Error {}
 interface DemoRun {
   emit: <K extends RunEventType>(type: K, data: RunEventData[K]) => void
   wait: (ms: number) => Promise<void>
-  charge: (tool: string, credits: number) => void
 }
 
 async function play(conversationId: string, options: StreamOptions, body: (run: DemoRun) => Promise<void>): Promise<void> {
   const runId = `demo-run-${++sequence}`
   let stopped = false
   let interrupt = () => {}
-  let charged = 0
   stops.set(runId, () => {
     stopped = true
     interrupt()
@@ -129,10 +127,6 @@ async function play(conversationId: string, options: StreamOptions, body: (run: 
           reject(new Stopped())
         }
       }),
-    charge: (tool, credits) => {
-      charged += credits
-      run.emit('credits.charged', { tool, credits, credits_charged: charged })
-    },
   }
   run.emit('run.created', { run_id: runId, conversation_id: conversationId })
   try {
@@ -140,7 +134,8 @@ async function play(conversationId: string, options: StreamOptions, body: (run: 
     await body(run)
   } catch (error) {
     if (!(error instanceof Stopped)) throw error
-    run.emit('run.canceled', { code: 'CANCELLED', credits_refunded: charged })
+    // Prices are flat and charged on delivery: a stopped run was never charged.
+    run.emit('run.canceled', { code: 'CANCELLED', credits_refunded: 0 })
   } finally {
     stops.delete(runId)
   }
@@ -197,7 +192,7 @@ export function demoSendMessage(conversationId: string, content: string, options
   })
 }
 
-/** Walks the kind's planned steps, then answers with the sample report. */
+/** Walks the kind's planned steps, then answers with the sample report; the flat price is charged once it is delivered. */
 export function demoStartReport(conversationId: string, kind: ReportKind, subject: string, options: StreamOptions): Promise<void> {
   const locale = options.locale ?? 'en'
   return play(conversationId, options, async (run) => {
@@ -205,13 +200,12 @@ export function demoStartReport(conversationId: string, kind: ReportKind, subjec
       const id = `step-${index + 1}`
       run.emit('tool.started', { id, tool: step.tool, detail: subject })
       await run.wait(STEP_MS)
-      if (step.points > 0) run.charge(step.tool, step.points)
       run.emit('tool.completed', { id, tool: step.tool })
     }
     const report = reportFor(subject, kind, locale)
     run.emit('report.completed', { report_id: report.id, report })
     run.emit('report.followup', { report_id: report.id, follow_ups: getFollowUps(kind, locale).map((f) => f.question) })
-    run.emit('run.completed', { report_id: report.id, credits_charged: reportPoints(kind) })
+    run.emit('run.completed', { report_id: report.id, credits_charged: REPORT_PRICE })
   })
 }
 
@@ -219,12 +213,13 @@ export function demoCancel(runId: string) {
   stops.get(runId)?.()
 }
 
-/** The prices the demo plans add up to. */
+/** The demo's prices: the backend's flat ones (docs/agent-credits.md). */
 export function demoPricing(): Pricing {
   return {
     billing: 'credits',
+    flat: true,
     reply: 1,
-    report_analysis: 2,
+    report_analysis: REPORT_PRICE,
     task_cap: TASK_POINT_CAP,
     estimates: Object.fromEntries(REPORT_KINDS.map((kind) => [kind, REPORT_PLANS[kind].estimate])),
     tools: [],

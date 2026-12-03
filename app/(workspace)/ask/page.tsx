@@ -223,6 +223,7 @@ function ChatWorkspace() {
                 latestReport={message.id === [...active.messages].reverse().find((m) => m.role === "report")?.id}
                 balance={balance}
                 cap={cap}
+                flat={Boolean(pricing?.flat)}
                 estimates={pricing?.estimates}
                 onSwitchKind={(kind) => switchKind(active.id, message.id, kind)}
                 onGenerate={(kind, subject) => generate(active.id, kind, subject)}
@@ -402,6 +403,8 @@ interface MessageViewProps {
   latestReport: boolean
   balance: number | null
   cap: number | null
+  /** Prices are flat (GET /pricing `flat`): one price per report, no per-task cap to show. */
+  flat: boolean
   estimates?: Partial<Record<ReportKind, [number, number]>>
   onSwitchKind: (kind: ReportKind) => void
   onGenerate: (kind: ReportKind, subject: string) => void
@@ -454,11 +457,12 @@ function MessageView(props: MessageViewProps) {
 }
 
 /**
- * The analyst suggests a report: what it runs, what it costs, and the other kind it could be. Under a
- * reply (answer first, then suggest) it reads as the next step: no avatar of its own, quieter than
- * the answer above it. On its own (the reader asked for the report) it is the answer.
+ * The analyst suggests a report: what it runs, what it costs, and the other kind it could be. The
+ * card is the same wherever it shows; only the line above it differs. Under a reply (answer first,
+ * then suggest) it carries on from the answer, lined up with its text as part of the same reply; on
+ * its own (the reader asked for the report) it is the answer.
  */
-function OfferCard({ message, messages, answered, balance, cap, estimates, onSwitchKind, onGenerate, onUpgrade }: MessageViewProps & { message: OfferMessage }) {
+function OfferCard({ message, messages, answered, balance, cap, flat, estimates, onSwitchKind, onGenerate, onUpgrade }: MessageViewProps & { message: OfferMessage }) {
   const t = useT()
   const ta = t.ask
   const { offer, kind } = message
@@ -476,68 +480,59 @@ function OfferCard({ message, messages, answered, balance, cap, estimates, onSwi
   // Only a product and a market report are offered; a subject the backend files under another kind may still be switched to one of these.
   const others = OFFERED_KINDS.filter((k) => k !== kind && (k !== "product" || isDomain(offer.subject)))
   const intro = (followsReply ? ta.intro : ta.introAsked)[kind]?.(offer.subject)
-  const card = !answered && (
-    <div className={followsReply ? "rounded-lg border border-border bg-subtle/60 px-3 py-2.5" : cn(cardStyles, "p-4")}>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="text-sm font-semibold text-foreground">{kindCopy.title}</p>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {[estimate && ta.estimate(estimate[0], estimate[1]), cap !== null && ta.cap(cap), ta.noChargeOnFail].filter(Boolean).join(" · ")}
-          </p>
-        </div>
-        {enough ? (
-          <button onClick={() => onGenerate(kind, offer.subject)} className={cn(followsReply ? buttonStyles.secondary : buttonStyles.primary, "h-9 shrink-0")}>
-            <Sparkles className="h-3.5 w-3.5" />
-            {ta.generate(kindCopy.label)}
-          </button>
-        ) : (
-          <div className="flex shrink-0 flex-wrap items-center gap-3">
-            <span className="text-xs text-warning">
-              {ta.notEnough} {ta.balance(balance ?? 0)}
-            </span>
-            <button onClick={onUpgrade} className={cn(followsReply ? buttonStyles.secondary : buttonStyles.primary, "h-9 shrink-0")}>
-              {ta.getPoints}
-            </button>
-          </div>
-        )}
-      </div>
-      {/* Under a reply the sentence above says what the report covers; on its own the card lists the steps. */}
-      {!followsReply && (
-        <ol className="mt-3 space-y-1 border-t border-border pt-3">
-          {REPORT_PLANS[kind].steps.map((step, i) => (
-            <li key={i} className="flex items-baseline justify-between gap-3 text-xs">
-              <span className="text-body">{kindCopy.steps[i]}</span>
-              <span className="shrink-0 text-faint">{t.tools[step.tool]}</span>
-            </li>
-          ))}
-        </ol>
-      )}
-      {others.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          {ta.switchTo}
-          {others.map((other) => (
-            <button key={other} onClick={() => onSwitchKind(other)} className="rounded-full border border-border bg-card px-2 py-0.5 text-body hover:border-primary/40 hover:text-primary cursor-pointer">
-              {t.reports.kinds[other].title}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-  if (followsReply) {
-    return (
-      <div className="-mt-2 space-y-2 pl-10">
-        <p className="text-sm leading-relaxed text-muted-foreground">{intro}</p>
-        {card}
-      </div>
-    )
-  }
-  return (
-    <AiBubble>
+  // A flat price is the whole price: the per-task cap says nothing more.
+  const costs = [estimate && ta.estimate(estimate[0], estimate[1]), !flat && cap !== null && ta.cap(cap), ta.noChargeOnFail].filter(Boolean).join(" · ")
+  const body = (
+    <>
       <p className="text-sm leading-relaxed text-foreground">{intro}</p>
-      {card}
-    </AiBubble>
+      {!answered && (
+        <div className={cn(cardStyles, "p-4")}>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-semibold text-foreground">{kindCopy.title}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">{costs}</p>
+            </div>
+            {enough ? (
+              <button onClick={() => onGenerate(kind, offer.subject)} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
+                <Sparkles className="h-3.5 w-3.5" />
+                {ta.generate(kindCopy.label)}
+              </button>
+            ) : (
+              <div className="flex shrink-0 flex-wrap items-center gap-3">
+                <span className="text-xs text-warning">
+                  {ta.notEnough} {ta.balance(balance ?? 0)}
+                </span>
+                <button onClick={onUpgrade} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
+                  {ta.getPoints}
+                </button>
+              </div>
+            )}
+          </div>
+          <ol className="mt-3 space-y-1 border-t border-border pt-3">
+            {REPORT_PLANS[kind].steps.map((step, i) => (
+              <li key={i} className="flex items-baseline justify-between gap-3 text-xs">
+                <span className="text-body">{kindCopy.steps[i]}</span>
+                <span className="shrink-0 text-faint">{t.tools[step.tool]}</span>
+              </li>
+            ))}
+          </ol>
+          {others.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+              {ta.switchTo}
+              {others.map((other) => (
+                <button key={other} onClick={() => onSwitchKind(other)} className="rounded-full border border-border bg-card px-2 py-0.5 text-body hover:border-primary/40 hover:text-primary cursor-pointer">
+                  {t.reports.kinds[other].title}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </>
   )
+  // Under a reply: no avatar of its own, lined up with the reply's text and close under it, so it reads as the rest of that reply.
+  if (followsReply) return <div className="-mt-2 space-y-3 pl-10">{body}</div>
+  return <AiBubble>{body}</AiBubble>
 }
 
 /** Why a run ended without delivering, what was given back, and what the reader can do about it. */

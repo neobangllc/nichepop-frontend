@@ -302,7 +302,7 @@ export const zh: Dictionary = {
       market: (q: string) => `好的，这是“${q}”的赛道报告：会画出它的势头、主要玩家、正在上涨的细分词和空位。确认后开始生成。`,
     },
     generate: (label: string) => `生成${label}`,
-    estimate: (min: number, max: number) => `预计 ${min}–${max} 点`,
+    estimate: (min: number, max: number) => (min === max ? `${min} 点` : `预计 ${min}–${max} 点`),
     cap: (n: number) => `上限 ${n} 点`,
     noChargeOnFail: '失败不扣点',
     switchTo: '或者：',
