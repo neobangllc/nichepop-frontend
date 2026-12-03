@@ -1,7 +1,7 @@
 "use client"
 /* Hallmark · genre: playful · macrostructure: workbench · design-system: design.md · designed-as-app */
 
-import { Suspense, useRef, useState, type ReactNode } from "react"
+import { Suspense, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowLeft, Check, ChevronRight, Clock, Loader2, Mail, MessageSquare, Pause, Pencil, Play, Plus, Send, Trash2, Zap } from "lucide-react"
@@ -11,13 +11,14 @@ import { ReportView } from "@/components/daily-reports/report-view"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { EmptyState, ErrorState, LoadingState } from "@/components/workspace/resource-states"
-import { useMonitorRun, useMonitorRuns, usePoll, useReportMonitor, useReportMonitors } from "@/hooks/use-report-monitors"
+import { useMonitorRun, useMonitorRuns, useReportMonitor, useReportMonitors, useWaitFor } from "@/hooks/use-report-monitors"
 import type { SectionKey } from "@/lib/api/daily-reports"
 import {
   createMonitor,
   deleteMonitor,
   EVERY_HOURS,
   MONITOR_LIMITS,
+  checkRuns,
   foundNothing,
   getRun,
   isRunning,
@@ -203,17 +204,6 @@ function QuotaBar({ label, used, max }: { label: string; used: number; max: numb
   )
 }
 
-/** A monitor or a run that is running right now. */
-function RunningBadge() {
-  const t = useT().reportMonitors
-  return (
-    <span className="inline-flex items-center gap-1 rounded-md bg-sky-soft px-1.5 py-0.5 font-medium text-sky-ink">
-      <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
-      {t.runningBadge}
-    </span>
-  )
-}
-
 /** One monitor in the list: what it watches, when and where. What it found is on its own page. */
 function MonitorCard({ monitor }: { monitor: ReportMonitor }) {
   const t = useT().reportMonitors
@@ -228,7 +218,6 @@ function MonitorCard({ monitor }: { monitor: ReportMonitor }) {
           {describeSchedule(s, t.schedule)}
         </span>
         {monitor.paused && <span className={cn("rounded-md px-1.5 py-0.5 font-medium", credits ? "bg-warning-soft text-warning" : "bg-muted text-muted-foreground")}>{credits ? t.pausedCredits : t.paused}</span>}
-        {isRunning(monitor.last_run) && <RunningBadge />}
         <span className="ml-auto truncate">{!monitor.paused && monitor.next_run_at ? t.nextRun(formatMoment(monitor.next_run_at, locale)) : ""}</span>
       </div>
       <p className="mt-3 text-base font-semibold text-foreground group-hover:text-primary">{monitor.name}</p>
@@ -255,8 +244,6 @@ function MonitorCard({ monitor }: { monitor: ReportMonitor }) {
 function MonitorList() {
   const t = useT().reportMonitors
   const list = useReportMonitors()
-  // A monitor running right now is read again until its run is done.
-  usePoll(Boolean(list.data?.monitors.some((m) => isRunning(m.last_run))), list.reload)
 
   if (list.error) return <ErrorState error={list.error} onRetry={() => void list.reload()} className="mt-6" />
   if (!list.data) return <LoadingState className="mt-6" />
@@ -529,24 +516,19 @@ export function MonitorPage({ id }: { id: string }) {
   // The run started by hand, shown first until the history has it.
   const [started, setStarted] = useState<MonitorRun | null>(null)
   const runs = started && !history.runs.some((r) => r.id === started.id) ? [started, ...history.runs] : history.runs
+  // `last_run` is the latest finished run (backend #157): what is running shows in the history only.
   const going = runs.filter(isRunning).map((r) => r.id)
-  if (isRunning(m?.last_run) && m?.last_run && !going.includes(m.last_run.id)) going.push(m.last_run.id)
   const running = going.length > 0
+  // A run finished but reading the history or the monitor again failed: the next read only does that.
+  const [stale, setStale] = useState(false)
 
-  // While a run is going, read it every 10 s or so; once one is done, read the history and the monitor again.
-  const ticking = useRef(false)
-  usePoll(running, async () => {
-    if (ticking.current) return
-    ticking.current = true
-    try {
-      const now = await Promise.all(going.map((runId) => getRun(id, runId).catch(() => undefined)))
-      if (now.some((report) => report !== undefined && !isRunning(report))) {
-        setStarted(null)
-        await Promise.all([history.reload(), monitor.reload()])
-      }
-    } finally {
-      ticking.current = false
-    }
+  // While a run is going, read it every 10 s or so; once one is done, read the history and the
+  // monitor again. A failed read leaves the page as it is and the next one tries again.
+  const wait = useWaitFor(running || stale, async () => {
+    const result = await checkRuns(going, (runId) => getRun(id, runId), async () => (await Promise.all([history.refresh(), monitor.refresh()])).every(Boolean), stale)
+    setStale(result.stale)
+    if (result.outcome === "done") setStarted(null)
+    return result.outcome
   })
 
   return (
@@ -612,10 +594,24 @@ export function MonitorPage({ id }: { id: string }) {
               {t.history}
             </h2>
             <History monitorId={id} history={history} runs={runs} />
+            {wait.stuck && <StuckNotice onRetry={() => void wait.retry()} />}
           </section>
         </div>
       )}
     </Frame>
+  )
+}
+
+/** Reads while waiting for a run have failed several times in a row; the page keeps trying, and this reads at once. */
+function StuckNotice({ onRetry }: { onRetry: () => void }) {
+  const t = useT().reportMonitors
+  return (
+    <p role="alert" className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-body">
+      {t.pollStuck}
+      <button type="button" onClick={onRetry} className={cn(buttonStyles.secondary, "h-8")}>
+        {t.retry}
+      </button>
+    </p>
   )
 }
 
@@ -625,8 +621,8 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
   const locale = useLocale()
   const monitor = useReportMonitor(id)
   const run = useMonitorRun(id, runId)
-  // A run still going is read again until it is done.
-  usePoll(isRunning(run.data), run.reload)
+  // A run still going is read again until it is done; a failed read keeps "running" shown and the next one tries again.
+  const wait = useWaitFor(isRunning(run.data), async () => ((await run.refresh()) ? "running" : "missed"))
   const back = <BackLink href={`/monitors/${encodeURIComponent(id)}`}>{monitor.data?.name ?? t.backToMonitor}</BackLink>
 
   return (
@@ -647,10 +643,13 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
           {run.data.status === "ready" ? (
             <ReportView report={run.data} />
           ) : isRunning(run.data) ? (
-            <p role="status" className={cn(cardStyles, "flex items-center justify-center gap-2 px-5 py-8 text-center text-sm text-muted-foreground")}>
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" />
-              {t.runGenerating}
-            </p>
+            <div className="space-y-3">
+              <p role="status" className={cn(cardStyles, "flex items-center justify-center gap-2 px-5 py-8 text-center text-sm text-muted-foreground")}>
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" />
+                {t.runGenerating}
+              </p>
+              {wait.stuck && <StuckNotice onRetry={() => void wait.retry()} />}
+            </div>
           ) : (
             <p className={cn(cardStyles, "px-5 py-8 text-center text-sm text-muted-foreground")}>{t.runFailed}</p>
           )}

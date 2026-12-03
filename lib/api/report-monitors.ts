@@ -151,6 +151,40 @@ export const isRunning = (run: Pick<MonitorRun, 'status'> | null | undefined) =>
 /** How often a page reads a run again while it is running. */
 export const RUN_POLL_MS = 10_000
 
+/** After this many reads in a row fail while waiting for a run, the page says so and offers to try again. */
+export const POLL_MISS_LIMIT = 5
+
+/**
+ * What one read of a page waiting for runs came to: `running` (still going), `done` (one finished
+ * and the page has read everything again), or `missed` (a read failed; what is shown stays and the
+ * next read tries again). `stale`: a run finished but reading the page again failed, so the next
+ * read only does that.
+ */
+export type PollOutcome = { outcome: 'running' | 'done' | 'missed'; stale: boolean }
+
+/**
+ * One read while runs are going: reads each running run (`GET /reports/:id`); when one has
+ * finished (or is gone), reads the page again with `refresh`. A failed read never throws.
+ */
+export async function checkRuns(
+  ids: string[],
+  read: (id: string) => Promise<Pick<MonitorRun, 'status'> | null>,
+  refresh: () => Promise<boolean>,
+  stale = false,
+): Promise<PollOutcome> {
+  let finished = stale
+  if (!stale) {
+    const now = await Promise.all(ids.map((id) => read(id).then((run) => ({ run }), () => null)))
+    if (ids.length > 0 && now.every((r) => r === null)) return { outcome: 'missed', stale: false }
+    finished = now.some((r) => r !== null && !isRunning(r.run))
+  }
+  if (!finished) return { outcome: 'running', stale: false }
+  return (await refresh()) ? { outcome: 'done', stale: false } : { outcome: 'missed', stale: true }
+}
+
+/** Failed reads in a row: a read that worked starts the count again. */
+export const countMisses = (misses: number, outcome: PollOutcome['outcome']) => (outcome === 'missed' ? misses + 1 : 0)
+
 /** A run that ended well and found nothing new. */
 export const foundNothing = (run: MonitorRun) => run.status === 'ready' && sum(run.counts) === 0
 
@@ -194,9 +228,12 @@ function demoReportsOf(monitorId: string): DailyReport[] {
   return [...(demoManualRuns.get(monitorId) ?? []).map(demoManual), ...demoScheduledRuns(monitorId)]
 }
 
-/** The monitor with its latest run as it is now: a run started by hand may have finished since. */
+/**
+ * The monitor with its latest finished run, as the backend answers `last_run`: a run still going
+ * is not it (it shows in the history), and one started by hand may have finished since.
+ */
 function demoFresh(monitor: ReportMonitor): ReportMonitor {
-  const latest = demoReportsOf(monitor.id)[0]
+  const latest = demoReportsOf(monitor.id).find((report) => !isRunning(report))
   return latest ? { ...monitor, last_run: runOf(latest, monitor.id), last_run_at: latest.created_at } : monitor
 }
 

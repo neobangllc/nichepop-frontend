@@ -109,7 +109,8 @@ test("demo: monitors with their latest finding, a history each, and a new one th
   const run = await layer.runMonitorNow(monitors[0].id);
   const after = await layer.listRuns(monitors[0].id);
   assert.deepEqual([after.length, after[0].id], [before.length + 1, run.id]);
-  assert.equal((await layer.getMonitor(monitors[0].id, "zh"))?.last_run?.id, run.id);
+  // Still going: the history has it, `last_run` stays the latest finished run (as the backend).
+  assert.equal((await layer.getMonitor(monitors[0].id, "zh"))?.last_run?.id, before[0].id);
   assert.ok(await layer.getRun(monitors[0].id, run.id));
 });
 
@@ -125,7 +126,10 @@ test("demo: a run started by hand is running, then done; asking again while it r
     assert.deepEqual([run.counts, run.highlights], [{}, []]);
     // Running: first in the history, the monitor's latest, and its page has no sections yet.
     assert.deepEqual([(await layer.listRuns(id))[0].id, (await layer.listRuns(id))[0].status], [run.id, "generating"]);
-    assert.equal((await layer.listMonitors("zh")).monitors[0].last_run?.status, "generating");
+    // As the backend: `last_run` is the latest finished run, never the one still going.
+    const latestBefore = (await layer.listMonitors("zh")).monitors[0].last_run;
+    assert.notEqual(latestBefore?.id, run.id);
+    assert.equal(latestBefore?.status, "ready");
     assert.equal((await layer.getRun(id, run.id))?.status, "generating");
     // A second click while it runs: the same run, nothing new in the history.
     const again = await layer.runMonitorNow(id);
@@ -138,7 +142,7 @@ test("demo: a run started by hand is running, then done; asking again while it r
     const done = (await layer.listRuns(id))[0];
     assert.deepEqual([done.id, done.status], [run.id, "ready"]);
     assert.ok((done.highlights ?? []).length > 0);
-    assert.equal((await layer.getMonitor(id, "zh"))?.last_run?.status, "ready");
+    assert.deepEqual([(await layer.getMonitor(id, "zh"))?.last_run?.id, (await layer.getMonitor(id, "zh"))?.last_run?.status], [run.id, "ready"]);
     assert.equal((await layer.getRun(id, run.id))?.status, "ready");
     // The next click starts a new run.
     assert.notEqual((await layer.runMonitorNow(id)).id, run.id);
@@ -203,4 +207,39 @@ test("schedules in a few words, in both languages", () => {
   assert.equal(reportMonitorsZh.schedule.hourly(6), "每 6 小时");
   assert.equal(reportMonitorsEn.schedule.weekly("Mon, Wed", 10), "Every Mon, Wed 10:00");
   assert.equal(reportMonitorsEn.schedule.hourly(1), "Every hour");
+});
+
+test("waiting for runs: a failed read keeps waiting, a finished run reads the page again, a failed re-read tries again", async () => {
+  const layer = loadLayer();
+  let refreshes = 0;
+  const refresh = (ok: boolean) => async () => (refreshes++, ok);
+  const status = (s: string) => async () => ({ status: s });
+  const fail = async () => { throw new Error("500"); };
+
+  assert.deepEqual(await layer.checkRuns(["r1"], status("generating"), refresh(true)), { outcome: "running", stale: false });
+  assert.equal(refreshes, 0);
+  // Every read failed: nothing changes, the next read tries again.
+  assert.deepEqual(await layer.checkRuns(["r1"], fail, refresh(true)), { outcome: "missed", stale: false });
+  assert.equal(refreshes, 0);
+  // One of two reads failed and the other is still going: still running.
+  assert.deepEqual(await layer.checkRuns(["r1", "r2"], (id) => (id === "r1" ? fail() : status("generating")()), refresh(true)), { outcome: "running", stale: false });
+  // Done (ready, failed, or gone): the page is read again.
+  for (const read of [status("ready"), status("failed"), async () => null]) {
+    assert.deepEqual(await layer.checkRuns(["r1"], read, refresh(true)), { outcome: "done", stale: false });
+  }
+  assert.equal(refreshes, 3);
+  // Reading the page again failed: stale, and the next read only reads the page again.
+  assert.deepEqual(await layer.checkRuns(["r1"], status("ready"), refresh(false)), { outcome: "missed", stale: true });
+  let reads = 0;
+  assert.deepEqual(await layer.checkRuns([], async () => (reads++, null), refresh(true), true), { outcome: "done", stale: false });
+  assert.equal(reads, 0);
+
+  // Failed reads in a row; one that works starts again. The page says so after POLL_MISS_LIMIT.
+  let misses = 0;
+  for (const outcome of ["missed", "missed", "running", "missed"] as const) misses = layer.countMisses(misses, outcome);
+  assert.equal(misses, 1);
+  for (let i = 0; i < 4; i++) misses = layer.countMisses(misses, "missed");
+  assert.equal(misses >= layer.POLL_MISS_LIMIT, true);
+  assert.equal(layer.POLL_MISS_LIMIT, 5);
+  assert.equal(layer.countMisses(misses, "done"), 0);
 });
