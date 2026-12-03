@@ -214,6 +214,17 @@ export const isOffer = (message: ChatMessage | undefined) => message?.role === '
 export const isEmptyReply = (message: ChatMessage) =>
   message.role === 'ai' && message.type === 'text' && !message.text && message.steps.length === 0 && message.status !== 'failed' && message.status !== 'canceled'
 
+/**
+ * A reply the page leaves out: one with nothing to show once it ended (an offer under it stands for
+ * it, or an offer the page could not read left nothing at all), or an empty one with an offer under
+ * it while it runs. A running reply with nothing yet shows that it is getting started.
+ */
+export function isHiddenReply(messages: ChatMessage[], index: number): boolean {
+  const message = messages[index]
+  if (!message || !isEmptyReply(message)) return false
+  return isOffer(messages[index + 1]) || (isRunMessage(message) && message.status !== 'running')
+}
+
 /** Folds an event of a run into the message it belongs to (the reply or the report). */
 export function applyRunEvent(messages: ChatMessage[], messageId: string, event: RunEvent): ChatMessage[] {
   const index = messages.findIndex((m) => m.id === messageId)

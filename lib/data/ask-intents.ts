@@ -1,5 +1,6 @@
 import type { MonitorOffer } from '../api/agent'
 import { EVERY_HOURS, type ReportMonitor } from '../api/report-monitors'
+import type { Dictionary } from '../i18n/en'
 
 /**
  * Ask AI intents (backend #46, frontend #43 and #45). Every message goes to the backend, which
@@ -109,9 +110,9 @@ export function readMonitorOffer(data: unknown): MonitorOffer | null {
 }
 
 /**
- * What a monitor offer prefills on /monitors/new. Without a schedule it is every day at 09:00; a
- * daily or weekly one without a time runs at 09:00, a weekly one without days on Monday. Channels
- * are picked on the form.
+ * What a monitor offer prefills on /monitors/new, and what its card shows. Without a schedule it is
+ * every day at 09:00; a daily or weekly one without a time runs at 09:00, a weekly one without days
+ * on Monday. Runs are on the hour: a minute is dropped. Channels are picked on the form.
  */
 export function monitorOfferPrefill(offer: MonitorOffer): MonitorPrefill {
   // What the form would otherwise pick on its own is set here, so the card says what the form will show.
@@ -123,8 +124,10 @@ export function monitorOfferPrefill(offer: MonitorOffer): MonitorPrefill {
     if (offer.every) prefill.every = EVERY_HOURS.find((h) => h >= (offer.every as number)) ?? 12
     return prefill
   }
+  // Monitors run on the hour (backend docs: "只按整点运行"), so the minute is not carried: the card,
+  // the form and the saved monitor all say 15:00 for "下午 3 点半", rather than the card saying 15:30.
   prefill.hour = offer.hour ?? 9
-  prefill.minute = offer.hour === undefined ? 0 : (offer.minute ?? 0)
+  prefill.minute = 0
   // Weekly without days: Monday, as the form would.
   if (schedule === 'weekly') prefill.weekdays = offer.weekdays?.length ? offer.weekdays : [1]
   return prefill
@@ -150,4 +153,26 @@ export function monitorFor(offer: MonitorOffer, monitors: ReportMonitor[], shown
     const names = new Set([m.name, ...(m.settings?.targets ?? []).flatMap((t) => [t.name, t.domain])].filter((s): s is string => typeof s === 'string').map(norm))
     return names.has(norm(offer.subject)) || parts.every((part) => names.has(part))
   })
+}
+
+type ScheduleCopy = Dictionary['ask']['monitorOffer']
+
+const pad = (n: number) => String(n).padStart(2, '0')
+
+/** The card's "when" line, read from the same prefill the form gets: "每周一 15:00", "Every 6 hours", or null without a schedule. */
+export function scheduleText(t: ScheduleCopy, prefill: Pick<MonitorPrefill, 'schedule' | 'hour' | 'minute' | 'weekdays' | 'every'>): string | null {
+  const time = prefill.hour === undefined ? '' : `${pad(prefill.hour)}:${pad(prefill.minute ?? 0)}`
+  switch (prefill.schedule) {
+    case 'hourly':
+      return prefill.every ? t.hourly(prefill.every) : t.hourlyNoEvery
+    case 'daily':
+      return time ? t.daily(time) : t.dailyNoTime
+    case 'weekly': {
+      const days = prefill.weekdays ?? []
+      if (days.join(',') === '1,2,3,4,5') return t.workdays(time)
+      return t.weekly(days.map((d) => t.weekdays[d]).join(t.join), time)
+    }
+    default:
+      return null
+  }
 }

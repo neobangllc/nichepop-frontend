@@ -26,7 +26,7 @@ import { errorCode } from "@/lib/api/client"
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { StreamLostError } from "@/lib/api/run-stream"
 import { monitorFor } from "@/lib/data/ask-intents"
-import { SCHEDULE_EXAMPLE, applyRunEvent, failRun, isEmptyReply, isOffer, isRunMessage, newMessageId, newRun, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
+import { SCHEDULE_EXAMPLE, applyRunEvent, failRun, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
 import { OFFERED_KINDS, REPORT_PLANS } from "@/lib/data/reports"
@@ -457,8 +457,9 @@ function MessageView(props: MessageViewProps) {
   }
   // A reply: retrying sends the question it answered again.
   const index = messages.indexOf(message)
-  // Asked for a report or a monitor outright: the offer under it is the answer.
-  if (isEmptyReply(message) && isOffer(messages[index + 1])) return null
+  // Asked for a report or a monitor outright: the offer under it is the answer. An empty reply that
+  // ended with nothing (an offer the page could not read) is not shown as an empty bubble either.
+  if (isHiddenReply(messages, index)) return null
   const question = messages.slice(0, index).reverse().find((m) => m.role === "user")
   const retry = question && "text" in question ? () => props.onAsk(question.text) : undefined
   return <ReplyView message={message} cap={props.cap} flat={props.flat} onRetry={retry} onStop={props.onStop} onUpgrade={props.onUpgrade} />

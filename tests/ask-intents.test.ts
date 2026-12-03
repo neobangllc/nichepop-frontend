@@ -3,7 +3,9 @@ import { test } from "node:test";
 
 import type { ReportMonitor } from "../lib/api/report-monitors";
 import { demoScheduleOffer, detectSchedule } from "../lib/data/ask-demo-schedule";
-import { monitorFor, monitorOfferPrefill, monitorPrefillHref, parseMonitorPrefill, readMonitorOffer } from "../lib/data/ask-intents";
+import { monitorFor, monitorOfferPrefill, monitorPrefillHref, parseMonitorPrefill, readMonitorOffer, scheduleText } from "../lib/data/ask-intents";
+import { zh } from "../lib/i18n/zh";
+import { en } from "../lib/i18n/en";
 
 // Ask AI (backend #46, frontend #45): the backend suggests a monitor (`monitor.offer`); the card
 // opens /monitors/new prefilled. detectSchedule is only the demo's stand-in for the backend's rule.
@@ -124,7 +126,7 @@ test("a monitor offer keeps the contract's fields and drops the rest", () => {
 test("a monitor offer prefills the form: every day at 09:00 without a schedule", () => {
   assert.deepEqual(monitorOfferPrefill({ subject: "Raycast", prompt: "Raycast 有什么新讨论" }), { prompt: "Raycast 有什么新讨论", schedule: "daily", hour: 9, minute: 0, channels: [] });
   assert.deepEqual(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "weekly", weekdays: [1] }), { prompt: "p", schedule: "weekly", hour: 9, minute: 0, weekdays: [1], channels: [] });
-  assert.deepEqual(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "daily", hour: 20, minute: 30 }), { prompt: "p", schedule: "daily", hour: 20, minute: 30, channels: [] });
+  assert.deepEqual(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "daily", hour: 20, minute: 30 }), { prompt: "p", schedule: "daily", hour: 20, minute: 0, channels: [] });
   assert.deepEqual(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "hourly", every: 6 }), { prompt: "p", schedule: "hourly", every: 6, channels: [] });
   // What the form would pick on its own is set, so the card says what the form shows: Monday for a weekly one;
   // an hourly one without an interval keeps the form's (the card says "every few hours").
@@ -180,4 +182,18 @@ test("demo: what a message names, without the words that start a sentence", asyn
   assert.equal(demoNamed("PagePulse lately?"), "PagePulse");
   assert.equal(demoNamed("Raycast 最近怎么样"), "Raycast");
   assert.equal(demoNamed("最近有什么好做的方向"), undefined);
+});
+
+test("monitors run on the hour: the card, the link to the form and the form all say 15:00 for 下午 3 点半", () => {
+  const offer = readMonitorOffer({ subject: "Linear", prompt: "Linear 的新动态", schedule: "weekly", hour: 15, minute: 30, weekdays: [1] })!;
+  assert.equal(offer.minute, 30);
+  const prefill = monitorOfferPrefill(offer);
+  assert.equal(scheduleText(zh.ask.monitorOffer, prefill), "每周一 15:00");
+  assert.equal(scheduleText(en.ask.monitorOffer, prefill), "Every Mon at 15:00");
+  const link = parseMonitorPrefill(new URL(monitorPrefillHref(prefill), "https://x.test").searchParams);
+  assert.deepEqual([link?.schedule, link?.hour, link?.minute, link?.weekdays], ["weekly", 15, 0, [1]]);
+  // The other shapes, as the card says them.
+  assert.equal(scheduleText(zh.ask.monitorOffer, monitorOfferPrefill({ subject: "x", prompt: "p" })), "每天 09:00");
+  assert.equal(scheduleText(zh.ask.monitorOffer, monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "hourly" })), "每隔几小时（下一步选）");
+  assert.equal(scheduleText(zh.ask.monitorOffer, monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "hourly", every: 5 })), "每 6 小时");
 });

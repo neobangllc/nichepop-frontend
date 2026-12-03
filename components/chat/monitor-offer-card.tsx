@@ -6,30 +6,8 @@ import { useT } from "@/components/i18n/locale-provider"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import type { MonitorOffer } from "@/lib/api/agent"
 import type { ReportMonitor } from "@/lib/api/report-monitors"
-import { monitorOfferPrefill, monitorPrefillHref, type MonitorPrefill } from "@/lib/data/ask-intents"
+import { monitorOfferPrefill, monitorPrefillHref, scheduleText } from "@/lib/data/ask-intents"
 import { cn } from "@/lib/utils"
-
-type Copy = ReturnType<typeof useT>["ask"]["monitorOffer"]
-
-const pad = (n: number) => String(n).padStart(2, "0")
-
-/** "每周一 10:00", "Every 6 hours", or null without a schedule. */
-export function scheduleText(t: Copy, prefill: Pick<MonitorPrefill, "schedule" | "hour" | "minute" | "weekdays" | "every">): string | null {
-  const time = prefill.hour === undefined ? "" : `${pad(prefill.hour)}:${pad(prefill.minute ?? 0)}`
-  switch (prefill.schedule) {
-    case "hourly":
-      return prefill.every ? t.hourly(prefill.every) : t.hourlyNoEvery
-    case "daily":
-      return time ? t.daily(time) : t.dailyNoTime
-    case "weekly": {
-      const days = prefill.weekdays ?? []
-      if (days.join(",") === "1,2,3,4,5") return t.workdays(time)
-      return t.weekly(days.map((d) => t.weekdays[d]).join(t.join), time)
-    }
-    default:
-      return null
-  }
-}
 
 /**
  * The analyst suggests a monitor (backend #46, frontend #45). Like a report offer: under a reply it
