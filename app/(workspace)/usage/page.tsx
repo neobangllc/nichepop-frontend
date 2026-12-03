@@ -10,7 +10,7 @@ import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { usePageReturn } from "@/components/use-page-return"
 import { useAccount } from "@/hooks/use-account"
 import { useAccountResource } from "@/hooks/use-account-resource"
-import { creditNote, creditSource } from "@/lib/account"
+import { creditNote, creditSource, isTopPlan } from "@/lib/account"
 import { signedCredits } from "@/lib/customer-records"
 import { DEMO_MODE } from "@/lib/demo"
 import { DEMO_POINTS_USED, demoPointHistory } from "@/lib/data/plans"
@@ -142,7 +142,7 @@ export default function UsagePage() {
   const t = useT()
   const tu = t.usage
   const { ready, isAuthenticated } = useAccount()
-  const { plan } = usePlan()
+  const { name: plan } = usePlan()
   const [showPricing, setShowPricing] = useState(false)
 
   return (
@@ -158,7 +158,7 @@ export default function UsagePage() {
             <span className="text-sm text-body">
               {tu.plan}: <strong className="text-foreground">{tu.planNames[plan]}</strong>
             </span>
-            {plan !== "premium" && (
+            {!isTopPlan(plan) && (
               <button onClick={() => setShowPricing(true)} className={cn(buttonStyles.primary, "h-9")}>
                 {t.common.upgrade}
               </button>

@@ -38,7 +38,8 @@ export const appEnv = {
   apiConfigured: Boolean(process.env.NEXT_PUBLIC_API_BASE_URL?.trim()),
   appName: process.env.NEXT_PUBLIC_APP_NAME?.trim() || siteConfig.brand.name,
   // Presentation only. Actual test/live payments are controlled by backend Stripe credentials.
-  demoMode: parseBoolean(process.env.NEXT_PUBLIC_DEMO_MODE, true),
+  // Same rule as lib/demo.ts (DEMO_MODE): only "true" turns it on; unset means real data.
+  demoMode: process.env.NEXT_PUBLIC_DEMO_MODE === "true",
   appUrl: normalizeOrigin(process.env.NEXT_PUBLIC_APP_URL, "http://localhost:3000"),
   apiBaseUrl: normalizeOrigin(process.env.NEXT_PUBLIC_API_BASE_URL, "http://localhost:8080/api/v1"),
   authEmailConfigured: process.env.NEXT_PUBLIC_AUTH_EMAIL_ENABLED !== undefined,

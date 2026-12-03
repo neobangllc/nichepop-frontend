@@ -322,3 +322,22 @@ test("a step reads as its keyword or query, not its JSON", () => {
   assert.equal(stepDetail(""), "");
   assert.equal(stepDetail("x".repeat(100)).length, 80);
 });
+
+test("a lookup still running when the reader stops is shown as stopped, one when the run fails as failed", () => {
+  const start = (): ChatMessage[] => [{ id: "m", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  const running = applyRunEvent(applyRunEvent(start(), "m", ev("tool.started", { id: "t1", tool: "nichepop.reddit_search", detail: "raycast" })), "m", ev("tool.started", { id: "t2", tool: "nichepop.x_search", detail: "raycast" }));
+  const oneDone = applyRunEvent(running, "m", ev("tool.completed", { id: "t1", tool: "nichepop.reddit_search" }));
+  const stopped = applyRunEvent(oneDone, "m", ev("run.canceled", { code: "CANCELLED" }));
+  assert.ok(stopped[0].role === "ai" && stopped[0].type === "text");
+  assert.deepEqual(stopped[0].steps.map((s) => s.status), ["done", "stopped"]);
+  const failed = applyRunEvent(oneDone, "m", ev("run.failed", { code: "PROVIDER_ERROR" }));
+  assert.ok(failed[0].role === "ai" && failed[0].type === "text");
+  assert.deepEqual(failed[0].steps.map((s) => s.status), ["done", "error"]);
+});
+
+test("a page the analyst read is shown as its site and path, not the full URL", () => {
+  assert.equal(stepDetail("https://www.raycast.com/pricing"), "raycast.com/pricing");
+  assert.equal(stepDetail("https://hn.algolia.com/api/v1/search?tags=comment,story_49187337&hitsPerPage=7"), "hn.algolia.com/api/v1/search");
+  assert.equal(stepDetail('{"url":"https://raycast.com/"}'), "raycast.com");
+  assert.equal(stepDetail("raycast.com"), "raycast.com");
+});

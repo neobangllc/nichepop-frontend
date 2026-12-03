@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Message } from "../lib/api/agent";
-import { fromStored, getSeedConversations, messagesFromServer, type ChatMessage } from "../lib/data/chat";
+import { activeRunMessage, fromStored, getSeedConversations, messagesFromServer, type ChatMessage } from "../lib/data/chat";
 
 // A saved conversation as the page shows it, and the demo's scheduled-request example.
 
@@ -117,4 +117,18 @@ test("demo chats saved before #45 keep their monitor offers in the new shape", (
     null as unknown as never,
   ]);
   assert.deepEqual(kept.messages, [{ id: "n", role: "ai", type: "monitor_offer", offer: { subject: "Raycast", prompt: "p" }, at: 5 }]);
+});
+
+test("a run still going when the conversation is opened becomes the message it is writing", () => {
+  const run = { id: "run_9", conversation_id: "conv_1", input_message_id: "msg_3", provider: "agent", model: "", created_at: "2026-12-03T00:00:00Z" };
+  const report = activeRunMessage({ ...run, status: "running", purpose: "report", report_kind: "product", subject: "raycast.com" });
+  assert.ok(report && report.role === "report");
+  assert.deepEqual([report.kind, report.subject, report.runId, report.status, report.steps], ["product", "raycast.com", "run_9", "running", []]);
+  const reply = activeRunMessage({ ...run, status: "queued", purpose: "reply" });
+  assert.ok(reply && reply.role === "ai" && reply.type === "text");
+  assert.deepEqual([reply.text, reply.runId, reply.status], ["", "run_9", "running"]);
+  // A report run without a kind the page knows is followed as a reply; a finished run is not followed.
+  assert.ok(activeRunMessage({ ...run, status: "running", purpose: "report", report_kind: "weird" })?.role === "ai");
+  assert.equal(activeRunMessage({ ...run, status: "completed", purpose: "reply" }), null);
+  assert.equal(activeRunMessage(null), null);
 });

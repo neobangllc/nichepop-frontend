@@ -7,6 +7,12 @@ import type { CreditTransaction } from "./operations-api";
 
 export type PlanId = "free" | "pro" | "premium";
 
+/** The plans GET /usage names since backend #154 (Starter, Growth, Team), besides the older ones. */
+export type UsagePlan = PlanId | "starter" | "growth" | "team";
+
+/** The top plan: nothing to upgrade to. */
+export const isTopPlan = (plan: string) => plan === "premium" || plan === "team";
+
 /** What a plan gives (backend internal/plans/limits.go). */
 export type PlanLimits = {
   plan: PlanId;
@@ -23,7 +29,7 @@ type Counted = { used: number; limit: number };
 
 /** GET /usage: the signed-in user's plan, its rules and this month's use. */
 export type Usage = {
-  plan: PlanId;
+  plan: UsagePlan;
   period_start: string;
   period_end: string;
   limits: PlanLimits;
@@ -42,8 +48,11 @@ export function getUsage(token: string, signal?: AbortSignal): Promise<Usage> {
 export function planTier(plan?: string | null): PlanId {
   switch ((plan || "").trim().toLowerCase()) {
     case "pro":
+    case "starter":
+    case "growth":
       return "pro";
     case "premium":
+    case "team":
     case "lifetime":
       return "premium";
     default:

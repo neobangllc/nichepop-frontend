@@ -1,4 +1,4 @@
-import type { Message, MonitorOffer, ReportOffer, RunEvent } from '../api/agent'
+import type { Message, MonitorOffer, ReportOffer, Run, RunEvent } from '../api/agent'
 import type { Locale } from '../i18n'
 import { demoAnswer } from './ask-demo-answers'
 import { demoScheduleOffer } from './ask-demo-schedule'
@@ -16,7 +16,8 @@ export interface RunStep {
   tool: string
   /** What it looked up, e.g. the keyword. */
   detail: string
-  status: 'running' | 'done' | 'error'
+  /** `stopped`: still running when the reader stopped the run. */
+  status: 'running' | 'done' | 'error' | 'stopped'
   credits: number
 }
 
@@ -118,6 +119,18 @@ export const newMessageId = () => `m-${Date.now()}-${Math.random().toString(36).
 
 export const newRun = (): RunState => ({ status: 'running', steps: [], notices: [], points: 0, refunded: 0 })
 
+/**
+ * The run a saved conversation still has going (GET …/conversations/:id `active_run`), as the message
+ * it is writing: a report, or a reply. Empty until its events are read again from the start
+ * (GET …/runs/:id/events), so a reloaded page shows it running and then delivered, not missing.
+ */
+export function activeRunMessage(run: Run | null | undefined): RunMessage | null {
+  if (!run || (run.status !== 'running' && run.status !== 'queued')) return null
+  const id = `run-${run.id}`
+  if (run.purpose === 'report' && isKind(run.report_kind)) return { id, role: 'report', kind: run.report_kind, subject: run.subject ?? '', ...newRun(), runId: run.id }
+  return { id, role: 'ai', type: 'text', text: '', sources: [], ...newRun(), runId: run.id }
+}
+
 export const isRunMessage = (message: ChatMessage): message is RunMessage => 'status' in message
 
 /** The tool without the MCP server Codex calls it through: `nichepop.serp_top` → `serp_top`. */
@@ -138,7 +151,20 @@ export function stepDetail(detail = ''): string {
       // Not JSON after all: shown as it came.
     }
   }
+  text = readableUrl(text)
   return text.length > 80 ? `${text.slice(0, 79)}…` : text
+}
+
+/** A page the analyst read, without the scheme, `www.` and the query: `https://www.raycast.com/pricing?x=1` → `raycast.com/pricing`. */
+function readableUrl(text: string): string {
+  if (!/^https?:\/\//i.test(text)) return text
+  try {
+    const url = new URL(text)
+    const path = url.pathname === '/' ? '' : url.pathname.replace(/\/+$/, '')
+    return `${url.hostname.replace(/^www\./, '')}${path}`
+  } catch {
+    return text
+  }
 }
 
 function foldStep(run: RunState, event: Extract<RunEvent, { type: 'tool.started' | 'tool.completed' }>): RunStep[] {
@@ -182,7 +208,8 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
         status: event.type === 'run.failed' ? 'failed' : 'canceled',
         error: { code: event.data.code || (event.type === 'run.failed' ? 'PROVIDER_ERROR' : 'CANCELLED') },
         refunded: message.refunded + (event.data.credits_refunded ?? 0),
-        steps: message.steps.map((step) => (step.status === 'running' ? { ...step, status: 'error' } : step)),
+        // A lookup cut short by Stop did not fail: it is shown as stopped.
+        steps: message.steps.map((step) => (step.status === 'running' ? { ...step, status: event.type === 'run.failed' ? 'error' : 'stopped' } : step)),
       }
   }
   if (message.role === 'ai') {

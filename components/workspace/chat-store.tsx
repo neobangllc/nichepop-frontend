@@ -3,9 +3,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useLocale } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
-import { deleteConversation, listConversations, listMessages, renameConversation as renameOnAccount } from "@/lib/api/agent"
+import { deleteConversation, getConversation, listConversations, listMessages, renameConversation as renameOnAccount } from "@/lib/api/agent"
 import { getReport } from "@/lib/api/reports"
-import { fromStored, getSeedConversations, messagesFromServer, type ChatMessage, type Conversation } from "@/lib/data/chat"
+import { activeRunMessage, fromStored, getSeedConversations, messagesFromServer, type ChatMessage, type Conversation } from "@/lib/data/chat"
 import { DEMO_MODE } from "@/lib/demo"
 import { CHAT_KEY, CHAT_REMOVED_KEY } from "@/lib/storageKeys"
 
@@ -115,7 +115,9 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
       const running = opening.current.get(id)
       if (running) return running
       const load = (async () => {
-        const messages = messagesFromServer(await listMessages(id))
+        // The conversation itself too: its title (the list may not have arrived yet) and a run still going.
+        const [detail, saved] = await Promise.all([getConversation(id), listMessages(id)])
+        const messages = messagesFromServer(saved)
         // A report message carries its id; the body is read separately, and one that cannot be read is left out.
         const filled = await Promise.all(
           messages.map(async (message) => {
@@ -131,7 +133,10 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
           const base = prev.find((c) => c.id === id)
           // The reader may have asked something here while the messages were on their way: keep what was added.
           if (base && !base.remote) return prev
-          const next: Conversation = { id, title: base?.title, updatedAt: base?.updatedAt ?? Date.now(), messages: filled, remote: false }
+          const running = activeRunMessage(detail.active_run)
+          const title = base?.title ?? (detail.conversation.title || undefined)
+          const updatedAt = base?.updatedAt ?? (Date.parse(detail.conversation.updated_at) || Date.now())
+          const next: Conversation = { id, title, updatedAt, messages: running ? [...filled, running] : filled, remote: false }
           return base ? prev.map((c) => (c.id === id ? next : c)) : [next, ...prev]
         })
       })().finally(() => opening.current.delete(id))

@@ -21,7 +21,7 @@ import { useReportMonitors } from "@/hooks/use-report-monitors"
 import { useResource } from "@/hooks/use-resource"
 import { useChatStore } from "@/components/workspace/chat-store"
 import { ApiError } from "@/lib/api"
-import { cancelRun, createConversation, streamMessage, type RunEvent, type StreamOptions } from "@/lib/api/agent"
+import { cancelRun, createConversation, resumeRun, streamMessage, type RunEvent, type StreamOptions } from "@/lib/api/agent"
 import { errorCode } from "@/lib/api/client"
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { StreamLostError } from "@/lib/api/run-stream"
@@ -112,9 +112,13 @@ function ChatWorkspace() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" })
   }, [progress])
 
+  // Messages whose run this page is reading, so a run is never followed twice.
+  const following = useRef(new Set<string>())
+
   /** Follows a run into the message it writes, then reloads the balance from the server. */
   const follow = useCallback(
     async (conversationId: string, messageId: string, start: (options: StreamOptions) => Promise<void>) => {
+      following.current.add(messageId)
       let last = ""
       const onEvent = (event: RunEvent) => {
         last = event.type
@@ -126,6 +130,7 @@ function ChatWorkspace() {
       } catch (error) {
         updateConversation(conversationId, (messages) => failRun(messages, messageId, runError(error)))
       } finally {
+        following.current.delete(messageId)
         void refresh()
         // A lookup still running when a run stops is charged and refunded after its last event; read the balance again.
         if (last === "run.canceled" || last === "run.failed") setTimeout(() => void refresh(), 15_000)
@@ -133,6 +138,15 @@ function ChatWorkspace() {
     },
     [locale, refresh, spend, updateConversation],
   )
+
+  // A run still going when the conversation was opened (a reload, another tab): read its events again
+  // from the start, so its steps and text come back and the reply or report arrives here when it is done.
+  const pending = active?.messages.find((m): m is RunMessage => isRunMessage(m) && m.status === "running" && Boolean(m.runId) && !following.current.has(m.id))
+  useEffect(() => {
+    if (!active || !pending?.runId || following.current.has(pending.id)) return
+    const runId = pending.runId
+    void follow(active.id, pending.id, (options) => resumeRun(runId, options))
+  }, [active, pending, follow])
 
   /**
    * Sends a question. Everything goes to the backend, which decides whether to answer, suggest a

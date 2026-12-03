@@ -252,6 +252,14 @@ export async function followStream(opened: Promise<Response>, options: StreamOpt
 }
 
 /**
+ * Follows a run this page did not start (one still going when a saved conversation is opened):
+ * its events from the first one, then live until it ends.
+ */
+export function resumeRun(runId: string, options: StreamOptions): Promise<void> {
+  return followStream(apiClient.stream(runEventsPath(runId)), options)
+}
+
+/**
  * Sends a message and follows its reply: tool steps and text deltas, then a report offer when the
  * message was about a product or a market, or a monitor offer when it asked what is new (or only
  * the offer, when it asked for a report or for something on a schedule).

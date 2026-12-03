@@ -1,6 +1,7 @@
 "use client"
 
 import { useAccount } from "@/hooks/use-account"
+import { planTier, type UsagePlan } from "@/lib/account"
 import { DEMO_POINTS_USED, DEMO_SIGNUP_POINTS, DEMO_X_POSTS_USED, PLAN_LIMITS, type PlanLimits } from "@/lib/data/plans"
 import { DEMO_MODE } from "@/lib/demo"
 
@@ -10,12 +11,14 @@ import { DEMO_MODE } from "@/lib/demo"
  */
 export function usePlan() {
   const { usage } = useAccount()
-  const plan = usage?.plan ?? "free"
+  // Tiers decide what the page offers; `name` is the plan as the backend calls it (Growth, Team…), for labels.
+  const plan = planTier(usage?.plan)
+  const name: UsagePlan = usage?.plan ?? plan
   const limits: PlanLimits = usage
     ? { points: usage.limits.monthly_credits, monitors: usage.limits.monitors, xPosts: usage.limits.x_posts, checkEvery: usage.check_every }
     : PLAN_LIMITS[plan]
   const xPostsUsed = usage ? usage.x_posts.used : DEMO_MODE ? DEMO_X_POSTS_USED[plan] : 0
-  return { plan, limits, xPostsUsed, xPostsLeft: Math.max(0, limits.xPosts - xPostsUsed) }
+  return { plan, name, limits, xPostsUsed, xPostsLeft: Math.max(0, limits.xPosts - xPostsUsed) }
 }
 
 /**
