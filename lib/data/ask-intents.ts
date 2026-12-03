@@ -1,5 +1,5 @@
 import type { MonitorOffer } from '../api/agent'
-import type { ReportMonitor } from '../api/report-monitors'
+import { EVERY_HOURS, type ReportMonitor } from '../api/report-monitors'
 
 /**
  * Ask AI intents (backend #46, frontend #43 and #45). Every message goes to the backend, which
@@ -119,7 +119,8 @@ export function monitorOfferPrefill(offer: MonitorOffer): MonitorPrefill {
   const prefill: MonitorPrefill = { prompt: offer.prompt, schedule, channels: [] }
   if (schedule === 'hourly') {
     // Without an interval the form keeps its own; the card says "every few hours" (scheduleText).
-    if (offer.every) prefill.every = offer.every
+    // An interval the backend does not run (5 hours) becomes the next one it does (6), as the form does.
+    if (offer.every) prefill.every = EVERY_HOURS.find((h) => h >= (offer.every as number)) ?? 12
     return prefill
   }
   prefill.hour = offer.hour ?? 9

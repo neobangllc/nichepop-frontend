@@ -129,6 +129,8 @@ test("a monitor offer prefills the form: every day at 09:00 without a schedule",
   // What the form would pick on its own is set, so the card says what the form shows: Monday for a weekly one;
   // an hourly one without an interval keeps the form's (the card says "every few hours").
   assert.deepEqual(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "weekly" }).weekdays, [1]);
+  assert.equal(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "hourly", every: 5 }).every, 6);
+  assert.equal(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "hourly", every: 23 }).every, 12);
   assert.deepEqual(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "hourly" }), { prompt: "p", schedule: "hourly", channels: [] });
   const href = monitorPrefillHref(monitorOfferPrefill({ subject: "Raycast", prompt: "Raycast 有什么新讨论" }));
   assert.deepEqual(Object.fromEntries(new URL(href, "https://x.test").searchParams), { from: "ask", prompt: "Raycast 有什么新讨论", schedule: "daily", hour: "9", minute: "0" });
