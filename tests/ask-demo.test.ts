@@ -37,6 +37,41 @@ async function ask(conversationId: string, content: string, previous: ChatMessag
 
 const shape = (messages: ChatMessage[]) => messages.map((m) => (m.role === "ai" ? (m.type === "offer" ? `offer:${m.kind}` : m.type) : m.role));
 
+test("demo: a question about what is new is answered, then a monitor suggested once; a request on a schedule gets the monitor offer alone", async () => {
+  const recent = await ask("t-m1", "最近有人在讨论 Raycast 吗");
+  assert.deepEqual(recent.events.filter((t) => t !== "message.delta"), ["run.created", "message.completed", "monitor.offer", "run.completed"]);
+  assert.deepEqual(shape(recent.added), ["text", "monitor_offer"]);
+  const card = recent.added[1];
+  assert.ok(card.role === "ai" && card.type === "monitor_offer");
+  assert.deepEqual(card.offer, { subject: "Raycast", prompt: "Raycast 有什么新讨论和新动态" });
+  assert.equal(recent.charged, 1);
+
+  // The same subject again: only answered. Never a report and a monitor in one reply.
+  const again = await ask("t-m1", "Raycast 最近有什么新动态？", recent.messages);
+  assert.deepEqual(shape(again.added), ["text"]);
+  const product = await ask("t-m2", "PagePulse 最近有人在讨论吗");
+  assert.deepEqual(shape(product.added), ["text", "monitor_offer"]);
+
+  const explicit = await ask("t-m3", "每天早上 9 点提醒我 Raycast 的新讨论");
+  assert.deepEqual(explicit.events, ["run.created", "monitor.offer", "run.completed"]);
+  assert.deepEqual(shape(explicit.added), ["text", "monitor_offer"]);
+  assert.ok(isEmptyReply(explicit.added[0]));
+  const alone = explicit.added[1];
+  assert.ok(alone.role === "ai" && alone.type === "monitor_offer");
+  assert.deepEqual(alone.offer, { subject: "Raycast", prompt: "Raycast 的新讨论", schedule: "daily", hour: 9, minute: 0 });
+  assert.equal(explicit.charged, 0);
+
+  // A general question about what is new names nothing to watch: only answered.
+  const general = await ask("t-m5", "最近有什么好做的方向");
+  assert.deepEqual(shape(general.added).filter((x) => x === "monitor_offer"), []);
+  const english = await ask("t-m6", "Anything new on Linear lately?");
+  const englishCard = english.added[1];
+  assert.ok(englishCard?.role === "ai" && englishCard.type === "monitor_offer" && englishCard.offer.subject === "Linear");
+  // Asked for a report on what is new: a report, not a monitor.
+  const report = await ask("t-m4", "给我出一份 PagePulse 最近动态的报告");
+  assert.deepEqual(shape(report.added), ["text", "offer:product"]);
+});
+
 test("demo: answer then suggest, follow-ups and repeats only answered, an explicit request only suggested", async () => {
   const product = await ask("t-1", "PagePulse 这个产品怎么样");
   assert.deepEqual(product.events.filter((t) => t !== "message.delta"), ["run.created", "source.added", "source.added", "message.completed", "report.offer", "run.completed"]);

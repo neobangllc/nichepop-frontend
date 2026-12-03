@@ -595,7 +595,7 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
   )
 }
 
-/** What a link from Ask AI carries (lib/data/ask-intents.ts): the sentence, and the time and channels when the request named them. */
+/** What a link from Ask AI carries (lib/data/ask-intents.ts): the sentence, and the time (and channels) the monitor offer prefilled. */
 function settingsFromLink(params: URLSearchParams): { prefill: Partial<MonitorSettings>; fromAsk: boolean } {
   const link = parseMonitorPrefill(params)
   if (!link) return { prefill: {}, fromAsk: false }

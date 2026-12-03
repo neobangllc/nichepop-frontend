@@ -4,7 +4,7 @@ import { afterEach, test } from "node:test";
 // The Ask AI page follows a run over server-sent events (backend docs/agent-platform.md) and folds
 // each event into the message it belongs to (lib/data/chat.ts).
 
-import { applyRunEvent, failRun, isEmptyReply, newRun, stepDetail, type ChatMessage } from "../lib/data/chat";
+import { applyRunEvent, failRun, isEmptyReply, isHiddenReply, isOffer, newRun, stepDetail, type ChatMessage } from "../lib/data/chat";
 import type { RunEvent } from "../lib/api/agent";
 import { followRun, readSse, StreamLostError } from "../lib/api/run-stream";
 
@@ -194,6 +194,78 @@ test("asked for a report outright, the empty reply keeps its run but is not show
   // A stopped one shows that it stopped.
   const stopped = applyRunEvent(applyRunEvent([{ id: "m", role: "ai", type: "text", text: "", sources: [], ...newRun() }], "m", ev("report.offer", offer)), "m", ev("run.canceled", {}));
   assert.ok(!isEmptyReply(stopped[0]));
+});
+
+test("a monitor offer goes under its reply like a report offer, once, and asked for outright stands alone", () => {
+  const offer = { subject: "Raycast", prompt: "Raycast 有什么新讨论" };
+  let messages: ChatMessage[] = [
+    { id: "q", role: "user", text: "最近有人在讨论 Raycast 吗" },
+    { id: "m1", role: "ai", type: "text", text: "", sources: [], ...newRun() },
+    { id: "later", role: "user", text: "next" },
+  ];
+  for (const event of [
+    ev("run.created", { run_id: "r1" }),
+    ev("message.delta", { delta: "有几条。" }),
+    ev("message.completed", { content: "有几条新帖子。" }),
+    ev("monitor.offer", offer),
+    // Replayed after a reconnect: not shown twice.
+    ev("monitor.offer", { ...offer }),
+    ev("run.completed", { credits_charged: 1 }),
+  ]) {
+    messages = applyRunEvent(messages, "m1", event);
+  }
+  assert.deepEqual(messages.map((m) => m.id), ["q", "m1", "m1-offer-monitor:Raycast", "later"]);
+  const [, reply, card] = messages;
+  assert.ok(reply.role === "ai" && reply.type === "text");
+  assert.deepEqual([reply.text, reply.status, reply.points, isEmptyReply(reply)], ["有几条新帖子。", "done", 1, false]);
+  assert.ok(card.role === "ai" && card.type === "monitor_offer");
+  const { at, ...shown } = card;
+  assert.deepEqual(shown, { id: "m1-offer-monitor:Raycast", role: "ai", type: "monitor_offer", offer });
+  // When it was shown, so only a monitor made after it closes the card.
+  assert.ok(typeof at === "number" && Math.abs(at - Date.now()) < 5000);
+  assert.ok(isOffer(card));
+
+  // An offer without its subject or prompt is not shown; the reply goes on.
+  assert.equal(applyRunEvent(messages, "m1", ev("monitor.offer", { subject: "", prompt: "x" } as never)), messages);
+
+  // Only an offer the page cannot read, and no answer: no empty bubble once the run ends; while it runs, "getting started" shows.
+  let bad: ChatMessage[] = [{ id: "q", role: "user", text: "每天提醒我" }, { id: "m4", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  bad = applyRunEvent(bad, "m4", ev("run.created", { run_id: "r4" }));
+  bad = applyRunEvent(bad, "m4", ev("monitor.offer", { subject: "Raycast" } as never));
+  assert.equal(bad.length, 2);
+  assert.equal(isHiddenReply(bad, 1), false);
+  bad = applyRunEvent(bad, "m4", ev("run.completed", { credits_charged: 0 }));
+  assert.equal(isHiddenReply(bad, 1), true);
+  // A stopped or failed one still shows how it ended; one with text always shows.
+  assert.equal(isHiddenReply(applyRunEvent(bad, "m4", ev("run.canceled", {})), 1), false);
+  assert.equal(isHiddenReply(messages, 1), false);
+
+  // Ended with no text and no lookups, but charged, with a notice or with sources: it shows, with its points and a retry.
+  const ended = (...events: RunEvent[]) =>
+    events.reduce<ChatMessage[]>((list, event) => applyRunEvent(list, "m5", event), [{ id: "q5", role: "user", text: "?" }, { id: "m5", role: "ai", type: "text", text: "", sources: [], ...newRun() }]);
+  assert.equal(isHiddenReply(ended(ev("run.completed", { credits_charged: 1 })), 1), false);
+  assert.equal(isHiddenReply(ended(ev("run.notice", { code: "ROUND_LIMIT" }), ev("run.completed", { credits_charged: 0 })), 1), false);
+  assert.equal(isHiddenReply(ended(ev("source.added", { url: "https://x.test" }), ev("run.completed", { credits_charged: 0 })), 1), false);
+  assert.equal(isHiddenReply(ended(ev("run.completed", { credits_charged: 0 })), 1), true);
+  // Charged with an offer under it: it shows too, so the points are not lost.
+  assert.equal(isHiddenReply(applyRunEvent(ended(ev("run.completed", { credits_charged: 1 })), "m5", ev("monitor.offer", offer)), 1), false);
+
+  // Asked for something on a schedule: the offer alone, the empty reply done and not charged.
+  let alone: ChatMessage[] = [{ id: "m2", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  for (const event of [ev("run.created", { run_id: "r2" }), ev("monitor.offer", { ...offer, schedule: "daily", hour: 9, minute: 0 }), ev("run.completed", { credits_charged: 0 })]) {
+    alone = applyRunEvent(alone, "m2", event);
+  }
+  assert.deepEqual(alone.map((m) => m.id), ["m2", "m2-offer-monitor:Raycast"]);
+  // The card stands for the empty reply, while it runs and after.
+  assert.equal(isHiddenReply(alone, 0), true);
+  assert.ok(isEmptyReply(alone[0]));
+  assert.ok(alone[0].role === "ai" && alone[0].type === "text" && alone[0].points === 0);
+  // Stopped or failed before anything else: the reply shows how it ended, with the offer under it.
+  const stopped = applyRunEvent(alone, "m2", ev("run.canceled", { code: "CANCELLED" }));
+  assert.ok(!isEmptyReply(stopped[0]));
+  const failed = applyRunEvent(applyRunEvent([{ id: "m3", role: "ai", type: "text", text: "", sources: [], ...newRun() }], "m3", ev("monitor.offer", offer)), "m3", ev("run.failed", { code: "TIMEOUT" }));
+  assert.deepEqual(failed.map((m) => m.id), ["m3", "m3-offer-monitor:Raycast"]);
+  assert.ok(!isEmptyReply(failed[0]));
 });
 
 test("a report collects its steps, then the report and its follow-ups; a failed one shows the refund", () => {

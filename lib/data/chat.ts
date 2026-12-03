@@ -1,7 +1,8 @@
-import type { Message, ReportOffer, RunEvent } from '../api/agent'
+import type { Message, MonitorOffer, ReportOffer, RunEvent } from '../api/agent'
 import type { Locale } from '../i18n'
 import { demoAnswer } from './ask-demo-answers'
-import { detectSchedule, type MonitorPrefill } from './ask-intents'
+import { demoScheduleOffer } from './ask-demo-schedule'
+import { readMonitorOffer } from './ask-intents'
 import type { RadarReport, ReportKind } from '../types'
 import { OFFERED_KINDS, REPORT_PLANS, REPORT_PRICE, getFollowUps, offeredKind, reportFor } from './reports'
 
@@ -55,8 +56,11 @@ export type ChatMessage =
    */
   | { id: string; role: 'ai'; type: 'offer'; offer: ReportOffer; kind: ReportKind }
   | ({ id: string; role: 'report'; kind: ReportKind; subject: string; reportId?: string; report?: RadarReport } & RunState)
-  /** The message asked for something on a schedule (lib/data/ask-intents.ts): the analyst offers a monitor prefilled from it. */
-  | { id: string; role: 'ai'; type: 'monitor_offer'; question: string; prefill: MonitorPrefill }
+  /**
+   * The analyst suggests a monitor (backend #46, frontend #45): under the reply when the question was
+   * about what is new on something, or alone when the reader asked for something on a schedule.
+   */
+  | { id: string; role: 'ai'; type: 'monitor_offer'; offer: MonitorOffer; /** When it was suggested (ms): only a monitor made after it closes the card. */ at?: number }
   /** After a report: follow-up questions and the offer to add it to monitors. */
   | { id: string; role: 'ai'; type: 'followup'; kind: ReportKind; reportId: string; followUps: string[] }
 
@@ -79,8 +83,9 @@ const isKind = (value: unknown): value is ReportKind => value === 'keyword' || v
 
 /**
  * A saved conversation's messages (GET …/conversations/:id/messages) as the page shows them:
- * questions and replies, a report offer (saved after the reply it follows), the report (its body
- * is fetched by id afterwards), and the follow-ups. The request that confirmed an offer is not shown: the report stands for it.
+ * questions and replies, a report or a monitor offer (saved after the reply it follows), the report
+ * (its body is fetched by id afterwards), and the follow-ups. The request that confirmed an offer is
+ * not shown: the report stands for it.
  */
 export function messagesFromServer(messages: Message[]): ChatMessage[] {
   const out: ChatMessage[] = []
@@ -90,6 +95,10 @@ export function messagesFromServer(messages: Message[]): ChatMessage[] {
     if (message.type === 'report_offer' && isKind(payload.kind)) {
       const offer = payload as unknown as ReportOffer
       out.push({ id: message.id, role: 'ai', type: 'offer', offer: { ...offer, kinds: offer.kinds ?? [] }, kind: offeredKind(offer.kind) })
+    } else if (message.type === 'monitor_offer') {
+      const offer = readMonitorOffer(payload)
+      const at = Date.parse(message.created_at)
+      if (offer) out.push({ id: message.id, role: 'ai', type: 'monitor_offer', offer, ...(Number.isFinite(at) ? { at } : {}) })
     } else if (message.type === 'report' && isKind(payload.kind) && typeof payload.report_id === 'string') {
       out.push({ id: message.id, role: 'report', kind: payload.kind, subject: String(payload.subject ?? message.content), reportId: payload.report_id, runId: message.run_id, ...done() })
     } else if (message.type === 'report_followup') {
@@ -192,26 +201,50 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
 
 /** An offer a reply's run suggests after it: one per subject, so a replayed event is not shown twice. */
 const offerIdOf = (replyId: string, offer: ReportOffer) => `${replyId}-offer-${offer.kind}:${offer.subject}`
+const monitorOfferIdOf = (replyId: string, offer: MonitorOffer) => `${replyId}-offer-monitor:${offer.subject}`
+
+/** A suggestion that follows a reply: a report or a monitor. */
+export const isOffer = (message: ChatMessage | undefined) => message?.role === 'ai' && (message.type === 'offer' || message.type === 'monitor_offer')
 
 /**
  * A reply that ended with nothing to show: no text, no lookups, no problem. An explicit request for a
- * report ("给我出一份 X 的报告") gets only an offer, which stands in for it; the saved conversation has
- * no such reply either.
+ * report ("给我出一份 X 的报告") or for something on a schedule ("每天提醒我…") gets only an offer,
+ * which stands in for it; the saved conversation has no such reply either.
  */
 export const isEmptyReply = (message: ChatMessage) =>
   message.role === 'ai' && message.type === 'text' && !message.text && message.steps.length === 0 && message.status !== 'failed' && message.status !== 'canceled'
+
+/**
+ * A reply the page leaves out: one with nothing to show once it ended (an offer under it stands for
+ * it, or an offer the page could not read left nothing at all), or an empty one with an offer under
+ * it while it runs. A running reply with nothing yet shows that it is getting started. A reply that
+ * was charged, or brought a notice or sources, always shows: its points and the way to ask again.
+ */
+export function isHiddenReply(messages: ChatMessage[], index: number): boolean {
+  const message = messages[index]
+  if (!message || !isEmptyReply(message) || !isRunMessage(message)) return false
+  if (message.points > 0 || message.notices.length > 0 || (message.role === 'ai' && message.type === 'text' && message.sources.length > 0)) return false
+  return isOffer(messages[index + 1]) || message.status !== 'running'
+}
 
 /** Folds an event of a run into the message it belongs to (the reply or the report). */
 export function applyRunEvent(messages: ChatMessage[], messageId: string, event: RunEvent): ChatMessage[] {
   const index = messages.findIndex((m) => m.id === messageId)
   const message = messages[index]
   if (!message || !isRunMessage(message)) return messages
-  // Answer first, then suggest (backend #46): an offer goes under its reply (after any earlier offer
-  // of the same run), once. The reply keeps its run either way, so run.completed still marks it done
-  // with what it cost, and a stop or a failure still reaches it. A reply left empty (an explicit
-  // request for a report) is not shown: see isEmptyReply.
-  if (event.type === 'report.offer' && message.role === 'ai') {
-    const offer: ChatMessage = { id: offerIdOf(message.id, event.data), role: 'ai', type: 'offer', offer: event.data, kind: offeredKind(event.data.kind) }
+  // Answer first, then suggest (backend #46): an offer of a report or a monitor goes under its reply
+  // (after any earlier offer of the same run), once. The reply keeps its run either way, so
+  // run.completed still marks it done with what it cost, and a stop or a failure still reaches it. A
+  // reply left empty (an explicit request) is not shown: see isEmptyReply.
+  if ((event.type === 'report.offer' || event.type === 'monitor.offer') && message.role === 'ai') {
+    let offer: ChatMessage
+    if (event.type === 'report.offer') {
+      offer = { id: offerIdOf(message.id, event.data), role: 'ai', type: 'offer', offer: event.data, kind: offeredKind(event.data.kind) }
+    } else {
+      const monitor = readMonitorOffer(event.data)
+      if (!monitor) return messages
+      offer = { id: monitorOfferIdOf(message.id, monitor), role: 'ai', type: 'monitor_offer', offer: monitor, at: Date.now() }
+    }
     if (messages.some((m) => m.id === offer.id)) return messages
     let at = index + 1
     while (at < messages.length && messages[at].id.startsWith(`${message.id}-offer-`)) at++
@@ -239,7 +272,7 @@ const SEEDS: { kind: ReportKind; query: string; hoursAgo: number }[] = [
   { kind: 'market', query: '', hoursAgo: 50 },
 ]
 
-/** Demo: a request for something on a schedule, answered with the offer to make it a monitor. */
+/** Demo: a request for something on a schedule, answered with the offer alone to make it a monitor. */
 export const SCHEDULE_EXAMPLE: Record<Locale, string> = {
   zh: '每天早上 9 点提醒我 Pingward 和 StatusCake 有没有调价或发新版本，发到飞书',
   en: 'Every morning at 9am tell me if Pingward or StatusCake changed their pricing or shipped a release, via Feishu',
@@ -247,8 +280,8 @@ export const SCHEDULE_EXAMPLE: Record<Locale, string> = {
 
 function scheduleSeed(locale: Locale, now: number): Conversation[] {
   const question = SCHEDULE_EXAMPLE[locale]
-  const prefill = detectSchedule(question)
-  if (!prefill) return []
+  const offer = demoScheduleOffer(question)
+  if (!offer) return []
   return [
     {
       id: 'c-schedule',
@@ -256,7 +289,9 @@ function scheduleSeed(locale: Locale, now: number): Conversation[] {
       updatedAt: now - 5 * 3_600_000,
       messages: [
         { id: 'c-schedule-1', role: 'user', text: question },
-        { id: 'c-schedule-2', role: 'ai', type: 'monitor_offer', question, prefill },
+        // Asked for outright: the offer alone, as the backend sends it (no reply text).
+        // No `at`: the seed's clock is fixed in the past, so the demo's own monitors would count as made from it.
+        { id: 'c-schedule-2', role: 'ai', type: 'monitor_offer', offer },
       ],
     },
   ]
@@ -288,4 +323,26 @@ function reportSeeds(locale: Locale, now: number): Conversation[] {
       ],
     }
   })
+}
+
+/**
+ * Demo chats kept in localStorage before #45 hold monitor offers the page made itself
+ * (`{ question, prefill }`): read as the backend's offers, or left out when they cannot be.
+ */
+export function fromStored(conversations: Conversation[]): Conversation[] {
+  if (!Array.isArray(conversations)) return []
+  return conversations
+    .filter((c) => c && typeof c === 'object')
+    .map((c) => ({
+      ...c,
+      messages: (Array.isArray(c.messages) ? c.messages : []).flatMap((m): ChatMessage[] => {
+        // A broken entry is dropped on its own, not the whole list with it.
+        if (!m || typeof m !== 'object') return []
+        if (m.role !== 'ai' || m.type !== 'monitor_offer') return [m]
+        const old = m as unknown as { offer?: unknown; at?: unknown; prefill?: { prompt?: unknown } & Record<string, unknown> }
+        const offer = readMonitorOffer(old.offer ?? (old.prefill && { ...old.prefill, subject: old.prefill.prompt }))
+        if (!offer) return []
+        return [{ id: m.id, role: 'ai', type: 'monitor_offer', offer, ...(typeof old.at === 'number' ? { at: old.at } : {}) }]
+      }),
+    }))
 }

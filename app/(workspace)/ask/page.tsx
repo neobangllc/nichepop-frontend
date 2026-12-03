@@ -5,7 +5,7 @@ import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Sparkles, Square, type LucideIcon } from "lucide-react"
 import { Markdown } from "@/components/chat/markdown"
-import { ScheduleOfferCard } from "@/components/chat/schedule-offer-card"
+import { MonitorOfferCard } from "@/components/chat/monitor-offer-card"
 import { RunCard, RunNotices, StepList, usePricing } from "@/components/chat/run-steps"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { usePoints } from "@/components/monitors/use-plan"
@@ -25,8 +25,8 @@ import { cancelRun, createConversation, streamMessage, type RunEvent, type Strea
 import { errorCode } from "@/lib/api/client"
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { StreamLostError } from "@/lib/api/run-stream"
-import { detectSchedule } from "@/lib/data/ask-intents"
-import { SCHEDULE_EXAMPLE, applyRunEvent, failRun, isEmptyReply, isRunMessage, newMessageId, newRun, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
+import { monitorFor } from "@/lib/data/ask-intents"
+import { SCHEDULE_EXAMPLE, applyRunEvent, failRun, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
 import { OFFERED_KINDS, REPORT_PLANS } from "@/lib/data/reports"
@@ -99,6 +99,8 @@ function ChatWorkspace() {
   const opening = !DEMO_MODE && Boolean(activeId) && !active && missing !== activeId && isAuthenticated
   // The ledger balance from the server (GET /usage), the same number /credits shows.
   const { balance } = usePoints(spent)
+  // A monitor offer is done once a monitor on its subject was made after it.
+  const monitors = useReportMonitors().data?.monitors
   const runningMessage = active?.messages.find((m): m is RunMessage => isRunMessage(m) && m.status === "running")
   // With flat prices (backend #94) a reply or a report costs one price: there is no per-task cap to show.
   const cap = pricing && !pricing.flat ? pricing.task_cap : null
@@ -133,11 +135,11 @@ function ChatWorkspace() {
   )
 
   /**
-   * Sends a question. A request for something on a schedule ("每天提醒我…") is not sent: it is
-   * answered with a monitor offer (`plain` sends it anyway, `echo: false` without showing the question again).
+   * Sends a question. Everything goes to the backend, which decides whether to answer, suggest a
+   * report or a monitor under the answer, or (asked for outright) only suggest (backend #46).
    */
   const send = useCallback(
-    async (text: string, conversationId: string | null, { plain = false, echo = true }: { plain?: boolean; echo?: boolean } = {}) => {
+    async (text: string, conversationId: string | null) => {
       const value = text.trim()
       if (!value || starting.current) return
       starting.current = true
@@ -152,16 +154,9 @@ function ChatWorkspace() {
         starting.current = false
         return
       }
-      const question: ChatMessage[] = echo ? [{ id: newMessageId(), role: "user", text: value }] : []
-      const schedule = plain ? null : detectSchedule(value)
-      if (schedule) {
-        updateConversation(id, (messages) => [...messages, ...question, { id: newMessageId(), role: "ai", type: "monitor_offer", question: value, prefill: schedule }])
-        starting.current = false
-        if (id !== activeId) router.replace(`/ask?c=${id}`, { scroll: false })
-        return
-      }
+      const question: ChatMessage = { id: newMessageId(), role: "user", text: value }
       const replyId = newMessageId()
-      updateConversation(id, (messages) => [...messages, ...question, { id: replyId, role: "ai", type: "text", text: "", sources: [], ...newRun() }])
+      updateConversation(id, (messages) => [...messages, question, { id: replyId, role: "ai", type: "text", text: "", sources: [], ...newRun() }])
       starting.current = false
       if (id !== activeId) router.replace(`/ask?c=${id}`, { scroll: false })
       const conversation = id
@@ -230,7 +225,7 @@ function ChatWorkspace() {
                 onSwitchKind={(kind) => switchKind(active.id, message.id, kind)}
                 onGenerate={(kind, subject) => generate(active.id, kind, subject)}
                 onAsk={(text) => ask(text, active.id)}
-                onAnswerPlain={(text) => gate("ask", () => void send(text, active.id, { plain: true, echo: false }))}
+                monitors={monitors ?? NO_MONITORS}
                 onStop={stop}
                 onUpgrade={() => setShowPricing(true)}
               />
@@ -327,7 +322,7 @@ function Welcome({ onSend }: { onSend: (text: string) => void }) {
             </button>
           )
         })}
-        {/* A request on a schedule: answered with the offer to make it a monitor. */}
+        {/* A request on a schedule: the backend answers it with the offer to make it a monitor. */}
         <button
           onClick={() => onSend(SCHEDULE_EXAMPLE[locale])}
           className="flex items-center gap-2.5 rounded-lg border border-border bg-card px-3 py-2.5 text-left text-sm text-body transition-colors hover:border-primary/40 hover:text-primary cursor-pointer sm:col-span-2"
@@ -381,12 +376,23 @@ function MonitorAlert({ monitor }: { monitor: ReportMonitor }) {
 
 type AskCopy = ReturnType<typeof useT>["ask"]
 
+const NO_MONITORS: ReportMonitor[] = []
+
 /** An offer whose report was started later in the chat: the same subject, after it. */
 function offerTaken(messages: ChatMessage[], index: number) {
   const message = messages[index]
   if (message.role !== "ai" || message.type !== "offer") return false
   const subject = message.offer.subject.trim().toLowerCase()
   return messages.slice(index + 1).some((m) => m.role === "report" && m.subject.trim().toLowerCase() === subject)
+}
+
+/** Whether an offer carries on from a reply with text (answer first, then suggest), past any other offer of the same run. */
+function followsReply(messages: ChatMessage[], offer: ChatMessage) {
+  const before = messages
+    .slice(0, messages.indexOf(offer))
+    .reverse()
+    .find((m) => !isOffer(m))
+  return before?.role === "ai" && before.type === "text" && Boolean(before.text)
 }
 
 /** What went wrong, in the reader's words. */
@@ -413,8 +419,8 @@ interface MessageViewProps {
   onSwitchKind: (kind: ReportKind) => void
   onGenerate: (kind: ReportKind, subject: string) => void
   onAsk: (text: string) => void
-  /** Answer a question that got a monitor offer as an ordinary question. */
-  onAnswerPlain: (text: string) => void
+  /** The reader's monitors: a monitor offer is done once one was made on its subject after it. */
+  monitors: ReportMonitor[]
   onStop: (runId?: string) => void
   onUpgrade: () => void
 }
@@ -440,11 +446,10 @@ function MessageView(props: MessageViewProps) {
   if (message.role === "report") return <ReportMessageView {...props} message={message} />
   if (message.type === "offer") return <OfferCard {...props} message={message} />
   if (message.type === "monitor_offer") {
-    return (
-      <AiBubble>
-        <ScheduleOfferCard prefill={message.prefill} answered={messages.at(-1) !== message} onAnswer={() => props.onAnswerPlain(message.question)} />
-      </AiBubble>
-    )
+    const under = followsReply(messages, message)
+    const card = <MonitorOfferCard offer={message.offer} followsReply={under} taken={monitorFor(message.offer, props.monitors, message.at)} />
+    // Under a reply: lined up with its text, as the rest of that reply (as a report offer is).
+    return under ? <div className="-mt-2 space-y-3 pl-10">{card}</div> : <AiBubble>{card}</AiBubble>
   }
   if (message.type === "followup") {
     const report = messages.find((m): m is ReportMessage => m.role === "report" && m.reportId === message.reportId)?.report
@@ -452,9 +457,9 @@ function MessageView(props: MessageViewProps) {
   }
   // A reply: retrying sends the question it answered again.
   const index = messages.indexOf(message)
-  // Asked for a report outright: the offer under it is the answer.
-  const next = messages[index + 1]
-  if (isEmptyReply(message) && next?.role === "ai" && next.type === "offer") return null
+  // Asked for a report or a monitor outright: the offer under it is the answer. An empty reply that
+  // ended with nothing (an offer the page could not read) is not shown as an empty bubble either.
+  if (isHiddenReply(messages, index)) return null
   const question = messages.slice(0, index).reverse().find((m) => m.role === "user")
   const retry = question && "text" in question ? () => props.onAsk(question.text) : undefined
   return <ReplyView message={message} cap={props.cap} flat={props.flat} onRetry={retry} onStop={props.onStop} onUpgrade={props.onUpgrade} />
@@ -471,19 +476,14 @@ function OfferCard({ message, messages, answered, balance, cap, estimates, onSwi
   const ta = t.ask
   const { offer, kind } = message
   const kindCopy = t.reports.kinds[kind]
-  // The message the offer follows, past any other offer of the same run.
-  const before = messages
-    .slice(0, messages.indexOf(message))
-    .reverse()
-    .find((m) => !(m.role === "ai" && m.type === "offer"))
-  const followsReply = before?.role === "ai" && before.type === "text" && Boolean(before.text)
+  const under = followsReply(messages, message)
   // The offer prices the kind it suggested; the others come from GET /pricing.
   const estimate = kind === offer.kind ? offer.estimate_credits : estimates?.[kind]
   // Starting needs the top of the estimate in the balance; the server checks it again.
   const enough = balance === null || !estimate || balance >= estimate[1]
   // Only a product and a market report are offered; a subject the backend files under another kind may still be switched to one of these.
   const others = OFFERED_KINDS.filter((k) => k !== kind && (k !== "product" || isDomain(offer.subject)))
-  const intro = (followsReply ? ta.intro : ta.introAsked)[kind]?.(offer.subject)
+  const intro = (under ? ta.intro : ta.introAsked)[kind]?.(offer.subject)
   const costs = [estimate && ta.estimate(estimate[0], estimate[1]), cap !== null && ta.cap(cap), ta.noChargeOnFail].filter(Boolean).join(" · ")
   const body = (
     <>
@@ -534,7 +534,7 @@ function OfferCard({ message, messages, answered, balance, cap, estimates, onSwi
     </>
   )
   // Under a reply: no avatar of its own, lined up with the reply's text and close under it, so it reads as the rest of that reply.
-  if (followsReply) return <div className="-mt-2 space-y-3 pl-10">{body}</div>
+  if (under) return <div className="-mt-2 space-y-3 pl-10">{body}</div>
   return <AiBubble>{body}</AiBubble>
 }
 

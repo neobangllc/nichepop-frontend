@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Message } from "../lib/api/agent";
-import { getSeedConversations, messagesFromServer } from "../lib/data/chat";
+import { fromStored, getSeedConversations, messagesFromServer, type ChatMessage } from "../lib/data/chat";
 
 // A saved conversation as the page shows it, and the demo's scheduled-request example.
 
@@ -65,15 +65,56 @@ test("an offer the backend files under keyword is shown as a market offer; unkno
   assert.deepEqual([messages[0].kind, messages[0].offer.kinds], ["market", []]);
 });
 
-test("demo: one seeded chat is a scheduled request answered with a monitor offer", () => {
+test("demo: one seeded chat is a scheduled request answered with the monitor offer alone", () => {
   for (const locale of ["zh", "en"] as const) {
     const seeds = getSeedConversations(locale);
     const scheduled = seeds.find((c) => c.id === "c-schedule");
     assert.ok(scheduled, locale);
+    assert.equal(scheduled.messages.length, 2);
     const offer = scheduled.messages[1];
     assert.ok(offer.role === "ai" && offer.type === "monitor_offer");
-    assert.deepEqual([offer.prefill.schedule, offer.prefill.hour, offer.prefill.channels], ["daily", 9, ["feishu"]]);
-    assert.ok(offer.prefill.prompt.includes("Pingward"));
+    assert.deepEqual([offer.offer.subject, offer.offer.schedule, offer.offer.hour], ["Pingward / StatusCake", "daily", 9]);
+    assert.ok(offer.offer.prompt.includes("Pingward"));
     assert.deepEqual(seeds.filter((c) => c.id !== "c-schedule").map((c) => c.id).sort(), ["c-market", "c-product"]);
   }
+});
+
+test("an answer followed by its monitor offer loads in that order; an offer alone has no reply", () => {
+  const messages = messagesFromServer([
+    msg(3, { type: "monitor_offer", content: "", payload: { subject: "Raycast", prompt: "Raycast 有什么新讨论" } }),
+    msg(1, { role: "user", content: "最近有人在讨论 Raycast 吗" }),
+    msg(2, { content: "有几条新帖子。", run_id: "run_1" }),
+    msg(4, { role: "user", content: "每天早上 9 点提醒我 Linear 的新讨论" }),
+    msg(5, { type: "monitor_offer", content: "", payload: { subject: "Linear", prompt: "Linear 的新讨论", schedule: "daily", hour: 9, minute: 0 } }),
+    // Without the fields it needs: left out.
+    msg(6, { type: "monitor_offer", content: "", payload: { subject: "x" } }),
+  ]);
+  assert.deepEqual(messages.map((m) => (m.role === "ai" ? `ai:${m.type}` : m.role)), ["user", "ai:text", "ai:monitor_offer", "user", "ai:monitor_offer"]);
+  const offer = messages[4];
+  assert.ok(offer.role === "ai" && offer.type === "monitor_offer");
+  assert.deepEqual(offer.offer, { subject: "Linear", prompt: "Linear 的新讨论", schedule: "daily", hour: 9, minute: 0 });
+  assert.equal(offer.at, Date.parse(base.created_at));
+});
+
+test("demo chats saved before #45 keep their monitor offers in the new shape", () => {
+  const [chat] = fromStored([
+    {
+      id: "c-1",
+      updatedAt: 1,
+      messages: [
+        { id: "u", role: "user", text: "每天提醒我看看 HN" },
+        { id: "o", role: "ai", type: "monitor_offer", question: "每天提醒我看看 HN", prefill: { prompt: "看看 HN", schedule: "daily", channels: [] } },
+        { id: "bad", role: "ai", type: "monitor_offer", question: "x", prefill: { channels: [] } },
+      ] as unknown as ChatMessage[],
+    },
+  ]);
+  assert.deepEqual(chat.messages.map((m) => m.id), ["u", "o"]);
+  assert.deepEqual(chat.messages[1], { id: "o", role: "ai", type: "monitor_offer", offer: { subject: "看看 HN", prompt: "看看 HN", schedule: "daily" } });
+  assert.deepEqual(fromStored(null as unknown as []), []);
+  // A new-shape offer keeps when it was shown; a broken entry is dropped on its own.
+  const [kept] = fromStored([
+    { id: "c-2", updatedAt: 1, messages: [null, { id: "n", role: "ai", type: "monitor_offer", offer: { subject: "Raycast", prompt: "p" }, at: 5 }] as unknown as ChatMessage[] },
+    null as unknown as never,
+  ]);
+  assert.deepEqual(kept.messages, [{ id: "n", role: "ai", type: "monitor_offer", offer: { subject: "Raycast", prompt: "p" }, at: 5 }]);
 });

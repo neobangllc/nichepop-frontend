@@ -27,7 +27,7 @@ export interface ConversationDetail {
   active_run: Run | null
 }
 
-export type MessageType = 'text' | 'report_offer' | 'report_request' | 'report' | 'report_followup'
+export type MessageType = 'text' | 'report_offer' | 'monitor_offer' | 'report_request' | 'report' | 'report_followup'
 
 export interface Message {
   id: string
@@ -84,6 +84,30 @@ export interface ReportOffer {
   message_id?: string
 }
 
+/**
+ * A monitor suggested for what the message was about (backend #46, frontend #45), in the same place
+ * as a report offer: after the answer (message.completed → monitor.offer → run.completed) when the
+ * question was about what is new on something that keeps changing, once per subject in a
+ * conversation; or alone, with no answer, when the reader asked for something on a schedule. A run
+ * suggests a report or a monitor, never both. The card opens /monitors/new prefilled; it creates
+ * nothing and costs nothing.
+ */
+export interface MonitorOffer {
+  /** What is watched: the card's title, and what "once per subject" is about. */
+  subject: string
+  /** What to watch, in a sentence: taken to /monitors/new as it is. */
+  prompt: string
+  /** Left out when the reader named no time: prefilled as every day at 09:00. */
+  schedule?: 'hourly' | 'daily' | 'weekly'
+  /** 0–23 and 0–59, in the reader's time zone as they said it. */
+  hour?: number
+  minute?: number
+  /** Weekly only: 0 = Sunday. */
+  weekdays?: number[]
+  /** Hourly only: every N hours. */
+  every?: number
+}
+
 export interface ToolEventData {
   id: string
   /** The backend tool (`serp_top`), `<server>.<tool>` when Codex calls it over MCP, or a provider step (`web_search`, `command`). */
@@ -118,6 +142,7 @@ export interface RunEventData {
   'source.added': { url: string }
   'message.completed': { message_id?: string; content: string }
   'report.offer': ReportOffer
+  'monitor.offer': MonitorOffer
   'report.completed': { report_id: string; message_id?: string; report: RadarReport; unknown_fields?: string[] }
   'report.followup': { report_id: string; follow_ups: string[] | null; monitor_draft?: unknown; message_id?: string }
   'suggestion.report': unknown
@@ -133,7 +158,7 @@ export type RunEvent = { [K in RunEventType]: { id: string; type: K; data: RunEv
 const RUN_EVENT_TYPES = new Set<string>([
   'run.created', 'run.started', 'tool.started', 'tool.completed', 'run.notice', 'credits.charged', 'credits.refunded',
   'monitor_draft', 'subscription_draft', 'message.delta', 'source.added', 'message.completed', 'report.offer',
-  'report.completed', 'report.followup', 'suggestion.report', 'run.completed', 'run.failed', 'run.canceled',
+  'monitor.offer', 'report.completed', 'report.followup', 'suggestion.report', 'run.completed', 'run.failed', 'run.canceled',
 ] satisfies RunEventType[])
 
 /** Why sending was refused: `BUSY` (409, another reply of the account is running), `INSUFFICIENT_CREDITS` (402), `QUOTA_EXCEEDED` (429). */
@@ -228,7 +253,8 @@ export async function followStream(opened: Promise<Response>, options: StreamOpt
 
 /**
  * Sends a message and follows its reply: tool steps and text deltas, then a report offer when the
- * message was about a product or a market (or only the offer, when it asked for a report).
+ * message was about a product or a market, or a monitor offer when it asked what is new (or only
+ * the offer, when it asked for a report or for something on a schedule).
  * `requestId` makes a retried send store the message once.
  */
 export function streamMessage(conversationId: string, content: string, requestId: string, options: StreamOptions): Promise<void> {
