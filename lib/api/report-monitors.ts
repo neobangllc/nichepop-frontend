@@ -74,7 +74,8 @@ export interface MonitorSettings extends MonitorPlan {
   channels: MonitorChannel[]
 }
 
-export type RunStatus = 'ready' | 'failed' | 'no_credits' | 'over_limit'
+/** `generating`: started and not done yet (a run takes a minute or two); it becomes `ready` or `failed`. */
+export type RunStatus = 'generating' | 'ready' | 'failed' | 'no_credits' | 'over_limit'
 
 /** One run of a monitor: when, how it ended, and what it found. */
 export interface MonitorRun {
@@ -144,6 +145,12 @@ export function monitorName(settings: Pick<MonitorSettings, 'name' | 'question'>
 
 const sum = (counts: MonitorRun['counts']) => Object.entries(counts).reduce((n, [key, value]) => (key === 'actions' ? n : n + (value ?? 0)), 0)
 
+/** A run that has started and is not done yet. */
+export const isRunning = (run: Pick<MonitorRun, 'status'> | null | undefined) => run?.status === 'generating'
+
+/** How often a page reads a run again while it is running. */
+export const RUN_POLL_MS = 10_000
+
 /** A run that ended well and found nothing new. */
 export const foundNothing = (run: MonitorRun) => run.status === 'ready' && sum(run.counts) === 0
 
@@ -171,11 +178,26 @@ const DEMO_RUNS: Record<string, [number, Variant][]> = {
 }
 
 const demoReports = new Map<string, DailyReport>()
-// Runs the reader started by hand in this visit, newest first.
-const demoManualRuns = new Map<string, DailyReport[]>()
+/** How long a demo run started by hand stays running before its result is there. */
+export const DEMO_RUN_MS = 15_000
+// Runs the reader started by hand in this visit, newest first, and when each is done.
+const demoManualRuns = new Map<string, { report: DailyReport; doneAt: number }[]>()
+
+/** A run started by hand: running, sections empty, until its time is up. */
+function demoManual({ report, doneAt }: { report: DailyReport; doneAt: number }): DailyReport {
+  if (Date.now() >= doneAt) return report
+  const none = { summary: '', items: [] }
+  return { ...report, status: 'generating', counts: {}, content: { sentiment: none, competitors: none, launches: none, trends: none, leads: none, actions: { items: [] } } }
+}
 
 function demoReportsOf(monitorId: string): DailyReport[] {
-  return [...(demoManualRuns.get(monitorId) ?? []), ...demoScheduledRuns(monitorId)]
+  return [...(demoManualRuns.get(monitorId) ?? []).map(demoManual), ...demoScheduledRuns(monitorId)]
+}
+
+/** The monitor with its latest run as it is now: a run started by hand may have finished since. */
+function demoFresh(monitor: ReportMonitor): ReportMonitor {
+  const latest = demoReportsOf(monitor.id)[0]
+  return latest ? { ...monitor, last_run: runOf(latest, monitor.id), last_run_at: latest.created_at } : monitor
 }
 
 function demoScheduledRuns(monitorId: string): DailyReport[] {
@@ -197,7 +219,8 @@ function highlightsOf(report: DailyReport): string[] {
 }
 
 function runOf(report: DailyReport, monitorId: string): MonitorRun {
-  return { id: report.id, monitor_id: monitorId, status: report.status, created_at: report.created_at, counts: report.counts, highlights: highlightsOf(report) }
+  const highlights = report.status === 'ready' ? highlightsOf(report) : []
+  return { id: report.id, monitor_id: monitorId, status: report.status, created_at: report.created_at, counts: report.counts, highlights }
 }
 
 // Demo builds keep their monitors in memory, in the shape the API answers.
@@ -401,7 +424,7 @@ export function planMonitor(question: string, locale: Locale): Promise<PlanSugge
 /** GET /reports/monitors: the reader's monitors, oldest first, and their plan's limits. */
 export function listMonitors(locale: Locale = 'en'): Promise<MonitorList> {
   return demoOr<MonitorList>(
-    () => ({ monitors: demoList(locale), limits: { plan: 'growth', monitors: 10, used: demoList(locale).length, min_interval_hours: 6, run_credits: 5, balance: 480 } }),
+    () => ({ monitors: demoList(locale).map(demoFresh), limits: { plan: 'growth', monitors: 10, used: demoList(locale).length, min_interval_hours: 6, run_credits: 5, balance: 480 } }),
     async () => {
       const data = await apiClient.get<{ monitors: ApiMonitor[] | null; limits: MonitorLimits }>('/reports/monitors')
       return { monitors: (data.monitors ?? []).map(fromApi), limits: data.limits }
@@ -412,7 +435,10 @@ export function listMonitors(locale: Locale = 'en'): Promise<MonitorList> {
 /** One monitor; null when the reader has no such monitor. */
 export function getMonitor(id: string, locale: Locale = 'en'): Promise<ReportMonitor | null> {
   return demoOr(
-    () => demoList(locale).find((m) => m.id === id) ?? null,
+    () => {
+      const monitor = demoList(locale).find((m) => m.id === id)
+      return monitor ? demoFresh(monitor) : null
+    },
     async () => {
       try {
         return fromApi(await apiClient.get<ApiMonitor>(`/reports/monitors/${segment(id)}`))
@@ -468,24 +494,24 @@ export function deleteMonitor(id: string, locale: Locale = 'en'): Promise<void> 
 }
 
 /**
- * Runs a monitor once now, without waiting for its time, and answers the run. A new monitor is
- * worth nothing until its first run shows what it finds. `POST /reports/monitors/:id/run` is what
- * the page calls; the backend does not have it yet. A paused monitor can be run by hand too.
+ * Runs a monitor once now, without waiting for its time (`POST /reports/monitors/:id/run`, backend
+ * #157). It answers at once with the run, `generating`; the result is there a minute or two later,
+ * when the run in the history (or `GET /reports/:id`) is `ready` or `failed`. While a run is going,
+ * asking again answers that same run and charges nothing. 402 INSUFFICIENT_CREDITS when the balance
+ * does not pay a run, 403 MONITOR_LIMIT without a plan. A paused monitor can be run by hand too.
  */
-export function runMonitorNow(id: string, locale: Locale = 'en'): Promise<MonitorRun> {
+export async function runMonitorNow(id: string): Promise<MonitorRun> {
   if (DEMO_MODE) {
-    return new Promise((resolve) =>
-      setTimeout(() => {
-        const manual = demoManualRuns.get(id) ?? []
-        const report = demoRunReport(`${id}_manual_${manual.length}`, id, 0, manual.length % 2 === 0 ? 'leads' : 'empty')
-        demoManualRuns.set(id, [report, ...manual])
-        const run = runOf(report, id)
-        if (demoList(locale).some((m) => m.id === id)) demoPatch(id, { last_run: run, last_run_at: run.created_at }, locale)
-        resolve(run)
-      }, 1400),
-    )
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    const manual = demoManualRuns.get(id) ?? []
+    const going = manual.find((entry) => Date.now() < entry.doneAt)
+    if (going) return runOf(demoManual(going), id)
+    const entry = { report: demoRunReport(`${id}_manual_${manual.length}`, id, 0, manual.length % 2 === 0 ? 'leads' : 'empty'), doneAt: Date.now() + DEMO_RUN_MS }
+    demoManualRuns.set(id, [entry, ...manual])
+    return runOf(demoManual(entry), id)
   }
-  return apiClient.post<MonitorRun>(`/reports/monitors/${segment(id)}/run`)
+  const row = await apiClient.post<Partial<MonitorRun> & { id: string; status: string; created_at: string }>(`/reports/monitors/${segment(id)}/run`)
+  return { id: row.id, monitor_id: row.monitor_id || id, status: row.status, created_at: row.created_at, counts: row.counts ?? {}, highlights: row.highlights }
 }
 
 /** A monitor's runs, newest first; `before` is the last row's `created_at`. */

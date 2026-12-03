@@ -1,7 +1,7 @@
 "use client"
 /* Hallmark · genre: playful · macrostructure: workbench · design-system: design.md · designed-as-app */
 
-import { Suspense, useState, type ReactNode } from "react"
+import { Suspense, useRef, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowLeft, Check, ChevronRight, Clock, Loader2, Mail, MessageSquare, Pause, Pencil, Play, Plus, Send, Trash2, Zap } from "lucide-react"
@@ -11,7 +11,7 @@ import { ReportView } from "@/components/daily-reports/report-view"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { EmptyState, ErrorState, LoadingState } from "@/components/workspace/resource-states"
-import { useMonitorRun, useMonitorRuns, useReportMonitor, useReportMonitors } from "@/hooks/use-report-monitors"
+import { useMonitorRun, useMonitorRuns, usePoll, useReportMonitor, useReportMonitors } from "@/hooks/use-report-monitors"
 import type { SectionKey } from "@/lib/api/daily-reports"
 import {
   createMonitor,
@@ -19,6 +19,8 @@ import {
   EVERY_HOURS,
   MONITOR_LIMITS,
   foundNothing,
+  getRun,
+  isRunning,
   limitCode,
   pauseMonitor,
   resumeMonitor,
@@ -96,16 +98,17 @@ function Findings({ run, max = 3 }: { run: MonitorRun; max?: number }) {
   )
 }
 
-type RunKind = "found" | "quiet" | "failed"
-const kindOf = (run: MonitorRun): RunKind => (run.status !== "ready" ? "failed" : foundNothing(run) ? "quiet" : "found")
+type RunKind = "found" | "quiet" | "running" | "failed"
+/** A run still going is running, not failed; one that ended in anything but ready (failed, no credits) did not work. */
+const kindOf = (run: MonitorRun): RunKind => (isRunning(run) ? "running" : run.status !== "ready" ? "failed" : foundNothing(run) ? "quiet" : "found")
 
-/** Pause or resume, edit and delete; delete asks once more in place. */
-function MonitorActions({ monitor, onChanged, onDeleted, onRan }: { monitor: ReportMonitor; onChanged: () => void; onDeleted: () => void; onRan: () => void }) {
+/** "Run now", pause or resume, edit and delete; delete asks once more in place. "Run now" waits while a run is going. */
+function MonitorActions({ monitor, running, onChanged, onDeleted, onRan }: { monitor: ReportMonitor; running: boolean; onChanged: () => void; onDeleted: () => void; onRan: (run: MonitorRun) => void }) {
   const t = useT().reportMonitors
   const locale = useLocale()
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
-  const [running, setRunning] = useState(false)
+  const [starting, setStarting] = useState(false)
   const [problem, setProblem] = useState<{ error?: unknown; message?: string } | null>(null)
 
   const run = async (action: () => Promise<unknown>, after: () => void) => {
@@ -140,23 +143,23 @@ function MonitorActions({ monitor, onChanged, onDeleted, onRan }: { monitor: Rep
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          disabled={busy || running}
+          disabled={busy || starting || running}
           onClick={async () => {
-            setRunning(true)
+            setStarting(true)
             setProblem(null)
             try {
-              await runMonitorNow(monitor.id, locale)
-              onRan()
+              onRan(await runMonitorNow(monitor.id))
             } catch (error) {
-              setProblem(limitCode(error) === "INSUFFICIENT_CREDITS" ? { message: t.form.errors.noCredits } : { error })
+              const code = limitCode(error)
+              setProblem(code === "INSUFFICIENT_CREDITS" ? { message: t.form.errors.noCredits } : code === "MONITOR_LIMIT" ? { message: t.form.errors.monitorLimit } : { error })
             } finally {
-              setRunning(false)
+              setStarting(false)
             }
           }}
           className={cn(buttonStyles.secondary, "h-9")}
         >
-          {running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
-          {running ? t.runningNow : t.runNow}
+          {starting || running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+          {starting || running ? t.runningNow : t.runNow}
         </button>
         <button
           type="button"
@@ -200,6 +203,17 @@ function QuotaBar({ label, used, max }: { label: string; used: number; max: numb
   )
 }
 
+/** A monitor or a run that is running right now. */
+function RunningBadge() {
+  const t = useT().reportMonitors
+  return (
+    <span className="inline-flex items-center gap-1 rounded-md bg-sky-soft px-1.5 py-0.5 font-medium text-sky-ink">
+      <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
+      {t.runningBadge}
+    </span>
+  )
+}
+
 /** One monitor in the list: what it watches, when and where. What it found is on its own page. */
 function MonitorCard({ monitor }: { monitor: ReportMonitor }) {
   const t = useT().reportMonitors
@@ -214,6 +228,7 @@ function MonitorCard({ monitor }: { monitor: ReportMonitor }) {
           {describeSchedule(s, t.schedule)}
         </span>
         {monitor.paused && <span className={cn("rounded-md px-1.5 py-0.5 font-medium", credits ? "bg-warning-soft text-warning" : "bg-muted text-muted-foreground")}>{credits ? t.pausedCredits : t.paused}</span>}
+        {isRunning(monitor.last_run) && <RunningBadge />}
         <span className="ml-auto truncate">{!monitor.paused && monitor.next_run_at ? t.nextRun(formatMoment(monitor.next_run_at, locale)) : ""}</span>
       </div>
       <p className="mt-3 text-base font-semibold text-foreground group-hover:text-primary">{monitor.name}</p>
@@ -240,6 +255,8 @@ function MonitorCard({ monitor }: { monitor: ReportMonitor }) {
 function MonitorList() {
   const t = useT().reportMonitors
   const list = useReportMonitors()
+  // A monitor running right now is read again until its run is done.
+  usePoll(Boolean(list.data?.monitors.some((m) => isRunning(m.last_run))), list.reload)
 
   if (list.error) return <ErrorState error={list.error} onRetry={() => void list.reload()} className="mt-6" />
   if (!list.data) return <LoadingState className="mt-6" />
@@ -384,13 +401,14 @@ function PlanFacts({ settings }: { settings: MonitorSettings }) {
 }
 
 /** Runs in a row that found nothing (or failed) are one line: what matters is the runs that found something. */
-type TimelineEntry = { type: "found"; run: MonitorRun } | { type: "failed"; run: MonitorRun } | { type: "quiet"; runs: MonitorRun[] }
+type TimelineEntry = { type: "found"; run: MonitorRun } | { type: "running"; run: MonitorRun } | { type: "failed"; run: MonitorRun } | { type: "quiet"; runs: MonitorRun[] }
 
 function timeline(runs: MonitorRun[], onlyFound: boolean): TimelineEntry[] {
   const entries: TimelineEntry[] = []
   for (const run of runs) {
     const kind = kindOf(run)
     if (kind === "found") entries.push({ type: "found", run })
+    else if (kind === "running") entries.push({ type: "running", run })
     else if (onlyFound) continue
     else if (kind === "failed") entries.push({ type: "failed", run })
     else {
@@ -402,20 +420,25 @@ function timeline(runs: MonitorRun[], onlyFound: boolean): TimelineEntry[] {
   return entries
 }
 
-/** A monitor's history as a timeline: a filled dot and a card for a run that found something, a hollow dot and one line for the quiet ones. */
-function History({ monitorId }: { monitorId: string }) {
+type Runs = ReturnType<typeof useMonitorRuns>
+
+/**
+ * A monitor's history as a timeline: a filled dot and a card for a run that found something, a
+ * spinning dot for one still running, a hollow dot and one line for the quiet ones. `runs` is the
+ * history with a run just started by hand in front, until the history has it.
+ */
+function History({ monitorId, history, runs }: { monitorId: string; history: Runs; runs: MonitorRun[] }) {
   const t = useT().reportMonitors
   const locale = useLocale()
-  const history = useMonitorRuns(monitorId)
   const [onlyFound, setOnlyFound] = useState(false)
 
-  if (history.error) return <ErrorState error={history.error} onRetry={() => void history.reload()} />
-  if (history.loading && history.runs.length === 0) return <LoadingState />
-  if (history.runs.length === 0) return <p className={cn(cardStyles, "px-5 py-8 text-center text-sm text-muted-foreground")}>{t.historyEmpty}</p>
+  if (history.error && runs.length === 0) return <ErrorState error={history.error} onRetry={() => void history.reload()} />
+  if (history.loading && runs.length === 0) return <LoadingState />
+  if (runs.length === 0) return <p className={cn(cardStyles, "px-5 py-8 text-center text-sm text-muted-foreground")}>{t.historyEmpty}</p>
 
-  const kinds = history.runs.map(kindOf)
+  const kinds = runs.map(kindOf)
   const count = (kind: RunKind) => kinds.filter((k) => k === kind).length
-  const entries = timeline(history.runs, onlyFound)
+  const entries = timeline(runs, onlyFound)
   const span = (runs: MonitorRun[]) => {
     const newest = formatMoment(runs[0].created_at, locale)
     return runs.length === 1 ? newest : `${formatMoment(runs[runs.length - 1].created_at, locale)} – ${newest}`
@@ -425,7 +448,7 @@ function History({ monitorId }: { monitorId: string }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p className="text-sm text-muted-foreground">
-          <span className="font-medium text-foreground">{t.statsOf(history.runs.length)}</span> · {t.stats(count("found"), count("quiet"), count("failed"))}
+          <span className="font-medium text-foreground">{t.statsOf(runs.length)}</span> · {t.stats(count("found"), count("quiet"), count("failed"))}
         </p>
         <button
           type="button"
@@ -456,6 +479,14 @@ function History({ monitorId }: { monitorId: string }) {
                   </p>
                   <Findings run={entry.run} />
                 </Link>
+              </li>
+            ) : entry.type === "running" ? (
+              <li key={entry.run.id} className="relative flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1 text-sm">
+                <span aria-hidden className="absolute -left-7 top-2 flex h-[15px] w-[15px] items-center justify-center rounded-full bg-sky-soft ring-4 ring-paper">
+                  <Loader2 className="h-2.5 w-2.5 animate-spin text-sky-ink motion-reduce:animate-none" />
+                </span>
+                <span className="tabular-nums text-muted-foreground">{formatMoment(entry.run.created_at, locale)}</span>
+                <span role="status" className="text-body">{t.runGenerating}</span>
               </li>
             ) : entry.type === "failed" ? (
               <li key={entry.run.id} className="relative flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1 text-sm">
@@ -494,19 +525,42 @@ export function MonitorPage({ id }: { id: string }) {
   const back = <BackLink href="/monitors">{t.back}</BackLink>
   const m = monitor.data
   const credits = m?.paused && m.paused_reason === "credits"
-  // Bumped after a run started by hand, so the history is read again.
-  const [ranAt, setRanAt] = useState(0)
+  const history = useMonitorRuns(id)
+  // The run started by hand, shown first until the history has it.
+  const [started, setStarted] = useState<MonitorRun | null>(null)
+  const runs = started && !history.runs.some((r) => r.id === started.id) ? [started, ...history.runs] : history.runs
+  const going = runs.filter(isRunning).map((r) => r.id)
+  if (isRunning(m?.last_run) && m?.last_run && !going.includes(m.last_run.id)) going.push(m.last_run.id)
+  const running = going.length > 0
+
+  // While a run is going, read it every 10 s or so; once one is done, read the history and the monitor again.
+  const ticking = useRef(false)
+  usePoll(running, async () => {
+    if (ticking.current) return
+    ticking.current = true
+    try {
+      const now = await Promise.all(going.map((runId) => getRun(id, runId).catch(() => undefined)))
+      if (now.some((report) => report !== undefined && !isRunning(report))) {
+        setStarted(null)
+        await Promise.all([history.reload(), monitor.reload()])
+      }
+    } finally {
+      ticking.current = false
+    }
+  })
 
   return (
     <Frame title={m?.name ?? t.title} action={
         m ? (
           <MonitorActions
             monitor={m}
+            running={running}
             onChanged={() => void monitor.reload()}
             onDeleted={() => router.push("/monitors")}
-            onRan={() => {
+            onRan={(run) => {
+              setStarted(run)
+              void history.reload()
               void monitor.reload()
-              setRanAt((n) => n + 1)
             }}
           />
         ) : undefined
@@ -557,7 +611,7 @@ export function MonitorPage({ id }: { id: string }) {
             <h2 id="monitor-history-title" className="mb-3 text-xl font-semibold tracking-tight text-foreground">
               {t.history}
             </h2>
-            <History key={ranAt} monitorId={id} />
+            <History monitorId={id} history={history} runs={runs} />
           </section>
         </div>
       )}
@@ -571,6 +625,8 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
   const locale = useLocale()
   const monitor = useReportMonitor(id)
   const run = useMonitorRun(id, runId)
+  // A run still going is read again until it is done.
+  usePoll(isRunning(run.data), run.reload)
   const back = <BackLink href={`/monitors/${encodeURIComponent(id)}`}>{monitor.data?.name ?? t.backToMonitor}</BackLink>
 
   return (
@@ -588,7 +644,16 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
             <h2 className="text-xl font-semibold tracking-tight text-foreground">{t.runTitle(formatMoment(run.data.created_at, locale))}</h2>
             {monitor.data && <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{monitor.data.settings.question}</p>}
           </div>
-          {run.data.status === "ready" ? <ReportView report={run.data} /> : <p className={cn(cardStyles, "px-5 py-8 text-center text-sm text-muted-foreground")}>{t.runFailed}</p>}
+          {run.data.status === "ready" ? (
+            <ReportView report={run.data} />
+          ) : isRunning(run.data) ? (
+            <p role="status" className={cn(cardStyles, "flex items-center justify-center gap-2 px-5 py-8 text-center text-sm text-muted-foreground")}>
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" />
+              {t.runGenerating}
+            </p>
+          ) : (
+            <p className={cn(cardStyles, "px-5 py-8 text-center text-sm text-muted-foreground")}>{t.runFailed}</p>
+          )}
         </div>
       )}
     </Frame>
