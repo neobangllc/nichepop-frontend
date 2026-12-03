@@ -217,12 +217,14 @@ export const isEmptyReply = (message: ChatMessage) =>
 /**
  * A reply the page leaves out: one with nothing to show once it ended (an offer under it stands for
  * it, or an offer the page could not read left nothing at all), or an empty one with an offer under
- * it while it runs. A running reply with nothing yet shows that it is getting started.
+ * it while it runs. A running reply with nothing yet shows that it is getting started. A reply that
+ * was charged, or brought a notice or sources, always shows: its points and the way to ask again.
  */
 export function isHiddenReply(messages: ChatMessage[], index: number): boolean {
   const message = messages[index]
-  if (!message || !isEmptyReply(message)) return false
-  return isOffer(messages[index + 1]) || (isRunMessage(message) && message.status !== 'running')
+  if (!message || !isEmptyReply(message) || !isRunMessage(message)) return false
+  if (message.points > 0 || message.notices.length > 0 || (message.role === 'ai' && message.type === 'text' && message.sources.length > 0)) return false
+  return isOffer(messages[index + 1]) || message.status !== 'running'
 }
 
 /** Folds an event of a run into the message it belongs to (the reply or the report). */

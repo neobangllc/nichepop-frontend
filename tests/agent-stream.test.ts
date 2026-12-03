@@ -240,6 +240,16 @@ test("a monitor offer goes under its reply like a report offer, once, and asked 
   assert.equal(isHiddenReply(applyRunEvent(bad, "m4", ev("run.canceled", {})), 1), false);
   assert.equal(isHiddenReply(messages, 1), false);
 
+  // Ended with no text and no lookups, but charged, with a notice or with sources: it shows, with its points and a retry.
+  const ended = (...events: RunEvent[]) =>
+    events.reduce<ChatMessage[]>((list, event) => applyRunEvent(list, "m5", event), [{ id: "q5", role: "user", text: "?" }, { id: "m5", role: "ai", type: "text", text: "", sources: [], ...newRun() }]);
+  assert.equal(isHiddenReply(ended(ev("run.completed", { credits_charged: 1 })), 1), false);
+  assert.equal(isHiddenReply(ended(ev("run.notice", { code: "ROUND_LIMIT" }), ev("run.completed", { credits_charged: 0 })), 1), false);
+  assert.equal(isHiddenReply(ended(ev("source.added", { url: "https://x.test" }), ev("run.completed", { credits_charged: 0 })), 1), false);
+  assert.equal(isHiddenReply(ended(ev("run.completed", { credits_charged: 0 })), 1), true);
+  // Charged with an offer under it: it shows too, so the points are not lost.
+  assert.equal(isHiddenReply(applyRunEvent(ended(ev("run.completed", { credits_charged: 1 })), "m5", ev("monitor.offer", offer)), 1), false);
+
   // Asked for something on a schedule: the offer alone, the empty reply done and not charged.
   let alone: ChatMessage[] = [{ id: "m2", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
   for (const event of [ev("run.created", { run_id: "r2" }), ev("monitor.offer", { ...offer, schedule: "daily", hour: 9, minute: 0 }), ev("run.completed", { credits_charged: 0 })]) {
