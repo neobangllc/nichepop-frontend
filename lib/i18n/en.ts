@@ -317,6 +317,7 @@ export const en = {
     stepFailed: 'failed',
     callNumber: (n: number) => `call ${n}`,
     preparing: 'Getting started…',
+    chargedOnDelivery: (n: number) => `${n} ${n === 1 ? 'point' : 'points'}, charged when it is delivered`,
     spentSoFar: (n: number) => `${n} ${n === 1 ? 'point' : 'points'} used`,
     stop: 'Stop',
     stopped: 'Stopped.',

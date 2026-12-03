@@ -310,6 +310,7 @@ export const zh: Dictionary = {
     stepFailed: '失败',
     callNumber: (n: number) => `第 ${n} 次`,
     preparing: '正在准备…',
+    chargedOnDelivery: (n: number) => `${n} 点，送达时扣`,
     spentSoFar: (n: number) => `已用 ${n} 点`,
     stop: '停止',
     stopped: '已停止生成。',

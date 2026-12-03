@@ -58,8 +58,11 @@ function StepIcon({ status }: { status: RunStep["status"] }) {
   )
 }
 
-/** Each tool call as the backend reported it: the data source, what it looked up, and its points. */
-export function StepList({ steps }: { steps: RunStep[] }) {
+/**
+ * Each tool call as the backend reported it: the data source, what it looked up, and its points.
+ * With flat prices (GET /pricing `flat`) a call is not charged on its own, so no points are shown.
+ */
+export function StepList({ steps, flat = false }: { steps: RunStep[]; flat?: boolean }) {
   const t = useT()
   const toolName = useToolName()
   const calls = new Map<string, number>()
@@ -77,7 +80,7 @@ export function StepList({ steps }: { steps: RunStep[] }) {
               <span className="mt-0.5 block truncate text-xs text-faint">{[step.detail, t.ask.callNumber(n)].filter(Boolean).join(" · ")}</span>
             </span>
             <span className={cn("shrink-0 text-xs tabular-nums", step.credits > 0 ? "font-medium text-foreground" : "text-muted-foreground")}>
-              {step.status === "error" ? t.ask.stepFailed : step.credits > 0 ? `+${step.credits}` : step.status === "done" ? t.ask.stepFree : ""}
+              {step.status === "error" ? t.ask.stepFailed : flat ? "" : step.credits > 0 ? `+${step.credits}` : step.status === "done" ? t.ask.stepFree : ""}
             </span>
           </li>
         )
@@ -123,9 +126,13 @@ export function StopButton({ onStop, disabled }: { onStop: () => void; disabled?
   )
 }
 
-/** A report while it runs: the calls the backend made so far and the points they spent. */
-export function RunCard({ message, title, cap, onStop }: { message: Extract<RunMessage, { role: "report" }>; title: string; cap: number | null; onStop: () => void }) {
+/**
+ * A report while it runs: the calls the backend made so far and the points they spent. With a flat
+ * `price` nothing is spent until it is delivered: the card says so instead of counting up to a cap.
+ */
+export function RunCard({ message, title, cap, price, onStop }: { message: Extract<RunMessage, { role: "report" }>; title: string; cap: number | null; price?: number; onStop: () => void }) {
   const t = useT().ask
+  const flat = price !== undefined
   return (
     <div className={cn(cardStyles, "p-5")}>
       <div className="flex items-start justify-between gap-3">
@@ -136,7 +143,7 @@ export function RunCard({ message, title, cap, onStop }: { message: Extract<RunM
       </div>
       <div className="mt-4 space-y-3">
         {message.steps.length > 0 ? (
-          <StepList steps={message.steps} />
+          <StepList steps={message.steps} flat={flat} />
         ) : (
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin text-primary" />
@@ -146,8 +153,14 @@ export function RunCard({ message, title, cap, onStop }: { message: Extract<RunM
         <RunNotices codes={message.notices} cap={cap} />
       </div>
       <p className="mt-4 border-t border-border pt-3 text-right text-xs font-medium tabular-nums text-foreground">
-        {t.spentSoFar(message.points)}
-        {cap !== null && <span className="font-normal text-muted-foreground"> · {t.cap(cap)}</span>}
+        {flat ? (
+          t.chargedOnDelivery(price)
+        ) : (
+          <>
+            {t.spentSoFar(message.points)}
+            {cap !== null && <span className="font-normal text-muted-foreground"> · {t.cap(cap)}</span>}
+          </>
+        )}
       </p>
     </div>
   )

@@ -100,7 +100,8 @@ function ChatWorkspace() {
   // The ledger balance from the server (GET /usage), the same number /credits shows.
   const { balance } = usePoints(spent)
   const runningMessage = active?.messages.find((m): m is RunMessage => isRunMessage(m) && m.status === "running")
-  const cap = pricing?.task_cap ?? null
+  // With flat prices (backend #94) a reply or a report costs one price: there is no per-task cap to show.
+  const cap = pricing && !pricing.flat ? pricing.task_cap : null
 
   // Follow the conversation as it grows: new messages, steps, text, and how a run ended.
   const tail = active?.messages.at(-1)
@@ -224,6 +225,7 @@ function ChatWorkspace() {
                 balance={balance}
                 cap={cap}
                 flat={Boolean(pricing?.flat)}
+                reportPrice={pricing?.report_analysis}
                 estimates={pricing?.estimates}
                 onSwitchKind={(kind) => switchKind(active.id, message.id, kind)}
                 onGenerate={(kind, subject) => generate(active.id, kind, subject)}
@@ -403,8 +405,10 @@ interface MessageViewProps {
   latestReport: boolean
   balance: number | null
   cap: number | null
-  /** Prices are flat (GET /pricing `flat`): one price per report, no per-task cap to show. */
+  /** Prices are flat (GET /pricing `flat`): one price per reply and per report, lookups not charged on their own. */
   flat: boolean
+  /** What a report costs (GET /pricing `report_analysis`). */
+  reportPrice?: number
   estimates?: Partial<Record<ReportKind, [number, number]>>
   onSwitchKind: (kind: ReportKind) => void
   onGenerate: (kind: ReportKind, subject: string) => void
@@ -453,7 +457,7 @@ function MessageView(props: MessageViewProps) {
   if (isEmptyReply(message) && next?.role === "ai" && next.type === "offer") return null
   const question = messages.slice(0, index).reverse().find((m) => m.role === "user")
   const retry = question && "text" in question ? () => props.onAsk(question.text) : undefined
-  return <ReplyView message={message} cap={props.cap} onRetry={retry} onStop={props.onStop} onUpgrade={props.onUpgrade} />
+  return <ReplyView message={message} cap={props.cap} flat={props.flat} onRetry={retry} onStop={props.onStop} onUpgrade={props.onUpgrade} />
 }
 
 /**
@@ -462,7 +466,7 @@ function MessageView(props: MessageViewProps) {
  * then suggest) it carries on from the answer, lined up with its text as part of the same reply; on
  * its own (the reader asked for the report) it is the answer.
  */
-function OfferCard({ message, messages, answered, balance, cap, flat, estimates, onSwitchKind, onGenerate, onUpgrade }: MessageViewProps & { message: OfferMessage }) {
+function OfferCard({ message, messages, answered, balance, cap, estimates, onSwitchKind, onGenerate, onUpgrade }: MessageViewProps & { message: OfferMessage }) {
   const t = useT()
   const ta = t.ask
   const { offer, kind } = message
@@ -480,8 +484,7 @@ function OfferCard({ message, messages, answered, balance, cap, flat, estimates,
   // Only a product and a market report are offered; a subject the backend files under another kind may still be switched to one of these.
   const others = OFFERED_KINDS.filter((k) => k !== kind && (k !== "product" || isDomain(offer.subject)))
   const intro = (followsReply ? ta.intro : ta.introAsked)[kind]?.(offer.subject)
-  // A flat price is the whole price: the per-task cap says nothing more.
-  const costs = [estimate && ta.estimate(estimate[0], estimate[1]), !flat && cap !== null && ta.cap(cap), ta.noChargeOnFail].filter(Boolean).join(" · ")
+  const costs = [estimate && ta.estimate(estimate[0], estimate[1]), cap !== null && ta.cap(cap), ta.noChargeOnFail].filter(Boolean).join(" · ")
   const body = (
     <>
       <p className="text-sm leading-relaxed text-foreground">{intro}</p>
@@ -579,14 +582,14 @@ function RunProblem({ message, onRetry, onStop, onUpgrade }: { message: RunMessa
 }
 
 /** A reply: its text as it streams in, the lookups behind it and their sources. */
-function ReplyView({ message, cap, onRetry, onStop, onUpgrade }: { message: TextMessage; cap: number | null; onRetry?: () => void; onStop: (runId?: string) => void; onUpgrade: () => void }) {
+function ReplyView({ message, cap, flat, onRetry, onStop, onUpgrade }: { message: TextMessage; cap: number | null; flat: boolean; onRetry?: () => void; onStop: (runId?: string) => void; onUpgrade: () => void }) {
   const ta = useT().ask
   const running = message.status === "running"
   return (
     <AiBubble>
       {message.steps.length > 0 && (
         <div className="rounded-lg border border-border bg-subtle/60 px-3 py-2.5">
-          <StepList steps={message.steps} />
+          <StepList steps={message.steps} flat={flat} />
         </div>
       )}
       {message.text ? (
@@ -629,9 +632,9 @@ function hostOf(url: string) {
 }
 
 /** A report: the calls while it runs, then the report itself. */
-function ReportMessageView({ message, latestReport, cap, onGenerate, onStop, onUpgrade }: MessageViewProps & { message: ReportMessage }) {
+function ReportMessageView({ message, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade }: MessageViewProps & { message: ReportMessage }) {
   const t = useT()
-  if (message.status === "running") return <RunCard message={message} title={t.reports.kinds[message.kind].title} cap={cap} onStop={() => onStop(message.runId)} />
+  if (message.status === "running") return <RunCard message={message} title={t.reports.kinds[message.kind].title} cap={cap} price={flat ? reportPrice : undefined} onStop={() => onStop(message.runId)} />
   if (message.status === "done" && message.report) {
     return (
       <div className="space-y-2">
