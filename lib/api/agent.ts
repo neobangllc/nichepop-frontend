@@ -38,9 +38,31 @@ export interface Message {
   content: string
   status: string
   type: MessageType
-  /** The report step's data for every type but `text`. */
+  /**
+   * The report step's data for every type but `text`. A reply (`text`, assistant) saved since backend
+   * #169 carries its run instead: SavedReplyPayload. Replies saved before it have `{}`.
+   */
   payload?: unknown
   created_at: string
+}
+
+/**
+ * What a saved reply (assistant `text`) keeps of its run (backend #169), so a reloaded conversation
+ * shows it as it streamed: its lookups, sources, points and how it ended. Without `status` the reply
+ * was saved before it and has none of this.
+ */
+export interface SavedReplyPayload {
+  status?: 'completed' | 'canceled' | 'failed'
+  /** Only when it was stopped or failed: CANCELLED, TIMEOUT, PROVIDER_ERROR, MODEL_UNAVAILABLE, INTERRUPTED, INTERNAL. */
+  error?: { code?: string; message?: string }
+  credits_charged?: number
+  /** Stopped or failed: everything charged is given back. */
+  credits_refunded?: number
+  sources?: string[]
+  /** `tool` and `detail` as in tool.started; `stopped`: still running when the reader stopped the run. */
+  steps?: { id?: string; tool?: string; detail?: string; status?: 'done' | 'error' | 'stopped'; credits?: number }[]
+  /** run.notice codes. */
+  notices?: string[]
 }
 
 export type RunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'canceled'
@@ -122,6 +144,8 @@ export interface RunEndData {
   error?: string
   /** What the run had been charged, all given back. */
   credits_refunded?: number
+  /** A reply's run (backend #169): the reply saved with what it had written, possibly nothing. */
+  message_id?: string
 }
 
 /** Data of each event of a run, in order (docs/agent-platform.md). */
@@ -161,7 +185,11 @@ const RUN_EVENT_TYPES = new Set<string>([
   'monitor.offer', 'report.completed', 'report.followup', 'suggestion.report', 'run.completed', 'run.failed', 'run.canceled',
 ] satisfies RunEventType[])
 
-/** Why sending was refused: `BUSY` (409, another reply of the account is running), `INSUFFICIENT_CREDITS` (402), `QUOTA_EXCEEDED` (429). */
+/**
+ * Why sending was refused: `BUSY` (409, another reply of the account is running), `INSUFFICIENT_CREDITS`
+ * (402), `QUOTA_EXCEEDED` (429). A 402 to a conversation's first message (backend #169) deletes the
+ * conversation, and its data says so: `conversation_deleted: true`.
+ */
 export type SendRefusal = 'BUSY' | 'INSUFFICIENT_CREDITS' | 'QUOTA_EXCEEDED'
 
 export interface ConversationPage {
@@ -205,11 +233,17 @@ export function listMessages(conversationId: string): Promise<Message[]> {
  * Sends a message and starts its reply; follow the reply at runEventsUrl(run.id).
  * `requestId` makes a retried send store the message once.
  */
-export function sendMessage(conversationId: string, content: string, requestId?: string): Promise<SentMessage> {
+export function sendMessage(conversationId: string, content: string, requestId?: string, locale?: Locale): Promise<SentMessage> {
   return liveOnly(() =>
-    apiClient.postBare<SentMessage>(`/agent/platform/conversations/${segment(conversationId)}/messages`, { content, request_id: requestId }),
+    apiClient.postBare<SentMessage>(`/agent/platform/conversations/${segment(conversationId)}/messages`, { content, request_id: requestId, ...withLocale(locale) }),
   )
 }
+
+/**
+ * The reader's language in a request body (backend #168): a report is written in the language of the
+ * sentence that asked for it, or in this one when the sentence does not tell.
+ */
+export const withLocale = (locale?: Locale): { locale?: Locale } => (locale ? { locale } : {})
 
 /** Stops a run: it ends with `run.canceled`, and what it was charged is given back. */
 export function cancelRun(runId: string): Promise<void> {
@@ -233,7 +267,7 @@ function runEventsPath(runId: string, after?: string): string {
 
 export interface StreamOptions {
   onEvent: (event: RunEvent) => void
-  /** The reader's language: demo builds answer in it. */
+  /** The reader's language: sent with a message or a report (backend #168); demo builds answer in it. */
   locale?: Locale
   /** Closes the stream (the reader left the conversation); the run itself goes on. */
   signal?: AbortSignal
@@ -282,7 +316,7 @@ export function resumeRun(runId: string, options: StreamOptions, after?: string)
 export function streamMessage(conversationId: string, content: string, requestId: string, options: StreamOptions): Promise<void> {
   if (DEMO_MODE) return demoSendMessage(conversationId, content, options)
   return followStream(
-    apiClient.stream(`/agent/platform/conversations/${segment(conversationId)}/messages`, { method: 'POST', data: { content, request_id: requestId }, signal: options.signal }),
+    apiClient.stream(`/agent/platform/conversations/${segment(conversationId)}/messages`, { method: 'POST', data: { content, request_id: requestId, ...withLocale(options.locale) }, signal: options.signal }),
     options,
   )
 }

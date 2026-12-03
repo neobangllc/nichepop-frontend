@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ApiError } from "../lib/api";
+import type { Message, RunEvent } from "../lib/api/agent";
+import { StreamLostError } from "../lib/api/run-stream";
+import { applyRunEvent, getSeedConversations, isHiddenReply, messagesFromServer, newRun, savedReply, type ChatMessage } from "../lib/data/chat";
+import { runError } from "../lib/data/run-error";
+
+// Backend #169 (PR #175): a saved reply carries its run in `payload`, so a reloaded conversation shows
+// its lookups, sources, points and how it ended, as it looked when it streamed.
+
+const base = { conversation_id: "conv_1", created_at: "2026-12-03T00:00:00Z" };
+const msg = (sequence: number, rest: Partial<Message>): Message => ({ id: `msg_${sequence}`, sequence, role: "assistant", content: "", type: "text", status: "completed", ...base, ...rest });
+const question = msg(1, { role: "user", content: "Raycast 最近收到的好评主要是什么？" });
+
+// The example in the backend PR.
+const completed = {
+  status: "completed",
+  credits_charged: 1,
+  credits_refunded: 0,
+  sources: ["https://news.ycombinator.com/item?id=50361293", "https://github.com/raycast/extensions/issues/33317"],
+  steps: [
+    { id: "item_2", tool: "nichepop.hn_search", detail: "Raycast", status: "done", credits: 0 },
+    { id: "item_5", tool: "apify.reddit-scraper", detail: "Raycast", status: "stopped", credits: 0 },
+  ],
+  notices: [],
+};
+
+const reply = (messages: ChatMessage[]) => {
+  const found = messages.find((m) => m.role === "ai" && m.type === "text");
+  assert.ok(found && found.role === "ai" && found.type === "text");
+  return found;
+};
+
+test("a completed reply comes back with its steps, sources and points", () => {
+  const messages = messagesFromServer([question, msg(2, { content: "Raycast 最近收到的好评主要集中在……", run_id: "run_1", payload: completed })]);
+  const answer = reply(messages);
+  assert.equal(answer.text, "Raycast 最近收到的好评主要集中在……");
+  assert.deepEqual([answer.status, answer.points, answer.refunded, answer.runId, answer.error], ["done", 1, 0, "run_1", undefined]);
+  assert.deepEqual(answer.sources, completed.sources);
+  assert.deepEqual(answer.steps, [
+    { id: "item_2", tool: "nichepop.hn_search", detail: "Raycast", status: "done", credits: 0 },
+    { id: "item_5", tool: "apify.reddit-scraper", detail: "Raycast", status: "stopped", credits: 0 },
+  ]);
+  assert.deepEqual(answer.notices, []);
+  assert.equal(isHiddenReply(messages, 1), false);
+});
+
+test("a saved reply reads like the same run did live", () => {
+  let seq = 0;
+  const ev = <T extends RunEvent["type"]>(type: T, data: Extract<RunEvent, { type: T }>["data"]) => ({ id: String(++seq), type, data }) as RunEvent;
+  const events = [
+    ev("run.created", { run_id: "run_1" }),
+    ev("tool.started", { id: "item_1", tool: "nichepop.keyword_metrics", detail: '{"keyword":"uptime monitor"}' }),
+    ev("credits.charged", { tool: "keyword_metrics", credits: 2, credits_charged: 2 }),
+    ev("tool.completed", { id: "item_1", tool: "nichepop.keyword_metrics" }),
+    ev("tool.started", { id: "item_2", tool: "web_search", detail: "https://www.raycast.com/pricing?ref=x" }),
+    ev("tool.completed", { id: "item_2", tool: "web_search", error: "blocked" }),
+    ev("run.notice", { code: "ROUND_LIMIT" }),
+    ev("message.delta", { delta: "Answer." }),
+    ev("source.added", { url: "https://a.example" }),
+    ev("source.added", { url: "https://a.example" }),
+    ev("run.completed", { credits_charged: 3 }),
+  ];
+  let live: ChatMessage[] = [{ id: "m", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  for (const event of events) live = applyRunEvent(live, "m", event);
+
+  // What the backend saves for that run: detail already taken out of the JSON, sources once each.
+  const saved = messagesFromServer([
+    msg(2, {
+      id: "m",
+      content: "Answer.",
+      run_id: "run_1",
+      payload: {
+        status: "completed",
+        credits_charged: 3,
+        credits_refunded: 0,
+        sources: ["https://a.example", "https://a.example"],
+        steps: [
+          { id: "item_1", tool: "nichepop.keyword_metrics", detail: "uptime monitor", status: "done", credits: 2 },
+          { id: "item_2", tool: "web_search", detail: "https://www.raycast.com/pricing?ref=x", status: "error", credits: 0 },
+        ],
+        notices: ["ROUND_LIMIT"],
+      },
+    }),
+  ]);
+  assert.deepEqual(saved, live);
+});
+
+test("a stopped reply keeps its half-written text and shows it was stopped", () => {
+  const messages = messagesFromServer([
+    question,
+    msg(2, {
+      content: "Raycast 最近",
+      status: "canceled",
+      run_id: "run_1",
+      payload: {
+        status: "canceled",
+        error: { code: "CANCELLED", message: "canceled by user" },
+        credits_charged: 1,
+        credits_refunded: 1,
+        sources: [],
+        steps: [{ id: "item_2", tool: "nichepop.hn_search", detail: "Raycast", status: "stopped", credits: 0 }],
+        notices: [],
+      },
+    }),
+  ]);
+  const answer = reply(messages);
+  assert.deepEqual([answer.text, answer.status, answer.error?.code, answer.points, answer.refunded], ["Raycast 最近", "canceled", "CANCELLED", 1, 1]);
+  assert.deepEqual(answer.steps.map((s) => s.status), ["stopped"]);
+  assert.equal(isHiddenReply(messages, 1), false);
+});
+
+test("a stopped or failed reply with no text still shows, with why it ended", () => {
+  const messages = messagesFromServer([
+    question,
+    msg(2, { status: "canceled", run_id: "run_1", payload: { status: "canceled", error: { code: "CANCELLED" }, credits_charged: 0, credits_refunded: 0, sources: [], steps: [], notices: [] } }),
+    msg(3, { role: "user", content: "再试一次" }),
+    msg(4, { status: "failed", run_id: "run_2", payload: { status: "failed", error: { code: "TIMEOUT", message: "timed out" }, credits_refunded: 1, steps: [{ id: "item_1", tool: "web_search", detail: "x" }] } }),
+    // Fields missing or broken: the end still reads, with the backend's defaults.
+    msg(5, { status: "failed", run_id: "run_3", payload: { status: "failed", steps: [null, { id: "z" }, "x"], sources: "nope", credits_charged: -3 } }),
+    msg(6, { status: "canceled", run_id: "run_4", payload: { status: "canceled", error: "x" } }),
+  ]);
+  const replies = messages.filter((m) => m.role === "ai" && m.type === "text");
+  assert.equal(replies.length, 4);
+  const [stopped, failed, broken, canceled] = replies;
+  assert.ok(stopped.role === "ai" && stopped.type === "text" && failed.role === "ai" && failed.type === "text");
+  assert.ok(broken.role === "ai" && broken.type === "text" && canceled.role === "ai" && canceled.type === "text");
+  assert.deepEqual([stopped.text, stopped.status, stopped.error?.code, stopped.refunded], ["", "canceled", "CANCELLED", 0]);
+  // A step not finished when the run failed failed with it.
+  assert.deepEqual([failed.status, failed.error?.code, failed.refunded, failed.steps[0].status], ["failed", "TIMEOUT", 1, "error"]);
+  assert.deepEqual([broken.status, broken.error?.code, broken.steps, broken.sources, broken.points], ["failed", "PROVIDER_ERROR", [], [], 0]);
+  assert.deepEqual([canceled.status, canceled.error?.code], ["canceled", "CANCELLED"]);
+  for (const message of replies) assert.equal(isHiddenReply(messages, messages.indexOf(message)), false);
+});
+
+test("replies saved before #169 show as before: text only, empty ones left out", () => {
+  const messages = messagesFromServer([question, msg(2, { content: "Old answer.", run_id: "run_1", payload: {} }), msg(3, { content: "", payload: {} }), msg(4, { content: "No payload." })]);
+  assert.deepEqual(
+    messages.map((m) => (m.role === "ai" && m.type === "text" ? [m.text, m.status, m.points, m.steps.length, m.sources.length] : m.role)),
+    ["user", ["Old answer.", "done", 0, 0, 0], ["No payload.", "done", 0, 0, 0]],
+  );
+  assert.equal(savedReply({}), null);
+  assert.equal(savedReply({ status: "running" }), null);
+  assert.equal(savedReply(null), null);
+});
+
+test("a reply that only carried an offer stays hidden once saved", () => {
+  const messages = messagesFromServer([
+    question,
+    msg(2, { run_id: "run_1", payload: { status: "completed", credits_charged: 0, credits_refunded: 0, sources: [], steps: [], notices: [] } }),
+    msg(3, { type: "report_offer", run_id: "run_1", payload: { kind: "product", subject: "raycast.com", estimate_credits: [20, 20], kinds: ["product", "market"] } }),
+  ]);
+  assert.deepEqual(messages.map((m) => (m.role === "ai" ? `ai:${m.type}` : m.role)), ["user", "ai:text", "ai:offer"]);
+  assert.equal(isHiddenReply(messages, 1), true);
+});
+
+test("a first message refused for points says the backend deleted its conversation", () => {
+  const refused = (data: unknown) => new ApiError("not enough credits", 402, 402, data);
+  assert.deepEqual(runError(refused({ code: "INSUFFICIENT_CREDITS", need: 1, balance: 0, conversation_deleted: true })), { code: "INSUFFICIENT_CREDITS", need: 1, balance: 0, conversationDeleted: true });
+  // Older backends, and a conversation with messages already: kept.
+  assert.deepEqual(runError(refused({ code: "INSUFFICIENT_CREDITS", need: 1, balance: 0 })), { code: "INSUFFICIENT_CREDITS", need: 1, balance: 0 });
+  assert.equal(runError(refused({ code: "INSUFFICIENT_CREDITS", conversation_deleted: "yes" })).conversationDeleted, undefined);
+  assert.deepEqual(runError(new ApiError("busy", 409, 409, { code: "BUSY", conversation_id: "c", run_id: "r" })), { code: "BUSY", conversationId: "c", runId: "r" });
+  assert.deepEqual(runError(new StreamLostError()), { code: "STREAM_LOST" });
+  assert.deepEqual(runError(new Error("x")), { code: "generic" });
+});
+
+test("demo: the seeded answers carry their lookups and points, as a saved reply does", () => {
+  for (const locale of ["zh", "en"] as const) {
+    for (const chat of getSeedConversations(locale).filter((c) => c.id !== "c-schedule")) {
+      const answer = reply(chat.messages);
+      assert.deepEqual([answer.status, answer.points, answer.steps.length], ["done", 1, 2], `${locale} ${chat.id}`);
+      assert.ok(answer.steps.every((s) => s.status === "done" && s.detail));
+      assert.ok(answer.sources.length > 0);
+    }
+  }
+});

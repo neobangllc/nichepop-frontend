@@ -20,11 +20,9 @@ import { useAuthGate } from "@/hooks/use-auth-gate"
 import { useReportMonitors } from "@/hooks/use-report-monitors"
 import { useResource } from "@/hooks/use-resource"
 import { useChatStore } from "@/components/workspace/chat-store"
-import { ApiError } from "@/lib/api"
 import { cancelRun, createConversation, resumeRun, streamMessage, type StreamOptions } from "@/lib/api/agent"
-import { errorCode } from "@/lib/api/client"
 import { shareReport, streamReport } from "@/lib/api/reports"
-import { StreamLostError } from "@/lib/api/run-stream"
+import { runError } from "@/lib/data/run-error"
 import { monitorFor } from "@/lib/data/ask-intents"
 import { SCHEDULE_EXAMPLE, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
@@ -42,16 +40,6 @@ type ReportMessage = Extract<ChatMessage, { role: "report" }>
 type FollowUpMessage = Extract<ChatMessage, { type: "followup" }>
 
 const requestId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `req-${Date.now()}-${Math.random().toString(36).slice(2)}`)
-
-/** Why a send or a report did not start, or its stream was lost. */
-function runError(error: unknown): RunError {
-  if (error instanceof StreamLostError) return { code: "STREAM_LOST" }
-  const code = errorCode(error)
-  const data = error instanceof ApiError ? (error.data as { need?: number; balance?: number; conversation_id?: string; run_id?: string } | null) : null
-  if (code === "INSUFFICIENT_CREDITS") return { code, need: data?.need, balance: data?.balance }
-  if (code === "BUSY") return { code, conversationId: data?.conversation_id, runId: data?.run_id }
-  return { code: code || "generic" }
-}
 
 export default function AskPage() {
   return (
@@ -81,6 +69,10 @@ function ChatWorkspace() {
 
   // The open chat lives in the URL (?c=), so the sidebar and links can point at it.
   const activeId = searchParams.get("c")
+  const activeRef = useRef(activeId)
+  useEffect(() => {
+    activeRef.current = activeId
+  }, [activeId])
   const found = conversations.find((c) => c.id === activeId) ?? null
   // A saved conversation shows once its messages are here.
   const active = found && !found.remote ? found : null
@@ -113,7 +105,8 @@ function ChatWorkspace() {
 
   /** Follows a run into the message it writes: once for the whole workspace (components/workspace/chat-store.tsx). */
   const follow = useCallback(
-    (conversationId: string, messageId: string, start: (options: StreamOptions, after?: string) => Promise<void>) => followRun(conversationId, messageId, start, runError),
+    (conversationId: string, messageId: string, start: (options: StreamOptions, after?: string) => Promise<void>, onDeleted?: (error: RunError) => void) =>
+      followRun(conversationId, messageId, start, runError, onDeleted),
     [followRun],
   )
 
@@ -153,7 +146,18 @@ function ChatWorkspace() {
       starting.current = false
       if (id !== activeId) router.replace(`/ask?c=${id}`, { scroll: false })
       const conversation = id
-      await follow(conversation, replyId, (options) => streamMessage(conversation, value, requestId(), options))
+      // Refused for want of points as the first message: the backend deleted the conversation (#169).
+      // It has left the sidebar; the page goes back to a new chat, the question back in the box and
+      // the reason under it.
+      const deleted = (problem: RunError) => {
+        // Only while the reader is still on it, or on the new chat it was started from (the address
+        // may not show it yet); one who went to another chat is not pulled back.
+        if (activeRef.current !== conversation && activeRef.current !== conversationId) return
+        setDraft((current) => current || value)
+        setComposerError(problem)
+        router.replace("/ask", { scroll: false })
+      }
+      await follow(conversation, replyId, (options) => streamMessage(conversation, value, requestId(), options), deleted)
     },
     [activeId, follow, router, updateConversation],
   )
@@ -264,6 +268,11 @@ function ChatWorkspace() {
         {composerError ? (
           <p className="mt-1.5 px-1 text-[11px] text-destructive" role="alert">
             {problemText(ta, composerError)}
+            {composerError.code === "INSUFFICIENT_CREDITS" && (
+              <button type="button" onClick={() => setShowPricing(true)} className="ml-2 font-medium text-primary hover:text-primary-hover cursor-pointer">
+                {ta.getPoints}
+              </button>
+            )}
           </p>
         ) : (
           <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">{ta.costHint(balance, pricing?.reply ?? 1)}</p>

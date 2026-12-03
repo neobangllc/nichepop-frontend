@@ -39,7 +39,7 @@ const shape = (messages: ChatMessage[]) => messages.map((m) => (m.role === "ai" 
 
 test("demo: a question about what is new is answered, then a monitor suggested once; a request on a schedule gets the monitor offer alone", async () => {
   const recent = await ask("t-m1", "最近有人在讨论 Raycast 吗");
-  assert.deepEqual(recent.events.filter((t) => t !== "message.delta"), ["run.created", "message.completed", "monitor.offer", "run.completed"]);
+  assert.deepEqual(recent.events.filter((t) => t !== "message.delta"), ["run.created", "tool.started", "tool.completed", "tool.started", "tool.completed", "message.completed", "monitor.offer", "run.completed"]);
   assert.deepEqual(shape(recent.added), ["text", "monitor_offer"]);
   const card = recent.added[1];
   assert.ok(card.role === "ai" && card.type === "monitor_offer");
@@ -74,18 +74,22 @@ test("demo: a question about what is new is answered, then a monitor suggested o
 
 test("demo: answer then suggest, follow-ups and repeats only answered, an explicit request only suggested", async () => {
   const product = await ask("t-1", "PagePulse 这个产品怎么样");
-  assert.deepEqual(product.events.filter((t) => t !== "message.delta"), ["run.created", "source.added", "source.added", "message.completed", "report.offer", "run.completed"]);
+  assert.deepEqual(product.events.filter((t) => t !== "message.delta"), ["run.created", "tool.started", "tool.completed", "tool.started", "tool.completed", "source.added", "source.added", "message.completed", "report.offer", "run.completed"]);
   assert.deepEqual(shape(product.added), ["text", "offer:product"]);
   const reply = product.added[0];
   assert.ok(reply.role === "ai" && reply.type === "text");
   assert.equal(reply.status, "done");
   assert.equal(reply.points, 1);
+  // Its lookups show as steps, as a real reply's do (and as the saved reply keeps them, backend #169).
+  assert.deepEqual(reply.steps.map((step) => [step.detail, step.status]), [["PagePulse", "done"], ["PagePulse", "done"]]);
   assert.match(reply.text, /pagepulse\.dev/);
   // The answer never mentions what a lookup cost.
   assert.doesNotMatch(reply.text, /扣|美元|USD/);
 
   const followUp = await ask("t-1", "展开说说，分析一下", product.messages);
   assert.deepEqual(shape(followUp.added), ["text"]);
+  // A follow-up goes on from what was found: no new lookups.
+  assert.ok(!followUp.events.includes("tool.started"));
   assert.equal(followUp.charged, 1);
 
   const again = await ask("t-1", "PagePulse 的定价贵不贵？", followUp.messages);

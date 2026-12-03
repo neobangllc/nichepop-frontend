@@ -3,7 +3,7 @@ import type { Locale } from '../i18n'
 import type { ReportKind } from '../types'
 import { TASK_POINT_CAP } from './plans'
 import { cleanDomain, isDomain } from '../utils/domain'
-import { DEMO_GENERAL, demoAnswer, demoRecentAnswer } from './ask-demo-answers'
+import { DEMO_GENERAL, demoAnswer, demoRecentAnswer, demoReplySteps } from './ask-demo-answers'
 import { demoNamed, demoScheduleOffer } from './ask-demo-schedule'
 import { OFFERED_KINDS, REPORT_KINDS, REPORT_PLANS, REPORT_PRICE, getFollowUps, isReportSubject, reportFor, subjectOf } from './reports'
 
@@ -114,7 +114,11 @@ interface DemoRun {
   wait: (ms: number) => Promise<void>
 }
 
-async function play(conversationId: string, options: StreamOptions, body: (run: DemoRun) => Promise<void>): Promise<void> {
+/**
+ * Plays a run. A reply (`reply`) stopped part way is saved with what it had written, and its
+ * run.canceled names that message, as the backend does (#169).
+ */
+async function play(conversationId: string, options: StreamOptions, body: (run: DemoRun) => Promise<void>, reply = false): Promise<void> {
   const runId = `demo-run-${++sequence}`
   let stopped = false
   let interrupt = () => {}
@@ -141,9 +145,18 @@ async function play(conversationId: string, options: StreamOptions, body: (run: 
   } catch (error) {
     if (!(error instanceof Stopped)) throw error
     // Prices are flat and charged on delivery: a stopped run was never charged.
-    run.emit('run.canceled', { code: 'CANCELLED', credits_refunded: 0 })
+    run.emit('run.canceled', { code: 'CANCELLED', credits_refunded: 0, ...(reply ? { message_id: `demo-msg-${runId}` } : {}) })
   } finally {
     stops.delete(runId)
+  }
+}
+
+/** The lookups behind an answer about a product or a market, one after the other. */
+async function lookUp(run: DemoRun, name: string) {
+  for (const step of demoReplySteps(name)) {
+    run.emit('tool.started', step)
+    await run.wait(STEP_MS)
+    run.emit('tool.completed', { id: step.id, tool: step.tool })
   }
 }
 
@@ -203,6 +216,7 @@ export function demoSendMessage(conversationId: string, content: string, options
     const watching = ASKS_RECENT.test(content) && !WANTS_REPORT.test(content) ? recentSubject(content) : undefined
     if (watching) {
       const answer = demoRecentAnswer(locale, watching)
+      await lookUp(run, watching)
       await stream(run, answer.text)
       for (const url of answer.sources) run.emit('source.added', { url })
       run.emit('message.completed', { content: answer.text })
@@ -227,6 +241,8 @@ export function demoSendMessage(conversationId: string, content: string, options
     const about = subject ?? lastSubject.get(conversationId)
     const written = followUpAnswer(content, locale)
     const answer = written ? { text: written, sources: [] } : about ? demoAnswer(locale, about.kind, about.name, !fresh, content) : { text: DEMO_GENERAL[locale], sources: [] }
+    // A first question about a product or a market is looked up; a follow-up goes on from what was found.
+    if (fresh && !written) await lookUp(run, subject.name)
     await stream(run, answer.text)
     for (const url of answer.sources) run.emit('source.added', { url })
     run.emit('message.completed', { content: answer.text })
@@ -235,7 +251,7 @@ export function demoSendMessage(conversationId: string, content: string, options
       offer(subject)
     }
     run.emit('run.completed', { credits_charged: 1 })
-  })
+  }, true)
 }
 
 /** Walks the kind's planned steps, then answers with the sample report; the flat price is charged once it is delivered. */

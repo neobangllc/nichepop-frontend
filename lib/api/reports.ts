@@ -10,7 +10,7 @@ import { DEMO_MODE, demoOr, liveOnly } from '../demo'
 import { findReport } from '../data/reports'
 import type { Locale } from '../i18n'
 import type { RadarReport, ReportKind } from '../types'
-import { followStream, type SentMessage, type StreamOptions } from './agent'
+import { followStream, withLocale, type SentMessage, type StreamOptions } from './agent'
 import { apiClient, segment } from './client'
 
 /** GET /agent/platform/reports/:id: one of the reader's reports. */
@@ -44,9 +44,9 @@ export interface ReportShare {
 }
 
 /** Starts a report; follow its run like a reply (lib/api/agent.ts). Product reports need a domain as the subject. */
-export function generateReport(conversationId: string, kind: ReportKind, subject: string, requestId?: string): Promise<SentMessage> {
+export function generateReport(conversationId: string, kind: ReportKind, subject: string, requestId?: string, locale?: Locale): Promise<SentMessage> {
   return liveOnly(() =>
-    apiClient.postBare<SentMessage>(`/agent/platform/conversations/${segment(conversationId)}/reports`, { kind, subject, request_id: requestId }),
+    apiClient.postBare<SentMessage>(`/agent/platform/conversations/${segment(conversationId)}/reports`, { kind, subject, request_id: requestId, ...withLocale(locale) }),
   )
 }
 
@@ -57,7 +57,7 @@ export function generateReport(conversationId: string, kind: ReportKind, subject
 export function streamReport(conversationId: string, kind: ReportKind, subject: string, requestId: string, options: StreamOptions): Promise<void> {
   if (DEMO_MODE) return demoStartReport(conversationId, kind, subject, options)
   return followStream(
-    apiClient.stream(`/agent/platform/conversations/${segment(conversationId)}/reports`, { method: 'POST', data: { kind, subject, request_id: requestId }, signal: options.signal }),
+    apiClient.stream(`/agent/platform/conversations/${segment(conversationId)}/reports`, { method: 'POST', data: { kind, subject, request_id: requestId, ...withLocale(options.locale) }, signal: options.signal }),
     options,
   )
 }
