@@ -374,17 +374,18 @@ export const en = {
     notEnough: 'Not enough points left for this report.',
     getPoints: 'Get more points',
     showChats: 'Chats',
-    scheduleOffer: {
-      intro: 'This sounds like something to run on a schedule. Make it a monitor? At each run I check what you asked, and send anything new where you choose.',
+    monitorOffer: {
+      /** Under the answer: the monitor as the next step, carrying on from what was just said. */
+      intro: (q: string) => `Want to keep up with ${q}? Make it a monitor: it checks at the time you pick and sends you anything new.`,
+      /** On its own: the reader asked for something on a schedule. */
+      introAsked: (q: string) => `Sure, ${q} can be a monitor: it checks at the time you pick and sends you anything new. It starts once you confirm.`,
       title: 'Make it a monitor',
+      free: 'Nothing charged now · runs once you save it',
       content: 'Watching',
       time: 'When',
-      channels: 'Send to',
-      pickLater: 'Pick on the next step',
-      channelNames: { feishu: 'Feishu', email: 'Email' },
       create: 'Set up the monitor',
-      justAnswer: 'Just answer it',
-      note: 'On the next step the AI works out what to watch for you to confirm, and you can change the time and channels. Nothing runs until you save.',
+      note: 'On the next step the AI works out what to watch for you to confirm, and you can change the time and where results go.',
+      taken: 'Already monitored:',
       weekdays: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
       daily: (time: string) => `Every day at ${time}`,
       dailyNoTime: 'Every day',

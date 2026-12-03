@@ -268,3 +268,56 @@ export const DEMO_GENERAL: Record<Locale, string> = {
     'Name a product or a market and I can make each of these specific.',
   ].join('\n'),
 }
+
+/**
+ * Demo: a question about what is new on something ("最近有人在讨论 Raycast 吗"), answered before a
+ * monitor is suggested under it (frontend #45). PagePulse gets what the sample data knows; anything
+ * else an answer written around its name.
+ */
+export function demoRecentAnswer(locale: Locale, name: string): DemoAnswer {
+  const pagepulse = /pagepulse/i.test(name)
+  if (locale === 'zh') {
+    return {
+      text: pagepulse
+        ? [
+            '最近一周关于 PagePulse 的讨论不少，主要集中在两件事上：',
+            '',
+            '- **pingward 涨价之后找替代品的人**：Indie Hackers 上 quietstack 的帖子和 X 上 @mara_ships 都在问「有没有便宜的状态页」，有两条回复提到了 PagePulse。',
+            '- **通知渠道**：Reddit r/selfhosted 有人说 PagePulse 配置很快，但还不能推到飞书和钉钉。',
+            '',
+            '整体口气偏正面，没有看到集中的差评。这类讨论变化很快，新帖子一般在竞品调价或发版后的几天里冒出来。',
+          ].join('\n')
+        : [
+            `最近关于 ${name} 的讨论，可以从三个地方看：`,
+            '',
+            `- **Reddit 和 Hacker News**：有没有新帖子提到 ${name}，是在推荐、比较，还是在吐槽。`,
+            `- **X 上的提及**：用户在说它的哪些功能，有没有人在问替代品。`,
+            `- **它自己的动作**：最近有没有发新版本、调价或者换了首页的说法。`,
+            '',
+            `示例数据里没有 ${name} 的实时讨论；正式版会去这些地方查最近几天的新帖子。`,
+          ].join('\n'),
+      sources: pagepulse ? PAGEPULSE_SOURCES : [],
+    }
+  }
+  return {
+    text: pagepulse
+      ? [
+          'PagePulse has come up quite a bit this week, mostly around two things:',
+          '',
+          '- **People leaving pingward after its price rise**: the quietstack thread on Indie Hackers and @mara_ships on X both ask for a cheap status page, and two replies point to PagePulse.',
+          '- **Alert channels**: on r/selfhosted someone says it is quick to set up but cannot alert to Slack or Discord yet.',
+          '',
+          'The tone is mostly positive, with no cluster of complaints. Talk like this moves fast: new posts tend to appear in the days after a competitor changes prices or ships.',
+        ].join('\n')
+      : [
+          `Here is where to look for recent talk about ${name}:`,
+          '',
+          `- **Reddit and Hacker News**: new posts mentioning ${name}, and whether they recommend it, compare it or complain about it.`,
+          `- **Mentions on X**: which features people bring up, and whether anyone asks for an alternative.`,
+          `- **What it did itself**: a new release, a price change or new wording on its homepage.`,
+          '',
+          `The sample data has no live discussion of ${name}; the live version looks up the newest posts in these places.`,
+        ].join('\n'),
+    sources: pagepulse ? PAGEPULSE_SOURCES : [],
+  }
+}

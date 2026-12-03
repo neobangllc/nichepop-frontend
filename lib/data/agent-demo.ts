@@ -3,7 +3,8 @@ import type { Locale } from '../i18n'
 import type { ReportKind } from '../types'
 import { TASK_POINT_CAP } from './plans'
 import { cleanDomain, isDomain } from '../utils/domain'
-import { DEMO_GENERAL, demoAnswer } from './ask-demo-answers'
+import { DEMO_GENERAL, demoAnswer, demoRecentAnswer } from './ask-demo-answers'
+import { demoNamed, demoScheduleOffer } from './ask-demo-schedule'
 import { OFFERED_KINDS, REPORT_KINDS, REPORT_PLANS, REPORT_PRICE, getFollowUps, isReportSubject, reportFor, subjectOf } from './reports'
 
 // Demo builds only (lib/demo.ts): the AI analyst played from the sample reports, as the same
@@ -27,6 +28,8 @@ const PRODUCT_WORDS = /产品|\bproduct\b|\btool\b|\bapp\b/i
 const NOT_NAMES = new Set(['how', 'what', 'is', 'are', 'tell', 'give', 'me', 'the', 'a', 'an', 'about', 'should', 'i', 'can', 'ai', 'make', 'write', 'report', 'product', 'app', 'tool'])
 /** "给我出一份 X 的报告", "make me a report on X": a report, without an answer first. A question about a report is answered. */
 const WANTS_REPORT = /(出|做|生成|写|来)(一份|一个|个|份)?.{0,24}报告|\b(make|write|generate|give|run|create)\b.{0,30}\breport\b/i
+/** "最近有人在讨论 Raycast 吗", "anything new on Linear lately?": a question about what is new, so a monitor is suggested. */
+const ASKS_RECENT = /最近|近期|这几天|这周|本周|新动态|新讨论|新消息|有什么新|有人在(讨论|聊|说|问|吐槽)|\b(lately|recently|latest|this week|any news|what'?s new|anything new|anyone (talking|discussing))\b/i
 /** Markets the demo knows by name, so "AI 视频生成工具怎么样" is about a market without saying so. */
 const KNOWN_MARKETS = /ai\s*视频(生成)?|ai video( generation)?/i
 const MARKET_TAIL = /(这个|这块)?(赛道|市场|领域|行业|方向)?(现在)?(怎么样|如何|好不好|前景如何|还能进吗|值得做吗|值不值得做)?$/u
@@ -65,6 +68,9 @@ export function demoSubject(text: string): Subject | undefined {
   return name ? { kind: 'market', name, subject: name } : undefined
 }
 
+/** One monitor offer per subject per conversation. */
+const monitorKey = (subject: string) => `monitor:${subject.toLowerCase().replace(/\s+/g, '')}`
+
 /** One offer per subject per conversation: "AI 视频生成" and "AI 视频生成工具" are the same market. */
 const subjectKey = ({ kind, subject }: Pick<Subject, 'kind' | 'subject'>) =>
   `${kind}:${(kind === 'product' ? subject.split('.')[0] : subject)
@@ -78,6 +84,7 @@ const offered = new Map<string, Set<string>>()
 const SEEDED: Record<string, string[]> = {
   'c-product': [subjectKey({ kind: 'product', subject: 'pagepulse.dev' })],
   'c-market': [subjectKey({ kind: 'market', subject: 'AI 视频生成工具' }), subjectKey({ kind: 'market', subject: 'AI video generation tools' })],
+  'c-schedule': [monitorKey('Pingward / StatusCake')],
 }
 /** Demo chats live in localStorage (components/workspace/chat-store.tsx): so do their offers, so a reload does not suggest the same report again. */
 const OFFERS_KEY = 'np_demo_offers'
@@ -141,6 +148,15 @@ async function play(conversationId: string, options: StreamOptions, body: (run: 
   }
 }
 
+/** Writes the answer out a few characters at a time, as the model streams it. */
+async function stream(run: DemoRun, text: string) {
+  const characters = Array.from(text)
+  for (let i = 0; i < characters.length; i += 12) {
+    run.emit('message.delta', { delta: characters.slice(i, i + 12).join('') })
+    await run.wait(40)
+  }
+}
+
 function followUpAnswer(question: string, locale: Locale): string | undefined {
   for (const kind of REPORT_KINDS) {
     const match = getFollowUps(kind, locale).find((f) => f.question === question)
@@ -148,10 +164,17 @@ function followUpAnswer(question: string, locale: Locale): string | undefined {
   }
 }
 
+/** What the demo watches for "最近有人在讨论 X 吗": what it names, or the product or market it is about. */
+function recentSubject(text: string): string | undefined {
+  return demoNamed(text) ?? demoSubject(text)?.name
+}
+
 /**
  * Answer first, then suggest (backend #46). A question about a product or a market is answered, then
- * offered a report on it, once per conversation; a follow-up or anything else is only answered. A
- * request for a report ("给我出一份 PagePulse 的报告") gets the offer alone and costs nothing.
+ * offered a report on it; a question about what is new on something is answered, then offered a
+ * monitor on it; each once per subject per conversation, and never both in one reply. A follow-up or
+ * anything else is only answered. A request for a report ("给我出一份 PagePulse 的报告") or for
+ * something on a schedule ("每天早上 9 点提醒我…") gets the offer alone and costs nothing.
  */
 export function demoSendMessage(conversationId: string, content: string, options: StreamOptions): Promise<void> {
   const locale = options.locale ?? 'en'
@@ -166,6 +189,31 @@ export function demoSendMessage(conversationId: string, content: string, options
     }
     if (subject) lastSubject.set(conversationId, subject)
 
+    const schedule = demoScheduleOffer(content)
+    if (schedule) {
+      seen.add(monitorKey(schedule.subject))
+      storeOffers(conversationId, seen)
+      run.emit('monitor.offer', schedule)
+      run.emit('run.completed', { credits_charged: 0 })
+      return
+    }
+
+    const watching = ASKS_RECENT.test(content) ? recentSubject(content) : undefined
+    if (watching) {
+      const answer = demoRecentAnswer(locale, watching)
+      await stream(run, answer.text)
+      for (const url of answer.sources) run.emit('source.added', { url })
+      run.emit('message.completed', { content: answer.text })
+      if (!seen.has(monitorKey(watching))) {
+        await run.wait(500)
+        seen.add(monitorKey(watching))
+        storeOffers(conversationId, seen)
+        run.emit('monitor.offer', { subject: watching, prompt: locale === 'zh' ? `${watching} 有什么新讨论和新动态` : `New discussions and updates about ${watching}` })
+      }
+      run.emit('run.completed', { credits_charged: 1 })
+      return
+    }
+
     if (subject && WANTS_REPORT.test(content)) {
       offer(subject)
       run.emit('run.completed', { credits_charged: 0 })
@@ -177,11 +225,7 @@ export function demoSendMessage(conversationId: string, content: string, options
     const about = subject ?? lastSubject.get(conversationId)
     const written = followUpAnswer(content, locale)
     const answer = written ? { text: written, sources: [] } : about ? demoAnswer(locale, about.kind, about.name, !fresh, content) : { text: DEMO_GENERAL[locale], sources: [] }
-    const characters = Array.from(answer.text)
-    for (let i = 0; i < characters.length; i += 12) {
-      run.emit('message.delta', { delta: characters.slice(i, i + 12).join('') })
-      await run.wait(40)
-    }
+    await stream(run, answer.text)
     for (const url of answer.sources) run.emit('source.added', { url })
     run.emit('message.completed', { content: answer.text })
     if (fresh && !written) {

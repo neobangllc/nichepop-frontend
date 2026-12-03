@@ -5,7 +5,7 @@ import { useLocale } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
 import { deleteConversation, listConversations, listMessages, renameConversation as renameOnAccount } from "@/lib/api/agent"
 import { getReport } from "@/lib/api/reports"
-import { getSeedConversations, messagesFromServer, type ChatMessage, type Conversation } from "@/lib/data/chat"
+import { fromStored, getSeedConversations, messagesFromServer, type ChatMessage, type Conversation } from "@/lib/data/chat"
 import { DEMO_MODE } from "@/lib/demo"
 import { CHAT_KEY, CHAT_REMOVED_KEY } from "@/lib/storageKeys"
 
@@ -53,7 +53,7 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
     if (!DEMO_MODE) return
     try {
       const stored = window.localStorage.getItem(CHAT_KEY)
-      if (stored) setCustom(JSON.parse(stored))
+      if (stored) setCustom(fromStored(JSON.parse(stored)))
       const gone = window.localStorage.getItem(CHAT_REMOVED_KEY)
       if (gone) setRemoved(JSON.parse(gone))
     } catch {

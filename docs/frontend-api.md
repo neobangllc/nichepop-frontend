@@ -41,6 +41,7 @@
 | `text`，`role: user` | — | 用户的提问 |
 | `text`，其他 role | — | AI 的回答（`content`） |
 | `report_offer` | `kind`、`subject`、`estimate_credits`、`kinds` | 建议生成报告的卡片（排在它跟着的回答后面） |
+| `monitor_offer` | `subject`、`prompt`、`schedule`、`hour`、`minute`、`weekdays`、`every`（见下面"报告和监控都由 AI 判断"） | 建议设成监控的卡片（排在它跟着的回答后面）；缺 `subject` 或 `prompt` 时不显示 |
 | `report_request` | — | 不显示 |
 | `report` | `report_id`、`kind`、`subject` | 报告；正文再用 `GET /agent/platform/reports/:report_id` 读 |
 | `report_followup` | `follow_ups`（没有时按换行拆 `content`） | 追问建议 |
@@ -49,7 +50,45 @@
 
 **要改：只建议两类报告。** `report.offer` 事件和 `report_offer` 消息的 `kind` 只应是 `product` 或 `market`。现在后端还会判出 `keyword`、`idea`，前端收到时一律按 `market` 显示。
 
-**前端自己处理、后端不用管的：** 用户说"每天提醒我…"这类定时需求时，前端识别出来（`lib/data/ask-intents.ts`），不发给后端，直接出一张"要不要设成监控"的卡片，确认后跳到新建监控页并带上那句话、时间和渠道。
+**报告和监控都由 AI 判断**（后端 #46，前端 #45，owner 2026-12-03 确认）。用户每发一句话，结果是下面五种之一：
+
+| 用户的话 | 结果 |
+|---|---|
+| 普通问题、追问、闲聊 | 只回答 |
+| 想了解一个产品或赛道（"Raycast 这个产品怎么样"） | 先回答，回答下面建议**报告** |
+| 在问最近的动态、会持续变化的事（"最近有人在讨论 Raycast 吗"） | 先回答，回答下面建议**监控** |
+| 明确要报告（"给我出一份 Raycast 的报告"） | 直接出报告卡片，不回答，不扣点 |
+| 明确要定时（"每天早上 9 点提醒我 Raycast 的新讨论"） | 直接出监控卡片，不回答，不扣点 |
+
+区分标准：想把一件事一次弄清楚是报告；想知道一件事接下来的变化是监控。
+
+- 判断只在后端做。两种"明确要"的情况由后端一条保守的规则先接住（立刻出卡片、不调模型、不扣点）；规则没接住的全部交给 AI 在回答的同一次运行里判断，所以规则宁可漏、不可错。
+- 一次回答最多一张卡片，报告和监控不同时出。
+- 同一个对话里同一个主题，每种卡片只建议一次。
+- 前端不再自己识别定时需求：用户的话一律发给后端，网页和飞书群走同一套判断。
+
+**`monitor.offer` 事件和 `monitor_offer` 消息**：位置和 `report.offer` / `report_offer` 完全一样。先回答时顺序是 `message.completed` → `monitor.offer` → `run.completed`；明确要定时时只发 `monitor.offer`，没有回答文字。`monitor_offer` 消息排在它跟着的回答后面，刷新页面后还在。两者的数据相同：
+
+```json
+{
+  "subject": "Raycast",
+  "prompt": "Raycast 有什么新讨论",
+  "schedule": "daily",
+  "hour": 9,
+  "minute": 0,
+  "weekdays": [1],
+  "every": 6
+}
+```
+
+- `subject`：盯的对象，用来做"同一主题只建议一次"和卡片标题。必填。
+- `prompt`：一句话说明要盯什么，会原样带到新建监控页（那一页再调 `POST /reports/monitors/plan`）。必填。
+- `schedule`：`hourly`、`daily`、`weekly` 之一；用户没说时间时可以不给，前端按每天 09:00 预填。
+- `hour`（0–23）、`minute`（0–59）：按用户所在时区说的时间，不换算；`weekdays`：只在 weekly 时给，0 是周日；`every`：只在 hourly 时给，每隔几小时。
+
+前端怎么显示（`lib/data/chat.ts`、`components/chat/monitor-offer-card.tsx`）：卡片插在回答下面（同一个主题只插一张，事件重放不会重复）；只有卡片没有回答时，不显示那条空回答。卡片上点「去设监控」跳到 `/monitors/new` 并预填（`lib/data/ask-intents.ts` 的 URL 约定），由用户在那一页确认创建；卡片本身不创建监控，不扣点。账号里已经有盯同一主题的监控后，卡片收起按钮，换成指向那个监控的链接。超出上面范围的字段（比如 `hour: 24`、非 weekly 时的 `weekdays`）前端丢掉、按默认值预填。
+
+飞书群里收到 `monitor.offer` 时，回一段文字说明可以去网页设成监控（带上新建监控页的链接），不要静默丢掉（后端做）。
 
 ---
 
