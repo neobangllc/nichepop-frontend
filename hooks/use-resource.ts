@@ -13,6 +13,11 @@ export type Resource<T> = {
   loading: boolean
   /** Asks again, e.g. after a save; the shown data stays until the answer arrives. */
   reload: () => Promise<void>
+  /**
+   * Asks again quietly, e.g. while waiting for something to finish: the shown data stays, with no
+   * loading state, and a failed read changes nothing on the page. Answers whether the read worked.
+   */
+  refresh: () => Promise<boolean>
 }
 
 type Loaded<T> = { owner: string | null; data: T | null; error: unknown; loading: boolean }
@@ -37,6 +42,18 @@ export function useResource<T>(load: (() => Promise<T>) | null): Resource<T> {
     }
   }, [load, owner])
 
+  const refresh = useCallback(async () => {
+    if (!load || owner === null) return false
+    const current = ++generation.current
+    try {
+      const data = await load()
+      if (generation.current === current) setLoaded({ owner, data, error: null, loading: false })
+      return true
+    } catch {
+      return false
+    }
+  }, [load, owner])
+
   useEffect(() => {
     const counter = generation
     void reload()
@@ -45,7 +62,7 @@ export function useResource<T>(load: (() => Promise<T>) | null): Resource<T> {
     }
   }, [reload])
 
-  if (!load) return { data: null, error: null, loading: false, reload }
-  if (owner === null || loaded.owner !== owner) return { data: null, error: null, loading: true, reload }
-  return { data: loaded.data, error: loaded.error, loading: loaded.loading, reload }
+  if (!load) return { data: null, error: null, loading: false, reload, refresh }
+  if (owner === null || loaded.owner !== owner) return { data: null, error: null, loading: true, reload, refresh }
+  return { data: loaded.data, error: loaded.error, loading: loaded.loading, reload, refresh }
 }

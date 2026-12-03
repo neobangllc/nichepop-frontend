@@ -1,10 +1,10 @@
 "use client"
 
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useLocale } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
 import { useResource } from "@/hooks/use-resource"
-import { getMonitor, getRun, listMonitors, listRuns, type MonitorRun } from "@/lib/api/report-monitors"
+import { countMisses, getMonitor, getRun, listMonitors, listRuns, POLL_MISS_LIMIT, RUN_POLL_MS, type MonitorRun, type PollOutcome } from "@/lib/api/report-monitors"
 import { DEMO_MODE } from "@/lib/demo"
 
 const RUNS_PAGE = 20
@@ -64,4 +64,49 @@ export function useMonitorRuns(monitorId: string) {
 export function useMonitorRun(monitorId: string, runId: string) {
   const load = useCallback(() => getRun(monitorId, runId), [monitorId, runId])
   return useResource(useSignedIn() && monitorId && runId ? load : null)
+}
+
+/**
+ * Calls `tick` every RUN_POLL_MS while `active`, e.g. to read a running run again until it is done.
+ * Stops when `active` turns false and when the page goes away; skips a tick while the tab is hidden.
+ */
+export function usePoll(active: boolean, tick: () => unknown, every = RUN_POLL_MS) {
+  const latest = useRef(tick)
+  useEffect(() => {
+    latest.current = tick
+  })
+  useEffect(() => {
+    if (!active) return
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return
+      void latest.current()
+    }, every)
+    return () => clearInterval(timer)
+  }, [active, every])
+}
+
+/**
+ * Waits for something to finish: calls `tick` every RUN_POLL_MS while `active`, one at a time. A
+ * failed read changes nothing shown and the next one tries again; after POLL_MISS_LIMIT failures in
+ * a row `stuck` is true, for the page to say so and offer `retry` (which reads at once).
+ */
+export function useWaitFor(active: boolean, tick: () => Promise<PollOutcome["outcome"]>) {
+  const [misses, setMisses] = useState(0)
+  const latest = useRef(tick)
+  const busy = useRef(false)
+  useEffect(() => {
+    latest.current = tick
+  })
+  const step = useCallback(async () => {
+    if (busy.current) return
+    busy.current = true
+    try {
+      const outcome = await latest.current()
+      setMisses((n) => countMisses(n, outcome))
+    } finally {
+      busy.current = false
+    }
+  }, [])
+  usePoll(active, step)
+  return { stuck: active && misses >= POLL_MISS_LIMIT, retry: step }
 }
