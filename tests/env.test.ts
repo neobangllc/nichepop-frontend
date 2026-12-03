@@ -34,7 +34,8 @@ test("env defaults are stable and normalized", () => {
   const env = loadEnvModule({});
 
   assert.equal(env.appEnv.appName, "NichePop"); // NICHEPOP: content/site.ts brand
-  assert.equal(env.appEnv.demoMode, true);
+  // Unset: real data, the same as lib/demo.ts.
+  assert.equal(env.appEnv.demoMode, false);
   assert.equal(env.appEnv.appUrl, "http://localhost:3000");
   assert.equal(env.appEnv.apiBaseUrl, "http://localhost:8080/api/v1");
   assert.equal(env.appEnv.authEmailConfigured, false);
@@ -93,4 +94,14 @@ test("invalid credits quantity falls back to default", () => {
 test("a blank brand override preserves the configured public brand", () => {
   const env = loadEnvModule({ NEXT_PUBLIC_APP_NAME: "   " });
   assert.equal(env.appEnv.appName, "NichePop"); // NICHEPOP: content/site.ts brand
+});
+
+test("demo mode follows the same rule as lib/demo.ts", () => {
+  for (const value of [undefined, "", "false", "1", "yes", "TRUE", "true"]) {
+    const env = loadEnvModule({ NEXT_PUBLIC_DEMO_MODE: value });
+    const demoPath = require.resolve("../lib/demo");
+    delete require.cache[demoPath];
+    const demo = require("../lib/demo") as typeof import("../lib/demo");
+    assert.equal(env.appEnv.demoMode, demo.DEMO_MODE, `NEXT_PUBLIC_DEMO_MODE=${value}`);
+  }
 });

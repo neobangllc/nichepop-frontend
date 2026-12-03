@@ -50,10 +50,18 @@ function StepIcon({ status }: { status: RunStep["status"] }) {
     <span
       className={cn(
         "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold",
-        status === "done" ? "bg-success text-white" : status === "error" ? "bg-destructive text-white" : "bg-primary-soft text-primary",
+        status === "done" ? "bg-success text-white" : status === "error" ? "bg-destructive text-white" : status === "stopped" ? "bg-paper-3 text-muted-foreground" : "bg-primary-soft text-primary",
       )}
     >
-      {status === "done" ? <Check className="h-3 w-3" /> : status === "error" ? <X className="h-3 w-3" /> : <Loader2 className="h-3 w-3 animate-spin" />}
+      {status === "done" ? (
+        <Check className="h-3 w-3" />
+      ) : status === "error" ? (
+        <X className="h-3 w-3" />
+      ) : status === "stopped" ? (
+        <Square className="h-2.5 w-2.5 fill-current" />
+      ) : (
+        <Loader2 className="h-3 w-3 animate-spin" />
+      )}
     </span>
   )
 }
@@ -80,7 +88,7 @@ export function StepList({ steps, flat = false }: { steps: RunStep[]; flat?: boo
               <span className="mt-0.5 block truncate text-xs text-faint">{[step.detail, t.ask.callNumber(n)].filter(Boolean).join(" · ")}</span>
             </span>
             <span className={cn("shrink-0 text-xs tabular-nums", step.credits > 0 ? "font-medium text-foreground" : "text-muted-foreground")}>
-              {step.status === "error" ? t.ask.stepFailed : flat ? "" : step.credits > 0 ? `+${step.credits}` : step.status === "done" ? t.ask.stepFree : ""}
+              {step.status === "error" ? t.ask.stepFailed : step.status === "stopped" ? t.ask.stepStopped : flat ? "" : step.credits > 0 ? `+${step.credits}` : step.status === "done" ? t.ask.stepFree : ""}
             </span>
           </li>
         )

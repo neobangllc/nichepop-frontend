@@ -128,6 +128,7 @@ export function MonitorForm({
   isNew,
   readAtOnce = false,
   minIntervalHours = 1,
+  noMonitors = false,
   onSubmit,
   cancelHref,
 }: {
@@ -137,6 +138,8 @@ export function MonitorForm({
   readAtOnce?: boolean
   /** The plan's fastest schedule. */
   minIntervalHours?: number
+  /** The plan includes no monitors at all (no plan yet): a refused save says so, not "all in use". */
+  noMonitors?: boolean
   onSubmit: (settings: MonitorSettings) => Promise<void>
   cancelHref: string
 }) {
@@ -216,7 +219,7 @@ export function MonitorForm({
     } catch (error) {
       const limit = limitCode(error)
       if (limit === "TOO_FREQUENT") setErrors({ time: tf.errors.tooFrequent(minIntervalHours) })
-      else if (limit === "MONITOR_LIMIT") setLimitMessage(tf.errors.monitorLimit)
+      else if (limit === "MONITOR_LIMIT") setLimitMessage(noMonitors ? tf.errors.noMonitors : tf.errors.monitorLimit)
       else if (limit === "INSUFFICIENT_CREDITS") setLimitMessage(tf.errors.noCredits)
       else setFailure(error)
       setFailedSaves((n) => n + 1)

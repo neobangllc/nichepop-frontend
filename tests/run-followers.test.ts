@@ -1,0 +1,209 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+// A run is read by one stream for the whole workspace (lib/data/run-followers.ts): leaving the Ask AI
+// page and coming back, or a reading closed and picked up again, never reads it twice.
+
+import type { RunEvent } from "../lib/api/agent";
+import { followRun } from "../lib/api/run-stream";
+import { applyRunEvent, newRun, type ChatMessage } from "../lib/data/chat";
+import { RunFollowers, type FollowStart } from "../lib/data/run-followers";
+
+/** A run on the server: its events so far, and the readings open on it. */
+function fakeRun() {
+  const events: RunEvent[] = [];
+  const listeners = new Set<() => void>();
+  let open = 0;
+  let maxOpen = 0;
+  let starts = 0;
+  const afters: (string | undefined)[] = [];
+  const push = (type: string, data: unknown) => {
+    events.push({ id: String(events.length + 1), type, data } as RunEvent);
+    for (const listener of listeners) listener();
+  };
+  /** A reading: the events after `after`, then live until run.completed or until it is closed. */
+  const start = ({ signal, onEvent, after }: FollowStart) => {
+    starts++;
+    afters.push(after);
+    open++;
+    maxOpen = Math.max(maxOpen, open);
+    let next = after ? Number(after) : 0;
+    return new Promise<void>((resolve) => {
+      const finish = () => {
+        listeners.delete(deliver);
+        open--;
+        resolve();
+      };
+      const deliver = () => {
+        if (signal.aborted) return;
+        while (next < events.length) {
+          const event = events[next++];
+          onEvent(event);
+          if (["run.completed", "run.canceled", "run.failed"].includes(event.type)) return finish();
+        }
+      };
+      signal.addEventListener("abort", finish, { once: true });
+      listeners.add(deliver);
+      deliver();
+    });
+  };
+  return { push, start, stats: () => ({ open, maxOpen, starts, afters }) };
+}
+
+function reader() {
+  let messages: ChatMessage[] = [{ id: "m", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  const ends: string[] = [];
+  const errors: unknown[] = [];
+  return {
+    handlers: {
+      onEvent: (event: RunEvent) => {
+        messages = applyRunEvent(messages, "m", event);
+      },
+      onError: (error: unknown) => errors.push(error),
+      onEnd: (last: string) => ends.push(last),
+    },
+    message: () => messages[0] as Extract<ChatMessage, { type: "text" }>,
+    ends,
+    errors,
+  };
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test("leaving the page and coming back N times: still one stream, and the reply is not repeated", async () => {
+  const run = fakeRun();
+  const followers = new RunFollowers();
+  const r = reader();
+  run.push("run.created", { run_id: "run_1" });
+  run.push("message.delta", { delta: "Hello" });
+  const done = followers.follow("c1", "m", run.start, r.handlers);
+  await tick();
+  // Each return to the page asks again for the running message: it is already being read.
+  for (let i = 0; i < 5; i++) {
+    assert.equal(followers.isFollowing("m"), true);
+    await followers.follow("c1", "m", run.start, r.handlers);
+    run.push("message.delta", { delta: ` ${i}` });
+    await tick();
+  }
+  run.push("run.completed", { credits_charged: 1 });
+  await done;
+  assert.deepEqual([run.stats().starts, run.stats().maxOpen, run.stats().open], [1, 1, 0]);
+  assert.equal(r.message().text, "Hello 0 1 2 3 4");
+  assert.equal(r.message().status, "done");
+  assert.deepEqual(r.ends, ["run.completed"]);
+  assert.equal(followers.isFollowing("m"), false);
+});
+
+test("a reading closed and picked up again N times continues after the last event shown", async () => {
+  const run = fakeRun();
+  const followers = new RunFollowers();
+  const r = reader();
+  run.push("run.created", { run_id: "run_1" });
+  run.push("credits.refunded", { credits: 0 });
+  let reading = followers.follow("c1", "m", run.start, r.handlers);
+  await tick();
+  for (let i = 0; i < 4; i++) {
+    run.push("message.delta", { delta: `${i}` });
+    await tick();
+    followers.close("c1");
+    await reading;
+    assert.equal(followers.isFollowing("m"), false);
+    // Something happens while nobody reads it; coming back shows it once.
+    run.push("message.delta", { delta: "." });
+    reading = followers.follow("c1", "m", run.start, r.handlers);
+    await tick();
+  }
+  run.push("run.canceled", { credits_refunded: 3 });
+  await reading;
+  const stats = run.stats();
+  assert.equal(stats.maxOpen, 1);
+  assert.equal(stats.starts, 5);
+  assert.deepEqual(stats.afters, [undefined, "3", "5", "7", "9"]);
+  assert.equal(r.message().text, "0.1.2.3.");
+  // The refund is counted once, not once per reading.
+  assert.equal(r.message().refunded, 3);
+  // A closed reading is not an error and does not end anything: only the last one ends.
+  assert.deepEqual([r.errors.length, r.ends], [0, ["run.canceled"]]);
+});
+
+test("a reading with no event yet is not closed: without the run id it could not be picked up", async () => {
+  const run = fakeRun();
+  const followers = new RunFollowers();
+  const r = reader();
+  const reading = followers.follow("c1", "m", run.start, r.handlers);
+  followers.close("c1");
+  followers.close("other");
+  assert.equal(followers.isFollowing("m"), true);
+  run.push("run.created", { run_id: "run_1" });
+  run.push("run.completed", {});
+  await reading;
+  assert.deepEqual(r.ends, ["run.completed"]);
+});
+
+test("closing every reading (another account) forgets them; a failed reading reports its error", async () => {
+  const run = fakeRun();
+  const followers = new RunFollowers();
+  const r = reader();
+  run.push("run.created", { run_id: "run_1" });
+  const reading = followers.follow("c1", "m", run.start, r.handlers);
+  await tick();
+  followers.closeAll();
+  await reading;
+  assert.equal(followers.lastEventId("m"), undefined);
+  assert.deepEqual([r.errors.length, r.ends.length], [0, 0]);
+
+  const failed = reader();
+  await followers.follow("c1", "m2", async () => Promise.reject(new Error("402")), failed.handlers);
+  assert.equal((failed.errors[0] as Error).message, "402");
+  assert.deepEqual(failed.ends, [""]);
+});
+
+function body(chunks: string[], keepOpen = false): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+      if (!keepOpen) controller.close();
+    },
+  });
+}
+const sse = (id: number, type: string, data: unknown) => `id: ${id}\nevent: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+
+test("a stream picked up after an event reopens after the last one read, and closing it ends quietly", async () => {
+  // Picked up after event 4 (no run.created comes again): a drop reopens after event 5.
+  const reopened: string[] = [];
+  const seen: string[] = [];
+  await followRun(new Response(body([sse(5, "message.delta", { delta: "a" })])), {
+    runId: "run_1",
+    after: "4",
+    onMessage: (m) => seen.push(m.id),
+    reopen: async (runId, after) => {
+      reopened.push(`${runId}:${after}`);
+      return new Response(body([sse(6, "run.completed", {})]));
+    },
+    wait: async () => {},
+  });
+  assert.deepEqual([seen, reopened], [["5", "6"], ["run_1:5"]]);
+
+  // Closed while the stream is open: no reopening, no error.
+  const controller = new AbortController();
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(encoder.encode(sse(1, "run.created", { run_id: "run_2" })));
+      // Aborting the fetch errors its body, as a browser does.
+      controller.signal.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
+    },
+  });
+  let reopens = 0;
+  await followRun(new Response(stream), {
+    signal: controller.signal,
+    onMessage: () => controller.abort(),
+    reopen: async () => {
+      reopens++;
+      return new Response(null);
+    },
+    wait: async () => {},
+  });
+  assert.equal(reopens, 0);
+});

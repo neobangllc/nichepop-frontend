@@ -8,7 +8,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { logout } from "@/lib/api"
 import { readSession, SESSION_EVENT, writeSession, type AuthSession, type SessionUser } from "@/lib/auth"
-import { getUsage, type PlanId, type Usage } from "@/lib/account"
+import { getUsage, planTier, type PlanId, type Usage } from "@/lib/account"
 import { LEGACY_TOKEN_KEY, LEGACY_USER_KEY } from "@/lib/storageKeys"
 
 type AccountContextValue = {
@@ -89,7 +89,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     isAuthenticated: !!session,
     usage,
     usageError,
-    plan: usage?.plan ?? "free",
+    plan: planTier(usage?.plan),
     refresh,
     signOut,
   }), [ready, session, usage, usageError, refresh, signOut])

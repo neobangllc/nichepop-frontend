@@ -33,6 +33,7 @@ export function UserMenu({ variant = "icon", side, className }: UserMenuProps) {
   const t = useT().userMenu
   const nav = useT().account.nav
   const channelsNav = useT().channels.nav
+  const planNames = useT().usage.planNames as Record<string, string>
   const [loggingOut, setLoggingOut] = useState(false)
   const [copied, setCopied] = useState(false)
   const [copying, setCopying] = useState(false)
@@ -74,24 +75,26 @@ export function UserMenu({ variant = "icon", side, className }: UserMenuProps) {
     }
   }
 
+  // Colour and icon by tier; the name as the backend calls the plan (Starter, Growth, Team…).
+  const planName = planNames[usage?.plan ?? plan] ?? planNames[plan]
   const getPlanBadge = () => {
     switch (plan) {
       case "premium":
         return (
           <Badge className="bg-rose-600 text-white text-xs">
             <Crown className="h-3 w-3 mr-1" />
-            Premium
+            {planName}
           </Badge>
         )
       case "pro":
         return (
           <Badge className="bg-indigo-600 text-white text-xs">
             <TrendingUp className="h-3 w-3 mr-1" />
-            Pro
+            {planName}
           </Badge>
         )
       default:
-        return <Badge variant="secondary" className="text-xs">Free</Badge>
+        return <Badge variant="secondary" className="text-xs">{planName}</Badge>
     }
   }
 

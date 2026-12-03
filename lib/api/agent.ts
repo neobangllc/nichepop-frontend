@@ -235,6 +235,8 @@ export interface StreamOptions {
   onEvent: (event: RunEvent) => void
   /** The reader's language: demo builds answer in it. */
   locale?: Locale
+  /** Closes the stream (the reader left the conversation); the run itself goes on. */
+  signal?: AbortSignal
 }
 
 /**
@@ -242,13 +244,33 @@ export interface StreamOptions {
  * reopening the stream if it drops. A refusal (402 INSUFFICIENT_CREDITS, 409 BUSY,
  * 429 QUOTA_EXCEEDED) rejects with its ApiError before any event.
  */
-export async function followStream(opened: Promise<Response>, options: StreamOptions): Promise<void> {
-  await followRun(await opened, {
+export async function followStream(opened: Promise<Response>, options: StreamOptions, from: { runId?: string; after?: string } = {}): Promise<void> {
+  const { signal } = options
+  let first: Response
+  try {
+    first = await opened
+  } catch (error) {
+    // Closed before the stream opened: nothing to report.
+    if (signal?.aborted) return
+    throw error
+  }
+  await followRun(first, {
     onMessage: (message) => {
       if (RUN_EVENT_TYPES.has(message.type)) options.onEvent(message as RunEvent)
     },
-    reopen: (runId, after) => apiClient.stream(runEventsPath(runId, after)),
+    reopen: (runId, after) => apiClient.stream(runEventsPath(runId, after), { signal }),
+    signal,
+    ...from,
   })
+}
+
+/**
+ * Follows a run this page did not start, or stopped reading: one still going when a saved
+ * conversation is opened (from its first event), or one the reader left and came back to
+ * (`after`: the last event already shown), then live until it ends.
+ */
+export function resumeRun(runId: string, options: StreamOptions, after?: string): Promise<void> {
+  return followStream(apiClient.stream(runEventsPath(runId, after), { signal: options.signal }), options, { runId, after })
 }
 
 /**
@@ -260,7 +282,7 @@ export async function followStream(opened: Promise<Response>, options: StreamOpt
 export function streamMessage(conversationId: string, content: string, requestId: string, options: StreamOptions): Promise<void> {
   if (DEMO_MODE) return demoSendMessage(conversationId, content, options)
   return followStream(
-    apiClient.stream(`/agent/platform/conversations/${segment(conversationId)}/messages`, { method: 'POST', data: { content, request_id: requestId } }),
+    apiClient.stream(`/agent/platform/conversations/${segment(conversationId)}/messages`, { method: 'POST', data: { content, request_id: requestId }, signal: options.signal }),
     options,
   )
 }

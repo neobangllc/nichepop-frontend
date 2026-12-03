@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Message } from "../lib/api/agent";
-import { fromStored, getSeedConversations, messagesFromServer, type ChatMessage } from "../lib/data/chat";
+import { activeRunMessage, titleFromQuestion, fromStored, getSeedConversations, messagesFromServer, type ChatMessage } from "../lib/data/chat";
 
 // A saved conversation as the page shows it, and the demo's scheduled-request example.
 
@@ -117,4 +117,40 @@ test("demo chats saved before #45 keep their monitor offers in the new shape", (
     null as unknown as never,
   ]);
   assert.deepEqual(kept.messages, [{ id: "n", role: "ai", type: "monitor_offer", offer: { subject: "Raycast", prompt: "p" }, at: 5 }]);
+});
+
+test("a run still going when the conversation is opened becomes the message it is writing", () => {
+  const run = { id: "run_9", conversation_id: "conv_1", input_message_id: "msg_3", provider: "agent", model: "", created_at: "2026-12-03T00:00:00Z" };
+  const report = activeRunMessage({ ...run, status: "running", purpose: "report", report_kind: "product", subject: "raycast.com" });
+  assert.ok(report && report.role === "report");
+  assert.deepEqual([report.kind, report.subject, report.runId, report.status, report.steps], ["product", "raycast.com", "run_9", "running", []]);
+  const reply = activeRunMessage({ ...run, status: "queued", purpose: "reply" });
+  assert.ok(reply && reply.role === "ai" && reply.type === "text");
+  assert.deepEqual([reply.text, reply.runId, reply.status], ["", "run_9", "running"]);
+  // A report run without a kind the page knows is followed as a reply; a finished run is not followed.
+  assert.ok(activeRunMessage({ ...run, status: "running", purpose: "report", report_kind: "weird" })?.role === "ai");
+  assert.equal(activeRunMessage({ ...run, status: "completed", purpose: "reply" }), null);
+  assert.equal(activeRunMessage(null), null);
+});
+
+test("a new conversation is named after the start of its first question, like the backend does", () => {
+  assert.equal(titleFromQuestion("  Raycast 这个产品怎么样\n第二行"), "Raycast 这个产品怎么样");
+  assert.equal(titleFromQuestion("问".repeat(61)), `${"问".repeat(60)}…`);
+  assert.equal(titleFromQuestion("问".repeat(60)), "问".repeat(60));
+});
+
+test("a run that ended between reading the conversation and its messages is not shown twice", () => {
+  const run = { id: "run_9", conversation_id: "conv_1", input_message_id: "msg_3", provider: "agent", model: "", created_at: "2026-12-03T00:00:00Z", status: "running" as const, purpose: "reply" };
+  const question = msg(1, { role: "user", content: "?", run_id: "run_9" });
+  // Only the question is saved: the run is still writing its reply.
+  assert.ok(activeRunMessage(run, [question]));
+  // Its reply was saved in the meantime: nothing to follow.
+  assert.equal(activeRunMessage(run, [question, msg(2, { content: "Answer.", run_id: "run_9" })]), null);
+  // The same for a report, and for a run that only made an offer.
+  const report = { ...run, purpose: "report", report_kind: "product", subject: "raycast.com" };
+  assert.ok(activeRunMessage(report, [msg(3, { type: "report_request", role: "user", run_id: "run_9" })]));
+  assert.equal(activeRunMessage(report, [msg(4, { type: "report", run_id: "run_9", payload: { report_id: "rpt_1", kind: "product" } })]), null);
+  assert.equal(activeRunMessage(run, [msg(5, { type: "report_offer", run_id: "run_9", payload: { kind: "product", subject: "x.com" } })]), null);
+  // Another run's reply does not count.
+  assert.ok(activeRunMessage(run, [msg(6, { content: "Earlier.", run_id: "run_8" })]));
 });

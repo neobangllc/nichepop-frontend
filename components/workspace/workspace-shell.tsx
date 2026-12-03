@@ -11,6 +11,7 @@ import LoginDialog from "@/components/LoginDialog"
 import { UserMenu } from "@/components/user-menu"
 import { useAccount } from "@/hooks/use-account"
 import { usePlan, usePoints } from "@/components/monitors/use-plan"
+import { isTopPlan } from "@/lib/account"
 import { PricingModal } from "@/components/pricing-modal"
 import { buttonStyles } from "@/components/radar/ui"
 import { DEMO_MODE } from "@/lib/demo"
@@ -36,7 +37,7 @@ function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () =
   const pathname = usePathname()
   const navItems = useNavItems()
   const { user, isAuthenticated, ready } = useAccount()
-  const { plan } = usePlan()
+  const { name: plan } = usePlan()
   const { spent } = useChatStore()
   const { balance, monthly } = usePoints(spent)
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`)
@@ -100,7 +101,7 @@ function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () =
           <div className="mt-1.5 h-1.5 rounded-full bg-paper-3">
             <div className="h-1.5 rounded-full bg-sky" style={{ width: `${balance === null || monthly <= 0 ? 0 : Math.min(100, Math.max(0, (balance / monthly) * 100))}%` }} />
           </div>
-          {plan !== "premium" && (
+          {!isTopPlan(plan) && (
             <button onClick={onUpgrade} className="mt-2.5 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:text-primary-hover cursor-pointer">
               <Sparkles className="h-3.5 w-3.5" />
               {t.usage.planNames[plan]} · {t.common.upgrade}

@@ -63,7 +63,7 @@ function HistoryRow({ report }: { report: ReportRow }) {
       <Link href={`/reports/${encodeURIComponent(report.id)}`} className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-paper-3 sm:px-5">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <Tag>{daily ? t.list.daily : dict.reports.kinds[report.kind as Exclude<ReportRow["kind"], "daily">]?.label ?? report.kind}</Tag>
+            <Tag>{daily ? t.list.daily : dict.reports.kinds[report.kind as Exclude<ReportRow["kind"], "daily">]?.title ?? report.kind}</Tag>
             <span className="min-w-0 truncate text-sm font-semibold text-foreground">{title}</span>
             <StatusTag status={report.status} />
             {report.demo && <Tag>{t.history.demo}</Tag>}
@@ -180,7 +180,7 @@ function OneOff({ report }: { report: OneOffReport }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs text-muted-foreground">
-            {dict.reports.kinds[report.kind]?.label ?? report.kind} · {formatMoment(report.created_at, locale)}
+            {dict.reports.kinds[report.kind]?.title ?? report.kind} · {formatMoment(report.created_at, locale)}
           </p>
           <h2 className="mt-1 truncate text-lg font-semibold text-foreground">{report.subject}</h2>
         </div>
