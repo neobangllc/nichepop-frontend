@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Message } from "../lib/api/agent";
-import { activeRunMessage, fromStored, getSeedConversations, messagesFromServer, type ChatMessage } from "../lib/data/chat";
+import { activeRunMessage, titleFromQuestion, fromStored, getSeedConversations, messagesFromServer, type ChatMessage } from "../lib/data/chat";
 
 // A saved conversation as the page shows it, and the demo's scheduled-request example.
 
@@ -131,4 +131,10 @@ test("a run still going when the conversation is opened becomes the message it i
   assert.ok(activeRunMessage({ ...run, status: "running", purpose: "report", report_kind: "weird" })?.role === "ai");
   assert.equal(activeRunMessage({ ...run, status: "completed", purpose: "reply" }), null);
   assert.equal(activeRunMessage(null), null);
+});
+
+test("a new conversation is named after the start of its first question, like the backend does", () => {
+  assert.equal(titleFromQuestion("  Raycast 这个产品怎么样\n第二行"), "Raycast 这个产品怎么样");
+  assert.equal(titleFromQuestion("问".repeat(61)), `${"问".repeat(60)}…`);
+  assert.equal(titleFromQuestion("问".repeat(60)), "问".repeat(60));
 });

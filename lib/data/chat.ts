@@ -115,6 +115,16 @@ export function messagesFromServer(messages: Message[]): ChatMessage[] {
   return out
 }
 
+/**
+ * A new conversation's title: the start of its first question, as the backend would name it once
+ * the question is saved. Given when the conversation is made, so one whose first question was
+ * refused (no points left) is not left with the backend's English placeholder.
+ */
+export function titleFromQuestion(question: string): string {
+  const line = Array.from(question.trim().split('\n')[0].trim())
+  return line.length > 60 ? `${line.slice(0, 60).join('')}…` : line.join('')
+}
+
 export const newMessageId = () => `m-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
 
 export const newRun = (): RunState => ({ status: 'running', steps: [], notices: [], points: 0, refunded: 0 })

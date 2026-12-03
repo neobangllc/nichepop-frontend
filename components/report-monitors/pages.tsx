@@ -241,6 +241,19 @@ function MonitorCard({ monitor }: { monitor: ReportMonitor }) {
   )
 }
 
+/** No room for another monitor: none in the plan (no plan yet), or all in use. */
+function MonitorLimitNotice({ max, className }: { max: number; className?: string }) {
+  const t = useT().reportMonitors
+  return (
+    <div className={cn(cardStyles, "flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between", className)}>
+      <p className="text-sm text-body">{max === 0 ? t.form.errors.noMonitors : t.form.errors.monitorLimit}</p>
+      <Link href="/pricing" className={cn(buttonStyles.primary, "h-9 shrink-0")}>
+        {t.upgrade}
+      </Link>
+    </div>
+  )
+}
+
 function MonitorList() {
   const t = useT().reportMonitors
   const list = useReportMonitors()
@@ -257,14 +270,7 @@ function MonitorList() {
           <QuotaBar label={[t.usage(limits.used, limits.monitors), t.fastest(limits.min_interval_hours)].join(" · ")} used={limits.used} max={limits.monitors} />
         </div>
       )}
-      {atLimit && (
-        <div className={cn(cardStyles, "mt-3 flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between")}>
-          <p className="text-sm text-body">{t.form.errors.monitorLimit}</p>
-          <Link href="/pricing" className={cn(buttonStyles.primary, "h-9 shrink-0")}>
-            {t.upgrade}
-          </Link>
-        </div>
-      )}
+      {atLimit && <MonitorLimitNotice max={limits.monitors} className="mt-3" />}
       {monitors.length === 0 ? (
         <EmptyState
           className="mt-6"
@@ -682,15 +688,20 @@ function NewMonitor() {
   const list = useReportMonitors()
   const [link] = useState(() => settingsFromLink(new URLSearchParams(params.toString())))
   const [initial] = useState(() => newMonitorSettings(locale, link.prefill))
+  // Said before the reader fills the form in, not only when the save is refused.
+  const limits = list.data?.limits
+  const atLimit = Boolean(limits && limits.monitors >= 0 && limits.used >= limits.monitors)
 
   return (
     <Frame title={t.form.newTitle} intro={t.intro}>
       <div className="space-y-5">
         <BackLink href="/monitors">{t.back}</BackLink>
+        {atLimit && limits && <MonitorLimitNotice max={limits.monitors} />}
         <MonitorForm
           initial={initial}
           isNew
           readAtOnce={link.fromAsk}
+          noMonitors={limits?.monitors === 0}
           minIntervalHours={list.data?.limits.min_interval_hours}
           cancelHref="/monitors"
           onSubmit={async (settings) => {

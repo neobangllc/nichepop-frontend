@@ -26,7 +26,7 @@ import { errorCode } from "@/lib/api/client"
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { StreamLostError } from "@/lib/api/run-stream"
 import { monitorFor } from "@/lib/data/ask-intents"
-import { SCHEDULE_EXAMPLE, applyRunEvent, failRun, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
+import { SCHEDULE_EXAMPLE, applyRunEvent, failRun, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
 import { OFFERED_KINDS, REPORT_PLANS } from "@/lib/data/reports"
@@ -161,7 +161,7 @@ function ChatWorkspace() {
       setDraft("")
       let id = conversationId
       try {
-        id ??= (await createConversation()).id
+        id ??= (await createConversation(titleFromQuestion(value))).id
       } catch (error) {
         setDraft(value)
         setComposerError(runError(error))
