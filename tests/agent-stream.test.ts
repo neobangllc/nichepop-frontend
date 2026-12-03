@@ -93,6 +93,12 @@ test("sending streams the reply from POST .../messages; a refusal keeps its code
   assert.equal(calls[1].url, "https://api.example.com/api/v1/agent/platform/conversations/c1/reports");
   assert.deepEqual(JSON.parse(String(calls[1].init?.body)), { kind: "keyword", subject: "driftbound codes", request_id: "req-2" });
 
+  // The reader's language goes with a message and a report (backend #168).
+  await agent.streamMessage("c1", "Raycast", "req-4", { onEvent: () => {}, locale: "zh" });
+  assert.deepEqual(JSON.parse(String(calls[2].init?.body)), { content: "Raycast", request_id: "req-4", locale: "zh" });
+  await reports.streamReport("c1", "product", "raycast.com", "req-5", { onEvent: () => {}, locale: "en" });
+  assert.deepEqual(JSON.parse(String(calls[3].init?.body)), { kind: "product", subject: "raycast.com", request_id: "req-5", locale: "en" });
+
   globalThis.fetch = (async () =>
     new Response(JSON.stringify({ code: 402, msg: "not enough credits", data: { code: "INSUFFICIENT_CREDITS", need: 7, balance: 3 } }), {
       status: 402,

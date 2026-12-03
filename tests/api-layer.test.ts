@@ -75,6 +75,8 @@ test("sending a message accepts the bare 202 answer and keeps refusals as ApiErr
   assert.deepEqual(await agent.sendMessage("c1", "hello", "req-1"), sent);
   assert.equal(calls[0].url, "https://api.example.com/api/v1/agent/platform/conversations/c1/messages");
   assert.deepEqual(JSON.parse(String(calls[0].init?.body)), { content: "hello", request_id: "req-1" });
+  await agent.sendMessage("c1", "hello", "req-2", "zh");
+  assert.deepEqual(JSON.parse(String(calls[1].init?.body)), { content: "hello", request_id: "req-2", locale: "zh" });
 
   recordFetch(() => jsonResponse(409, { code: 409, msg: "busy", data: { code: "BUSY", run_id: "r0" } }, { "x-request-id": "rid-9" }));
   const error = await agent.sendMessage("c1", "again").catch((failure: unknown) => failure);

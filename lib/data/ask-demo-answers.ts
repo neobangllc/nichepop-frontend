@@ -12,6 +12,18 @@ export interface DemoAnswer {
 
 type Topic = 'product' | 'market'
 
+/**
+ * The lookups a demo answer about a product or a market stands on, as the backend reports a reply's
+ * steps (tool.started / tool.completed live, `payload.steps` once saved, backend #169). The tools are
+ * named so the demo's labels find them: community → Reddit · HN · Bluesky, web_search → web search.
+ */
+export function demoReplySteps(name: string): { id: string; tool: string; detail: string }[] {
+  return [
+    { id: 'item_1', tool: 'nichepop.community', detail: name },
+    { id: 'item_2', tool: 'web_search', detail: name },
+  ]
+}
+
 const PAGEPULSE_SOURCES = ['https://pagepulse.dev/pricing', 'https://www.indiehackers.com/post/quietstack-status-pages']
 const AI_VIDEO_MORE_SOURCE = 'https://trends.google.com/trends/explore?q=lumen%20video%20ai'
 const AI_VIDEO_SOURCES = ['https://trends.google.com/trends/explore?q=ai%20video%20generator', 'https://www.reddit.com/r/aivideo/']

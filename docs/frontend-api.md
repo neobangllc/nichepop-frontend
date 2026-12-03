@@ -29,8 +29,8 @@
 | GET | `/agent/platform/conversations/:id/messages` | 打开一个对话时读它的消息 | 已有 |
 | PATCH | `/agent/platform/conversations/:id` | 改名，入参 `{ title }` | 已有 |
 | DELETE | `/agent/platform/conversations/:id` | 删除 | 已有 |
-| POST | `/agent/platform/conversations/:id/messages` | 发问，SSE 跟进度 | 已有 |
-| POST | `/agent/platform/conversations/:id/reports` | 确认生成报告，入参 `{ kind, subject, request_id }` | 已有 |
+| POST | `/agent/platform/conversations/:id/messages` | 发问，SSE 跟进度，入参 `{ content, request_id, locale }` | 已有 |
+| POST | `/agent/platform/conversations/:id/reports` | 确认生成报告，入参 `{ kind, subject, request_id, locale }` | 已有 |
 | POST | `/agent/platform/runs/:id/cancel` | 停止 | 已有 |
 | GET | `/agent/platform/pricing` | 各类报告的预计点数 | 已有 |
 
@@ -39,12 +39,34 @@
 | 消息的 `type` | 前端读的 `payload` | 显示成 |
 |---|---|---|
 | `text`，`role: user` | — | 用户的提问 |
-| `text`，其他 role | — | AI 的回答（`content`） |
+| `text`，其他 role | `status`、`error`、`credits_charged`、`credits_refunded`、`sources`、`steps`、`notices`（见下面"历史里的回答"，后端 #169） | AI 的回答（`content`），连同查询步骤、来源、扣点和结束状态 |
 | `report_offer` | `kind`、`subject`、`estimate_credits`、`kinds` | 建议生成报告的卡片（排在它跟着的回答后面） |
 | `monitor_offer` | `subject`、`prompt`、`schedule`、`hour`、`minute`、`weekdays`、`every`（见下面"报告和监控都由 AI 判断"） | 建议设成监控的卡片（排在它跟着的回答后面）；缺 `subject` 或 `prompt` 时不显示 |
 | `report_request` | — | 不显示 |
 | `report` | `report_id`、`kind`、`subject` | 报告；正文再用 `GET /agent/platform/reports/:report_id` 读 |
 | `report_followup` | `follow_ups`（没有时按换行拆 `content`） | 追问建议 |
+
+**界面语言**（后端 #168）：发问和确认生成报告时，请求体带 `locale`（`zh` 或 `en`，当前界面语言）。报告的语言先看提问那句话，判断不出来才看它。Reports 页直接生成报告的 `POST /reports` 前端目前没有调用（报告都从问 AI 里生成），以后接上时同样带 `locale`。
+
+**历史里的回答**（后端 #169，PR #175）：回答消息的 `payload` 存着这一轮的摘要，刷新页面或重新打开对话后，回答和刚问完时显示得一样。
+
+```json
+{ "status": "completed", "credits_charged": 1, "credits_refunded": 0,
+  "sources": ["https://news.ycombinator.com/item?id=50361293"],
+  "steps": [ { "id": "item_2", "tool": "nichepop.hn_search", "detail": "Raycast", "status": "done", "credits": 0 } ],
+  "notices": [] }
+```
+
+- `status`：`completed`（完成）、`canceled`（用户停止）、`failed`（失败）。**没有 `status` 的是旧消息**，按以前的样子只显示文字。
+- `error`：只在停止和失败时有，`{ code, message }`。前端按 `code` 显示原因（`TIMEOUT`、`PROVIDER_ERROR`、`MODEL_UNAVAILABLE`、`INTERRUPTED` 等，和实时的一样）；停止的一律显示"已停止生成"。没有 `code` 时，失败按 `PROVIDER_ERROR`、停止按 `CANCELLED` 显示。
+- 停止和失败的回答，`content` 是停下前写出的半截，也可能是空的：前端照样显示这一轮（步骤、半截文字），下面跟"已停止"或失败原因、退回的点数和"重试"，不当成完整回答，也不因为文字是空的就藏掉。
+- `steps[].status`：`done`、`error`、`stopped`；缺了的按这一轮怎么结束补（完成 → 完成，停止 → 已停止，失败 → 失败）。`detail` 前端再缩短显示。
+- `credits_charged`：完成的回答下面显示"本次用了 N 点"。`credits_refunded`：停止、失败时显示"已退回 N 点"。
+- `notices`：和 `run.notice` 一样显示提示。
+- 完成、没有文字也没有步骤的回答（用户明确要报告或定时，只出卡片）照旧不显示。
+- `run.canceled`、`run.failed` 事件现在带 `message_id`（存下来的那条回答）。前端暂时不用它：同一轮在页面上已经有自己的那条回答。
+
+**点数不够时第一句话被拒**（后端 #169）：`POST …/messages` 返回 402 `INSUFFICIENT_CREDITS` 且数据里有 `conversation_deleted: true` 时，后端已经删掉了这个空对话。前端把它从侧栏去掉（不再读它），页面回到新对话，问题放回输入框，输入框下面显示点数不够的提示和"获取点数"。没有这个标记（旧后端，或对话里已有消息）时照旧：对话留着，提示显示在回答的位置。旧的月额度模式（429 `QUOTA_EXCEEDED`）后端也会删空对话但不带标记，前端不知道，这个对话会留在侧栏、点开显示"找不到"（只影响旧模式）。
 
 **先回答，再建议**（后端 #46，前端 #43）：任何一句话都先回答；问的是产品或赛道时，同一次运行里按 `message.completed` → `report.offer` → `run.completed` 的顺序发，前端保留回答，把卡片插在回答下面（同一个主题只插一张，事件重放不会重复），回答照常显示扣的点数。用户明确要报告时只发 `report.offer`、没有回答文字，前端不显示那条空回答、只显示卡片，不扣点。卡片在生成过同一主题的报告后收起按钮。
 

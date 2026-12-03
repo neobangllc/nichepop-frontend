@@ -1,6 +1,6 @@
-import type { Message, MonitorOffer, ReportOffer, Run, RunEvent } from '../api/agent'
+import type { Message, MonitorOffer, ReportOffer, Run, RunEvent, SavedReplyPayload } from '../api/agent'
 import type { Locale } from '../i18n'
-import { demoAnswer } from './ask-demo-answers'
+import { demoAnswer, demoReplySteps } from './ask-demo-answers'
 import { demoScheduleOffer } from './ask-demo-schedule'
 import { readMonitorOffer } from './ask-intents'
 import type { RadarReport, ReportKind } from '../types'
@@ -30,6 +30,11 @@ export interface RunError {
   /** BUSY: the reply still being written, and its conversation. */
   conversationId?: string
   runId?: string
+  /**
+   * INSUFFICIENT_CREDITS to a conversation's first message (backend #169): the backend deleted the
+   * conversation, so the page forgets it and starts a new chat with the question back in the box.
+   */
+  conversationDeleted?: boolean
 }
 
 export interface RunState {
@@ -108,11 +113,44 @@ export function messagesFromServer(messages: Message[]): ChatMessage[] {
       if (report && report.role === 'report' && report.reportId) out.push({ id: message.id, role: 'ai', type: 'followup', kind: report.kind, reportId: report.reportId, followUps })
     } else if (message.role === 'user') {
       out.push({ id: message.id, role: 'user', text: message.content })
-    } else if (message.content) {
-      out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, sources: [], runId: message.run_id, ...done() })
+    } else {
+      // A reply saved since backend #169 brings its run; one saved before it only its text.
+      const saved = savedReply(payload)
+      if (saved) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, runId: message.run_id, ...saved })
+      else if (message.content) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, sources: [], runId: message.run_id, ...done() })
     }
   }
   return out
+}
+
+const strings = (value: unknown): string[] => (Array.isArray(value) ? [...new Set(value.filter((v): v is string => typeof v === 'string' && v !== ''))] : [])
+const count = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0)
+
+/**
+ * A saved reply's run (payload of an assistant `text` message, backend #169), as the reply looked
+ * when it streamed: its steps, sources, notices and points, and how it ended. A stopped or failed
+ * reply keeps what it had written (maybe nothing) and shows why it ended, as it did live: its text is
+ * never taken for a whole answer. Null for a reply saved before #169 (no `status`).
+ */
+export function savedReply(value: unknown): (RunState & { sources: string[] }) | null {
+  const payload = value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+  const status = payload.status === 'completed' ? 'done' : payload.status === 'canceled' || payload.status === 'failed' ? payload.status : null
+  if (!status) return null
+  // A step not finished when the run ended ends with it, as run.completed / run.canceled / run.failed end it live.
+  const unfinished: RunStep['status'] = status === 'done' ? 'done' : status === 'canceled' ? 'stopped' : 'error'
+  const steps = (Array.isArray(payload.steps) ? payload.steps : []).flatMap((raw, i): RunStep[] => {
+    if (!raw || typeof raw !== 'object') return []
+    const step = raw as Record<string, unknown>
+    if (typeof step.tool !== 'string' || !step.tool) return []
+    const state = step.status === 'done' || step.status === 'error' || step.status === 'stopped' ? step.status : unfinished
+    return [{ id: typeof step.id === 'string' && step.id ? step.id : `step-${i + 1}`, tool: step.tool, detail: stepDetail(typeof step.detail === 'string' ? step.detail : ''), status: state, credits: count(step.credits) }]
+  })
+  const run: RunState = { status, steps, notices: strings(payload.notices), points: count(payload.credits_charged), refunded: count(payload.credits_refunded) }
+  if (status !== 'done') {
+    const error = payload.error && typeof payload.error === 'object' ? (payload.error as Record<string, unknown>) : {}
+    run.error = { code: typeof error.code === 'string' && error.code ? error.code : status === 'failed' ? 'PROVIDER_ERROR' : 'CANCELLED' }
+  }
+  return { ...run, sources: strings(payload.sources) }
 }
 
 /**
@@ -347,9 +385,15 @@ export function getSeedConversations(locale: Locale = 'en', now = Date.UTC(2026,
   return [...scheduleSeed(locale, now), ...reportSeeds(locale, now)]
 }
 
+/** Demo: a seeded answer as the backend saves a reply (backend #169), read the way a saved one is. */
+function demoReplyPayload(sources: string[], name: string): SavedReplyPayload {
+  return { status: 'completed', credits_charged: 1, credits_refunded: 0, sources, steps: demoReplySteps(name).map((step) => ({ ...step, status: 'done', credits: 0 })), notices: [] }
+}
+
 function reportSeeds(locale: Locale, now: number): Conversation[] {
   return SEEDS.map(({ kind, query, hoursAgo }) => {
     const report = reportFor(query, kind, locale)
+    const answer = demoAnswer(locale, kind === 'product' ? 'product' : 'market', report.query)
     const points = REPORT_PRICE
     return {
       id: `c-${kind}`,
@@ -357,7 +401,7 @@ function reportSeeds(locale: Locale, now: number): Conversation[] {
       updatedAt: now - hoursAgo * 3_600_000,
       messages: [
         { id: `c-${kind}-1`, role: 'user', starter: kind },
-        { id: `c-${kind}-answer`, role: 'ai', type: 'text', ...demoAnswer(locale, kind === 'product' ? 'product' : 'market', report.query), ...done(1) },
+        { id: `c-${kind}-answer`, role: 'ai', type: 'text', text: answer.text, runId: `run-${kind}-answer`, ...(savedReply(demoReplyPayload(answer.sources, report.query)) ?? { ...done(1), sources: answer.sources }) },
         { id: `c-${kind}-2`, role: 'ai', type: 'offer', kind, offer: { kind, subject: report.query, estimate_credits: REPORT_PLANS[kind].estimate, kinds: OFFERED_KINDS } },
         { id: `c-${kind}-3`, role: 'report', kind, subject: report.query, reportId: report.id, report, ...newRun(), status: 'done', points },
         { id: `c-${kind}-4`, role: 'ai', type: 'followup', kind, reportId: report.id, followUps: getFollowUps(kind, locale).map((f) => f.question) },
