@@ -1,6 +1,7 @@
 /**
- * Ask AI intents (backend #46, 2026-12-01). A question about a market or a product is
- * answered with a report offer by the backend (reports.Classify, the `report.offer` event).
+ * Ask AI intents (backend #46). Every message is answered first; when it was about a product or a
+ * market, the backend's model then suggests a report under the answer (the `report.offer` event),
+ * and a message that asks for a report gets the suggestion alone.
  * A request for something on a schedule ("每天早上 9 点提醒我…", "remind me every Monday…")
  * is recognised here, before anything is sent: the page offers a scheduled monitor and, once
  * the reader agrees, opens the Monitors form prefilled through the URL below.

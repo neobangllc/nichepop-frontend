@@ -86,13 +86,8 @@ export const reportPoints = (kind: ReportKind) => REPORT_PLANS[kind].steps.reduc
 const names = (text: string) => isDomain(text) || /\b[\w-]+\.(com|io|dev|app|ai|net|org|co)\b/.test(text.toLowerCase())
 const MARKET_WORDS = /赛道|市场|行业|还能进|想做|点子|做一个|做个|\bmarket\b|\bniche\b|\bindustry\b|\bspace\b|\bcategory\b|\bidea\b|\bbuild an?\b|\bstartup\b|\bapp for\b/
 
-/** Demo: the message names a product or a market (an idea counts as its market), so it is a new report subject. */
+/** Demo: the message names a product or a market (an idea counts as its market), so a report on it can be suggested. */
 export const isReportSubject = (text: string) => names(text) || MARKET_WORDS.test(text.toLowerCase())
-
-/** Demo stand-in for the agent deciding which report fits a message: a domain is a product, anything else a market. */
-export function classifyMessage(text: string): ReportKind {
-  return names(text) ? 'product' : 'market'
-}
 
 /** The subject a report is about, pulled out of a chat message. */
 export function subjectOf(text: string, kind: ReportKind) {

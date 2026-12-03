@@ -40,10 +40,12 @@
 |---|---|---|
 | `text`，`role: user` | — | 用户的提问 |
 | `text`，其他 role | — | AI 的回答（`content`） |
-| `report_offer` | `kind`、`subject`、`estimate_credits`、`kinds` | 建议生成报告的卡片 |
+| `report_offer` | `kind`、`subject`、`estimate_credits`、`kinds` | 建议生成报告的卡片（排在它跟着的回答后面） |
 | `report_request` | — | 不显示 |
 | `report` | `report_id`、`kind`、`subject` | 报告；正文再用 `GET /agent/platform/reports/:report_id` 读 |
 | `report_followup` | `follow_ups`（没有时按换行拆 `content`） | 追问建议 |
+
+**先回答，再建议**（后端 #46，前端 #43）：任何一句话都先回答；问的是产品或赛道时，同一次运行里按 `message.completed` → `report.offer` → `run.completed` 的顺序发，前端保留回答，把卡片插在回答下面（同一个回答只插一张），回答照常显示扣的点数。用户明确要报告时只发 `report.offer`、没有回答文字，前端用卡片代替那条空回答，不扣点。
 
 **要改：只建议两类报告。** `report.offer` 事件和 `report_offer` 消息的 `kind` 只应是 `product` 或 `market`。现在后端还会判出 `keyword`、`idea`，前端收到时一律按 `market` 显示。
 

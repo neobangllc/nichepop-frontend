@@ -298,11 +298,15 @@ export const en = {
       product: 'How is pagepulse.dev doing?',
       market: 'Is the AI video generation market still open?',
     } as Record<string, string>,
+    /** Under the answer: the report as the next step, carrying on from what was just said. */
     intro: {
-      keyword: (q: string) => `"${q}" looks like a trending keyword. A trend value report checks demand, who ranks, how fast sites are entering and what it can earn.`,
-      idea: (q: string) => `Sounds like an idea: "${q}". An idea report looks for real demand, what already exists, what users complain about and how it could make money — and ends with go, pivot or no-go.`,
-      product: (q: string) => `${q} is a product. A product report covers its traffic, competitors, what people say about it and the moves worth making.`,
-      market: (q: string) => `"${q}" is a market. A market report maps momentum, the main players, what is rising and where the openings are.`,
+      product: (q: string) => `Want the full picture of ${q}? A product report goes through its traffic, competitors, what people say about it and the moves worth making.`,
+      market: (q: string) => `Want to see "${q}" in full? A market report maps its momentum, the main players, what is rising and where the openings are.`,
+    } as Record<string, (q: string) => string>,
+    /** On its own: the reader asked for the report. */
+    introAsked: {
+      product: (q: string) => `Here is the product report on ${q}: its traffic, competitors, what people say about it and the moves worth making. It starts once you confirm.`,
+      market: (q: string) => `Here is the market report on "${q}": its momentum, the main players, what is rising and where the openings are. It starts once you confirm.`,
     } as Record<string, (q: string) => string>,
     generate: (label: string) => `Generate ${label}`,
     estimate: (min: number, max: number) => `Estimated ${min}–${max} points`,

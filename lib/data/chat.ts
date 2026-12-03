@@ -1,5 +1,6 @@
 import type { Message, ReportOffer, RunEvent } from '../api/agent'
 import type { Locale } from '../i18n'
+import { demoAnswer } from './ask-demo-answers'
 import { detectSchedule, type MonitorPrefill } from './ask-intents'
 import type { RadarReport, ReportKind } from '../types'
 import { OFFERED_KINDS, REPORT_PLANS, getFollowUps, offeredKind, reportFor, reportPoints } from './reports'
@@ -48,7 +49,10 @@ export type ChatMessage =
   | { id: string; role: 'user'; starter: ReportKind }
   /** The analyst's reply, written as it streams in. */
   | ({ id: string; role: 'ai'; type: 'text'; text: string; sources: string[] } & RunState)
-  /** The message was a report subject: the analyst offers a report and what it costs. `kind` is the one picked. */
+  /**
+   * The analyst suggests a report and what it costs; `kind` is the one picked. It follows the reply when
+   * the question was about a product or a market, or stands alone when the reader asked for the report.
+   */
   | { id: string; role: 'ai'; type: 'offer'; offer: ReportOffer; kind: ReportKind }
   | ({ id: string; role: 'report'; kind: ReportKind; subject: string; reportId?: string; report?: RadarReport } & RunState)
   /** The message asked for something on a schedule (lib/data/ask-intents.ts): the analyst offers a monitor prefilled from it. */
@@ -75,8 +79,8 @@ const isKind = (value: unknown): value is ReportKind => value === 'keyword' || v
 
 /**
  * A saved conversation's messages (GET …/conversations/:id/messages) as the page shows them:
- * questions and replies, a report offer, the report (its body is fetched by id afterwards), and
- * the follow-ups. The request that confirmed an offer is not shown: the report stands for it.
+ * questions and replies, a report offer (saved after the reply it follows), the report (its body
+ * is fetched by id afterwards), and the follow-ups. The request that confirmed an offer is not shown: the report stands for it.
  */
 export function messagesFromServer(messages: Message[]): ChatMessage[] {
   const out: ChatMessage[] = []
@@ -186,14 +190,22 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
   return message
 }
 
+/** The offer a reply's run suggests after it: one per reply. */
+const offerIdOf = (replyId: string) => `${replyId}-offer`
+
 /** Folds an event of a run into the message it belongs to (the reply or the report). */
 export function applyRunEvent(messages: ChatMessage[], messageId: string, event: RunEvent): ChatMessage[] {
   const index = messages.findIndex((m) => m.id === messageId)
   const message = messages[index]
   if (!message || !isRunMessage(message)) return messages
-  // A report subject is answered with an offer instead of text.
+  // Answer first, then suggest (backend #46): an offer after a reply goes under it, once; the reply keeps
+  // its run, so run.completed still marks it done and shows what it cost. A reply with no text was an
+  // explicit request for a report ("给我出一份 X 的报告"), answered with the offer alone: it takes the reply's place.
   if (event.type === 'report.offer' && message.role === 'ai') {
-    return messages.map((m, i) => (i === index ? { id: m.id, role: 'ai', type: 'offer', offer: event.data, kind: offeredKind(event.data.kind) } : m))
+    const offer: ChatMessage = { id: offerIdOf(message.id), role: 'ai', type: 'offer', offer: event.data, kind: offeredKind(event.data.kind) }
+    if (!message.text) return messages.map((m, i) => (i === index ? { ...offer, id: m.id } : m))
+    if (messages.some((m) => m.id === offer.id)) return messages
+    return [...messages.slice(0, index + 1), offer, ...messages.slice(index + 1)]
   }
   if (event.type === 'report.followup' && message.role === 'report') {
     const id = `${message.id}-followup`
@@ -240,7 +252,11 @@ function scheduleSeed(locale: Locale, now: number): Conversation[] {
   ]
 }
 
-/** Demo builds: one finished conversation per report kind and one scheduled request, so the chat never starts empty-handed. */
+/**
+ * Demo builds: one finished conversation per offered report kind (the question answered, a report
+ * suggested under the answer, the report and its follow-ups) and one scheduled request, so the chat
+ * never starts empty-handed.
+ */
 export function getSeedConversations(locale: Locale = 'en', now = Date.UTC(2026, 9, 18, 12)): Conversation[] {
   return [...scheduleSeed(locale, now), ...reportSeeds(locale, now)]
 }
@@ -255,6 +271,7 @@ function reportSeeds(locale: Locale, now: number): Conversation[] {
       updatedAt: now - hoursAgo * 3_600_000,
       messages: [
         { id: `c-${kind}-1`, role: 'user', starter: kind },
+        { id: `c-${kind}-answer`, role: 'ai', type: 'text', ...demoAnswer(locale, kind === 'product' ? 'product' : 'market', report.query), ...done(1) },
         { id: `c-${kind}-2`, role: 'ai', type: 'offer', kind, offer: { kind, subject: report.query, estimate_credits: REPORT_PLANS[kind].estimate, kinds: OFFERED_KINDS } },
         { id: `c-${kind}-3`, role: 'report', kind, subject: report.query, reportId: report.id, report, ...newRun(), status: 'done', points },
         { id: `c-${kind}-4`, role: 'ai', type: 'followup', kind, reportId: report.id, followUps: getFollowUps(kind, locale).map((f) => f.question) },

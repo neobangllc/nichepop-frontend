@@ -442,66 +442,85 @@ function MessageView(props: MessageViewProps) {
   return <ReplyView message={message} cap={props.cap} onRetry={retry} onStop={props.onStop} onUpgrade={props.onUpgrade} />
 }
 
-/** The analyst offers a report for a subject: what it runs, what it costs, and the other kinds it could be. */
-function OfferCard({ message, answered, balance, cap, estimates, onSwitchKind, onGenerate, onUpgrade }: MessageViewProps & { message: OfferMessage }) {
+/**
+ * The analyst suggests a report: what it runs, what it costs, and the other kind it could be. Under a
+ * reply (answer first, then suggest) it reads as the next step: no avatar of its own, quieter than
+ * the answer above it. On its own (the reader asked for the report) it is the answer.
+ */
+function OfferCard({ message, messages, answered, balance, cap, estimates, onSwitchKind, onGenerate, onUpgrade }: MessageViewProps & { message: OfferMessage }) {
   const t = useT()
   const ta = t.ask
   const { offer, kind } = message
   const kindCopy = t.reports.kinds[kind]
+  const before = messages[messages.indexOf(message) - 1]
+  const followsReply = before?.role === "ai" && before.type === "text" && Boolean(before.text)
   // The offer prices the kind it suggested; the others come from GET /pricing.
   const estimate = kind === offer.kind ? offer.estimate_credits : estimates?.[kind]
   // Starting needs the top of the estimate in the balance; the server checks it again.
   const enough = balance === null || !estimate || balance >= estimate[1]
   // Only a product and a market report are offered; a subject the backend files under another kind may still be switched to one of these.
   const others = OFFERED_KINDS.filter((k) => k !== kind && (k !== "product" || isDomain(offer.subject)))
-  return (
-    <AiBubble>
-      <p className="text-sm leading-relaxed text-foreground">{ta.intro[kind](offer.subject)}</p>
-      {!answered && (
-        <div className={cn(cardStyles, "p-4")}>
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-sm font-semibold text-foreground">{kindCopy.title}</p>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {[estimate && ta.estimate(estimate[0], estimate[1]), cap !== null && ta.cap(cap), ta.noChargeOnFail].filter(Boolean).join(" · ")}
-              </p>
-            </div>
-            {enough ? (
-              <button onClick={() => onGenerate(kind, offer.subject)} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
-                <Sparkles className="h-3.5 w-3.5" />
-                {ta.generate(kindCopy.label)}
-              </button>
-            ) : (
-              <div className="flex shrink-0 flex-wrap items-center gap-3">
-                <span className="text-xs text-warning">
-                  {ta.notEnough} {ta.balance(balance ?? 0)}
-                </span>
-                <button onClick={onUpgrade} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
-                  {ta.getPoints}
-                </button>
-              </div>
-            )}
+  const intro = (followsReply ? ta.intro : ta.introAsked)[kind]?.(offer.subject)
+  const card = !answered && (
+    <div className={followsReply ? "rounded-lg border border-border bg-subtle/60 px-3 py-2.5" : cn(cardStyles, "p-4")}>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="text-sm font-semibold text-foreground">{kindCopy.title}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {[estimate && ta.estimate(estimate[0], estimate[1]), cap !== null && ta.cap(cap), ta.noChargeOnFail].filter(Boolean).join(" · ")}
+          </p>
+        </div>
+        {enough ? (
+          <button onClick={() => onGenerate(kind, offer.subject)} className={cn(followsReply ? buttonStyles.secondary : buttonStyles.primary, "h-9 shrink-0")}>
+            <Sparkles className="h-3.5 w-3.5" />
+            {ta.generate(kindCopy.label)}
+          </button>
+        ) : (
+          <div className="flex shrink-0 flex-wrap items-center gap-3">
+            <span className="text-xs text-warning">
+              {ta.notEnough} {ta.balance(balance ?? 0)}
+            </span>
+            <button onClick={onUpgrade} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
+              {ta.getPoints}
+            </button>
           </div>
-          <ol className="mt-3 space-y-1 border-t border-border pt-3">
-            {REPORT_PLANS[kind].steps.map((step, i) => (
-              <li key={i} className="flex items-baseline justify-between gap-3 text-xs">
-                <span className="text-body">{kindCopy.steps[i]}</span>
-                <span className="shrink-0 text-faint">{t.tools[step.tool]}</span>
-              </li>
-            ))}
-          </ol>
-          {others.length > 0 && (
-            <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-              {ta.switchTo}
-              {others.map((other) => (
-                <button key={other} onClick={() => onSwitchKind(other)} className="rounded-full border border-border bg-card px-2 py-0.5 text-body hover:border-primary/40 hover:text-primary cursor-pointer">
-                  {t.reports.kinds[other].title}
-                </button>
-              ))}
-            </div>
-          )}
+        )}
+      </div>
+      {/* Under a reply the sentence above says what the report covers; on its own the card lists the steps. */}
+      {!followsReply && (
+        <ol className="mt-3 space-y-1 border-t border-border pt-3">
+          {REPORT_PLANS[kind].steps.map((step, i) => (
+            <li key={i} className="flex items-baseline justify-between gap-3 text-xs">
+              <span className="text-body">{kindCopy.steps[i]}</span>
+              <span className="shrink-0 text-faint">{t.tools[step.tool]}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {others.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          {ta.switchTo}
+          {others.map((other) => (
+            <button key={other} onClick={() => onSwitchKind(other)} className="rounded-full border border-border bg-card px-2 py-0.5 text-body hover:border-primary/40 hover:text-primary cursor-pointer">
+              {t.reports.kinds[other].title}
+            </button>
+          ))}
         </div>
       )}
+    </div>
+  )
+  if (followsReply) {
+    return (
+      <div className="-mt-2 space-y-2 pl-10">
+        <p className="text-sm leading-relaxed text-muted-foreground">{intro}</p>
+        {card}
+      </div>
+    )
+  }
+  return (
+    <AiBubble>
+      <p className="text-sm leading-relaxed text-foreground">{intro}</p>
+      {card}
     </AiBubble>
   )
 }

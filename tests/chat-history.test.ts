@@ -27,6 +27,33 @@ test("saved messages become questions, replies, an offer, the report and its fol
   assert.deepEqual([followUp.reportId, followUp.followUps], ["rpt_1", ["Who ranks?", "What next?"]]);
 });
 
+test("an answer followed by its report offer loads in that order, as it streamed", () => {
+  const messages = messagesFromServer([
+    msg(3, { type: "report_offer", content: "", payload: { kind: "product", subject: "pagepulse.dev", estimate_credits: [7, 10], kinds: ["product", "market"] } }),
+    msg(1, { role: "user", content: "PagePulse 这个产品怎么样" }),
+    msg(2, { content: "PagePulse is growing.", run_id: "run_1" }),
+    msg(4, { role: "user", content: "展开说说，分析一下" }),
+    msg(5, { content: "Three moves.", run_id: "run_2" }),
+  ]);
+  assert.deepEqual(messages.map((m) => (m.role === "ai" ? `ai:${m.type}` : m.role)), ["user", "ai:text", "ai:offer", "user", "ai:text"]);
+  const [, reply, offer] = messages;
+  assert.ok(reply.role === "ai" && reply.type === "text" && offer.role === "ai" && offer.type === "offer");
+  assert.deepEqual([reply.text, reply.status, reply.runId], ["PagePulse is growing.", "done", "run_1"]);
+  assert.deepEqual([offer.kind, offer.offer.subject], ["product", "pagepulse.dev"]);
+});
+
+test("demo: the seeded report chats answer the question before suggesting the report", () => {
+  for (const locale of ["zh", "en"] as const) {
+    for (const id of ["c-product", "c-market"]) {
+      const chat = getSeedConversations(locale).find((c) => c.id === id);
+      assert.ok(chat, `${locale} ${id}`);
+      assert.deepEqual(chat.messages.map((m) => (m.role === "ai" ? `ai:${m.type}` : m.role)), ["user", "ai:text", "ai:offer", "report", "ai:followup"]);
+      const answer = chat.messages[1];
+      assert.ok(answer.role === "ai" && answer.type === "text" && answer.text.length > 100 && answer.sources.length > 0);
+    }
+  }
+});
+
 test("an offer the backend files under keyword is shown as a market offer; unknown shapes are left out", () => {
   const messages = messagesFromServer([
     msg(1, { type: "report_offer", payload: { kind: "keyword", subject: "driftbound codes", estimate_credits: [5, 7] } }),

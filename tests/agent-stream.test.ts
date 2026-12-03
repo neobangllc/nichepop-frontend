@@ -132,14 +132,51 @@ test("a reply streams its text, its lookups and their charges, and its sources",
   assert.equal(reply.points, 2);
 });
 
-test("a report subject is answered with an offer in place of the reply", () => {
+test("answer first, then suggest: the reply stays, the offer goes under it once, and the reply still ends with its cost", () => {
+  const offer = { kind: "product" as const, subject: "pagepulse.dev", estimate_credits: [7, 10] as [number, number], kinds: ["product" as const, "market" as const] };
+  let messages: ChatMessage[] = [
+    { id: "q", role: "user", text: "PagePulse 这个产品怎么样" },
+    { id: "m1", role: "ai", type: "text", text: "", sources: [], ...newRun() },
+  ];
+  for (const event of [
+    ev("run.created", { run_id: "r1" }),
+    ev("message.delta", { delta: "PagePulse is " }),
+    ev("message.delta", { delta: "growing." }),
+    ev("source.added", { url: "https://pagepulse.dev/pricing" }),
+    ev("message.completed", { content: "PagePulse is growing." }),
+    ev("report.offer", offer),
+    // A repeated offer (a reconnect replays events after the last one shown) is not shown twice.
+    ev("report.offer", offer),
+    ev("run.completed", { credits_charged: 1 }),
+  ]) {
+    messages = applyRunEvent(messages, "m1", event);
+  }
+  assert.deepEqual(messages.map((m) => m.id), ["q", "m1", "m1-offer"]);
+  const [, reply, card] = messages;
+  assert.ok(reply.role === "ai" && reply.type === "text");
+  assert.deepEqual([reply.text, reply.sources, reply.status, reply.points, reply.runId], ["PagePulse is growing.", ["https://pagepulse.dev/pricing"], "done", 1, "r1"]);
+  assert.deepEqual(card, { id: "m1-offer", role: "ai", type: "offer", offer, kind: "product" });
+
+  // A later message is not pushed out of order: the offer goes right under its reply.
+  const later: ChatMessage[] = [
+    { id: "m2", role: "ai", type: "text", text: "Answer.", sources: [], ...newRun() },
+    { id: "next", role: "user", text: "next" },
+  ];
+  assert.deepEqual(applyRunEvent(later, "m2", ev("report.offer", offer)).map((m) => m.id), ["m2", "m2-offer", "next"]);
+
+  // A reply that failed or was stopped after the offer keeps both, as the saved conversation does.
+  const stopped = applyRunEvent(applyRunEvent(later, "m2", ev("report.offer", offer)), "m2", ev("run.canceled", { code: "CANCELLED" }));
+  assert.deepEqual(stopped.map((m) => (m.role === "ai" && m.type === "text" ? `text:${m.status}` : m.id)), ["text:canceled", "m2-offer", "next"]);
+});
+
+test("asked for a report outright, the offer takes the place of the empty reply and nothing is charged", () => {
   const offer = { kind: "keyword" as const, subject: "driftbound codes", estimate_credits: [5, 7] as [number, number], kinds: ["keyword" as const, "idea" as const] };
-  const messages = applyRunEvent([{ id: "m1", role: "ai", type: "text", text: "", sources: [], ...newRun() }], "m1", ev("report.offer", offer));
+  let messages: ChatMessage[] = [{ id: "m1", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  for (const event of [ev("run.created", { run_id: "r1" }), ev("report.offer", offer), ev("run.completed", { credits_charged: 0 }), ev("report.offer", offer)]) {
+    messages = applyRunEvent(messages, "m1", event);
+  }
   // Only product and market reports are offered now: a subject the backend files under keyword (or idea) is offered as a market report.
   assert.deepEqual(messages, [{ id: "m1", role: "ai", type: "offer", offer, kind: "market" }]);
-  const product = { kind: "product" as const, subject: "pagepulse.dev", estimate_credits: [7, 10] as [number, number], kinds: ["product" as const, "market" as const] };
-  const kept = applyRunEvent([{ id: "m2", role: "ai", type: "text", text: "", sources: [], ...newRun() }], "m2", ev("report.offer", product));
-  assert.deepEqual(kept, [{ id: "m2", role: "ai", type: "offer", offer: product, kind: "product" }]);
 });
 
 test("a report collects its steps, then the report and its follow-ups; a failed one shows the refund", () => {
