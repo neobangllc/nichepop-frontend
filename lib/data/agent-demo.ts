@@ -25,8 +25,11 @@ const KNOWN_PRODUCTS: Record<string, string> = {
 }
 const PRODUCT_WORDS = /产品|\bproduct\b|\btool\b|\bapp\b/i
 const NOT_NAMES = new Set(['how', 'what', 'is', 'are', 'tell', 'give', 'me', 'the', 'a', 'an', 'about', 'should', 'i', 'can', 'ai', 'make', 'write', 'report', 'product', 'app', 'tool'])
-/** "给我出一份 X 的报告", "make me a report on X": a report, without an answer first. */
-const WANTS_REPORT = /报告|\breport\b/i
+/** "给我出一份 X 的报告", "make me a report on X": a report, without an answer first. A question about a report is answered. */
+const WANTS_REPORT = /(出|做|生成|写|来)(一份|一个|个|份)?.{0,24}报告|\b(make|write|generate|give|run|create)\b.{0,30}\breport\b/i
+/** Markets the demo knows by name, so "AI 视频生成工具怎么样" is about a market without saying so. */
+const KNOWN_MARKETS = /ai\s*视频(生成)?|ai video( generation)?/i
+const MARKET_TAIL = /(这个|这块)?(赛道|市场|领域|行业|方向)?(现在)?(怎么样|如何|好不好|前景如何|还能进吗|值得做吗|值不值得做)?$/u
 
 /** What the demo thinks a message is about: a product, a market, or nothing in particular. */
 interface Subject {
@@ -46,17 +49,19 @@ export function demoSubject(text: string): Subject | undefined {
   if (known) return { kind: 'product', name: known, subject: KNOWN_PRODUCTS[known.toLowerCase()] }
   const named = PRODUCT_WORDS.test(text) && words.find((word) => /^[A-Z]/.test(word) && !NOT_NAMES.has(word.toLowerCase()))
   if (named) return { kind: 'product', name: named, subject: named }
-  if (!isReportSubject(text)) return undefined
-  const name = subjectOf(
-    text
-      .trim()
-      .replace(/[?？。.!！]+$/u, '')
-      .replace(/^(请|帮我|给我)?(出|做|生成|写)?(一份|一个|个)?/u, '')
-      .replace(/(的)?(分析)?报告$/u, '')
-      .replace(/(的)?(这个)?(赛道|市场)$/u, '')
-      .replace(/^(make|write|give|generate)( me)? an? (\w+ )?report (on|about|for) /iu, ''),
-    'market',
-  )
+  const known_ = text.match(KNOWN_MARKETS)
+  if (!known_ && !isReportSubject(text) && !/领域|行业|方向/.test(text)) return undefined
+  const cleaned = text
+    .trim()
+    .replace(/[?？。.!！]+$/u, '')
+    .replace(/^(请|帮我|给我)?(出|做|生成|写|来)?(一份|一个|个|份)?/u, '')
+    .replace(/(的)?(分析)?报告$/u, '')
+    .replace(MARKET_TAIL, '')
+    .replace(/(的)$/u, '')
+    .replace(/^(make|write|give|generate|run|create)( me)? an? (\w+ )?report (on|about|for) /iu, '')
+    .replace(/^the /iu, '')
+    .replace(/ (market|niche|space|industry)$/iu, '')
+  const name = known_ && !/[赛道市场]/.test(cleaned) && cleaned.length > known_[0].length + 8 ? known_[0] : subjectOf(cleaned, 'market')
   return name ? { kind: 'market', name, subject: name } : undefined
 }
 
@@ -68,10 +73,12 @@ const subjectKey = ({ kind, subject }: Pick<Subject, 'kind' | 'subject'>) =>
     .replace(/(工具|赛道|市场|tools?|market)$/u, '')}`
 
 /** Per conversation: the subjects a report was already suggested for, and the last one talked about. */
-const offered = new Map<string, Set<string>>([
-  ['c-product', new Set([subjectKey({ kind: 'product', subject: 'pagepulse.dev' })])],
-  ['c-market', new Set([subjectKey({ kind: 'market', subject: 'AI 视频生成工具' }), subjectKey({ kind: 'market', subject: 'AI video generation tools' })])],
-])
+const offered = new Map<string, Set<string>>()
+/** The seeded chats already suggested their report. */
+const SEEDED: Record<string, string[]> = {
+  'c-product': [subjectKey({ kind: 'product', subject: 'pagepulse.dev' })],
+  'c-market': [subjectKey({ kind: 'market', subject: 'AI 视频生成工具' }), subjectKey({ kind: 'market', subject: 'AI video generation tools' })],
+}
 /** Demo chats live in localStorage (components/workspace/chat-store.tsx): so do their offers, so a reload does not suggest the same report again. */
 const OFFERS_KEY = 'np_demo_offers'
 function storedOffers(): Record<string, string[]> {
@@ -155,7 +162,7 @@ export function demoSendMessage(conversationId: string, content: string, options
   const locale = options.locale ?? 'en'
   return play(conversationId, options, async (run) => {
     const subject = demoSubject(content)
-    const seen = offered.get(conversationId) ?? new Set<string>(storedOffers()[conversationId])
+    const seen = offered.get(conversationId) ?? new Set<string>([...(SEEDED[conversationId] ?? []), ...(storedOffers()[conversationId] ?? [])])
     offered.set(conversationId, seen)
     const offer = (about: Subject) => {
       seen.add(subjectKey(about))

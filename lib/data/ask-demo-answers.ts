@@ -13,6 +13,7 @@ export interface DemoAnswer {
 type Topic = 'product' | 'market'
 
 const PAGEPULSE_SOURCES = ['https://pagepulse.dev/pricing', 'https://www.indiehackers.com/post/quietstack-status-pages']
+const AI_VIDEO_MORE_SOURCE = 'https://trends.google.com/trends/explore?q=lumen%20video%20ai'
 const AI_VIDEO_SOURCES = ['https://trends.google.com/trends/explore?q=ai%20video%20generator', 'https://www.reddit.com/r/aivideo/']
 
 const known: Record<Locale, Record<'pagepulse' | 'aiVideo', { first: string; more: string; pricing?: string }>> = {
@@ -160,13 +161,13 @@ function written(locale: Locale, topic: Topic, name: string, more: boolean): str
             `这三件事加起来，基本能判断 ${name} 是在稳步增长，还是只靠一阵热度。`,
           ].join('\n')
         : [
-            `${name} 我先说能确定的几点：`,
+            `关于 ${name}，先说怎么判断它现在的处境：`,
             '',
-            `- **定位**：从官网和公开的介绍看，${name} 面向的是想要「省事、够用」的小团队，没有走大而全的路线。`,
-            `- **增长从哪来**：这类产品通常靠品牌词和「替代品」类的对比词拿流量；${name} 的对比页还不多，这块是空位。`,
-            `- **用户怎么说**：社区里的讨论以试用感受为主，夸上手快的多，抱怨主要是集成和通知方式不够。`,
+            `- **流量从哪来**：品牌词之外，它在「替代品」「对比」「免费版」这几类词上有没有排名。搜这些词的人已经准备换产品，最能看出它在抢谁的用户。`,
+            `- **竞品在做什么**：有没有对手最近调价、发新功能或者停掉免费版。每一次变动都会让一批用户开始找替代品。`,
+            `- **用户怎么说**：Reddit、X 和独立开发者社区里关于它的提问和吐槽，往往比官网更能看出短板。`,
             '',
-            `如果你在考虑做一个类似的产品，或者在和它竞争，最值得盯的是它的定价变动和用户在问什么。`,
+            `示例数据里只查过 PagePulse；${name} 的具体数字，要生成产品报告时才会去查。`,
           ].join('\n')
     }
     return more
@@ -199,13 +200,13 @@ function written(locale: Locale, topic: Topic, name: string, more: boolean): str
           `Together these tell you whether ${name} is growing steadily or riding a moment.`,
         ].join('\n')
       : [
-          `Here is what is clear about ${name}:`,
+          `Here is how to judge where ${name} stands:`,
           '',
-          `- **Positioning**: its site and public write-ups aim at small teams that want something simple and good enough, not an all-in-one suite.`,
-          `- **Where growth comes from**: products like this win on brand and "alternative" comparison terms; ${name} has few comparison pages yet, so that is open ground.`,
-          `- **What users say**: discussion is mostly first impressions. People praise how fast it is to set up and complain about integrations and alert options.`,
+          `- **Where its traffic comes from**: beyond its brand, whether it ranks on "alternative", "vs" and "free" terms. People searching those are ready to switch, so they show whose users it is winning.`,
+          `- **What competitors are doing**: a recent price change, a new feature or a free plan dropped. Each one sends a group of users looking for something else.`,
+          `- **What users say**: questions and complaints about it on Reddit, X and indie communities show its weak spots better than its website does.`,
           '',
-          `If you are building something similar or competing with it, the things to watch are its pricing changes and what its users keep asking for.`,
+          `The sample data only covers PagePulse; the numbers for ${name} are looked up when you generate a product report.`,
         ].join('\n')
   }
   return more
@@ -240,9 +241,9 @@ export function demoAnswer(locale: Locale, topic: Topic, name: string, more = fa
   const set = known[locale]
   if (topic === 'product' && isPagepulse(name)) {
     if (PRICING.test(question)) return { text: set.pagepulse.pricing ?? set.pagepulse.more, sources: [PAGEPULSE_SOURCES[0]] }
-    return { text: more ? set.pagepulse.more : set.pagepulse.first, sources: more ? [] : PAGEPULSE_SOURCES }
+    return { text: more ? set.pagepulse.more : set.pagepulse.first, sources: more ? [PAGEPULSE_SOURCES[1]] : PAGEPULSE_SOURCES }
   }
-  if (topic === 'market' && isAiVideo(name)) return { text: more ? set.aiVideo.more : set.aiVideo.first, sources: more ? [] : AI_VIDEO_SOURCES }
+  if (topic === 'market' && isAiVideo(name)) return { text: more ? set.aiVideo.more : set.aiVideo.first, sources: more ? [AI_VIDEO_MORE_SOURCE] : AI_VIDEO_SOURCES }
   return { text: written(locale, topic, name, more), sources: [] }
 }
 
@@ -255,7 +256,7 @@ export const DEMO_GENERAL: Record<Locale, string> = {
     '2. **谁已经在做**：排在前面的是大站还是小站，它们的页面有没有真正回答问题。',
     '3. **能不能赚到钱**：有没有人在为这个投广告，相关产品有没有联盟计划。',
     '',
-    '告诉我一个具体的产品、赛道或关键词，我可以把这三点查得更具体。',
+    '告诉我一个具体的产品或赛道，我可以把这三点查得更具体。',
   ].join('\n'),
   en: [
     'There are three angles to this:',
@@ -264,6 +265,6 @@ export const DEMO_GENERAL: Record<Locale, string> = {
     '2. **Who is already there**: whether the top results are big sites or small ones, and whether their pages really answer the question.',
     '3. **Can it make money**: whether advertisers bid on it, and whether related products run affiliate programs.',
     '',
-    'Name a product, a market or a keyword and I can make each of these specific.',
+    'Name a product or a market and I can make each of these specific.',
   ].join('\n'),
 }

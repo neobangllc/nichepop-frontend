@@ -190,22 +190,32 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
   return message
 }
 
-/** The offer a reply's run suggests after it: one per reply. */
-const offerIdOf = (replyId: string) => `${replyId}-offer`
+/** An offer a reply's run suggests after it: one per subject, so a replayed event is not shown twice. */
+const offerIdOf = (replyId: string, offer: ReportOffer) => `${replyId}-offer-${offer.kind}:${offer.subject}`
+
+/**
+ * A reply that ended with nothing to show: no text, no lookups, no problem. An explicit request for a
+ * report ("给我出一份 X 的报告") gets only an offer, which stands in for it; the saved conversation has
+ * no such reply either.
+ */
+export const isEmptyReply = (message: ChatMessage) =>
+  message.role === 'ai' && message.type === 'text' && !message.text && message.steps.length === 0 && message.status !== 'failed' && message.status !== 'canceled'
 
 /** Folds an event of a run into the message it belongs to (the reply or the report). */
 export function applyRunEvent(messages: ChatMessage[], messageId: string, event: RunEvent): ChatMessage[] {
   const index = messages.findIndex((m) => m.id === messageId)
   const message = messages[index]
   if (!message || !isRunMessage(message)) return messages
-  // Answer first, then suggest (backend #46): an offer after a reply goes under it, once; the reply keeps
-  // its run, so run.completed still marks it done and shows what it cost. A reply with no text was an
-  // explicit request for a report ("给我出一份 X 的报告"), answered with the offer alone: it takes the reply's place.
+  // Answer first, then suggest (backend #46): an offer goes under its reply (after any earlier offer
+  // of the same run), once. The reply keeps its run either way, so run.completed still marks it done
+  // with what it cost, and a stop or a failure still reaches it. A reply left empty (an explicit
+  // request for a report) is not shown: see isEmptyReply.
   if (event.type === 'report.offer' && message.role === 'ai') {
-    const offer: ChatMessage = { id: offerIdOf(message.id), role: 'ai', type: 'offer', offer: event.data, kind: offeredKind(event.data.kind) }
-    if (!message.text) return messages.map((m, i) => (i === index ? { ...offer, id: m.id } : m))
+    const offer: ChatMessage = { id: offerIdOf(message.id, event.data), role: 'ai', type: 'offer', offer: event.data, kind: offeredKind(event.data.kind) }
     if (messages.some((m) => m.id === offer.id)) return messages
-    return [...messages.slice(0, index + 1), offer, ...messages.slice(index + 1)]
+    let at = index + 1
+    while (at < messages.length && messages[at].id.startsWith(`${message.id}-offer-`)) at++
+    return [...messages.slice(0, at), offer, ...messages.slice(at)]
   }
   if (event.type === 'report.followup' && message.role === 'report') {
     const id = `${message.id}-followup`

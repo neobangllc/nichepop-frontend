@@ -26,7 +26,7 @@ import { errorCode } from "@/lib/api/client"
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { StreamLostError } from "@/lib/api/run-stream"
 import { detectSchedule } from "@/lib/data/ask-intents"
-import { SCHEDULE_EXAMPLE, applyRunEvent, failRun, isRunMessage, newMessageId, newRun, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
+import { SCHEDULE_EXAMPLE, applyRunEvent, failRun, isEmptyReply, isRunMessage, newMessageId, newRun, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
 import { OFFERED_KINDS, REPORT_PLANS } from "@/lib/data/reports"
@@ -219,7 +219,7 @@ function ChatWorkspace() {
                 key={message.id}
                 message={message}
                 messages={active.messages}
-                answered={active.messages.slice(index + 1).some((m) => m.role === "report")}
+                answered={offerTaken(active.messages, index)}
                 latestReport={message.id === [...active.messages].reverse().find((m) => m.role === "report")?.id}
                 balance={balance}
                 cap={cap}
@@ -378,6 +378,14 @@ function MonitorAlert({ monitor }: { monitor: ReportMonitor }) {
 
 type AskCopy = ReturnType<typeof useT>["ask"]
 
+/** An offer whose report was started later in the chat: the same subject, after it. */
+function offerTaken(messages: ChatMessage[], index: number) {
+  const message = messages[index]
+  if (message.role !== "ai" || message.type !== "offer") return false
+  const subject = message.offer.subject.trim().toLowerCase()
+  return messages.slice(index + 1).some((m) => m.role === "report" && m.subject.trim().toLowerCase() === subject)
+}
+
 /** What went wrong, in the reader's words. */
 function problemText(ta: AskCopy, error: RunError) {
   const copy = ta.errors[error.code] ?? ta.errors.generic
@@ -437,6 +445,9 @@ function MessageView(props: MessageViewProps) {
   }
   // A reply: retrying sends the question it answered again.
   const index = messages.indexOf(message)
+  // Asked for a report outright: the offer under it is the answer.
+  const next = messages[index + 1]
+  if (isEmptyReply(message) && next?.role === "ai" && next.type === "offer") return null
   const question = messages.slice(0, index).reverse().find((m) => m.role === "user")
   const retry = question && "text" in question ? () => props.onAsk(question.text) : undefined
   return <ReplyView message={message} cap={props.cap} onRetry={retry} onStop={props.onStop} onUpgrade={props.onUpgrade} />
@@ -452,7 +463,11 @@ function OfferCard({ message, messages, answered, balance, cap, estimates, onSwi
   const ta = t.ask
   const { offer, kind } = message
   const kindCopy = t.reports.kinds[kind]
-  const before = messages[messages.indexOf(message) - 1]
+  // The message the offer follows, past any other offer of the same run.
+  const before = messages
+    .slice(0, messages.indexOf(message))
+    .reverse()
+    .find((m) => !(m.role === "ai" && m.type === "offer"))
   const followsReply = before?.role === "ai" && before.type === "text" && Boolean(before.text)
   // The offer prices the kind it suggested; the others come from GET /pricing.
   const estimate = kind === offer.kind ? offer.estimate_credits : estimates?.[kind]
@@ -480,7 +495,7 @@ function OfferCard({ message, messages, answered, balance, cap, estimates, onSwi
             <span className="text-xs text-warning">
               {ta.notEnough} {ta.balance(balance ?? 0)}
             </span>
-            <button onClick={onUpgrade} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
+            <button onClick={onUpgrade} className={cn(followsReply ? buttonStyles.secondary : buttonStyles.primary, "h-9 shrink-0")}>
               {ta.getPoints}
             </button>
           </div>

@@ -6,13 +6,17 @@ import { test } from "node:test";
 
 import type { RunEvent } from "../lib/api/agent";
 import { demoSendMessage, demoSubject } from "../lib/data/agent-demo";
-import { applyRunEvent, newRun, type ChatMessage } from "../lib/data/chat";
+import { applyRunEvent, isEmptyReply, newRun, type ChatMessage } from "../lib/data/chat";
 
 test("demo: what a message is about", () => {
   assert.deepEqual(demoSubject("PagePulse 这个产品怎么样"), { kind: "product", name: "PagePulse", subject: "pagepulse.dev" });
   assert.deepEqual(demoSubject("How is pagepulse.dev doing?"), { kind: "product", name: "pagepulse.dev", subject: "pagepulse.dev" });
   assert.deepEqual(demoSubject("AI 视频生成这个赛道还能进吗？"), { kind: "market", name: "AI 视频生成", subject: "AI 视频生成" });
   assert.deepEqual(demoSubject("给我出一份 AI 视频生成赛道的报告"), { kind: "market", name: "AI 视频生成", subject: "AI 视频生成" });
+  assert.deepEqual(demoSubject("AI 视频生成工具怎么样")?.kind, "market");
+  assert.deepEqual(demoSubject("给我出一份 AI 视频生成的报告")?.name, "AI 视频生成");
+  assert.deepEqual(demoSubject("跨境电商这个市场怎么样")?.name, "跨境电商");
+  assert.deepEqual(demoSubject("Make me a report on the AI video market")?.name, "AI video");
   assert.equal(demoSubject("展开说说，分析一下"), undefined);
 });
 
@@ -55,8 +59,14 @@ test("demo: answer then suggest, follow-ups and repeats only answered, an explic
   const market = await ask("t-2", "AI 视频生成这个赛道还能进吗？");
   assert.deepEqual(shape(market.added), ["text", "offer:market"]);
 
+  // A question about a report is a question: answered.
+  const aboutReport = await ask("t-4", "PagePulse 的报告里说流量涨了，为什么？");
+  assert.equal(shape(aboutReport.added)[0], "text");
+
   const explicit = await ask("t-3", "给我出一份 PagePulse 的报告");
   assert.deepEqual(explicit.events, ["run.created", "report.offer", "run.completed"]);
-  assert.deepEqual(shape(explicit.added), ["offer:product"]);
+  // The reply stays, empty and done (the page does not show it), with the offer under it.
+  assert.deepEqual(shape(explicit.added), ["text", "offer:product"]);
+  assert.ok(isEmptyReply(explicit.added[0]));
   assert.equal(explicit.charged, 0);
 });
