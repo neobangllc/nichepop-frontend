@@ -86,7 +86,7 @@
 - `schedule`：`hourly`、`daily`、`weekly` 之一；用户没说时间时可以不给，前端按每天 09:00 预填。
 - `hour`（0–23）、`minute`（0–59）：按用户所在时区说的时间，不换算；`weekdays`：只在 weekly 时给，0 是周日；`every`：只在 hourly 时给，每隔几小时。
 
-前端怎么显示（`lib/data/chat.ts`、`components/chat/monitor-offer-card.tsx`）：卡片插在回答下面（同一个主题只插一张，事件重放不会重复）；只有卡片没有回答时，不显示那条空回答。卡片上点「去设监控」跳到 `/monitors/new` 并预填（`lib/data/ask-intents.ts` 的 URL 约定），由用户在那一页确认创建；卡片本身不创建监控，不扣点。账号里已经有盯同一主题的监控后，卡片收起按钮，换成指向那个监控的链接。超出上面范围的字段（比如 `hour: 24`、非 weekly 时的 `weekdays`）前端丢掉、按默认值预填。
+前端怎么显示（`lib/data/chat.ts`、`components/chat/monitor-offer-card.tsx`）：卡片插在回答下面（同一个主题只插一张，事件重放不会重复）；只有卡片没有回答时，不显示那条空回答。卡片上点「去设监控」跳到 `/monitors/new` 并预填（`lib/data/ask-intents.ts` 的 URL 约定），由用户在那一页确认创建；卡片本身不创建监控，不扣点。出卡片之后新建了盯同一主题的监控（对象名或网站和 `subject` 完全一样，`subject` 里用 `/`、`、` 分开的每一个都要有），卡片收起按钮，换成指向那个监控的链接；卡片出现之前就有的监控不算，所以用户换个时间再要一次仍然有按钮。卡片出现的时间取已保存消息的 `created_at`。超出上面范围的字段（比如 `hour: 24`、非 weekly 时的 `weekdays`）前端丢掉、按默认值预填；weekly 没给 `weekdays` 时按周一预填，hourly 没给 `every` 时卡片写"每隔几小时（下一步选）"、由新建监控页用它自己的默认值。
 
 飞书群里收到 `monitor.offer` 时，回一段文字说明可以去网页设成监控（带上新建监控页的链接），不要静默丢掉（后端做）。
 

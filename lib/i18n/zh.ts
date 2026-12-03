@@ -382,6 +382,7 @@ export const zh: Dictionary = {
       weekly: (days: string, time: string) => `每${days ? `${days} ` : '周 '}${time}`.trim(),
       workdays: (time: string) => `工作日 ${time}`.trim(),
       hourly: (n: number) => (n === 1 ? '每小时' : `每 ${n} 小时`),
+      hourlyNoEvery: '每隔几小时（下一步选）',
       join: '、',
     },
   },

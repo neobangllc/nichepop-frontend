@@ -60,7 +60,7 @@ export type ChatMessage =
    * The analyst suggests a monitor (backend #46, frontend #45): under the reply when the question was
    * about what is new on something, or alone when the reader asked for something on a schedule.
    */
-  | { id: string; role: 'ai'; type: 'monitor_offer'; offer: MonitorOffer }
+  | { id: string; role: 'ai'; type: 'monitor_offer'; offer: MonitorOffer; /** When it was suggested (ms): only a monitor made after it closes the card. */ at?: number }
   /** After a report: follow-up questions and the offer to add it to monitors. */
   | { id: string; role: 'ai'; type: 'followup'; kind: ReportKind; reportId: string; followUps: string[] }
 
@@ -97,7 +97,8 @@ export function messagesFromServer(messages: Message[]): ChatMessage[] {
       out.push({ id: message.id, role: 'ai', type: 'offer', offer: { ...offer, kinds: offer.kinds ?? [] }, kind: offeredKind(offer.kind) })
     } else if (message.type === 'monitor_offer') {
       const offer = readMonitorOffer(payload)
-      if (offer) out.push({ id: message.id, role: 'ai', type: 'monitor_offer', offer })
+      const at = Date.parse(message.created_at)
+      if (offer) out.push({ id: message.id, role: 'ai', type: 'monitor_offer', offer, ...(Number.isFinite(at) ? { at } : {}) })
     } else if (message.type === 'report' && isKind(payload.kind) && typeof payload.report_id === 'string') {
       out.push({ id: message.id, role: 'report', kind: payload.kind, subject: String(payload.subject ?? message.content), reportId: payload.report_id, runId: message.run_id, ...done() })
     } else if (message.type === 'report_followup') {
@@ -229,7 +230,7 @@ export function applyRunEvent(messages: ChatMessage[], messageId: string, event:
     } else {
       const monitor = readMonitorOffer(event.data)
       if (!monitor) return messages
-      offer = { id: monitorOfferIdOf(message.id, monitor), role: 'ai', type: 'monitor_offer', offer: monitor }
+      offer = { id: monitorOfferIdOf(message.id, monitor), role: 'ai', type: 'monitor_offer', offer: monitor, at: Date.now() }
     }
     if (messages.some((m) => m.id === offer.id)) return messages
     let at = index + 1
@@ -276,6 +277,7 @@ function scheduleSeed(locale: Locale, now: number): Conversation[] {
       messages: [
         { id: 'c-schedule-1', role: 'user', text: question },
         // Asked for outright: the offer alone, as the backend sends it (no reply text).
+        // No `at`: the seed's clock is fixed in the past, so the demo's own monitors would count as made from it.
         { id: 'c-schedule-2', role: 'ai', type: 'monitor_offer', offer },
       ],
     },
@@ -316,13 +318,18 @@ function reportSeeds(locale: Locale, now: number): Conversation[] {
  */
 export function fromStored(conversations: Conversation[]): Conversation[] {
   if (!Array.isArray(conversations)) return []
-  return conversations.map((c) => ({
-    ...c,
-    messages: (c.messages ?? []).flatMap((m): ChatMessage[] => {
-      if (m.role !== 'ai' || m.type !== 'monitor_offer') return [m]
-      const old = m as unknown as { offer?: unknown; prefill?: { prompt?: unknown } & Record<string, unknown> }
-      const offer = readMonitorOffer(old.offer ?? (old.prefill && { ...old.prefill, subject: old.prefill.prompt }))
-      return offer ? [{ id: m.id, role: 'ai', type: 'monitor_offer', offer }] : []
-    }),
-  }))
+  return conversations
+    .filter((c) => c && typeof c === 'object')
+    .map((c) => ({
+      ...c,
+      messages: (Array.isArray(c.messages) ? c.messages : []).flatMap((m): ChatMessage[] => {
+        // A broken entry is dropped on its own, not the whole list with it.
+        if (!m || typeof m !== 'object') return []
+        if (m.role !== 'ai' || m.type !== 'monitor_offer') return [m]
+        const old = m as unknown as { offer?: unknown; at?: unknown; prefill?: { prompt?: unknown } & Record<string, unknown> }
+        const offer = readMonitorOffer(old.offer ?? (old.prefill && { ...old.prefill, subject: old.prefill.prompt }))
+        if (!offer) return []
+        return [{ id: m.id, role: 'ai', type: 'monitor_offer', offer, ...(typeof old.at === 'number' ? { at: old.at } : {}) }]
+      }),
+    }))
 }

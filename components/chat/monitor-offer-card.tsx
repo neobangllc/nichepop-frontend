@@ -18,7 +18,7 @@ export function scheduleText(t: Copy, prefill: Pick<MonitorPrefill, "schedule" |
   const time = prefill.hour === undefined ? "" : `${pad(prefill.hour)}:${pad(prefill.minute ?? 0)}`
   switch (prefill.schedule) {
     case "hourly":
-      return t.hourly(prefill.every ?? 1)
+      return prefill.every ? t.hourly(prefill.every) : t.hourlyNoEvery
     case "daily":
       return time ? t.daily(time) : t.dailyNoTime
     case "weekly": {

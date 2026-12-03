@@ -126,19 +126,35 @@ test("a monitor offer prefills the form: every day at 09:00 without a schedule",
   assert.deepEqual(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "weekly", weekdays: [1] }), { prompt: "p", schedule: "weekly", hour: 9, minute: 0, weekdays: [1], channels: [] });
   assert.deepEqual(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "daily", hour: 20, minute: 30 }), { prompt: "p", schedule: "daily", hour: 20, minute: 30, channels: [] });
   assert.deepEqual(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "hourly", every: 6 }), { prompt: "p", schedule: "hourly", every: 6, channels: [] });
+  // What the form would pick on its own is set, so the card says what the form shows: Monday for a weekly one;
+  // an hourly one without an interval keeps the form's (the card says "every few hours").
+  assert.deepEqual(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "weekly" }).weekdays, [1]);
+  assert.deepEqual(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "hourly" }), { prompt: "p", schedule: "hourly", channels: [] });
   const href = monitorPrefillHref(monitorOfferPrefill({ subject: "Raycast", prompt: "Raycast 有什么新讨论" }));
   assert.deepEqual(Object.fromEntries(new URL(href, "https://x.test").searchParams), { from: "ask", prompt: "Raycast 有什么新讨论", schedule: "daily", hour: "9", minute: "0" });
 });
 
-test("a monitor offer is done once a monitor watches its subject", () => {
-  const monitor = (id: string, name: string, question: string, targets: string[] = []) =>
-    ({ id, name, settings: { question, targets: targets.map((t) => ({ name: t })) } }) as unknown as ReportMonitor;
-  const monitors = [monitor("m1", "Notion 替代品", "Reddit 上有没有人在找 Notion 替代品"), monitor("m2", "竞品", "价格变化", ["Pingward", "StatusCake"])];
-  assert.equal(monitorFor({ subject: "notion", prompt: "p" }, monitors)?.id, "m1");
-  assert.equal(monitorFor({ subject: "Pingward / StatusCake", prompt: "p" }, monitors)?.id, "m2");
-  assert.equal(monitorFor({ subject: "Pingward / UptimeRobot", prompt: "p" }, monitors), undefined);
-  assert.equal(monitorFor({ subject: "Raycast", prompt: "p" }, monitors), undefined);
-  assert.equal(monitorFor({ subject: "Raycast", prompt: "p" }, []), undefined);
+test("a monitor offer is done only once a monitor on exactly its subject is made after it", () => {
+  const shown = Date.parse("2026-12-03T10:00:00Z");
+  const monitor = (id: string, created: string, name: string, targets: string[] = [], question = "") =>
+    ({ id, name, created_at: created, settings: { question, targets: targets.map((t) => ({ name: t })) } }) as unknown as ReportMonitor;
+  const before = monitor("old", "2026-12-01T00:00:00Z", "竞品", ["Pingward", "StatusCake"]);
+  const after = monitor("new", "2026-12-03T10:05:00Z", "竞品调价", ["Pingward", "StatusCake"]);
+  const raycast = monitor("ray", "2026-12-03T10:05:00Z", "Raycast 有什么新讨论", ["Raycast"]);
+  const offer = { subject: "Pingward / StatusCake", prompt: "p" };
+  // A monitor that was already there does not close a new offer: asking again still gets the button.
+  assert.equal(monitorFor(offer, [before], shown), undefined);
+  assert.equal(monitorFor(offer, [before, after], shown)?.id, "new");
+  // Every part of the subject is needed, matched exactly, not as part of other words.
+  assert.equal(monitorFor({ subject: "Pingward / UptimeRobot", prompt: "p" }, [after], shown), undefined);
+  assert.equal(monitorFor({ subject: "Ray", prompt: "p" }, [raycast], shown), undefined);
+  assert.equal(monitorFor({ subject: "X", prompt: "p" }, [monitor("x", "2026-12-03T11:00:00Z", "x 上的讨论", [], "x 上有人在聊吗")], shown), undefined);
+  assert.equal(monitorFor({ subject: "raycast", prompt: "p" }, [raycast], shown)?.id, "ray");
+  // The browser's clock may be a little ahead of the server's: a few minutes of slack.
+  assert.equal(monitorFor({ subject: "Raycast", prompt: "p" }, [raycast], Date.parse("2026-12-03T10:08:00Z"))?.id, "ray");
+  assert.equal(monitorFor({ subject: "Raycast", prompt: "p" }, [raycast], Date.parse("2026-12-03T10:30:00Z")), undefined);
+  // Without the time it was shown (a chat saved before), never closed.
+  assert.equal(monitorFor({ subject: "Raycast", prompt: "p" }, [raycast], undefined), undefined);
 });
 
 test("demo: an explicit request on a schedule is offered as the backend's rule would", () => {
@@ -150,5 +166,16 @@ test("demo: an explicit request on a schedule is offered as the backend's rule w
     minute: 0,
   });
   assert.equal(demoScheduleOffer("最近有人在讨论 Raycast 吗"), null);
+  assert.equal(demoScheduleOffer("Remind me every Monday at 10 about Linear")?.subject, "Linear");
   assert.equal(demoScheduleOffer("PagePulse 这个产品怎么样"), null);
+});
+
+test("demo: what a message names, without the words that start a sentence", async () => {
+  const { demoNamed } = await import("../lib/data/ask-demo-schedule");
+  assert.equal(demoNamed("Anything new on Linear lately?"), "Linear");
+  assert.equal(demoNamed("Did Linear ship anything this week?"), "Linear");
+  assert.equal(demoNamed("Lately I feel stuck, any ideas?"), undefined);
+  assert.equal(demoNamed("PagePulse lately?"), "PagePulse");
+  assert.equal(demoNamed("Raycast 最近怎么样"), "Raycast");
+  assert.equal(demoNamed("最近有什么好做的方向"), undefined);
 });

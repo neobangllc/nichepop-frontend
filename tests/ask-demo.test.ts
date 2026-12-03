@@ -60,6 +60,16 @@ test("demo: a question about what is new is answered, then a monitor suggested o
   assert.ok(alone.role === "ai" && alone.type === "monitor_offer");
   assert.deepEqual(alone.offer, { subject: "Raycast", prompt: "Raycast 的新讨论", schedule: "daily", hour: 9, minute: 0 });
   assert.equal(explicit.charged, 0);
+
+  // A general question about what is new names nothing to watch: only answered.
+  const general = await ask("t-m5", "最近有什么好做的方向");
+  assert.deepEqual(shape(general.added).filter((x) => x === "monitor_offer"), []);
+  const english = await ask("t-m6", "Anything new on Linear lately?");
+  const englishCard = english.added[1];
+  assert.ok(englishCard?.role === "ai" && englishCard.type === "monitor_offer" && englishCard.offer.subject === "Linear");
+  // Asked for a report on what is new: a report, not a monitor.
+  const report = await ask("t-m4", "给我出一份 PagePulse 最近动态的报告");
+  assert.deepEqual(shape(report.added), ["text", "offer:product"]);
 });
 
 test("demo: answer then suggest, follow-ups and repeats only answered, an explicit request only suggested", async () => {

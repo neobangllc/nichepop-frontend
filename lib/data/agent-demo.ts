@@ -84,7 +84,6 @@ const offered = new Map<string, Set<string>>()
 const SEEDED: Record<string, string[]> = {
   'c-product': [subjectKey({ kind: 'product', subject: 'pagepulse.dev' })],
   'c-market': [subjectKey({ kind: 'market', subject: 'AI 视频生成工具' }), subjectKey({ kind: 'market', subject: 'AI video generation tools' })],
-  'c-schedule': [monitorKey('Pingward / StatusCake')],
 }
 /** Demo chats live in localStorage (components/workspace/chat-store.tsx): so do their offers, so a reload does not suggest the same report again. */
 const OFFERS_KEY = 'np_demo_offers'
@@ -166,7 +165,9 @@ function followUpAnswer(question: string, locale: Locale): string | undefined {
 
 /** What the demo watches for "最近有人在讨论 X 吗": what it names, or the product or market it is about. */
 function recentSubject(text: string): string | undefined {
-  return demoNamed(text) ?? demoSubject(text)?.name
+  const about = demoSubject(text)
+  // A market only when the demo knows it: "最近有什么好做的方向" is a general question.
+  return demoNamed(text) ?? (about && (about.kind === 'product' || KNOWN_MARKETS.test(text)) ? about.name : undefined)
 }
 
 /**
@@ -198,7 +199,8 @@ export function demoSendMessage(conversationId: string, content: string, options
       return
     }
 
-    const watching = ASKS_RECENT.test(content) ? recentSubject(content) : undefined
+    // Asked for a report outright ("给我出一份 X 最近动态的报告"): a report, not a monitor.
+    const watching = ASKS_RECENT.test(content) && !WANTS_REPORT.test(content) ? recentSubject(content) : undefined
     if (watching) {
       const answer = demoRecentAnswer(locale, watching)
       await stream(run, answer.text)

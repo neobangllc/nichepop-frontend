@@ -218,7 +218,11 @@ test("a monitor offer goes under its reply like a report offer, once, and asked 
   const [, reply, card] = messages;
   assert.ok(reply.role === "ai" && reply.type === "text");
   assert.deepEqual([reply.text, reply.status, reply.points, isEmptyReply(reply)], ["有几条新帖子。", "done", 1, false]);
-  assert.deepEqual(card, { id: "m1-offer-monitor:Raycast", role: "ai", type: "monitor_offer", offer });
+  assert.ok(card.role === "ai" && card.type === "monitor_offer");
+  const { at, ...shown } = card;
+  assert.deepEqual(shown, { id: "m1-offer-monitor:Raycast", role: "ai", type: "monitor_offer", offer });
+  // When it was shown, so only a monitor made after it closes the card.
+  assert.ok(typeof at === "number" && Math.abs(at - Date.now()) < 5000);
   assert.ok(isOffer(card));
 
   // An offer without its subject or prompt is not shown; the reply goes on.

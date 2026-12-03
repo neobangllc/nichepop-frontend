@@ -93,6 +93,7 @@ test("an answer followed by its monitor offer loads in that order; an offer alon
   const offer = messages[4];
   assert.ok(offer.role === "ai" && offer.type === "monitor_offer");
   assert.deepEqual(offer.offer, { subject: "Linear", prompt: "Linear 的新讨论", schedule: "daily", hour: 9, minute: 0 });
+  assert.equal(offer.at, Date.parse(base.created_at));
 });
 
 test("demo chats saved before #45 keep their monitor offers in the new shape", () => {
@@ -110,4 +111,10 @@ test("demo chats saved before #45 keep their monitor offers in the new shape", (
   assert.deepEqual(chat.messages.map((m) => m.id), ["u", "o"]);
   assert.deepEqual(chat.messages[1], { id: "o", role: "ai", type: "monitor_offer", offer: { subject: "看看 HN", prompt: "看看 HN", schedule: "daily" } });
   assert.deepEqual(fromStored(null as unknown as []), []);
+  // A new-shape offer keeps when it was shown; a broken entry is dropped on its own.
+  const [kept] = fromStored([
+    { id: "c-2", updatedAt: 1, messages: [null, { id: "n", role: "ai", type: "monitor_offer", offer: { subject: "Raycast", prompt: "p" }, at: 5 }] as unknown as ChatMessage[] },
+    null as unknown as never,
+  ]);
+  assert.deepEqual(kept.messages, [{ id: "n", role: "ai", type: "monitor_offer", offer: { subject: "Raycast", prompt: "p" }, at: 5 }]);
 });

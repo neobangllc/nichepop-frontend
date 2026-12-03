@@ -392,6 +392,7 @@ export const en = {
       weekly: (days: string, time: string) => `Every ${days || 'week'}${time ? ` at ${time}` : ''}`,
       workdays: (time: string) => `Weekdays${time ? ` at ${time}` : ''}`,
       hourly: (n: number) => (n === 1 ? 'Every hour' : `Every ${n} hours`),
+      hourlyNoEvery: 'Every few hours (pick on the next step)',
       join: ', ',
     },
   },

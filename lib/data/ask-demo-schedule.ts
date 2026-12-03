@@ -155,13 +155,16 @@ export function detectSchedule(input: string): MonitorPrefill | null {
   return prefill
 }
 
-const NOT_NAMES = new Set(['remind', 'tell', 'send', 'notify', 'every', 'each', 'daily', 'weekly', 'feishu', 'lark', 'email', 'me', 'the', 'is', 'are', 'any', 'has', 'have', 'what', 'how', 'who', 'ai', 'x', 'or', 'and', 'if', 'at', 'via', 'new', 'latest', 'recent', 'anyone', 'people'])
+const NOT_NAMES = new Set(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'morning', 'evening', 'night', 'weekdays', 'anything', 'something', 'did', 'does', 'do', 'can', 'could', 'should', 'would', 'will', 'was', 'were', 'lately', 'recently', 'today', 'this', 'that', 'there', 'i', 'my', 'we', 'you', 'please', 'hey', 'hi', 'tell', 'remind', 'tell', 'send', 'notify', 'every', 'each', 'daily', 'weekly', 'feishu', 'lark', 'email', 'me', 'the', 'is', 'are', 'any', 'has', 'have', 'what', 'how', 'who', 'ai', 'x', 'or', 'and', 'if', 'at', 'via', 'new', 'latest', 'recent', 'anyone', 'people'])
 
 /** Demo: the products or sites a message names ("Pingward / StatusCake"), if any. */
 export function demoNamed(text: string): string | undefined {
   const domain = text.match(/\b[\w-]+(\.[\w-]+)*\.(com|io|dev|app|ai|net|org|co)\b/i)
   if (domain) return domain[0].toLowerCase()
-  const names = [...new Set((text.match(/[A-Za-z][\w-]*/g) ?? []).filter((w) => /^[A-Z]/.test(w) && !NOT_NAMES.has(w.toLowerCase())))]
+  // A capitalised word is a name, except the first word of an English sentence, unless it is spelled like one ("PagePulse").
+  const words = text.match(/[A-Za-z][\w-]*/g) ?? []
+  const first = /^\s*[A-Za-z]/.test(text) && !/[\u4e00-\u9fff]/.test(text) ? words[0] : undefined
+  const names = [...new Set(words.filter((w, i) => /^[A-Z]/.test(w) && !NOT_NAMES.has(w.toLowerCase()) && (i > 0 || w !== first || /[A-Z0-9]/.test(w.slice(1)))))]
   return names.length ? names.slice(0, 2).join(' / ') : undefined
 }
 

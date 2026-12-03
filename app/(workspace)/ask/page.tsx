@@ -99,7 +99,7 @@ function ChatWorkspace() {
   const opening = !DEMO_MODE && Boolean(activeId) && !active && missing !== activeId && isAuthenticated
   // The ledger balance from the server (GET /usage), the same number /credits shows.
   const { balance } = usePoints(spent)
-  // A monitor offer is done once the reader has a monitor on its subject.
+  // A monitor offer is done once a monitor on its subject was made after it.
   const monitors = useReportMonitors().data?.monitors
   const runningMessage = active?.messages.find((m): m is RunMessage => isRunMessage(m) && m.status === "running")
   // With flat prices (backend #94) a reply or a report costs one price: there is no per-task cap to show.
@@ -419,7 +419,7 @@ interface MessageViewProps {
   onSwitchKind: (kind: ReportKind) => void
   onGenerate: (kind: ReportKind, subject: string) => void
   onAsk: (text: string) => void
-  /** The reader's monitors: a monitor offer whose subject has one is done. */
+  /** The reader's monitors: a monitor offer is done once one was made on its subject after it. */
   monitors: ReportMonitor[]
   onStop: (runId?: string) => void
   onUpgrade: () => void
@@ -447,7 +447,7 @@ function MessageView(props: MessageViewProps) {
   if (message.type === "offer") return <OfferCard {...props} message={message} />
   if (message.type === "monitor_offer") {
     const under = followsReply(messages, message)
-    const card = <MonitorOfferCard offer={message.offer} followsReply={under} taken={monitorFor(message.offer, props.monitors)} />
+    const card = <MonitorOfferCard offer={message.offer} followsReply={under} taken={monitorFor(message.offer, props.monitors, message.at)} />
     // Under a reply: lined up with its text, as the rest of that reply (as a report offer is).
     return under ? <div className="-mt-2 space-y-3 pl-10">{card}</div> : <AiBubble>{card}</AiBubble>
   }

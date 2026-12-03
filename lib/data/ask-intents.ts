@@ -110,32 +110,43 @@ export function readMonitorOffer(data: unknown): MonitorOffer | null {
 
 /**
  * What a monitor offer prefills on /monitors/new. Without a schedule it is every day at 09:00; a
- * daily or weekly one without a time runs at 09:00. Channels are picked on the form.
+ * daily or weekly one without a time runs at 09:00, a weekly one without days on Monday. Channels
+ * are picked on the form.
  */
 export function monitorOfferPrefill(offer: MonitorOffer): MonitorPrefill {
+  // What the form would otherwise pick on its own is set here, so the card says what the form will show.
   const schedule = offer.schedule ?? 'daily'
   const prefill: MonitorPrefill = { prompt: offer.prompt, schedule, channels: [] }
   if (schedule === 'hourly') {
+    // Without an interval the form keeps its own; the card says "every few hours" (scheduleText).
     if (offer.every) prefill.every = offer.every
     return prefill
   }
   prefill.hour = offer.hour ?? 9
   prefill.minute = offer.hour === undefined ? 0 : (offer.minute ?? 0)
-  if (schedule === 'weekly' && offer.weekdays?.length) prefill.weekdays = offer.weekdays
+  // Weekly without days: Monday, as the form would.
+  if (schedule === 'weekly') prefill.weekdays = offer.weekdays?.length ? offer.weekdays : [1]
   return prefill
 }
 
+const CLOCK_SLACK_MS = 5 * 60_000
+const norm = (text: string) => text.toLowerCase().replace(/\s+/g, '')
+
 /**
- * A monitor the reader already has on an offer's subject: by its name, what it watches or its sentence.
- * Once there is one, the card has done its job and its button goes, as a report offer's does once
- * its report is made.
+ * The monitor the reader made from an offer: created after the offer was shown (`shownAt`, ms) and
+ * watching exactly its subject (each of "Pingward / StatusCake"), by a target's name or site or by
+ * the monitor's name. Once there is one the card has done its job and its button goes, as a report
+ * offer's does once its report is made in the chat. A monitor that existed before the offer never
+ * counts, so asking again for a new time or angle still gets the button.
  */
-export function monitorFor(offer: MonitorOffer, monitors: ReportMonitor[]): ReportMonitor | undefined {
-  // "Pingward / StatusCake": a monitor that watches each of them.
-  const parts = offer.subject.toLowerCase().split(/\s*(?:\/|、|,|，|&|\band\b|和)\s*/).map((p) => p.trim()).filter(Boolean)
+export function monitorFor(offer: MonitorOffer, monitors: ReportMonitor[], shownAt: number | undefined): ReportMonitor | undefined {
+  if (shownAt === undefined || !Number.isFinite(shownAt)) return undefined
+  const parts = offer.subject.split(/\s*(?:\/|、|,|，|&)\s*/).map(norm).filter(Boolean)
   if (!parts.length) return undefined
   return monitors.find((m) => {
-    const text = [m.name, m.settings?.question, ...(m.settings?.targets ?? []).map((t) => t.name)].filter((s): s is string => typeof s === 'string').join('\n').toLowerCase()
-    return parts.every((part) => text.includes(part))
+    // A few minutes of slack: `shownAt` may come from the browser's clock and `created_at` from the server's.
+    if (!(Date.parse(m.created_at) >= shownAt - CLOCK_SLACK_MS)) return false
+    const names = new Set([m.name, ...(m.settings?.targets ?? []).flatMap((t) => [t.name, t.domain])].filter((s): s is string => typeof s === 'string').map(norm))
+    return names.has(norm(offer.subject)) || parts.every((part) => names.has(part))
   })
 }
