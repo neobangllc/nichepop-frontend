@@ -151,7 +151,7 @@ function MonitorActions({ monitor, running, onChanged, onDeleted, onRan }: { mon
               onRan(await runMonitorNow(monitor.id))
             } catch (error) {
               const code = limitCode(error)
-              setProblem(code === "INSUFFICIENT_CREDITS" ? { message: t.form.errors.noCredits } : code === "MONITOR_LIMIT" ? { message: t.form.errors.monitorLimit } : { error })
+              setProblem(code === "INSUFFICIENT_CREDITS" ? { message: t.form.errors.noCredits } : code === "MONITOR_LIMIT" ? { message: t.runNeedsPlan } : { error })
             } finally {
               setStarting(false)
             }
