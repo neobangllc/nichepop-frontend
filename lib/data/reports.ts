@@ -13,14 +13,18 @@ import { demoHeadlineZh, keywordReportsZh } from './radar-zh'
 export interface ReportStep {
   tool: AskTool
   calls: number
-  /** Points this step spends. NichePop's own data and Search Console are free. */
-  points: number
 }
+
+/**
+ * What a report costs: one flat price, charged once it is delivered (backend #94, docs/agent-credits.md).
+ * The lookups it runs are not charged on their own; GET /agent/platform/pricing says `flat: true`.
+ */
+export const REPORT_PRICE = 20
 
 export interface ReportPlan {
   kind: ReportKind
   steps: ReportStep[]
-  /** Estimate shown before running. */
+  /** Estimate shown before running: the flat price at both ends. */
   estimate: [number, number]
 }
 
@@ -28,46 +32,46 @@ export interface ReportPlan {
 export const REPORT_PLANS: Record<ReportKind, ReportPlan> = {
   keyword: {
     kind: 'keyword',
-    estimate: [5, 7],
+    estimate: [REPORT_PRICE, REPORT_PRICE],
     steps: [
-      { tool: 'nichepop', calls: 1, points: 0 },
-      { tool: 'dfs_labs', calls: 2, points: 1 },
-      { tool: 'dfs_serp', calls: 3, points: 2 },
-      { tool: 'dfs_trends', calls: 1, points: 1 },
-      { tool: 'ai', calls: 1, points: 2 },
+      { tool: 'nichepop', calls: 1 },
+      { tool: 'dfs_labs', calls: 2 },
+      { tool: 'dfs_serp', calls: 3 },
+      { tool: 'dfs_trends', calls: 1 },
+      { tool: 'ai', calls: 1 },
     ],
   },
   idea: {
     kind: 'idea',
-    estimate: [6, 8],
+    estimate: [REPORT_PRICE, REPORT_PRICE],
     steps: [
-      { tool: 'ai', calls: 1, points: 1 },
-      { tool: 'dfs_keywords', calls: 2, points: 1 },
-      { tool: 'dfs_serp', calls: 3, points: 1 },
-      { tool: 'community', calls: 3, points: 2 },
-      { tool: 'ai', calls: 1, points: 2 },
+      { tool: 'ai', calls: 1 },
+      { tool: 'dfs_keywords', calls: 2 },
+      { tool: 'dfs_serp', calls: 3 },
+      { tool: 'community', calls: 3 },
+      { tool: 'ai', calls: 1 },
     ],
   },
   product: {
     kind: 'product',
-    estimate: [7, 10],
+    estimate: [REPORT_PRICE, REPORT_PRICE],
     steps: [
-      { tool: 'gsc', calls: 2, points: 0 },
-      { tool: 'dfs_labs', calls: 4, points: 3 },
-      { tool: 'community', calls: 3, points: 2 },
-      { tool: 'dfs_serp', calls: 2, points: 1 },
-      { tool: 'ai', calls: 1, points: 2 },
+      { tool: 'gsc', calls: 2 },
+      { tool: 'dfs_labs', calls: 4 },
+      { tool: 'community', calls: 3 },
+      { tool: 'dfs_serp', calls: 2 },
+      { tool: 'ai', calls: 1 },
     ],
   },
   market: {
     kind: 'market',
-    estimate: [6, 8],
+    estimate: [REPORT_PRICE, REPORT_PRICE],
     steps: [
-      { tool: 'nichepop', calls: 1, points: 0 },
-      { tool: 'dfs_labs', calls: 3, points: 2 },
-      { tool: 'dfs_trends', calls: 1, points: 1 },
-      { tool: 'dfs_serp', calls: 4, points: 1 },
-      { tool: 'ai', calls: 1, points: 2 },
+      { tool: 'nichepop', calls: 1 },
+      { tool: 'dfs_labs', calls: 3 },
+      { tool: 'dfs_trends', calls: 1 },
+      { tool: 'dfs_serp', calls: 4 },
+      { tool: 'ai', calls: 1 },
     ],
   },
 }
@@ -81,18 +85,12 @@ export const REPORT_KINDS: ReportKind[] = ['keyword', 'idea', 'product', 'market
 export const OFFERED_KINDS: ReportKind[] = ['product', 'market']
 export const offeredKind = (kind: ReportKind): ReportKind => (OFFERED_KINDS.includes(kind) ? kind : 'market')
 
-export const reportPoints = (kind: ReportKind) => REPORT_PLANS[kind].steps.reduce((sum, step) => sum + step.points, 0)
 
 const names = (text: string) => isDomain(text) || /\b[\w-]+\.(com|io|dev|app|ai|net|org|co)\b/.test(text.toLowerCase())
 const MARKET_WORDS = /赛道|市场|行业|还能进|想做|点子|做一个|做个|\bmarket\b|\bniche\b|\bindustry\b|\bspace\b|\bcategory\b|\bidea\b|\bbuild an?\b|\bstartup\b|\bapp for\b/
 
-/** Demo: the message names a product or a market (an idea counts as its market), so it is a new report subject. */
+/** Demo: the message names a product or a market (an idea counts as its market), so a report on it can be suggested. */
 export const isReportSubject = (text: string) => names(text) || MARKET_WORDS.test(text.toLowerCase())
-
-/** Demo stand-in for the agent deciding which report fits a message: a domain is a product, anything else a market. */
-export function classifyMessage(text: string): ReportKind {
-  return names(text) ? 'product' : 'market'
-}
 
 /** The subject a report is about, pulled out of a chat message. */
 export function subjectOf(text: string, kind: ReportKind) {

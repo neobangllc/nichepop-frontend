@@ -67,7 +67,12 @@ export interface SentMessage {
   run: Run
 }
 
-/** A report the message could be the subject of; the reply is this offer (backend docs/agent-reports.md). */
+/**
+ * A report suggested for what the message was about (backend docs/agent-reports.md, #46): sent after
+ * the answer (message.completed → report.offer → run.completed) when the question was about a product
+ * or a market, once per subject in a conversation; or alone, with no answer, when the reader asked
+ * for the report. Only `product` and `market` are suggested.
+ */
 export interface ReportOffer {
   kind: ReportKind
   subject: string
@@ -222,8 +227,9 @@ export async function followStream(opened: Promise<Response>, options: StreamOpt
 }
 
 /**
- * Sends a message and follows its reply: text deltas, tool steps, or a report offer when
- * the message is a report subject. `requestId` makes a retried send store the message once.
+ * Sends a message and follows its reply: tool steps and text deltas, then a report offer when the
+ * message was about a product or a market (or only the offer, when it asked for a report).
+ * `requestId` makes a retried send store the message once.
  */
 export function streamMessage(conversationId: string, content: string, requestId: string, options: StreamOptions): Promise<void> {
   if (DEMO_MODE) return demoSendMessage(conversationId, content, options)
@@ -243,6 +249,11 @@ export interface Pricing {
   report_analysis: number
   /** The most one reply or report spends. */
   task_cap: number
+  /**
+   * One flat price per reply and per report (backend #94): lookups are not charged on their own, so
+   * an estimate is that price at both ends and `task_cap` does not apply.
+   */
+  flat?: boolean
   estimates: Partial<Record<ReportKind, [number, number]>>
   /** Each research tool: its data source (`ask_tool`) and what a call costs. */
   tools: { name: string; title: string; ask_tool: string; credits: number }[]

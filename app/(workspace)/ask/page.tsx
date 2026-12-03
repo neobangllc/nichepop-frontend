@@ -26,7 +26,7 @@ import { errorCode } from "@/lib/api/client"
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { StreamLostError } from "@/lib/api/run-stream"
 import { detectSchedule } from "@/lib/data/ask-intents"
-import { SCHEDULE_EXAMPLE, applyRunEvent, failRun, isRunMessage, newMessageId, newRun, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
+import { SCHEDULE_EXAMPLE, applyRunEvent, failRun, isEmptyReply, isRunMessage, newMessageId, newRun, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
 import { OFFERED_KINDS, REPORT_PLANS } from "@/lib/data/reports"
@@ -100,7 +100,8 @@ function ChatWorkspace() {
   // The ledger balance from the server (GET /usage), the same number /credits shows.
   const { balance } = usePoints(spent)
   const runningMessage = active?.messages.find((m): m is RunMessage => isRunMessage(m) && m.status === "running")
-  const cap = pricing?.task_cap ?? null
+  // With flat prices (backend #94) a reply or a report costs one price: there is no per-task cap to show.
+  const cap = pricing && !pricing.flat ? pricing.task_cap : null
 
   // Follow the conversation as it grows: new messages, steps, text, and how a run ended.
   const tail = active?.messages.at(-1)
@@ -219,10 +220,12 @@ function ChatWorkspace() {
                 key={message.id}
                 message={message}
                 messages={active.messages}
-                answered={active.messages.slice(index + 1).some((m) => m.role === "report")}
+                answered={offerTaken(active.messages, index)}
                 latestReport={message.id === [...active.messages].reverse().find((m) => m.role === "report")?.id}
                 balance={balance}
                 cap={cap}
+                flat={Boolean(pricing?.flat)}
+                reportPrice={pricing?.report_analysis}
                 estimates={pricing?.estimates}
                 onSwitchKind={(kind) => switchKind(active.id, message.id, kind)}
                 onGenerate={(kind, subject) => generate(active.id, kind, subject)}
@@ -378,6 +381,14 @@ function MonitorAlert({ monitor }: { monitor: ReportMonitor }) {
 
 type AskCopy = ReturnType<typeof useT>["ask"]
 
+/** An offer whose report was started later in the chat: the same subject, after it. */
+function offerTaken(messages: ChatMessage[], index: number) {
+  const message = messages[index]
+  if (message.role !== "ai" || message.type !== "offer") return false
+  const subject = message.offer.subject.trim().toLowerCase()
+  return messages.slice(index + 1).some((m) => m.role === "report" && m.subject.trim().toLowerCase() === subject)
+}
+
 /** What went wrong, in the reader's words. */
 function problemText(ta: AskCopy, error: RunError) {
   const copy = ta.errors[error.code] ?? ta.errors.generic
@@ -394,6 +405,10 @@ interface MessageViewProps {
   latestReport: boolean
   balance: number | null
   cap: number | null
+  /** Prices are flat (GET /pricing `flat`): one price per reply and per report, lookups not charged on their own. */
+  flat: boolean
+  /** What a report costs (GET /pricing `report_analysis`). */
+  reportPrice?: number
   estimates?: Partial<Record<ReportKind, [number, number]>>
   onSwitchKind: (kind: ReportKind) => void
   onGenerate: (kind: ReportKind, subject: string) => void
@@ -437,34 +452,48 @@ function MessageView(props: MessageViewProps) {
   }
   // A reply: retrying sends the question it answered again.
   const index = messages.indexOf(message)
+  // Asked for a report outright: the offer under it is the answer.
+  const next = messages[index + 1]
+  if (isEmptyReply(message) && next?.role === "ai" && next.type === "offer") return null
   const question = messages.slice(0, index).reverse().find((m) => m.role === "user")
   const retry = question && "text" in question ? () => props.onAsk(question.text) : undefined
-  return <ReplyView message={message} cap={props.cap} onRetry={retry} onStop={props.onStop} onUpgrade={props.onUpgrade} />
+  return <ReplyView message={message} cap={props.cap} flat={props.flat} onRetry={retry} onStop={props.onStop} onUpgrade={props.onUpgrade} />
 }
 
-/** The analyst offers a report for a subject: what it runs, what it costs, and the other kinds it could be. */
-function OfferCard({ message, answered, balance, cap, estimates, onSwitchKind, onGenerate, onUpgrade }: MessageViewProps & { message: OfferMessage }) {
+/**
+ * The analyst suggests a report: what it runs, what it costs, and the other kind it could be. The
+ * card is the same wherever it shows; only the line above it differs. Under a reply (answer first,
+ * then suggest) it carries on from the answer, lined up with its text as part of the same reply; on
+ * its own (the reader asked for the report) it is the answer.
+ */
+function OfferCard({ message, messages, answered, balance, cap, estimates, onSwitchKind, onGenerate, onUpgrade }: MessageViewProps & { message: OfferMessage }) {
   const t = useT()
   const ta = t.ask
   const { offer, kind } = message
   const kindCopy = t.reports.kinds[kind]
+  // The message the offer follows, past any other offer of the same run.
+  const before = messages
+    .slice(0, messages.indexOf(message))
+    .reverse()
+    .find((m) => !(m.role === "ai" && m.type === "offer"))
+  const followsReply = before?.role === "ai" && before.type === "text" && Boolean(before.text)
   // The offer prices the kind it suggested; the others come from GET /pricing.
   const estimate = kind === offer.kind ? offer.estimate_credits : estimates?.[kind]
   // Starting needs the top of the estimate in the balance; the server checks it again.
   const enough = balance === null || !estimate || balance >= estimate[1]
   // Only a product and a market report are offered; a subject the backend files under another kind may still be switched to one of these.
   const others = OFFERED_KINDS.filter((k) => k !== kind && (k !== "product" || isDomain(offer.subject)))
-  return (
-    <AiBubble>
-      <p className="text-sm leading-relaxed text-foreground">{ta.intro[kind](offer.subject)}</p>
+  const intro = (followsReply ? ta.intro : ta.introAsked)[kind]?.(offer.subject)
+  const costs = [estimate && ta.estimate(estimate[0], estimate[1]), cap !== null && ta.cap(cap), ta.noChargeOnFail].filter(Boolean).join(" · ")
+  const body = (
+    <>
+      <p className="text-sm leading-relaxed text-foreground">{intro}</p>
       {!answered && (
         <div className={cn(cardStyles, "p-4")}>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="text-sm font-semibold text-foreground">{kindCopy.title}</p>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {[estimate && ta.estimate(estimate[0], estimate[1]), cap !== null && ta.cap(cap), ta.noChargeOnFail].filter(Boolean).join(" · ")}
-              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground">{costs}</p>
             </div>
             {enough ? (
               <button onClick={() => onGenerate(kind, offer.subject)} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
@@ -502,8 +531,11 @@ function OfferCard({ message, answered, balance, cap, estimates, onSwitchKind, o
           )}
         </div>
       )}
-    </AiBubble>
+    </>
   )
+  // Under a reply: no avatar of its own, lined up with the reply's text and close under it, so it reads as the rest of that reply.
+  if (followsReply) return <div className="-mt-2 space-y-3 pl-10">{body}</div>
+  return <AiBubble>{body}</AiBubble>
 }
 
 /** Why a run ended without delivering, what was given back, and what the reader can do about it. */
@@ -550,14 +582,14 @@ function RunProblem({ message, onRetry, onStop, onUpgrade }: { message: RunMessa
 }
 
 /** A reply: its text as it streams in, the lookups behind it and their sources. */
-function ReplyView({ message, cap, onRetry, onStop, onUpgrade }: { message: TextMessage; cap: number | null; onRetry?: () => void; onStop: (runId?: string) => void; onUpgrade: () => void }) {
+function ReplyView({ message, cap, flat, onRetry, onStop, onUpgrade }: { message: TextMessage; cap: number | null; flat: boolean; onRetry?: () => void; onStop: (runId?: string) => void; onUpgrade: () => void }) {
   const ta = useT().ask
   const running = message.status === "running"
   return (
     <AiBubble>
       {message.steps.length > 0 && (
         <div className="rounded-lg border border-border bg-subtle/60 px-3 py-2.5">
-          <StepList steps={message.steps} />
+          <StepList steps={message.steps} flat={flat} />
         </div>
       )}
       {message.text ? (
@@ -600,9 +632,9 @@ function hostOf(url: string) {
 }
 
 /** A report: the calls while it runs, then the report itself. */
-function ReportMessageView({ message, latestReport, cap, onGenerate, onStop, onUpgrade }: MessageViewProps & { message: ReportMessage }) {
+function ReportMessageView({ message, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade }: MessageViewProps & { message: ReportMessage }) {
   const t = useT()
-  if (message.status === "running") return <RunCard message={message} title={t.reports.kinds[message.kind].title} cap={cap} onStop={() => onStop(message.runId)} />
+  if (message.status === "running") return <RunCard message={message} title={t.reports.kinds[message.kind].title} cap={cap} price={flat ? reportPrice : undefined} onStop={() => onStop(message.runId)} />
   if (message.status === "done" && message.report) {
     return (
       <div className="space-y-2">

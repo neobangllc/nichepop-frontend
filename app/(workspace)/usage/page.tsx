@@ -4,7 +4,7 @@ import Link from "next/link"
 import { useCallback, useState } from "react"
 import { AccountGate, ApiErrorNotice, useAccountDate } from "@/components/account/ui"
 import { useLocale, usePick, useT } from "@/components/i18n/locale-provider"
-import { usePlan } from "@/components/monitors/use-plan"
+import { usePlan, usePoints } from "@/components/monitors/use-plan"
 import { PricingModal } from "@/components/pricing-modal"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { usePageReturn } from "@/components/use-page-return"
@@ -95,12 +95,14 @@ function DemoUsage() {
   const t = useT()
   const tu = t.usage
   const { plan, limits, xPostsUsed } = usePlan()
+  // The same starting points as the sidebar: the signup bonus without a plan (components/monitors/use-plan.ts).
+  const { monthly } = usePoints()
   const dateFormat = new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en-US", { month: "short", day: "numeric" })
 
   return (
     <>
       <div className="flex flex-col gap-3 sm:flex-row">
-        <Meter label={tu.points} value={tu.used(DEMO_POINTS_USED[plan], limits.points)} used={DEMO_POINTS_USED[plan]} max={limits.points} />
+        <Meter label={tu.points} value={tu.used(DEMO_POINTS_USED[plan], monthly)} used={DEMO_POINTS_USED[plan]} max={monthly} />
         <Meter label={tu.xPosts} value={limits.xPosts > 0 ? tu.used(xPostsUsed, limits.xPosts) : tu.xLocked} used={xPostsUsed} max={limits.xPosts} />
       </div>
 
