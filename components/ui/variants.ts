@@ -7,17 +7,19 @@ import { cn } from "../../lib/utils"
 
 /* ─── Button ──────────────────────────────────────────────────────────────── */
 
-export type ButtonVariant = "default" | "secondary" | "flat" | "destructive" | "outline" | "ghost" | "link"
+export type ButtonVariant = "default" | "secondary" | "quiet" | "flat" | "destructive" | "outline" | "ghost" | "link"
 export type ButtonSize = "default" | "sm" | "lg" | "icon" | "icon-sm" | "icon-lg"
 export type ButtonVariantProps = { variant?: ButtonVariant | null; size?: ButtonSize | null }
 
 // The brand buttons are the Hum push buttons in app/globals.css (`.btn`): the primary
 // is pear with a colour edge that lifts on hover and presses down on click; the
-// secondary is the soft white one. Their height, radius, padding and type come from
+// secondary is the soft white one; `quiet` is the text-weight one (`.btn--ghost`:
+// no ground until hovered). Their height, radius, padding and type come from
 // `.btn`, so nothing here may set them, or Tailwind utilities would win over it.
 const BRAND_VARIANTS: Partial<Record<ButtonVariant, string>> = {
   default: "btn",
   secondary: "btn btn--soft",
+  quiet: "btn btn--ghost",
 }
 const BRAND_SIZES: Record<ButtonSize, string> = {
   default: "",
@@ -38,6 +40,7 @@ const shadcnButton = cva(
       variant: {
         default: "",
         secondary: "",
+        quiet: "",
         flat: "bg-primary text-primary-foreground hover:bg-primary/90",
         destructive:
           "bg-destructive text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/60",
@@ -64,6 +67,22 @@ export function buttonVariants({ variant, size, className }: ButtonVariantProps 
   const s = size ?? "default"
   const brand = BRAND_VARIANTS[v]
   return cn(brand ? cn(brand, BRAND_SIZES[s], BRAND_ICONS) : shadcnButton({ variant: v, size: s }), className)
+}
+
+// A <Button asChild> renders its child (usually a link) instead of a <button>, and a
+// link has no `disabled`. While disabled or loading it gets these props instead: it is
+// announced as disabled, leaves the Tab order and swallows clicks, so the link does
+// not open.
+export function inertChildProps<E extends { preventDefault(): void; stopPropagation(): void }>(inert: boolean) {
+  if (!inert) return {}
+  return {
+    "aria-disabled": true as const,
+    tabIndex: -1,
+    onClick: (event: E) => {
+      event.preventDefault()
+      event.stopPropagation()
+    },
+  }
 }
 
 /* ─── Badge ───────────────────────────────────────────────────────────────── */

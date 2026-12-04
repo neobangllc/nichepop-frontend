@@ -30,6 +30,13 @@ test("a page's own classes still win, as with the hand-written .btn", () => {
   assert.ok(classes(buttonVariants({ className: "w-full" })).includes("btn"));
 });
 
+test("quiet is the hand-written text button (.btn--ghost), sized by .btn like the others", () => {
+  const quiet = classes(buttonVariants({ variant: "quiet" }));
+  assert.deepEqual(quiet.slice(0, 2), ["btn", "btn--ghost"]);
+  for (const c of quiet) assert.doesNotMatch(c, /^(h-|px-|py-|rounded|text-|font-|bg-|transition|disabled:)/, c);
+  assert.ok(classes(buttonVariants({ variant: "quiet", size: "sm" })).includes("btn--sm"));
+});
+
 test("flat keeps shadcn's old sky-ink button for the pages built on it", () => {
   const flat = classes(buttonVariants({ variant: "flat", size: "lg" }));
   assert.ok(flat.includes("bg-primary") && flat.includes("text-primary-foreground") && flat.includes("h-10"));
