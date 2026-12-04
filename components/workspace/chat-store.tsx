@@ -4,11 +4,12 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useLocale } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
+import { readSession } from "@/lib/auth"
 import { deleteConversation, getConversation, listConversations, listMessages, renameConversation as renameOnAccount, type StreamOptions } from "@/lib/api/agent"
 import { getReport } from "@/lib/api/reports"
 import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversations, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
 import { changeListFirst, CHAT_LIST_ROOT, chatListKey, chatListQueryOptions, forgetChatLists, removeAfterServer, removeFromList, renameInList, summariesFromPage, withoutDeleted, writeChatListCache, type ChatSummary } from "@/lib/data/chat-list"
-import { loadSavedConversation } from "@/lib/data/open-conversation"
+import { loadSavedConversation, sameAccountAs } from "@/lib/data/open-conversation"
 import { RunFollowers } from "@/lib/data/run-followers"
 import { DEMO_MODE } from "@/lib/demo"
 import { CHAT_KEY, CHAT_REMOVED_KEY } from "@/lib/storageKeys"
@@ -170,7 +171,9 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
       // The account it is opened for: what comes back after another one signed in is dropped.
       const account = accountTurn.current
       const load = (async () => {
-        const loaded = await loadSavedConversation(id, { getConversation, listMessages, getReport }, () => accountTurn.current === account)
+        // Checked against the session in storage when the answer lands: another tab's sign-in is there before this page re-renders.
+        const stillSameAccount = sameAccountAs(token, () => readSession()?.token, () => accountTurn.current === account)
+        const loaded = await loadSavedConversation(id, { getConversation, listMessages, getReport }, stillSameAccount)
         if (!loaded) return
         const { detail, saved, messages: filled } = loaded
         setCustom((prev) => {

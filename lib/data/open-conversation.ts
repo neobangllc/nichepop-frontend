@@ -42,3 +42,11 @@ export async function loadSavedConversation(
   if (!stillSameAccount()) return null
   return { detail, saved, messages: filled }
 }
+
+/**
+ * Whether the reader is still the account a conversation was opened for (`token`): the session this
+ * browser holds right now (`readToken`, read from storage, which another tab writes before this page
+ * hears of it), and anything else the page knows (`also`). Signed out, or another account: no.
+ */
+export const sameAccountAs = (token: string, readToken: () => string | undefined, also: () => boolean = () => true) => () =>
+  Boolean(token) && readToken() === token && also()
