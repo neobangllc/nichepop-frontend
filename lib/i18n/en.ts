@@ -283,7 +283,8 @@ export const en = {
     placeholder: 'Ask anything…',
     inputLabel: 'Message',
     send: 'Send',
-    costHint: (n: number | null, reply: number) => `Answers ~${reply} ${reply === 1 ? 'point' : 'points'} · reports are confirmed first · ${n === null ? '…' : n} points left`,
+    // n undefined: signed out, no balance to show.
+    costHint: (n: number | null | undefined, reply: number) => `Answers ~${reply} ${reply === 1 ? 'point' : 'points'} · reports are confirmed first${n === undefined ? '' : ` · ${n === null ? '…' : n} points left`}`,
     todayTitle: 'From today',
     todayTrend: (keyword: string, h: number) => `"${keyword}" appeared ${h}h ago — worth building?`,
     todayPosts: (n: number, name: string) => `${n} high-intent ${n === 1 ? 'post' : 'posts'} about ${name}`,

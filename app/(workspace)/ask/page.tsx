@@ -274,7 +274,7 @@ function ChatWorkspace() {
             )}
           </p>
         ) : (
-          <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">{ta.costHint(balance, pricing?.reply ?? 1)}</p>
+          <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">{ta.costHint(DEMO_MODE || isAuthenticated ? balance : undefined, pricing?.reply ?? 1)}</p>
         )}
       </form>
 

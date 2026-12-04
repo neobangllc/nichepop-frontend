@@ -254,9 +254,8 @@ function MonitorLimitNotice({ max, className }: { max: number; className?: strin
   )
 }
 
-function MonitorList() {
+function MonitorList({ list }: { list: ReturnType<typeof useReportMonitors> }) {
   const t = useT().reportMonitors
-  const list = useReportMonitors()
 
   if (list.error) return <ErrorState error={list.error} onRetry={() => void list.reload()} className="mt-6" />
   if (!list.data) return <LoadingState className="mt-6" />
@@ -298,6 +297,9 @@ function MonitorList() {
 export function MonitorsPage() {
   const dict = useT()
   const t = dict.reportMonitors
+  const list = useReportMonitors()
+  // With no monitors, the empty card holds the one "New monitor" (#57).
+  const empty = list.data?.monitors.length === 0
   return (
     <div className="radar-theme min-h-screen bg-radar-bg text-radar-text">
       <main className="mx-auto max-w-6xl px-4 pb-24 pt-10 sm:px-6">
@@ -306,19 +308,21 @@ export function MonitorsPage() {
             <h1 className="text-3xl font-semibold tracking-tight text-foreground">{t.title}</h1>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{t.intro}</p>
           </div>
-          <Link href="/monitors/new" className={cn(buttonStyles.primary, "h-10 shrink-0")}>
-            <Plus className="h-4 w-4" />
-            {t.newMonitor}
-          </Link>
+          {!empty && (
+            <Link href="/monitors/new" className={cn(buttonStyles.primary, "h-10 shrink-0")}>
+              <Plus className="h-4 w-4" />
+              {t.newMonitor}
+            </Link>
+          )}
         </header>
 
         {/* Real builds keep monitors on the account; demo builds show the examples to anyone. */}
         {DEMO_MODE ? (
-          <MonitorList />
+          <MonitorList list={list} />
         ) : (
           <div className="mt-6">
             <AccountGate text={t.gateText}>
-              <MonitorList />
+              <MonitorList list={list} />
             </AccountGate>
           </div>
         )}
@@ -725,6 +729,7 @@ export function NewMonitorPage() {
 /** /monitors/:id/edit */
 export function EditMonitorPage({ id }: { id: string }) {
   const t = useT().reportMonitors
+  const router = useRouter()
   const monitor = useReportMonitor(id)
   const list = useReportMonitors()
   const href = `/monitors/${encodeURIComponent(id)}`
@@ -749,6 +754,8 @@ export function EditMonitorPage({ id }: { id: string }) {
             cancelHref={href}
             onSubmit={async (settings) => {
               await updateMonitor(id, settings)
+              // Saved: back to the monitor, which reads it again (#57).
+              router.push(href)
             }}
           />
         </div>

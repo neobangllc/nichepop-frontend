@@ -106,16 +106,20 @@ function History() {
   // The new report is listed (as being generated) once the list is read again.
   const created = useCallback(() => refresh().then(() => undefined), [refresh])
   const start = () => setDialog({ opened: Date.now() })
+  // With no reports, the empty card holds the entries (new report, Ask AI): the header does not repeat them (#57).
+  const empty = signedIn && !history.error && !history.loading && history.reports.length === 0
 
   return (
     <ReportFrame
       title={t.history.title}
       intro={t.list.intro}
       action={
-        <div className="flex flex-wrap items-center gap-2">
-          <AskLink />
-          {signedIn && <NewReportButton onClick={start} />}
-        </div>
+        empty ? undefined : (
+          <div className="flex flex-wrap items-center gap-2">
+            <AskLink />
+            {signedIn && <NewReportButton onClick={start} />}
+          </div>
+        )
       }
     >
       {resend && !arrived && (

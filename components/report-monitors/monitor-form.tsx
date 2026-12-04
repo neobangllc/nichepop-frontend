@@ -8,15 +8,17 @@ import { ApiErrorNotice } from "@/components/account/ui"
 import { useT } from "@/components/i18n/locale-provider"
 import { TagInput } from "@/components/radar/tag-input"
 import { buttonStyles, cardStyles, inputStyles } from "@/components/radar/ui"
+import { useMonitorChannelStates } from "@/hooks/use-report-monitors"
 import { REPORT_PLATFORMS } from "@/lib/api/daily-reports"
 import { EVERY_HOURS, intervalHours, limitCode, MONITOR_CHANNELS, MONITOR_LIMITS, planMonitor, type MonitorSettings } from "@/lib/api/report-monitors"
 import type { Locale } from "@/lib/i18n"
+import { canChoose, missingChosen, withoutMissing } from "@/lib/monitor-channels"
 import { cn } from "@/lib/utils"
 import { browserZone, timeZones } from "@/lib/utils/timezones"
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h)
-type ErrorKey = "question" | "plan" | "platforms" | "time" | "name"
-const ERROR_ORDER: ErrorKey[] = ["question", "plan", "platforms", "time", "name"]
+type ErrorKey = "question" | "plan" | "platforms" | "time" | "channels" | "name"
+const ERROR_ORDER: ErrorKey[] = ["question", "plan", "platforms", "time", "channels", "name"]
 
 /** A new monitor: every day at 9 in the reader's time zone, by email. Every time field has a value, so switching frequency keeps them. */
 export function newMonitorSettings(locale: Locale, prefill: Partial<MonitorSettings> = {}): MonitorSettings {
@@ -159,6 +161,16 @@ export function MonitorForm({
   // Bumped on every failed save, so the page scrolls to the problem even when it is the same one again.
   const [failedSaves, setFailedSaves] = useState(0)
   const zones = useMemo(() => timeZones(s.timezone), [s.timezone])
+  // A channel that cannot deliver is not offered (#57): Feishu without a connected group, email without an address.
+  const channelStates = useMonitorChannelStates()
+  const missingChannels = MONITOR_CHANNELS.filter((channel) => channelStates[channel] === "missing")
+  // A new monitor (or one prefilled by Ask AI) drops the channels that cannot deliver, once that is known.
+  // An existing one keeps what it has, and saving asks the reader to turn those off.
+  const [settled, setSettled] = useState(!isNew)
+  if (!settled && !Object.values(channelStates).includes("checking")) {
+    setSettled(true)
+    setS((previous) => ({ ...previous, channels: withoutMissing(previous.channels, channelStates) }))
+  }
 
   const update = (patch: Partial<MonitorSettings>) => {
     setS((previous) => ({ ...previous, ...patch }))
@@ -197,6 +209,8 @@ export function MonitorForm({
     if (s.platforms.length === 0) found.platforms = tf.errors.platforms
     if (s.frequency === "weekly" && !s.weekdays?.length) found.time = tf.errors.weekdays
     else if (intervalHours(s) < minIntervalHours) found.time = tf.errors.tooFrequent(minIntervalHours)
+    const missing = missingChosen(s.channels, channelStates)
+    if (missing.length > 0) found.channels = tf.errors.channelMissing(missing.map((c) => t.channelNames[c]).join(" / "))
     if ((s.name ?? "").trim().length > MONITOR_LIMITS.name) found.name = tf.errors.name(MONITOR_LIMITS.name)
     return found
   }
@@ -429,23 +443,30 @@ export function MonitorForm({
           </div>
         </Group>
 
-        <Group id="monitor-field-channels" title={tf.channels} hint={tf.channelsHint}>
+        <Group id="monitor-field-channels" title={tf.channels} hint={tf.channelsHint} error={errors.channels}>
           <div className="flex flex-wrap gap-2">
-            {MONITOR_CHANNELS.map((channel) => (
-              <Chip key={channel} on={s.channels.includes(channel)} onClick={() => update({ channels: toggle(s.channels, channel) })}>
-                {t.channelNames[channel]}
-              </Chip>
-            ))}
+            {MONITOR_CHANNELS.map((channel) => {
+              const on = s.channels.includes(channel)
+              return (
+                <Chip key={channel} on={on} disabled={!on && !canChoose(channelStates[channel])} onClick={() => update({ channels: toggle(s.channels, channel) })}>
+                  {t.channelNames[channel]}
+                </Chip>
+              )
+            })}
           </div>
           {s.channels.length === 0 && <p className="text-xs text-muted-foreground">{t.channelsNone}</p>}
-          {s.channels.includes("feishu") && (
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              {tf.feishuHint}{" "}
-              <Link href="/channels" className="font-medium text-sky-ink underline decoration-sky/40 underline-offset-4 hover:decoration-sky">
-                {dict.channels.nav}
-              </Link>
-            </p>
-          )}
+          {missingChannels.map((channel) => {
+            const [before, after] = tf.channelMissing[channel]
+            return (
+              <p key={channel} className="text-xs leading-relaxed text-muted-foreground">
+                {before}
+                <Link href="/channels" className="mx-0.5 font-medium text-sky-ink underline decoration-sky/40 underline-offset-4 hover:decoration-sky">
+                  {dict.channels.nav}
+                </Link>
+                {after}
+              </p>
+            )
+          })}
         </Group>
 
         <Group id="monitor-field-name" title={tf.name} hint={tf.nameHint} error={errors.name}>
