@@ -7,10 +7,13 @@
 
 import { ApiError } from '../api'
 import { demoReport } from '../data/daily-reports'
-import { OFFERED_KINDS, findReport, getReports } from '../data/reports'
-import { demoOr } from '../demo'
+import type { NewReportRequest } from '../data/new-report'
+import { OFFERED_KINDS, findReport, getReports, reportFor } from '../data/reports'
+import { DEMO_MODE, demoOr } from '../demo'
 import type { Locale } from '../i18n'
+import { DEMO_REPORTS_KEY } from '../storageKeys'
 import type { RadarReport, ReportKind } from '../types'
+import { resumeRun, withLocale } from './agent'
 import { apiClient, errorCode, segment } from './client'
 import type { DailyReport, SectionKey } from './daily-reports'
 
@@ -104,9 +107,9 @@ function demoRows(locale: Locale): ReportRow[] {
   if (sparse) oneOff.push({ id: sparse.id, kind: 'product', status: 'ready', created_at: ago(15), subject: sparse.query, language: locale, headline: sparse.headline, conversation_id: 'demo' })
   const pending: ReportRow[] = [
     { id: 'rpt-demo-generating', kind: 'market', status: 'generating', created_at: ago(0.05), subject: zh ? 'AI 客服这个赛道' : 'AI customer support', language: locale, conversation_id: 'demo', run_id: 'run_demo' },
-    { id: 'rpt-demo-failed', kind: 'product', status: 'failed', created_at: ago(40), subject: 'uptimely.app', language: locale, conversation_id: 'demo' },
+    { id: DEMO_FAILED_ID, kind: 'product', status: 'failed', created_at: ago(40), subject: 'uptimely.app', language: locale, conversation_id: 'demo', run_id: 'run_demo_failed' },
   ]
-  return [...oneOff, ...pending].filter((row) => !demoDeleted.has(row.id)).sort((a, b) => b.created_at.localeCompare(a.created_at))
+  return [...demoMade().map(madeRow), ...oneOff, ...pending].filter((row) => !demoDeleted.has(row.id)).sort((a, b) => b.created_at.localeCompare(a.created_at))
 }
 
 /** One page of the list, newest first; `before` is the last row's `created_at`. */
@@ -126,17 +129,150 @@ function demoAny(id: string, locale: Locale): AnyReport | null {
   if (daily) return { kind: 'daily', daily }
   const row = demoRows(locale).find((r) => r.id === id)
   if (!row || row.kind === 'daily') return null
-  return { kind: row.kind, oneOff: { ...row, kind: row.kind, subject: row.subject ?? '', report: id === SPARSE_ID ? demoSparseReport(locale) : findReport(id, locale) } }
+  const made = demoMade().find((m) => m.id === id)
+  const report = made ? (row.status === 'ready' ? { ...reportFor(made.subject, made.kind, made.language), id } : undefined) : id === SPARSE_ID ? demoSparseReport(locale) : findReport(id, locale)
+  return { kind: row.kind, oneOff: { ...row, kind: row.kind, subject: row.subject ?? '', report } }
+}
+
+const DEMO_FAILED_ID = 'rpt-demo-failed'
+
+/** Demo: a report made on the Reports page is written in this long. */
+export const DEMO_WRITE_MS = 15_000
+
+/** Demo: a report made on the Reports page, kept in this browser so a reload does not lose it. */
+interface DemoMade {
+  id: string
+  kind: 'product' | 'market'
+  subject: string
+  language: Locale
+  request_id: string
+  created_at: string
+}
+
+let demoMemory: DemoMade[] = []
+
+function demoMade(): DemoMade[] {
+  try {
+    if (typeof window === 'undefined') return demoMemory
+    const raw = window.localStorage.getItem(DEMO_REPORTS_KEY)
+    return raw ? (JSON.parse(raw) as DemoMade[]) : []
+  } catch {
+    return demoMemory
+  }
+}
+
+function saveDemoMade(list: DemoMade[]) {
+  demoMemory = list
+  try {
+    if (typeof window !== 'undefined') window.localStorage.setItem(DEMO_REPORTS_KEY, JSON.stringify(list))
+  } catch {
+    // Kept for this visit only.
+  }
+}
+
+function madeRow(made: DemoMade): ReportRow {
+  const ready = Date.now() - Date.parse(made.created_at) >= DEMO_WRITE_MS
+  const report = ready ? reportFor(made.subject, made.kind, made.language) : undefined
+  return {
+    id: made.id,
+    kind: made.kind,
+    status: ready ? 'ready' : 'generating',
+    created_at: made.created_at,
+    subject: made.subject,
+    language: made.language,
+    headline: report?.headline,
+    conversation_id: 'demo',
+    run_id: `run_${made.id}`,
+  }
 }
 
 /**
- * Deletes a report from the reader's list. `DELETE /reports/:id` is what the page calls; the
- * backend does not have it yet.
+ * Starts a report from the Reports page (`POST /reports`, backend #24): answered at once with the
+ * report being written (`status: generating`), which the list then shows until it is ready or failed.
+ * Sending the same `request_id` again returns that report: nothing is written or charged twice. With
+ * no `conversation_id` the backend writes it in a new conversation named after the subject.
+ */
+export function createReport(request: NewReportRequest): Promise<OneOffReport> {
+  return demoOr(
+    () => {
+      const list = demoMade()
+      const known = list.find((m) => m.request_id === request.request_id)
+      const made: DemoMade = known ?? {
+        id: `rpt-demo-${request.request_id.slice(0, 8)}`,
+        kind: request.kind,
+        subject: request.subject.trim(),
+        language: request.locale ?? 'en',
+        request_id: request.request_id,
+        created_at: new Date().toISOString(),
+      }
+      if (!known) saveDemoMade([made, ...list])
+      demoDeleted.delete(made.id)
+      const created: OneOffReport = { ...madeRow(made), kind: made.kind, subject: made.subject }
+      return created
+    },
+    () =>
+      apiClient.post<OneOffReport>('/reports', {
+        kind: request.kind,
+        subject: request.subject.trim(),
+        request_id: request.request_id,
+        ...withLocale(request.locale),
+      }),
+  )
+}
+
+/** Why a report failed and what was given back, read from its run's events (`run.failed`). */
+export interface ReportFailure {
+  code: string
+  refunded?: number
+}
+
+const failures = new Map<string, Promise<ReportFailure | null>>()
+
+/**
+ * Why a failed report failed. Neither the list nor the detail says, so this reads the run's events
+ * once (`GET /agent/platform/runs/:run_id/events`, which keeps the `run.*` events even after a
+ * report is deleted) and keeps the answer for the visit. Null when it cannot tell.
+ */
+export function reportFailure(runId: string, wait = 15_000): Promise<ReportFailure | null> {
+  if (DEMO_MODE) return Promise.resolve(runId === 'run_demo_failed' ? { code: 'TIMEOUT', refunded: 0 } : null)
+  const known = failures.get(runId)
+  if (known) return known
+  const read = (async () => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), wait)
+    const result: { found: ReportFailure | null } = { found: null }
+    try {
+      await resumeRun(runId, {
+        signal: controller.signal,
+        onEvent: (event) => {
+          if (event.type !== 'run.failed') return
+          result.found = { code: event.data?.code || 'generic', refunded: event.data?.credits_refunded }
+          controller.abort()
+        },
+      })
+    } catch {
+      // Unreadable: the page says it failed without saying why.
+    } finally {
+      clearTimeout(timer)
+    }
+    if (!result.found) failures.delete(runId)
+    return result.found
+  })()
+  failures.set(runId, read)
+  return read
+}
+
+/**
+ * Deletes one report (`DELETE /reports/:id`): its share link stops working and the points spent on it
+ * are not given back. One being written is refused with 409 `REPORT_GENERATING`.
  */
 export function deleteReport(id: string): Promise<void> {
   return demoOr(
     () => {
+      const row = demoRows('en').find((r) => r.id === id)
+      if (row?.status === 'generating') throw new ApiError('report is being generated', 409, 409, { code: 'REPORT_GENERATING' })
       demoDeleted.add(id)
+      saveDemoMade(demoMade().filter((m) => m.id !== id))
     },
     async () => {
       await apiClient.delete(`/reports/${segment(id)}`)

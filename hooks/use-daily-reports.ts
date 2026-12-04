@@ -1,8 +1,8 @@
 "use client"
 
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useAccount } from "@/hooks/use-account"
-import { usePolling } from "@/hooks/use-polling"
+import { usePoll } from "@/hooks/use-report-monitors"
 import { useResource } from "@/hooks/use-resource"
 import {
   setItemState,
@@ -13,8 +13,8 @@ import { getAnyReport, listAllReports, type ReportRow } from "@/lib/api/report-l
 import { useLocale } from "@/components/i18n/locale-provider"
 import { DEMO_MODE } from "@/lib/demo"
 
-/** While a report is being made, the page asks again this often. */
-const GENERATING_POLL_MS = 15_000
+/** While a report is being made, the page asks again this often (as a monitor's run does). */
+const GENERATING_POLL_MS = 10_000
 const HISTORY_PAGE = 30
 const NO_MARKS: Record<string, ItemState | ""> = {}
 
@@ -28,11 +28,28 @@ export function useReport(id: string) {
   const locale = useLocale()
   const load = useCallback(() => getAnyReport(id, locale), [id, locale])
   const report = useResource(useSignedIn() && id ? load : null)
-  const reload = report.reload
-  const tick = useCallback(() => void reload(), [reload])
   const data = report.data
-  usePolling(Boolean(data && data.kind !== "daily" && data.oneOff.status === "generating"), tick, GENERATING_POLL_MS)
+  const generating = Boolean(data && data.kind !== "daily" && data.oneOff.status === "generating")
+  // Asked again quietly: a failed read keeps what is shown, and the next one tries again.
+  usePoll(generating, report.refresh, GENERATING_POLL_MS)
+  useBalanceAfter(generating ? [id] : [])
   return report
+}
+
+/**
+ * Reads the balance again when a report that was being written is no longer: it was charged when it
+ * was delivered (nothing when it failed), so the points shown are up to date.
+ */
+function useBalanceAfter(generating: string[]) {
+  const { refresh } = useAccount()
+  const seen = useRef<Set<string>>(new Set())
+  const key = generating.join(",")
+  useEffect(() => {
+    const now = new Set(key ? key.split(",") : [])
+    const finished = [...seen.current].some((id) => !now.has(id))
+    seen.current = now
+    if (finished && !DEMO_MODE) void refresh()
+  }, [key, refresh])
 }
 
 /** Every report, newest first, a page at a time; asked again while one is being written. */
@@ -40,9 +57,12 @@ export function useReportHistory() {
   const locale = useLocale()
   const load = useCallback(() => listAllReports({ limit: HISTORY_PAGE }, locale), [locale])
   const first = useResource(useSignedIn() ? load : null)
-  const reloadFirst = first.reload
-  const tick = useCallback(() => void reloadFirst(), [reloadFirst])
-  usePolling(Boolean(first.data?.some((r) => r.status === "generating")), tick, GENERATING_POLL_MS)
+  const generatingIds = (first.data ?? []).filter((r) => r.status === "generating").map((r) => r.id)
+  // Asked again quietly while one is being written: a failed read keeps the list shown.
+  usePoll(generatingIds.length > 0, first.refresh, GENERATING_POLL_MS)
+  useBalanceAfter(generatingIds)
+  // Deleted on this page: gone from every loaded page at once, without reading the list again.
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
   // Later pages belong to the first page they continue; a fresh first page starts again.
   const [more, setMore] = useState<{ after: ReportRow[] | null; reports: ReportRow[]; done: boolean }>({ after: null, reports: [], done: false })
   const [loadingMore, setLoadingMore] = useState(false)
@@ -52,7 +72,7 @@ export function useReportHistory() {
   // Pages are counted on every row the API lists; the page shows the reports made in Ask AI. What a monitor
   // found on its schedule (kind `daily`) is in that monitor's own history.
   const all = useMemo(() => [...(first.data ?? []), ...later.reports], [first.data, later.reports])
-  const reports = useMemo(() => all.filter((r) => r.kind !== "daily"), [all])
+  const reports = useMemo(() => all.filter((r) => r.kind !== "daily" && !removed.has(r.id)), [all, removed])
   const exhausted = later.done || (first.data !== null && first.data.length < HISTORY_PAGE)
 
   const loadMore = useCallback(async () => {
@@ -75,7 +95,9 @@ export function useReportHistory() {
     }
   }, [all, loadingMore, first.data, locale])
 
-  return { ...first, reports, exhausted, loadMore, loadingMore, moreError }
+  const forget = useCallback((ids: string[]) => setRemoved((previous) => new Set([...previous, ...ids])), [])
+
+  return { ...first, reports, exhausted, loadMore, loadingMore, moreError, forget }
 }
 
 /**

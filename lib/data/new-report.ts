@@ -1,0 +1,193 @@
+import { ApiError } from '../api'
+import { errorCode } from '../api/client'
+import type { Locale } from '../i18n'
+
+/**
+ * A new report from the Reports page (frontend #55): the reader knows what they want, picks a kind
+ * and names the product or the market, and `POST /reports` writes it (backend docs/agent-reports.md,
+ * "一次性报告"). Ask AI is the other way in, for when they are not sure yet.
+ */
+
+/** Only these two kinds are made now; keyword and idea reports made before can still be opened. */
+export type NewReportKind = 'product' | 'market'
+export const NEW_REPORT_KINDS: NewReportKind[] = ['product', 'market']
+
+export const isNewReportKind = (kind: unknown): kind is NewReportKind => kind === 'product' || kind === 'market'
+
+/** The backend refuses a subject longer than this (in characters). */
+export const SUBJECT_MAX = 200
+
+export interface NewReportRequest {
+  kind: NewReportKind
+  subject: string
+  /** Sending the same id again returns the first request's report: nothing is written or charged twice. */
+  request_id: string
+  locale?: Locale
+}
+
+/** Why a new report did not start. */
+export type NewReportError =
+  /** 400: the subject is not a product (a domain or a product name) or is empty / too long. */
+  | { code: 'INVALID' }
+  /** 402: `need` points, `balance` left. */
+  | { code: 'INSUFFICIENT_CREDITS'; need?: number; balance?: number }
+  /** 409: a reply or a report of this account is still being written. */
+  | { code: 'BUSY'; conversationId?: string; runId?: string }
+  /** No answer within NEW_REPORT_TIMEOUT_MS: it may or may not have started; trying again with the same request id makes it once. */
+  | { code: 'TIMEOUT' }
+  | { code: 'MODEL_UNAVAILABLE' | 'QUOTA_EXCEEDED' | 'generic' }
+
+/** How long "Generate report" waits for `POST /reports` to answer (it answers at once when the report starts). */
+export const NEW_REPORT_TIMEOUT_MS = 30_000
+
+export class NewReportTimeout extends Error {
+  constructor() {
+    super('POST /reports did not answer in time')
+    this.name = 'NewReportTimeout'
+  }
+}
+
+/** Rejects with NewReportTimeout when `promise` has not settled after `ms`; the request itself goes on. */
+export function withTimeout<T>(promise: Promise<T>, ms = NEW_REPORT_TIMEOUT_MS): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new NewReportTimeout()), ms)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
+}
+
+export function newReportError(error: unknown): NewReportError {
+  if (error instanceof NewReportTimeout) return { code: 'TIMEOUT' }
+  const code = errorCode(error)
+  const data = error instanceof ApiError ? (error.data as { need?: number; balance?: number; conversation_id?: string; run_id?: string } | null) : null
+  if (code === 'INSUFFICIENT_CREDITS') return { code, need: data?.need, balance: data?.balance }
+  if (code === 'BUSY') return { code, conversationId: data?.conversation_id || undefined, runId: data?.run_id || undefined }
+  if (code === 'MODEL_UNAVAILABLE' || code === 'QUOTA_EXCEEDED') return { code }
+  // The backend answers a subject it cannot use with a plain 400 and no code.
+  if (error instanceof ApiError && error.status === 400) return { code: 'INVALID' }
+  return { code: 'generic' }
+}
+
+/** What can be checked before sending: something typed, and not too long. The backend checks the rest. */
+export function subjectProblem(subject: string): 'empty' | 'long' | null {
+  const text = subject.trim()
+  if (!text) return 'empty'
+  if ([...text].length > SUBJECT_MAX) return 'long'
+  return null
+}
+
+export function newRequestId(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `req-${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+/** The price of a report from GET /pricing: the top of the kind's estimate, else the flat report price. */
+export function reportPrice(pricing: { report_analysis?: number; estimates?: Partial<Record<string, [number, number]>> } | null | undefined, kind: NewReportKind): number | null {
+  const estimate = pricing?.estimates?.[kind]
+  if (estimate) return estimate[1]
+  return typeof pricing?.report_analysis === 'number' ? pricing.report_analysis : null
+}
+
+/** Starting needs the price in the balance; an unknown balance or price does not block (the server checks again). */
+export const canAfford = (balance: number | null, price: number | null) => balance === null || price === null || balance >= price
+
+/* ---------- A request sent but not answered yet ---------- */
+
+/**
+ * A request is kept from just before it is sent until its answer (or an error) arrives: only while it
+ * is in flight. When the page is reloaded or closed in between, the Reports page sends it again once
+ * with the same request id: the backend then returns the report the first one started (or starts it,
+ * if the first never arrived), so nothing is lost or made twice. Any answer, an error included, clears
+ * it: an error the reader has seen is theirs to retry (or not), never sent again behind their back.
+ * It belongs to the account that sent it (`user_id`): another account never sends it.
+ */
+export type PendingRequest = NewReportRequest & { sent_at: number; user_id: string }
+
+/** After this long an unanswered request is dropped rather than sent again. */
+export const PENDING_TTL_MS = 10 * 60_000
+
+type KeyStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+
+function store(): KeyStore | null {
+  try {
+    return typeof window === 'undefined' ? null : window.localStorage
+  } catch {
+    return null
+  }
+}
+
+export function savePending(key: string, request: NewReportRequest, userId: string, now = Date.now(), storage = store()) {
+  try {
+    storage?.setItem(key, JSON.stringify({ ...request, sent_at: now, user_id: userId }))
+  } catch {
+    // Storage can be full or blocked: the request still goes out, only a reload in between loses it.
+  }
+}
+
+export function clearPending(key: string, requestId: string, storage = store()) {
+  try {
+    const raw = storage?.getItem(key)
+    const pending = raw ? (JSON.parse(raw) as Partial<PendingRequest>) : null
+    // Another tab may have sent a newer one since.
+    if (!pending || pending.request_id === requestId) storage?.removeItem(key)
+  } catch {
+    // Nothing to clear.
+  }
+}
+
+/**
+ * The request this account sent that never got its answer, if it is recent enough to send again.
+ * One sent by another account is left alone (and dropped): it is never sent with this account.
+ */
+export function readPending(key: string, userId: string, now = Date.now(), storage = store()): PendingRequest | null {
+  try {
+    const raw = storage?.getItem(key)
+    if (!raw) return null
+    const value = JSON.parse(raw) as Partial<PendingRequest>
+    if (!isNewReportKind(value.kind) || typeof value.subject !== 'string' || typeof value.request_id !== 'string' || typeof value.sent_at !== 'number' || typeof value.user_id !== 'string' || !value.user_id) {
+      storage?.removeItem(key)
+      return null
+    }
+    if (value.user_id !== userId || now - value.sent_at > PENDING_TTL_MS) {
+      storage?.removeItem(key)
+      return null
+    }
+    return value as PendingRequest
+  } catch {
+    return null
+  }
+}
+
+/* ---------- Deleting several ---------- */
+
+export interface DeleteOutcome {
+  deleted: string[]
+  /** The ones not deleted and why: REPORT_GENERATING (being written), NOT_FOUND (already gone) or another error. */
+  failed: { id: string; code: string }[]
+}
+
+/**
+ * Deletes reports one at a time (the backend deletes one per call). One that is already gone counts
+ * as deleted; the others that fail are listed, so the page can say which are still there.
+ */
+export async function deleteEach(ids: string[], remove: (id: string) => Promise<void>): Promise<DeleteOutcome> {
+  const outcome: DeleteOutcome = { deleted: [], failed: [] }
+  for (const id of ids) {
+    try {
+      await remove(id)
+      outcome.deleted.push(id)
+    } catch (error) {
+      const code = errorCode(error) || (error instanceof ApiError && error.status === 404 ? 'NOT_FOUND' : 'generic')
+      if (code === 'NOT_FOUND') outcome.deleted.push(id)
+      else outcome.failed.push({ id, code })
+    }
+  }
+  return outcome
+}

@@ -118,9 +118,11 @@
 
 | 方法 | 地址 | 用途 | 状态 |
 |---|---|---|---|
-| GET | `/reports?limit=30&before=<created_at>` | 报告列表，新的在前 | PR #155，**要改** |
-| GET | `/reports/:id` | 报告详情 | PR #155 |
-| DELETE | `/reports/:id` | 删除一份报告 | **新增** |
+| GET | `/reports?limit=30&before=<created_at>` | 报告列表，新的在前 | 已有 |
+| GET | `/reports/:id` | 报告详情 | 已有 |
+| POST | `/reports` | 报告页「新建报告」（前端 #55） | 已有 |
+| DELETE | `/reports/:id` | 删除一份报告（列表的单个删除、批量删除逐个调用） | 已有 |
+| GET | `/agent/platform/runs/:run_id/events` | 读失败报告的原因（`run.failed` 的 `code`） | 已有 |
 | GET | `/agent/platform/reports/:id` | 对话里读报告正文 | 已有 |
 | POST / DELETE | `/agent/platform/reports/:id/share` | 分享、取消分享 | 已有 |
 
@@ -135,8 +137,8 @@
 ```
 
 - `kind`：`product` 或 `market`（旧报告可能是 `keyword`、`idea`）。
-- `status`：`generating`、`ready`、`failed`。取消的不列。列表里有 `generating` 的行时，前端每 15 秒重新读一次。
-- **要改：不要返回监控的产出。** PR #155 现在把定时报告（`kind: "daily"`）也合进这个列表，按上面第 4 条规则应该去掉。在后端改之前，前端会自己把 `kind: "daily"` 的行过滤掉。
+- `status`：`generating`、`ready`、`failed`。取消的不列。列表里有 `generating` 的行时，前端每 10 秒悄悄重新读一次（读失败不换成错误页，下次再读），某一行做好或失败后重读余额（`GET /usage`）。
+- 监控的产出（`kind: "daily"`）后端已经不列了；前端仍会过滤掉 `kind: "daily"` 的行，兼容旧后端。
 - 筛选和搜索目前是前端在已加载的行里做的。报告多了以后需要 `kind` 和 `q` 参数，不急。
 
 ### `GET /reports/:id`
@@ -149,8 +151,47 @@
   "report": { /* 报告正文，和 GET /agent/platform/reports/:id 的 report 相同 */ } }
 ```
 
-- `status` 是 `generating` 时没有 `report`，前端每 15 秒重新读一次。
+- `status` 是 `generating` 时没有 `report`，前端每 10 秒悄悄重新读一次。
+- `status` 是 `failed` 时，列表和详情都不带原因。前端用 `run_id` 读一次 `GET /agent/platform/runs/:run_id/events`，取 `run.failed` 事件的 `code`（`TIMEOUT`、`INTERRUPTED`、`REPORT_INVALID`、`PROVIDER_ERROR`、`MODEL_UNAVAILABLE` 等）显示原因，并写"没有扣点"（报告送达时才扣点）。读不到就只写"没有生成成功，没有扣点"。
 - 这个地址也要能读监控某次运行的六节结果（见 3.4），飞书卡片上的"看全文"链接指向的是它。
+
+### `POST /reports`（报告页「新建报告」，前端 #55）
+
+报告页有两个入口：知道要什么就在报告页直接新建，不确定就先去问 AI。两边生成的报告进同一个列表。
+
+请求：
+
+```json
+{ "kind": "product", "subject": "raycast.com", "request_id": "<uuid>", "locale": "zh" }
+```
+
+- `kind` 只发 `product` 或 `market`。不带 `conversation_id`：后端新建一个以主题命名的对话来写，用户之后可以在对话里追问。
+- `subject`：产品填网址或产品名（后端规则：域名，或一到两个首字母大写的词，如 Raycast、Product Hunt）；赛道填一句话。最长 200 字，前端先检查不为空、不超长，其余由后端判断。
+- `request_id`：每次打开弹窗、每组（类型、对象）一个。同一个 id 再发，后端返回同一份报告，不重复生成、不重复扣点。出错后在弹窗里点「再试一次」用的是同一个 id。
+- 前端只在请求**发出、还没回答**的这段时间把它存在 localStorage（带发出请求的用户 id）。收到任何回答（成功、被拒、出错、30 秒超时）就删掉：用户看到了错误，再不再试由用户决定，不会在后台补发。只有回答没回来时页面被刷新或关掉，下次打开报告页才由**同一个账号**用同一个 id 补发一次（10 分钟内）；补发前先删记录，所以最多补发一次，补发失败会在页面上说明。退出登录、换账号登录时记录一并删掉，别的账号读到也不会发。
+- 等待回答最多 30 秒，超时按出错处理（可以再试一次，不会重复生成）；等待中可以关掉弹窗，之后回答到了列表照样刷新出来。
+- `locale`：当前界面语言。
+
+返回 202（照常包在 `{code: 200, data}` 里），`data` 和 `GET /reports/:id` 一样，`status: "generating"`。前端随后重读列表，新报告以"生成中"出现在最上面。
+
+错误：
+
+| 状态 | `data.code` | 前端显示 |
+|---|---|---|
+| 400 | 无 | 对象不合法：产品提示填网址或首字母大写的产品名，赛道提示换一句话 |
+| 402 | `INSUFFICIENT_CREDITS`（带 `need`、`balance`） | 点数不够，按钮换成"获取更多点数" |
+| 409 | `BUSY`（带 `conversation_id`、`run_id`） | 还有报告或回答在生成，等它完成；给"在问 AI 里打开" |
+| 429 | `QUOTA_EXCEEDED` | 本月额度用完 |
+| 503 | `MODEL_UNAVAILABLE` | 暂时生成不了 |
+
+价格：`GET /agent/platform/pricing` 的 `estimates[kind]` 上限（没有时用 `report_analysis`），目前 20 点，失败不扣点。余额来自 `GET /usage`，余额小于价格时不发请求，按钮直接是"获取更多点数"（和问 AI 里的报告卡片一致）。
+
+### `DELETE /reports/:id`
+
+- 返回 `{"status": "deleted"}`。删除后分享链接失效，已扣的点不退。
+- 生成中的返回 409 `REPORT_GENERATING`。前端在列表里不让选、不让删生成中的报告；万一删除时它还在生成（例如另一个标签页），会说明"正在生成，没有删除"。
+- 404（已经删掉了）前端当作删除成功。
+- 批量删除：后端只有单个删除，前端逐个调用，结束后说明删掉了几份、哪些没删掉；没删掉的保持选中，可以再试。
 
 ### 报告正文里前端希望有、现在没有的
 

@@ -1,31 +1,46 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ArrowLeft, ArrowRight, ChevronRight, Loader2, MessageSquare, Search, Trash2 } from "lucide-react"
+import { ArrowLeft, ChevronRight, ListChecks, Loader2, MessageSquare, MoreHorizontal, Plus, RotateCcw, Search, Trash2, X } from "lucide-react"
 import { ApiErrorNotice } from "@/components/account/ui"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { ReportView as OneOffReportView } from "@/components/radar/report-view"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
+import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
+import { Checkbox } from "@/components/ui/checkbox"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { EmptyState, ErrorState, LoadingState } from "@/components/workspace/resource-states"
-import { useReport, useReportHistory } from "@/hooks/use-daily-reports"
+import { useReport, type useReportHistory } from "@/hooks/use-daily-reports"
 import { SECTION_KEYS } from "@/lib/api/daily-reports"
-import { deleteReport, type OneOffReport, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
+import { deleteReport, reportFailure, type OneOffReport, type ReportFailure, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
+import { deleteEach, isNewReportKind } from "@/lib/data/new-report"
 import { cn } from "@/lib/utils"
 import { formatMoment, formatReportDate } from "./report-frame"
 import { Tag } from "./report-item"
 import { ReportNotices } from "./report-notices"
 import { ReportView as DailyReportView } from "./report-view"
 
-/** Reports are made in Ask AI: the way to a new one. */
-function AskLink({ className }: { className?: string }) {
+/** Ask AI: the other way to a report, for when the reader is not sure what they need. */
+export function AskLink({ className, primary = false }: { className?: string; primary?: boolean }) {
   const t = useT().dailyReports
   return (
-    <Link href="/ask" className={cn(buttonStyles.primary, "h-9", className)}>
+    <Link href="/ask" className={cn(primary ? buttonStyles.primary : buttonStyles.secondary, "h-9", className)}>
+      <MessageSquare className="h-4 w-4" />
       {t.list.ask}
-      <ArrowRight className="h-4 w-4" />
     </Link>
+  )
+}
+
+/** "New report": the way to a report when the reader knows what they want. */
+export function NewReportButton({ onClick, className }: { onClick: () => void; className?: string }) {
+  const t = useT().dailyReports
+  return (
+    <button type="button" onClick={onClick} className={cn(buttonStyles.primary, "h-9", className)}>
+      <Plus className="h-4 w-4" />
+      {t.create.button}
+    </button>
   )
 }
 
@@ -43,24 +58,70 @@ function StatusTag({ status }: { status: string }) {
   return null
 }
 
-function HistoryRow({ report }: { report: ReportRow }) {
+/** Why a failed report failed (read from its run), and that nothing was charged. */
+export function useFailureText(report: { status: string; run_id?: string }) {
+  const t = useT().dailyReports.list
+  const runId = report.status === "failed" ? report.run_id : undefined
+  const [failure, setFailure] = useState<{ runId: string; value: ReportFailure | null } | null>(null)
+  useEffect(() => {
+    if (!runId) return
+    let stale = false
+    void reportFailure(runId).then((value) => !stale && setFailure({ runId, value }))
+    return () => {
+      stale = true
+    }
+  }, [runId])
+  const code = failure && failure.runId === runId ? failure.value?.code : undefined
+  if (!code) return t.failedText
+  return t.failedWith(t.failure[code] ?? t.failure.generic)
+}
+
+function HistoryRow({
+  report,
+  selecting,
+  selected,
+  onSelect,
+  onDelete,
+}: {
+  report: ReportRow
+  selecting: boolean
+  selected: boolean
+  onSelect: (on: boolean) => void
+  onDelete: () => void
+}) {
   const dict = useT()
   const t = dict.dailyReports
   const locale = useLocale()
   const daily = report.kind === "daily"
   const counts = daily ? SECTION_KEYS.filter((key) => key !== "actions" && (report.counts?.[key] ?? 0) > 0) : []
-  const title = daily ? (report.date ? formatReportDate(report.date, locale) : formatMoment(report.created_at, locale)) : report.subject
+  const title = daily ? (report.date ? formatReportDate(report.date, locale) : formatMoment(report.created_at, locale)) : report.subject ?? ""
+  const failed = useFailureText(report)
+  const generating = report.status === "generating"
   const detail = daily
     ? counts.map((key) => `${t.sections[key]} ${t.history.items(report.counts?.[key] ?? 0)}`).join(" · ")
-    : report.status === "generating"
+    : generating
       ? t.list.generatingText
       : report.status === "failed"
-        ? t.list.failedText
+        ? failed
         : report.headline
 
   return (
-    <li>
-      <Link href={`/reports/${encodeURIComponent(report.id)}`} className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-paper-3 sm:px-5">
+    <li className={cn("flex items-center transition-colors hover:bg-paper-3", selected && "bg-primary-soft/40")}>
+      {selecting && (
+        <span className="flex shrink-0 items-center pl-4 sm:pl-5" title={generating ? t.list.cannotDelete : undefined}>
+          <Checkbox checked={selected} disabled={generating} onCheckedChange={(on) => onSelect(on === true)} aria-label={t.list.selectRow(title)} />
+        </span>
+      )}
+      <Link
+        href={`/reports/${encodeURIComponent(report.id)}`}
+        onClick={(e) => {
+          // While choosing, a click on the row picks it instead of opening it.
+          if (!selecting) return
+          e.preventDefault()
+          if (!generating) onSelect(!selected)
+        }}
+        className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3.5 sm:px-5"
+      >
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <Tag>{daily ? t.list.daily : dict.reports.kinds[report.kind as Exclude<ReportRow["kind"], "daily">]?.title ?? report.kind}</Tag>
@@ -68,12 +129,68 @@ function HistoryRow({ report }: { report: ReportRow }) {
             <StatusTag status={report.status} />
             {report.demo && <Tag>{t.history.demo}</Tag>}
           </div>
-          {detail && <p className="mt-1 truncate text-xs text-muted-foreground">{detail}</p>}
+          {detail && <p className={cn("mt-1 truncate text-xs", report.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{detail}</p>}
         </div>
         <span className="hidden shrink-0 text-xs text-muted-foreground tabular-nums sm:block">{formatMoment(report.created_at, locale)}</span>
-        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+        {!selecting && <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />}
       </Link>
+      {!selecting && !daily && (
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={t.list.rowOptions(title)}
+              className="mr-2 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-paper-3 hover:text-foreground data-[state=open]:bg-paper-3 sm:mr-3"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" side="bottom" className="radar-theme min-w-44">
+            {report.conversation_id && report.conversation_id !== "demo" && (
+              <DropdownMenuItem asChild className="cursor-pointer">
+                <Link href={`/ask?c=${encodeURIComponent(report.conversation_id)}`}>
+                  <MessageSquare className="h-4 w-4" />
+                  {t.list.openChat}
+                </Link>
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem disabled={generating} className="cursor-pointer text-destructive focus:text-destructive" onSelect={onDelete}>
+              <Trash2 className="h-4 w-4 text-destructive" />
+              {t.list.delete}
+            </DropdownMenuItem>
+            {generating && <p className="max-w-56 px-2 pb-1.5 text-xs text-muted-foreground">{t.list.cannotDelete}</p>}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </li>
+  )
+}
+
+/** Asks before deleting one report or several; the list says afterwards which ones could not be deleted. */
+function DeleteDialog({ ids, titles, busy, onCancel, onConfirm }: { ids: string[] | null; titles: string[]; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
+  const t = useT().dailyReports.list
+  const n = ids?.length ?? 0
+  return (
+    <AlertDialog open={ids !== null} onOpenChange={(open) => !open && !busy && onCancel()}>
+      <AlertDialogContent className="radar-theme max-w-md bg-paper">
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t.deleteTitle(n)}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {n === 1 && titles[0] && <span className="mb-1 block font-medium text-foreground">{titles[0]}</span>}
+            {n === 1 ? t.deleteText : t.deleteTextMany}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <button type="button" onClick={onCancel} disabled={busy} className="btn btn--soft h-9">
+            {t.cancel}
+          </button>
+          <button type="button" onClick={onConfirm} disabled={busy} className="btn btn--soft h-9 text-destructive">
+            {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {t.delete}
+          </button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }
 
@@ -81,17 +198,63 @@ function HistoryRow({ report }: { report: ReportRow }) {
 const FILTER_KINDS: ReportRowKind[] = ["product", "market", "keyword", "idea"]
 const ALWAYS: ReportRowKind[] = ["product", "market"]
 
-/** /reports: every report, newest first, with a filter by kind. */
-export function ReportHistory() {
+type History = ReturnType<typeof useReportHistory>
+
+/** /reports: every report, newest first, with a filter by kind; each can be deleted, or several at once. */
+export function ReportHistory({ history, onNew }: { history: History; onNew?: () => void }) {
   const dict = useT()
+  const locale = useLocale()
   const t = dict.dailyReports
-  const history = useReportHistory()
   const [kind, setKind] = useState<ReportRowKind | "all">("all")
   const [query, setQuery] = useState("")
+  const [selecting, setSelecting] = useState(false)
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const [confirm, setConfirm] = useState<string[] | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [notice, setNotice] = useState<{ tone: "good" | "bad"; text: string } | null>(null)
+
+  const titleOf = (id: string) => history.reports.find((r) => r.id === id)?.subject ?? id
+  const remove = async () => {
+    if (!confirm) return
+    setDeleting(true)
+    const outcome = await deleteEach(confirm, deleteReport)
+    setDeleting(false)
+    setConfirm(null)
+    history.forget(outcome.deleted)
+    // What failed stays chosen, to try again.
+    setSelected(new Set(outcome.failed.map((f) => f.id)))
+    if (outcome.failed.length === 0) {
+      setSelecting(false)
+      setNotice({ tone: "good", text: t.list.deleted(outcome.deleted.length) })
+      return
+    }
+    const generating = outcome.failed.filter((f) => f.code === "REPORT_GENERATING").map((f) => titleOf(f.id))
+    const other = outcome.failed.filter((f) => f.code !== "REPORT_GENERATING").map((f) => titleOf(f.id))
+    const lines = [outcome.deleted.length > 0 ? t.list.deleted(outcome.deleted.length) : "", other.length ? t.list.notDeleted(other.join("、")) : "", generating.length ? t.list.notDeletedGenerating(generating.join("、")) : ""]
+    setNotice({ tone: "bad", text: lines.filter(Boolean).join(locale === "zh" ? "" : " ") })
+    // A row that turned out to be generating is shown as such again.
+    if (generating.length) void history.refresh()
+  }
 
   if (history.error) return <ErrorState error={history.error} onRetry={() => void history.reload()} />
   if (history.loading && history.reports.length === 0) return <LoadingState />
-  if (history.reports.length === 0) return <EmptyState title={t.list.emptyTitle} text={t.list.emptyText} action={<AskLink />} />
+  if (history.reports.length === 0) {
+    return (
+      <div className="space-y-4">
+        {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
+        <EmptyState
+          title={t.list.emptyTitle}
+          text={t.list.emptyText}
+          action={
+            <div className="flex flex-wrap gap-2">
+              {onNew && <NewReportButton onClick={onNew} />}
+              <AskLink primary={!onNew} />
+            </div>
+          }
+        />
+      </div>
+    )
+  }
 
   // The filter works on the rows loaded so far: the API lists every kind together.
   const q = query.trim().toLowerCase()
@@ -101,6 +264,11 @@ export function ReportHistory() {
     { id: "all", label: t.list.all },
     ...FILTER_KINDS.filter((k) => ALWAYS.includes(k) || present.has(k)).map((k) => ({ id: k, label: dict.reports.kinds[k as Exclude<ReportRowKind, "daily">].short })),
   ]
+  // Only what is shown, done or failed, can be chosen; one being written cannot be deleted.
+  const choosable = shown.filter((r) => r.kind !== "daily" && r.status !== "generating").map((r) => r.id)
+  const chosen = [...selected].filter((id) => history.reports.some((r) => r.id === id && r.status !== "generating"))
+  const allChosen = choosable.length > 0 && choosable.every((id) => selected.has(id))
+  const skipped = shown.filter((r) => r.status === "generating").length
 
   return (
     <div className="space-y-4">
@@ -114,31 +282,96 @@ export function ReportHistory() {
           className="h-10 w-full rounded-lg bg-raised pl-9 pr-3 text-sm text-foreground outline-none ring-1 ring-rule placeholder:text-faint focus:ring-2 focus:ring-sky"
         />
       </label>
-      <div role="group" aria-label={t.list.filter} className="flex flex-wrap gap-1.5">
-        {filters.map((filter) => (
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div role="group" aria-label={t.list.filter} className="flex flex-wrap gap-1.5">
+          {filters.map((filter) => (
+            <button
+              key={filter.id}
+              type="button"
+              aria-pressed={kind === filter.id}
+              onClick={() => setKind(filter.id)}
+              className={cn(
+                "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-sm ring-1 transition-colors",
+                kind === filter.id ? "bg-foreground font-medium text-background ring-foreground" : "bg-card text-body ring-rule hover:bg-paper-3",
+              )}
+            >
+              {filter.label}
+              <span className={cn("text-xs tabular-nums", kind === filter.id ? "opacity-70" : "text-muted-foreground")}>
+                {filter.id === "all" ? history.reports.length : history.reports.filter((report) => report.kind === filter.id).length}
+              </span>
+            </button>
+          ))}
+        </div>
+        {!selecting && (
           <button
-            key={filter.id}
             type="button"
-            aria-pressed={kind === filter.id}
-            onClick={() => setKind(filter.id)}
-            className={cn(
-              "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-sm ring-1 transition-colors",
-              kind === filter.id ? "bg-foreground font-medium text-background ring-foreground" : "bg-card text-body ring-rule hover:bg-paper-3",
-            )}
+            onClick={() => {
+              setSelecting(true)
+              setSelected(new Set())
+              setNotice(null)
+            }}
+            className={cn(buttonStyles.ghost, "h-8")}
           >
-            {filter.label}
-            <span className={cn("text-xs tabular-nums", kind === filter.id ? "opacity-70" : "text-muted-foreground")}>
-              {filter.id === "all" ? history.reports.length : history.reports.filter((report) => report.kind === filter.id).length}
-            </span>
+            <ListChecks className="h-4 w-4" />
+            {t.list.select}
           </button>
-        ))}
+        )}
       </div>
+      {selecting && (
+        <div className={cn(cardStyles, "sticky top-2 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5")}>
+          <label className="flex cursor-pointer items-center gap-2 text-sm text-body">
+            <Checkbox
+              checked={allChosen}
+              disabled={choosable.length === 0}
+              onCheckedChange={(on) => setSelected(on === true ? new Set(choosable) : new Set())}
+              aria-label={t.list.selectAll}
+            />
+            {t.list.selectAll}
+          </label>
+          <span className="text-sm font-medium text-foreground tabular-nums">{t.list.selected(chosen.length)}</span>
+          {skipped > 0 && <span className="text-xs text-muted-foreground">{t.list.deleteSkipped(skipped)}</span>}
+          <span className="ml-auto flex items-center gap-2">
+            <button type="button" disabled={chosen.length === 0} onClick={() => setConfirm(chosen)} className={cn(buttonStyles.secondary, "h-8 text-destructive")}>
+              <Trash2 className="h-3.5 w-3.5" />
+              {t.list.deleteSelected}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelecting(false)
+                setSelected(new Set())
+              }}
+              className={cn(buttonStyles.ghost, "h-8")}
+            >
+              {t.list.doneSelecting}
+            </button>
+          </span>
+        </div>
+      )}
+      {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
       {shown.length === 0 ? (
         <p className={cn(cardStyles, "px-5 py-8 text-center text-sm text-muted-foreground")}>{q ? (history.exhausted ? t.list.noneFound : t.list.noneFoundYet) : history.exhausted ? t.list.noneOfKind : t.list.noneOfKindYet}</p>
       ) : (
         <ul className={cn(cardStyles, "divide-y divide-border overflow-hidden")}>
           {shown.map((report) => (
-            <HistoryRow key={report.id} report={report} />
+            <HistoryRow
+              key={report.id}
+              report={report}
+              selecting={selecting}
+              selected={selected.has(report.id)}
+              onSelect={(on) =>
+                setSelected((previous) => {
+                  const next = new Set(previous)
+                  if (on) next.add(report.id)
+                  else next.delete(report.id)
+                  return next
+                })
+              }
+              onDelete={() => {
+                setNotice(null)
+                setConfirm([report.id])
+              }}
+            />
           ))}
         </ul>
       )}
@@ -149,6 +382,19 @@ export function ReportHistory() {
           {t.history.loadMore}
         </button>
       )}
+      <DeleteDialog ids={confirm} titles={(confirm ?? []).map(titleOf)} busy={deleting} onCancel={() => setConfirm(null)} onConfirm={() => void remove()} />
+    </div>
+  )
+}
+
+function Notice({ notice, onClose }: { notice: { tone: "good" | "bad"; text: string }; onClose: () => void }) {
+  const t = useT().dailyReports.list
+  return (
+    <div role="status" className={cn("flex items-start gap-3 rounded-lg px-3 py-2.5 text-sm", notice.tone === "good" ? "bg-success-soft text-success" : "bg-danger-soft text-destructive")}>
+      <span className="min-w-0 flex-1">{notice.text}</span>
+      <button type="button" onClick={onClose} aria-label={t.cancel} className="cursor-pointer opacity-70 hover:opacity-100">
+        <X className="h-4 w-4" />
+      </button>
     </div>
   )
 }
@@ -160,6 +406,9 @@ function OneOff({ report }: { report: OneOffReport }) {
   const locale = useLocale()
   const chat = report.conversation_id && report.conversation_id !== "demo" ? `/ask?c=${encodeURIComponent(report.conversation_id)}` : "/ask"
   const router = useRouter()
+  const failed = useFailureText(report)
+  // A failed product or market report can be made again from the Reports page, with what it was about.
+  const again = isNewReportKind(report.kind) ? `/reports?new=${report.kind}&subject=${encodeURIComponent(report.subject)}` : null
   const [confirming, setConfirming] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [failure, setFailure] = useState<unknown>(null)
@@ -220,7 +469,20 @@ function OneOff({ report }: { report: OneOffReport }) {
           {t.list.generatingText}
         </p>
       ) : (
-        <EmptyState title={t.history.failed} text={t.list.failedText} action={<AskLink />} />
+        <EmptyState
+          title={t.history.failed}
+          text={failed}
+          action={
+            again ? (
+              <Link href={again} className={cn(buttonStyles.primary, "h-9")}>
+                <RotateCcw className="h-4 w-4" />
+                {t.list.retry}
+              </Link>
+            ) : (
+              <AskLink primary />
+            )
+          }
+        />
       )}
     </div>
   )
