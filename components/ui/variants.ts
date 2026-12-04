@@ -72,13 +72,15 @@ export function buttonVariants({ variant, size, className }: ButtonVariantProps 
 // A <Button asChild> renders its child (usually a link) instead of a <button>, and a
 // link has no `disabled`. While disabled or loading it gets these props instead: it is
 // announced as disabled, leaves the Tab order and swallows clicks, so the link does
-// not open.
+// not open. The click is stopped in the capture phase, before the link's own onClick
+// (and Next's <Link> navigation) runs; a bubble-phase handler would run after them,
+// e.g. on Enter while the link still has focus.
 export function inertChildProps<E extends { preventDefault(): void; stopPropagation(): void }>(inert: boolean) {
   if (!inert) return {}
   return {
     "aria-disabled": true as const,
     tabIndex: -1,
-    onClick: (event: E) => {
+    onClickCapture: (event: E) => {
       event.preventDefault()
       event.stopPropagation()
     },
