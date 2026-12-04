@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ConversationDetail, Message } from "../lib/api/agent";
-import { loadSavedConversation } from "../lib/data/open-conversation";
+import { loadSavedConversation, sameAccountAs } from "../lib/data/open-conversation";
 
 // Opening a saved conversation is slow; another account may sign in meanwhile (another tab).
 
@@ -51,4 +51,22 @@ test("another account signed in while its reports were being read: it is dropped
   const { calls } = api();
   const slow = { ...calls, getReport: async (id: string) => { account = "b"; return calls.getReport(id); } };
   assert.equal(await loadSavedConversation("a1", slow, () => account === "a"), null);
+});
+
+test("the account is checked against the session in storage, so another tab's sign-in counts before this page re-renders", async () => {
+  // The page still thinks it is A (its own check passes); storage already holds B's session.
+  let stored: string | undefined = "tok-a";
+  const pageStillA = () => true;
+  const check = sameAccountAs("tok-a", () => stored, pageStillA);
+  assert.equal(check(), true);
+  const { calls } = api(() => (stored = "tok-b"));
+  assert.equal(await loadSavedConversation("a1", calls, check), null);
+  // Signed out in another tab.
+  stored = undefined;
+  assert.equal(check(), false);
+  // Opened while signed out: never the same account.
+  assert.equal(sameAccountAs("", () => "", pageStillA)(), false);
+  // The page's own check still counts.
+  stored = "tok-a";
+  assert.equal(sameAccountAs("tok-a", () => stored, () => false)(), false);
 });
