@@ -100,18 +100,66 @@ test("a request kept until its answer: read back while recent, dropped when old 
   const storage = new MemoryStorage();
   const key = "pending";
   const now = Date.now();
-  helpers.savePending(key, { kind: "product", subject: "raycast.com", request_id: "req-1", locale: "en" }, now, storage);
-  assert.equal(helpers.readPending(key, now + 1_000, storage)?.request_id, "req-1");
+  helpers.savePending(key, { kind: "product", subject: "raycast.com", request_id: "req-1", locale: "en" }, "user-a", now, storage);
+  assert.equal(helpers.readPending(key, "user-a", now + 1_000, storage)?.request_id, "req-1");
   // Clearing another request leaves this one.
   helpers.clearPending(key, "req-other", storage);
   assert.ok(storage.getItem(key));
   helpers.clearPending(key, "req-1", storage);
   assert.equal(storage.getItem(key), null);
-  helpers.savePending(key, { kind: "market", subject: "AI video", request_id: "req-2" }, 0, storage);
-  assert.equal(helpers.readPending(key, helpers.PENDING_TTL_MS + 1, storage), null);
+  helpers.savePending(key, { kind: "market", subject: "AI video", request_id: "req-2" }, "user-a", 0, storage);
+  assert.equal(helpers.readPending(key, "user-a", helpers.PENDING_TTL_MS + 1, storage), null);
   assert.equal(storage.getItem(key), null);
-  storage.setItem(key, JSON.stringify({ kind: "keyword", subject: "x", request_id: "r", sent_at: 0 }));
-  assert.equal(helpers.readPending(key, 1, storage), null);
+  // Malformed, or saved before requests carried their account: dropped.
+  storage.setItem(key, JSON.stringify({ kind: "keyword", subject: "x", request_id: "r", sent_at: 0, user_id: "user-a" }));
+  assert.equal(helpers.readPending(key, "user-a", 1, storage), null);
+  storage.setItem(key, JSON.stringify({ kind: "product", subject: "x.com", request_id: "r", sent_at: now }));
+  assert.equal(helpers.readPending(key, "user-a", now, storage), null);
+});
+
+test("a request one account left unanswered is never sent by another account on the same browser", () => {
+  const { helpers } = load();
+  const storage = new MemoryStorage();
+  const now = Date.now();
+  helpers.savePending("pending", { kind: "product", subject: "raycast.com", request_id: "req-a" }, "user-a", now, storage);
+  assert.equal(helpers.readPending("pending", "user-b", now + 1_000, storage), null);
+  // Dropped, so it does not come back for anyone.
+  assert.equal(helpers.readPending("pending", "user-a", now + 2_000, storage), null);
+});
+
+test("signing out, or signing in as another account, drops the unanswered request", () => {
+  const values = new Map<string, string>();
+  const g = globalThis as unknown as { window?: unknown };
+  const had = "window" in g;
+  g.window = {
+    localStorage: { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => void values.set(k, v), removeItem: (k: string) => void values.delete(k) },
+    dispatchEvent: () => true,
+  };
+  try {
+    for (const mod of ["../lib/storageKeys", "../lib/auth"]) delete require.cache[require.resolve(mod)];
+    const auth = require("../lib/auth") as typeof import("../lib/auth");
+    const { PENDING_REPORT_KEY } = require("../lib/storageKeys") as typeof import("../lib/storageKeys");
+    const session = (id: string) => ({ token: `t-${id}`, expires_at: new Date(Date.now() + 3_600_000).toISOString(), user: { id, email: `${id}@example.com` } });
+    auth.writeSession(session("a"));
+    values.set(PENDING_REPORT_KEY, "{}");
+    auth.writeSession(session("a"));
+    assert.ok(values.has(PENDING_REPORT_KEY), "the same account keeps it");
+    auth.writeSession(session("b"));
+    assert.ok(!values.has(PENDING_REPORT_KEY), "another account drops it");
+    values.set(PENDING_REPORT_KEY, "{}");
+    auth.writeSession(null);
+    assert.ok(!values.has(PENDING_REPORT_KEY), "signing out drops it");
+  } finally {
+    if (!had) delete g.window;
+  }
+});
+
+test("a request that does not answer in time is given up on (the request itself is not stopped)", async () => {
+  const { helpers } = load();
+  const never = new Promise<never>(() => undefined);
+  await assert.rejects(helpers.withTimeout(never, 20), (error) => error instanceof helpers.NewReportTimeout);
+  assert.deepEqual(helpers.newReportError(new helpers.NewReportTimeout()), { code: "TIMEOUT" });
+  assert.equal(await helpers.withTimeout(Promise.resolve(7), 20), 7);
 });
 
 test("deleting several: one call each; already gone counts as deleted, the rest are listed with why", async () => {

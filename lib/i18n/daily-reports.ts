@@ -153,9 +153,12 @@ export const dailyReportsEn = {
       BUSY: 'Another report or answer is still being written. Wait for it to finish, then try again.',
       QUOTA_EXCEEDED: 'This month’s AI quota is used up.',
       MODEL_UNAVAILABLE: 'Reports are unavailable right now. Try again later.',
-      generic: 'Something went wrong. Try again.',
+      TIMEOUT: 'No answer after 30 seconds. Try again: it will not be made twice.',
+      generic: 'Something went wrong. Try again: it will not be made twice.',
     },
+    retry: 'Try again',
     openBusy: 'Open it in Ask AI',
+    resendFailed: (subject: string) => `A report you started before leaving the page (${subject}) could not be sent. Nothing was charged; make it again if you still need it.`,
   },
 
   settings: {
@@ -379,9 +382,12 @@ export const dailyReportsZh: DailyReportsDictionary = {
       BUSY: '还有一份报告或一个回答正在生成。等它完成后再试。',
       QUOTA_EXCEEDED: '本月的 AI 额度已经用完。',
       MODEL_UNAVAILABLE: '报告暂时生成不了，请稍后再试。',
-      generic: '出了点问题，请再试一次。',
+      TIMEOUT: '等了 30 秒没有回应。可以再试一次，不会重复生成。',
+      generic: '出了点问题，请再试一次，不会重复生成。',
     },
+    retry: '再试一次',
     openBusy: '在问 AI 里打开',
+    resendFailed: (subject: string) => `离开页面前发出的一份报告（${subject}）没能发出，没有扣点。还需要的话请重新新建。`,
   },
 
   settings: {

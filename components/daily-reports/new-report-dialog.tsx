@@ -2,10 +2,12 @@
 
 import { useRef, useState } from "react"
 import Link from "next/link"
-import { Loader2, Map, Package, Sparkles, type LucideIcon } from "lucide-react"
+import { Loader2, Map, Package, RotateCcw, Sparkles, type LucideIcon } from "lucide-react"
 import { usePricing } from "@/components/chat/run-steps"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { usePoints } from "@/components/monitors/use-plan"
+import { useAccount } from "@/hooks/use-account"
+import { DEMO_MODE } from "@/lib/demo"
 import { buttonStyles, inputStyles } from "@/components/radar/ui"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { createReport, type OneOffReport } from "@/lib/api/report-list"
@@ -19,6 +21,8 @@ import {
   reportPrice,
   savePending,
   subjectProblem,
+  withTimeout,
+  NewReportTimeout,
   type NewReportError,
   type NewReportKind,
 } from "@/lib/data/new-report"
@@ -58,7 +62,15 @@ export function NewReportDialog({
   const [problem, setProblem] = useState<"empty" | "long" | null>(null)
   const [failure, setFailure] = useState<NewReportError | null>(null)
   const [busy, setBusy] = useState(false)
+  const { user } = useAccount()
+  const userId = user?.id ?? (DEMO_MODE ? "demo" : "")
   const input = useRef<HTMLInputElement>(null)
+  // Closed while the request was on its way: its answer still refreshes the list, but closes nothing.
+  const closed = useRef(false)
+  const close = () => {
+    closed.current = true
+    onClose()
+  }
   // One request id per kind and subject: sending the same again (a retry after a lost answer) makes one report.
   const request = useRef<{ key: string; id: string } | null>(null)
 
@@ -77,19 +89,26 @@ export function NewReportDialog({
     if (request.current?.key !== key) request.current = { key, id: newRequestId() }
     const sent = { kind, subject: subject.trim(), request_id: request.current.id, locale }
     setBusy(true)
-    savePending(PENDING_REPORT_KEY, sent)
+    // Kept only while it is on its way: a reload or a closed tab in between sends it again (same id) on the next visit.
+    if (userId) savePending(PENDING_REPORT_KEY, sent, userId)
+    const started = createReport(sent)
+    let late = false
+    // Answered after the wait ran out, or after the dialog was closed: the list still shows it.
+    void started.then((report) => (late || closed.current) && onCreated(report), () => undefined)
     try {
-      const report = await createReport(sent)
-      clearPending(PENDING_REPORT_KEY, sent.request_id)
-      await onCreated(report)
-      onClose()
+      const report = await withTimeout(started)
+      if (!closed.current) {
+        await onCreated(report)
+        close()
+      }
     } catch (error) {
-      const refused = newReportError(error)
-      // Refused: sending it again would be refused again, so it is not kept. A lost answer is kept for a reload.
-      if (refused.code !== "generic") clearPending(PENDING_REPORT_KEY, sent.request_id)
-      setFailure(refused)
-      if (refused.code === "INVALID") input.current?.focus()
+      if (error instanceof NewReportTimeout) late = true
+      setFailure(newReportError(error))
+      if (newReportError(error).code === "INVALID") input.current?.focus()
     } finally {
+      // Answered, refused, failed or timed out: the reader has seen what happened. Trying again is
+      // theirs to do, from this dialog and with the same request id; nothing is sent behind their back.
+      clearPending(PENDING_REPORT_KEY, sent.request_id)
       setBusy(false)
     }
   }
@@ -104,7 +123,7 @@ export function NewReportDialog({
   const short = !enough || failure?.code === "INSUFFICIENT_CREDITS"
 
   return (
-    <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
+    <Dialog open onOpenChange={(next) => !next && close()}>
       <DialogContent className="radar-theme max-w-lg bg-paper">
         <DialogHeader>
           <DialogTitle>{t.title}</DialogTitle>
@@ -199,7 +218,7 @@ export function NewReportDialog({
 
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
             {short && !serverError && <span className="text-xs text-warning sm:mr-auto">{t.notEnough}</span>}
-            <button type="button" onClick={onClose} disabled={busy} className={cn(buttonStyles.secondary, "h-9")}>
+            <button type="button" onClick={close} className={cn(buttonStyles.secondary, "h-9")}>
               {t.cancel}
             </button>
             {short ? (
@@ -208,8 +227,8 @@ export function NewReportDialog({
               </button>
             ) : (
               <button type="submit" disabled={busy} className={cn(buttonStyles.primary, "h-9")}>
-                {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                {t.submit}
+                {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : failure?.code === "generic" || failure?.code === "TIMEOUT" ? <RotateCcw className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
+                {failure?.code === "generic" || failure?.code === "TIMEOUT" ? t.retry : t.submit}
               </button>
             )}
           </div>

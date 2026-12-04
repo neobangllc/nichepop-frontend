@@ -33,9 +33,39 @@ export type NewReportError =
   | { code: 'INSUFFICIENT_CREDITS'; need?: number; balance?: number }
   /** 409: a reply or a report of this account is still being written. */
   | { code: 'BUSY'; conversationId?: string; runId?: string }
+  /** No answer within NEW_REPORT_TIMEOUT_MS: it may or may not have started; trying again with the same request id makes it once. */
+  | { code: 'TIMEOUT' }
   | { code: 'MODEL_UNAVAILABLE' | 'QUOTA_EXCEEDED' | 'generic' }
 
+/** How long "Generate report" waits for `POST /reports` to answer (it answers at once when the report starts). */
+export const NEW_REPORT_TIMEOUT_MS = 30_000
+
+export class NewReportTimeout extends Error {
+  constructor() {
+    super('POST /reports did not answer in time')
+    this.name = 'NewReportTimeout'
+  }
+}
+
+/** Rejects with NewReportTimeout when `promise` has not settled after `ms`; the request itself goes on. */
+export function withTimeout<T>(promise: Promise<T>, ms = NEW_REPORT_TIMEOUT_MS): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new NewReportTimeout()), ms)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
+}
+
 export function newReportError(error: unknown): NewReportError {
+  if (error instanceof NewReportTimeout) return { code: 'TIMEOUT' }
   const code = errorCode(error)
   const data = error instanceof ApiError ? (error.data as { need?: number; balance?: number; conversation_id?: string; run_id?: string } | null) : null
   if (code === 'INSUFFICIENT_CREDITS') return { code, need: data?.need, balance: data?.balance }
@@ -71,11 +101,14 @@ export const canAfford = (balance: number | null, price: number | null) => balan
 /* ---------- A request sent but not answered yet ---------- */
 
 /**
- * A request is kept from just before it is sent until its answer arrives. When the page is reloaded
- * in between, it is sent again with the same request id: the backend then returns the report the
- * first one started (or starts it, if the first never arrived), so nothing is lost or made twice.
+ * A request is kept from just before it is sent until its answer (or an error) arrives: only while it
+ * is in flight. When the page is reloaded or closed in between, the Reports page sends it again once
+ * with the same request id: the backend then returns the report the first one started (or starts it,
+ * if the first never arrived), so nothing is lost or made twice. Any answer, an error included, clears
+ * it: an error the reader has seen is theirs to retry (or not), never sent again behind their back.
+ * It belongs to the account that sent it (`user_id`): another account never sends it.
  */
-export type PendingRequest = NewReportRequest & { sent_at: number }
+export type PendingRequest = NewReportRequest & { sent_at: number; user_id: string }
 
 /** After this long an unanswered request is dropped rather than sent again. */
 export const PENDING_TTL_MS = 10 * 60_000
@@ -90,9 +123,9 @@ function store(): KeyStore | null {
   }
 }
 
-export function savePending(key: string, request: NewReportRequest, now = Date.now(), storage = store()) {
+export function savePending(key: string, request: NewReportRequest, userId: string, now = Date.now(), storage = store()) {
   try {
-    storage?.setItem(key, JSON.stringify({ ...request, sent_at: now }))
+    storage?.setItem(key, JSON.stringify({ ...request, sent_at: now, user_id: userId }))
   } catch {
     // Storage can be full or blocked: the request still goes out, only a reload in between loses it.
   }
@@ -100,7 +133,8 @@ export function savePending(key: string, request: NewReportRequest, now = Date.n
 
 export function clearPending(key: string, requestId: string, storage = store()) {
   try {
-    const pending = readPending(key, Date.now(), storage)
+    const raw = storage?.getItem(key)
+    const pending = raw ? (JSON.parse(raw) as Partial<PendingRequest>) : null
     // Another tab may have sent a newer one since.
     if (!pending || pending.request_id === requestId) storage?.removeItem(key)
   } catch {
@@ -108,17 +142,20 @@ export function clearPending(key: string, requestId: string, storage = store()) 
   }
 }
 
-/** The request still waiting for its answer, if it is recent enough to send again. */
-export function readPending(key: string, now = Date.now(), storage = store()): PendingRequest | null {
+/**
+ * The request this account sent that never got its answer, if it is recent enough to send again.
+ * One sent by another account is left alone (and dropped): it is never sent with this account.
+ */
+export function readPending(key: string, userId: string, now = Date.now(), storage = store()): PendingRequest | null {
   try {
     const raw = storage?.getItem(key)
     if (!raw) return null
     const value = JSON.parse(raw) as Partial<PendingRequest>
-    if (!isNewReportKind(value.kind) || typeof value.subject !== 'string' || typeof value.request_id !== 'string' || typeof value.sent_at !== 'number') {
+    if (!isNewReportKind(value.kind) || typeof value.subject !== 'string' || typeof value.request_id !== 'string' || typeof value.sent_at !== 'number' || typeof value.user_id !== 'string' || !value.user_id) {
       storage?.removeItem(key)
       return null
     }
-    if (now - value.sent_at > PENDING_TTL_MS) {
+    if (value.user_id !== userId || now - value.sent_at > PENDING_TTL_MS) {
       storage?.removeItem(key)
       return null
     }

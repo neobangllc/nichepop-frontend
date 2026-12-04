@@ -1,3 +1,5 @@
+import { PENDING_REPORT_KEY } from "./storageKeys";
+
 export type SessionUser = {
   id: string;
   email: string;
@@ -41,6 +43,14 @@ function emit(name: string): void {
   window.dispatchEvent(new Event(name));
 }
 
+/**
+ * What this browser keeps for one account and must not carry over to the next: a report request
+ * that was still on its way (lib/data/new-report.ts). Cleared on sign-out and when the account changes.
+ */
+function forgetAccountData(): void {
+  window.localStorage.removeItem(PENDING_REPORT_KEY);
+}
+
 export function readSession(): AuthSession | null {
   if (!isBrowser()) {
     return null;
@@ -51,6 +61,7 @@ export function readSession(): AuthSession | null {
   if (!session?.token || !session?.expires_at || !session.user?.id) {
     if (rawSession !== null) {
       window.localStorage.removeItem(SESSION_KEY);
+      forgetAccountData();
       emit(SESSION_EVENT);
     }
     return null;
@@ -59,6 +70,7 @@ export function readSession(): AuthSession | null {
   const expiresAt = new Date(session.expires_at);
   if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
     window.localStorage.removeItem(SESSION_KEY);
+    forgetAccountData();
     emit(SESSION_EVENT);
     return null;
   }
@@ -73,10 +85,13 @@ export function writeSession(session: AuthSession | null): void {
 
   if (!session) {
     window.localStorage.removeItem(SESSION_KEY);
+    forgetAccountData();
     emit(SESSION_EVENT);
     return;
   }
 
+  const previous = safeParse<AuthSession>(window.localStorage.getItem(SESSION_KEY));
+  if (previous?.user?.id && previous.user.id !== session.user?.id) forgetAccountData();
   window.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
   emit(SESSION_EVENT);
 }

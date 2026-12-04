@@ -2,13 +2,14 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
+import { X } from "lucide-react"
 import { useT } from "@/components/i18n/locale-provider"
 import { PricingModal } from "@/components/pricing-modal"
 import { useAccount } from "@/hooks/use-account"
 import { useReportHistory } from "@/hooks/use-daily-reports"
 import { createReport } from "@/lib/api/report-list"
 import { DEMO_MODE } from "@/lib/demo"
-import { clearPending, isNewReportKind, newReportError, readPending } from "@/lib/data/new-report"
+import { clearPending, isNewReportKind, readPending, withTimeout } from "@/lib/data/new-report"
 import { PENDING_REPORT_KEY } from "@/lib/storageKeys"
 import { NewReportDialog, type NewReportDraft } from "./new-report-dialog"
 import { ReportFrame } from "./report-frame"
@@ -29,8 +30,9 @@ function History() {
   const t = useT().dailyReports
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { isAuthenticated } = useAccount()
+  const { isAuthenticated, user } = useAccount()
   const signedIn = DEMO_MODE || isAuthenticated
+  const userId = DEMO_MODE ? "demo" : (user?.id ?? "")
   const history = useReportHistory()
   // The dialog is mounted fresh each time it opens (`opened` is its key), so it starts from its draft.
   const [dialog, setDialog] = useState<{ opened: number; draft?: NewReportDraft } | null>(null)
@@ -46,24 +48,23 @@ function History() {
     if (linked) router.replace("/reports")
   }
 
-  // A request sent just before the page was reloaded or left: sent again with the same request id, so
-  // its report is in the list (made once) even if the answer never arrived.
+  // A request still on its way when the page was reloaded or closed (its answer never reached the
+  // reader): sent again once, by the account that sent it, with the same request id, so its report is
+  // in the list and made once. The record is dropped before sending: whatever happens, it is not sent
+  // a third time; a failure is said on the page.
   const resent = useRef(false)
+  const [resendFailed, setResendFailed] = useState<string | null>(null)
   useEffect(() => {
-    if (!signedIn || resent.current) return
+    if (!userId || resent.current) return
     resent.current = true
-    const pending = readPending(PENDING_REPORT_KEY)
+    const pending = readPending(PENDING_REPORT_KEY, userId)
     if (!pending) return
-    void createReport(pending)
-      .then(() => {
-        clearPending(PENDING_REPORT_KEY, pending.request_id)
-        return refresh()
-      })
-      .catch((error) => {
-        // Refused (no points, busy, not a product): there is nothing to recover. A lost answer is tried on the next visit.
-        if (newReportError(error).code !== "generic") clearPending(PENDING_REPORT_KEY, pending.request_id)
-      })
-  }, [signedIn, refresh])
+    clearPending(PENDING_REPORT_KEY, pending.request_id)
+    const sent = createReport(pending)
+    // An answer that comes after the wait still puts the report in the list.
+    void sent.then(() => refresh(), () => undefined)
+    withTimeout(sent).catch(() => setResendFailed(pending.subject))
+  }, [userId, refresh])
 
   // The new report is listed (as being generated) once the list is read again.
   const created = useCallback(() => refresh().then(() => undefined), [refresh])
@@ -80,6 +81,14 @@ function History() {
         </div>
       }
     >
+      {resendFailed && (
+        <div role="status" className="mb-4 flex items-start gap-3 rounded-lg bg-danger-soft px-3 py-2.5 text-sm text-destructive">
+          <span className="min-w-0 flex-1">{t.create.resendFailed(resendFailed)}</span>
+          <button type="button" onClick={() => setResendFailed(null)} aria-label={t.list.cancel} className="cursor-pointer opacity-70 hover:opacity-100">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
       <ReportHistory history={history} onNew={start} />
       {shown && (
         <NewReportDialog
