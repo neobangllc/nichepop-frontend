@@ -130,7 +130,7 @@ export default function BloggersUseCasePage() {
 
           {/* Header */}
           <div className="text-center space-y-6 mb-16">
-            <Badge className="bg-card text-primary border-border px-4 py-1.5 backdrop-blur-sm">
+            <Badge className="rounded-md bg-card text-primary border-border px-4 py-1.5 backdrop-blur-sm">
               For Bloggers
             </Badge>
 
@@ -143,7 +143,7 @@ export default function BloggersUseCasePage() {
             </p>
 
             <Link href="/pricing">
-              <Button size="lg" className="bg-primary hover:bg-primary text-primary-foreground font-bold text-base px-8 py-5 rounded-xl hover:-translate-y-0.5 transition-all duration-200">
+              <Button variant="flat" size="lg" className="bg-primary hover:bg-primary text-primary-foreground font-bold text-base px-8 py-5 rounded-xl hover:-translate-y-0.5 transition-all duration-200">
                 Start Finding Topics
                 <ArrowRight className="ml-2 h-5 w-5" />
               </Button>
@@ -161,15 +161,15 @@ export default function BloggersUseCasePage() {
 
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
               {keywordExamples.map((example) => (
-                <Card key={example.keyword} className="border-border bg-card backdrop-blur-sm">
+                <Card key={example.keyword} className="shadow-sm border-border bg-card backdrop-blur-sm">
                   <CardHeader className="space-y-3">
                     <CardTitle className="text-base text-foreground leading-relaxed">
                       {example.keyword}
                     </CardTitle>
                     <div className="flex flex-wrap gap-2">
-                      <Badge className="bg-card text-success border-border">{example.searchVolume}</Badge>
-                      <Badge className="bg-card text-primary border-border">KD {example.difficulty}</Badge>
-                      <Badge className="bg-card text-foreground border-border">{example.intent}</Badge>
+                      <Badge className="rounded-md bg-card text-success border-border">{example.searchVolume}</Badge>
+                      <Badge className="rounded-md bg-card text-primary border-border">KD {example.difficulty}</Badge>
+                      <Badge className="rounded-md bg-card text-foreground border-border">{example.intent}</Badge>
                     </div>
                   </CardHeader>
                 </Card>
@@ -178,7 +178,7 @@ export default function BloggersUseCasePage() {
           </div>
 
           {/* The Problem */}
-          <Card className="mb-16 border border-red-200 bg-danger-soft">
+          <Card className="shadow-sm mb-16 border border-red-200 bg-danger-soft">
             <CardHeader>
               <CardTitle className="text-2xl text-foreground font-bold">The Blogger's Dilemma</CardTitle>
             </CardHeader>
@@ -199,7 +199,7 @@ export default function BloggersUseCasePage() {
             </h2>
 
             <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
-              <Card className="border-border hover:border-primary/40 transition-all duration-300 hover:shadow-xl bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border hover:border-primary/40 transition-all duration-300 hover:shadow-xl bg-card backdrop-blur-sm">
                 <CardHeader>
                   <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary-soft mb-4">
                     <TrendingUp className="h-6 w-6 text-primary" />
@@ -211,7 +211,7 @@ export default function BloggersUseCasePage() {
                 </CardHeader>
               </Card>
 
-              <Card className="border-border hover:border-success/30 transition-all duration-300 hover:shadow-xl bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border hover:border-success/30 transition-all duration-300 hover:shadow-xl bg-card backdrop-blur-sm">
                 <CardHeader>
                   <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary-soft mb-4">
                     <Target className="h-6 w-6 text-primary" />
@@ -223,7 +223,7 @@ export default function BloggersUseCasePage() {
                 </CardHeader>
               </Card>
 
-              <Card className="border-border hover:border-primary/40 transition-all duration-300 hover:shadow-xl bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border hover:border-primary/40 transition-all duration-300 hover:shadow-xl bg-card backdrop-blur-sm">
                 <CardHeader>
                   <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary-soft mb-4">
                     <FileText className="h-6 w-6 text-primary" />
@@ -235,7 +235,7 @@ export default function BloggersUseCasePage() {
                 </CardHeader>
               </Card>
 
-              <Card className="border-border hover:border-success/30 transition-all duration-300 hover:shadow-xl bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border hover:border-success/30 transition-all duration-300 hover:shadow-xl bg-card backdrop-blur-sm">
                 <CardHeader>
                   <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary-soft mb-4">
                     <Zap className="h-6 w-6 text-primary" />
@@ -256,7 +256,7 @@ export default function BloggersUseCasePage() {
             </h2>
 
             <div className="space-y-6">
-              <Card className="border-border bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm">
                 <CardHeader>
                   <CardTitle className="flex items-center gap-3 text-foreground font-bold">
                     <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-white text-sm font-bold">1</span>
@@ -270,7 +270,7 @@ export default function BloggersUseCasePage() {
                 </CardContent>
               </Card>
 
-              <Card className="border-border bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm">
                 <CardHeader>
                   <CardTitle className="flex items-center gap-3 text-foreground font-bold">
                     <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-white text-sm font-bold">2</span>
@@ -284,7 +284,7 @@ export default function BloggersUseCasePage() {
                 </CardContent>
               </Card>
 
-              <Card className="border-border bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm">
                 <CardHeader>
                   <CardTitle className="flex items-center gap-3 text-foreground font-bold">
                     <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-white text-sm font-bold">3</span>
@@ -298,7 +298,7 @@ export default function BloggersUseCasePage() {
                 </CardContent>
               </Card>
 
-              <Card className="border-border bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm">
                 <CardHeader>
                   <CardTitle className="flex items-center gap-3 text-foreground font-bold">
                     <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-white text-sm font-bold">4</span>
@@ -321,7 +321,7 @@ export default function BloggersUseCasePage() {
             </h2>
 
             <div className="grid gap-6 md:grid-cols-2">
-              <Card className="border-border bg-card backdrop-blur-sm hover:border-primary/40 transition-all">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm hover:border-primary/40 transition-all">
                 <CardHeader>
                   <div className="flex items-start gap-4">
                     <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary-soft flex-shrink-0">
@@ -337,7 +337,7 @@ export default function BloggersUseCasePage() {
                 </CardHeader>
               </Card>
 
-              <Card className="border-border bg-card backdrop-blur-sm hover:border-success/30 transition-all">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm hover:border-success/30 transition-all">
                 <CardHeader>
                   <div className="flex items-start gap-4">
                     <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary-soft flex-shrink-0">
@@ -353,7 +353,7 @@ export default function BloggersUseCasePage() {
                 </CardHeader>
               </Card>
 
-              <Card className="border-border bg-card backdrop-blur-sm hover:border-primary/40 transition-all">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm hover:border-primary/40 transition-all">
                 <CardHeader>
                   <div className="flex items-start gap-4">
                     <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary-soft flex-shrink-0">
@@ -369,7 +369,7 @@ export default function BloggersUseCasePage() {
                 </CardHeader>
               </Card>
 
-              <Card className="border-border bg-card backdrop-blur-sm hover:border-success/30 transition-all">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm hover:border-success/30 transition-all">
                 <CardHeader>
                   <div className="flex items-start gap-4">
                     <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary-soft flex-shrink-0">
@@ -394,9 +394,9 @@ export default function BloggersUseCasePage() {
             </h2>
 
             <div className="grid gap-8 md:grid-cols-3 mb-8">
-              <Card className="border-border bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm">
                 <CardHeader>
-                  <Badge className="bg-card text-primary border-border w-fit mb-3">Strategy 1</Badge>
+                  <Badge className="rounded-md bg-card text-primary border-border w-fit mb-3">Strategy 1</Badge>
                   <CardTitle className="text-xl text-foreground">
                     The Quick Win Approach
                   </CardTitle>
@@ -416,9 +416,9 @@ export default function BloggersUseCasePage() {
                 </CardContent>
               </Card>
 
-              <Card className="border-border bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm">
                 <CardHeader>
-                  <Badge className="bg-card text-success border-border w-fit mb-3">Strategy 2</Badge>
+                  <Badge className="rounded-md bg-card text-success border-border w-fit mb-3">Strategy 2</Badge>
                   <CardTitle className="text-xl text-foreground">
                     The Growth Strategy
                   </CardTitle>
@@ -438,9 +438,9 @@ export default function BloggersUseCasePage() {
                 </CardContent>
               </Card>
 
-              <Card className="border-border bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm">
                 <CardHeader>
-                  <Badge className="bg-card text-primary border-border w-fit mb-3">Strategy 3</Badge>
+                  <Badge className="rounded-md bg-card text-primary border-border w-fit mb-3">Strategy 3</Badge>
                   <CardTitle className="text-xl text-foreground">
                     The Authority Play
                   </CardTitle>
@@ -461,7 +461,7 @@ export default function BloggersUseCasePage() {
               </Card>
             </div>
 
-            <Card className="border-border bg-card backdrop-blur-sm">
+            <Card className="shadow-sm border-border bg-card backdrop-blur-sm">
               <CardContent className="p-6">
                 <div className="flex items-start gap-4">
                   <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-success-soft flex-shrink-0">
@@ -479,7 +479,7 @@ export default function BloggersUseCasePage() {
           </div>
 
           {/* Case Study */}
-          <Card className="mb-16 border border-green-200 bg-success-soft">
+          <Card className="shadow-sm mb-16 border border-green-200 bg-success-soft">
             <CardHeader>
               <CardTitle className="text-2xl text-foreground font-bold">Real Example: Tech Blog Success</CardTitle>
             </CardHeader>
@@ -599,7 +599,7 @@ export default function BloggersUseCasePage() {
                 Join thousands of bloggers who use NichePop to find winning topics and grow their traffic
               </p>
               <Link href="/reports">
-                <Button size="lg" className="bg-primary hover:bg-primary text-primary-foreground font-bold text-lg px-10 py-6 rounded-xl hover:-translate-y-0.5 transition-all duration-200">
+                <Button variant="flat" size="lg" className="bg-primary hover:bg-primary text-primary-foreground font-bold text-lg px-10 py-6 rounded-xl hover:-translate-y-0.5 transition-all duration-200">
                   Start Free Trial
                   <ArrowRight className="ml-2 h-5 w-5" />
                 </Button>

@@ -57,7 +57,7 @@ export function BlogArticleLayout({
           <article className="space-y-8">
             <div className="space-y-4">
               <div className="flex items-center gap-3">
-                <Badge variant="outline" className="border-border text-success">{category}</Badge>
+                <Badge variant="outline" className="rounded-md border-border text-success">{category}</Badge>
                 <span className="text-sm text-muted-foreground flex items-center gap-1">
                   <Clock className="h-4 w-4" />
                   {readTime}

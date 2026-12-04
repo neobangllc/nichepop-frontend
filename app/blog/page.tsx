@@ -74,7 +74,7 @@ export default function BlogPage() {
         <div className="container mx-auto max-w-6xl">
           {/* Header */}
           <div className="text-center space-y-6 mb-16">
-            <Badge className="bg-card text-success border-border px-4 py-1.5 backdrop-blur-sm">
+            <Badge className="rounded-md bg-card text-success border-border px-4 py-1.5 backdrop-blur-sm">
               Blog
             </Badge>
 
@@ -91,10 +91,10 @@ export default function BlogPage() {
           <div className="grid gap-8 md:grid-cols-2 lg:grid-cols-2">
             {blogPosts.map((post) => (
               <Link key={post.slug} href={`/blog/${post.slug}`}>
-                <Card className="h-full border-border hover:border-primary/40 transition-all duration-300 hover:shadow-2xl hover:-translate-y-2 cursor-pointer bg-card backdrop-blur-sm">
+                <Card className="shadow-sm h-full border-border hover:border-primary/40 transition-all duration-300 hover:shadow-2xl hover:-translate-y-2 cursor-pointer bg-card backdrop-blur-sm">
                   <CardHeader>
                     <div className="flex items-center gap-2 mb-3">
-                      <Badge variant="outline" className="text-xs border-border text-success">
+                      <Badge variant="outline" className="rounded-md text-xs border-border text-success">
                         {post.category}
                       </Badge>
                       <span className="text-xs text-muted-foreground flex items-center gap-1">

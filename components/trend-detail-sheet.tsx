@@ -130,7 +130,7 @@ export function TrendDetailSheet({ open, onOpenChange, data }: TrendDetailSheetP
 
           {/* The Hook */}
           <div className="pt-4 pb-8">
-            <Button className="w-full h-12 text-base gap-2 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 relative overflow-hidden group">
+            <Button variant="flat" className="w-full h-12 text-base gap-2 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 relative overflow-hidden group">
               <Lock className="h-4 w-4" />
               Generate Full Business Plan
               <div className="absolute inset-0 bg-white/20 translate-y-full group-hover:translate-y-0 transition-transform duration-300" />

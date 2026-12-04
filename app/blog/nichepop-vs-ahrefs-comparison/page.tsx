@@ -273,7 +273,7 @@ export default function BlogPost() {
         </p>
         <div className="my-8">
           <Link href="/reports">
-            <Button size="lg" className="bg-primary hover:bg-primary text-primary-foreground font-bold text-lg px-10 py-6 rounded-xl hover:-translate-y-0.5 transition-all duration-200">
+            <Button variant="flat" size="lg" className="bg-primary hover:bg-primary text-primary-foreground font-bold text-lg px-10 py-6 rounded-xl hover:-translate-y-0.5 transition-all duration-200">
               Start Free Trial
             </Button>
           </Link>
