@@ -10,7 +10,7 @@ import { buttonStyles, cardStyles, inputStyles } from "@/components/radar/ui"
 import { ErrorState, LoadingState } from "@/components/workspace/resource-states"
 import { useAccount } from "@/hooks/use-account"
 import { useResource } from "@/hooks/use-resource"
-import { chooseFeishuChat, feishuErrorCode, getFeishuBinding, listFeishuChats, saveFeishuApp, testFeishu, unbindFeishu, type FeishuBinding, type FeishuChat } from "@/lib/api/channels"
+import { chooseFeishuChat, feishuErrorCode, isBoundChat, getFeishuBinding, listFeishuChats, saveFeishuApp, testFeishu, unbindFeishu, type FeishuBinding, type FeishuChat } from "@/lib/api/channels"
 import { DEMO_MODE } from "@/lib/demo"
 import { cn } from "@/lib/utils"
 
@@ -272,9 +272,9 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
         <ul className="divide-y divide-border rounded-lg ring-1 ring-rule">
           {chats.map((chat) => (
             <li key={chat.chat_id} className="flex items-center justify-between gap-3 px-4 py-2.5">
-              <span className="min-w-0 truncate text-sm text-foreground">{chat.name}</span>
+              <span className="min-w-0 truncate text-sm text-foreground">{chat.name || chat.chat_id}</span>
               {/* The bound group is ticked, unless Feishu now names it differently: choosing it again saves the new name (#60). */}
-              {b.chat_id === chat.chat_id && active && chat.name === b.chat_name ? (
+              {active && isBoundChat(b, chat) ? (
                 <Check className="h-4 w-4 shrink-0 text-success" />
               ) : (
                 <button type="button" onClick={() => choose(chat.chat_id)} disabled={busy !== ""} className={cn(buttonStyles.secondary, "h-8 shrink-0")}>
