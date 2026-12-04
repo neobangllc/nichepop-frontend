@@ -75,7 +75,7 @@ export default function CreditsPage() {
                 </thead>
                 <tbody className="divide-y divide-border">
                   {rows.map((item) => {
-                    const description = creditNote(item)
+                    const description = creditNote(item, locale)
                     return (
                       <tr key={item.id} className="align-top">
                         <td className="px-4 py-2.5">

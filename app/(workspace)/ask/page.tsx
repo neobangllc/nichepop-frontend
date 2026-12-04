@@ -9,6 +9,7 @@ import { MonitorOfferCard } from "@/components/chat/monitor-offer-card"
 import { RunCard, RunNotices, StepList, usePricing } from "@/components/chat/run-steps"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { usePoints } from "@/components/monitors/use-plan"
+import { NewMonitorLink } from "@/components/report-monitors/monitor-limit"
 import { PricingModal } from "@/components/pricing-modal"
 import { ReportView } from "@/components/radar/report-view"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
@@ -664,10 +665,10 @@ function FollowUpView({ message, report, onAsk }: { message: FollowUpMessage; re
     <AiBubble>
       <p className="text-sm leading-relaxed text-foreground">{ta.after[message.kind]}</p>
       {report && (
-        <Link href={`/monitors/new?${new URLSearchParams({ prompt: watch }).toString()}`} className={cn(buttonStyles.secondary, "h-9 w-fit")}>
+        <NewMonitorLink href={`/monitors/new?${new URLSearchParams({ prompt: watch }).toString()}`} className={cn(buttonStyles.secondary, "h-9 w-fit")}>
           <Eye className="h-3.5 w-3.5 text-primary" />
           {ta.addMonitor}
-        </Link>
+        </NewMonitorLink>
       )}
       {message.followUps.length > 0 && (
         <div>
