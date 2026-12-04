@@ -826,6 +826,8 @@ export const en = {
     deleteText: (title: string) => `“${title}” will be deleted for good.`,
     chatOptions: (title: string) => `Options for chat: ${title}`,
     deleteFailed: 'Could not delete it. Please try again.',
+    deleteRestored: 'Could not delete it, so it is back in the list. Please try again.',
+    renameFailed: 'Could not rename it, so the old name is back. Please try again.',
     deleteChat: (title: string) => `Delete chat: ${title}`,
   },
   userMenu: {

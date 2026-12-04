@@ -802,6 +802,8 @@ export const zh: Dictionary = {
     deleteText: (title: string) => `“${title}”会被永久删除，不能恢复。`,
     chatOptions: (title: string) => `对话选项：${title}`,
     deleteFailed: '没删掉，请再试一次。',
+    deleteRestored: '没删掉，对话已放回列表。请再试一次。',
+    renameFailed: '没改成，已换回原来的名字。请再试一次。',
     deleteChat: (title: string) => `删除对话：${title}`,
   },
   userMenu: {

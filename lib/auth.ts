@@ -1,4 +1,4 @@
-import { PENDING_REPORT_KEY } from "./storageKeys";
+import { CHAT_LIST_KEY, PENDING_REPORT_KEY } from "./storageKeys";
 
 export type SessionUser = {
   id: string;
@@ -45,10 +45,12 @@ function emit(name: string): void {
 
 /**
  * What this browser keeps for one account and must not carry over to the next: a report request
- * that was still on its way (lib/data/new-report.ts). Cleared on sign-out and when the account changes.
+ * that was still on its way (lib/data/new-report.ts) and the conversation list (lib/data/chat-list.ts).
+ * Cleared on sign-out and when the account changes.
  */
 function forgetAccountData(): void {
   window.localStorage.removeItem(PENDING_REPORT_KEY);
+  window.localStorage.removeItem(CHAT_LIST_KEY);
 }
 
 export function readSession(): AuthSession | null {
