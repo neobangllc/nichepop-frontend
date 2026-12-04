@@ -23,6 +23,9 @@ import {
   subjectProblem,
   withTimeout,
   NewReportTimeout,
+  isLeavingPage,
+  keepPending,
+  watchLeaving,
   type NewReportError,
   type NewReportKind,
 } from "@/lib/data/new-report"
@@ -90,7 +93,9 @@ export function NewReportDialog({
     const sent = { kind, subject: subject.trim(), request_id: request.current.id, locale }
     setBusy(true)
     // Kept only while it is on its way: a reload or a closed tab in between sends it again (same id) on the next visit.
+    watchLeaving()
     if (userId) savePending(PENDING_REPORT_KEY, sent, userId)
+    let keep = false
     const started = createReport(sent)
     let late = false
     // Answered after the wait ran out, or after the dialog was closed: the list still shows it.
@@ -102,13 +107,16 @@ export function NewReportDialog({
         close()
       }
     } catch (error) {
+      // Aborted by the browser because the page is going away: the reader saw nothing, so the next visit sends it again.
+      keep = keepPending(error, isLeavingPage())
+      if (keep) return
       if (error instanceof NewReportTimeout) late = true
       setFailure(newReportError(error))
       if (newReportError(error).code === "INVALID") input.current?.focus()
     } finally {
       // Answered, refused, failed or timed out: the reader has seen what happened. Trying again is
       // theirs to do, from this dialog and with the same request id; nothing is sent behind their back.
-      clearPending(PENDING_REPORT_KEY, sent.request_id)
+      if (!keep) clearPending(PENDING_REPORT_KEY, sent.request_id)
       setBusy(false)
     }
   }
