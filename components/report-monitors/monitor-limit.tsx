@@ -13,7 +13,7 @@ import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFoo
 import { useAccount } from "@/hooks/use-account"
 import { listMonitors, type MonitorLimits } from "@/lib/api/report-monitors"
 import { DEMO_MODE } from "@/lib/demo"
-import { limitPlanName, monitorRoom } from "@/lib/monitor-limit"
+import { limitPlanName, limitsInTime, monitorRoom } from "@/lib/monitor-limit"
 import { cn } from "@/lib/utils"
 
 /** What the prompt says: the plan, how many monitors it includes and how many are used, from the backend's numbers. */
@@ -106,13 +106,9 @@ export function NewMonitorLink({ href = "/monitors/new", limits, className, chil
     let known = limits ?? null
     if (!known) {
       setChecking(true)
-      try {
-        known = (await listMonitors(locale)).limits
-      } catch {
-        known = null
-      } finally {
-        setChecking(false)
-      }
+      // Unanswered or failed in time: the page opens, and the save is checked anyway.
+      known = (await limitsInTime(() => listMonitors(locale)))?.limits ?? null
+      setChecking(false)
     }
     if (known && monitorRoom(known) !== "room") setFull(known)
     else router.push(href)

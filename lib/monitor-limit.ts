@@ -19,3 +19,37 @@ export function limitPlanName(limits: Pick<MonitorLimits, 'plan'> | null | undef
   const plan = (limits?.plan || fallback || '').toLowerCase()
   return names[plan] ?? (limits?.plan || fallback)
 }
+
+let lastTimeout = 0
+
+/** A click just waited the limits out: the page it opens does not wait for them a second time. */
+export function limitsJustTimedOut(now = Date.now()): boolean {
+  return lastTimeout > 0 && now - lastTimeout < 30_000
+}
+
+/** How long a new monitor waits for the limits before it opens anyway: the save is checked by the backend all the same. */
+export const LIMIT_CHECK_MS = 8000
+
+/**
+ * The limits for a click on "New monitor", or null when they could not be had in time (the request
+ * failed, or did not answer within `ms`). Null lets the reader through (#60 follow-up): a limit
+ * that cannot be read must not keep everyone out.
+ */
+export function limitsInTime<T>(load: () => Promise<T>, ms = LIMIT_CHECK_MS): Promise<T | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      lastTimeout = Date.now()
+      resolve(null)
+    }, ms)
+    load().then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      () => {
+        clearTimeout(timer)
+        resolve(null)
+      },
+    )
+  })
+}

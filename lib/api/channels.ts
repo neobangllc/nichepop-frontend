@@ -27,6 +27,15 @@ export interface FeishuChat {
   name: string
 }
 
+/**
+ * Whether `chat` is the bound group, as Feishu names it now. Matched by its ID; the name only tells
+ * whether it was renamed since it was picked (then it can be picked again to save the new name).
+ * The backend leaves out an empty chat_name, while the group list gives "" (#60 follow-up).
+ */
+export function isBoundChat(binding: Pick<FeishuBinding, 'chat_id' | 'chat_name'>, chat: FeishuChat): boolean {
+  return Boolean(binding.chat_id) && binding.chat_id === chat.chat_id && (binding.chat_name ?? '') === (chat.name ?? '')
+}
+
 /** BAD_CREDENTIALS, APP_TAKEN, CHAT_NOT_FOUND, NOT_BOUND, INVALID, FEISHU_ERROR (docs/feishu.md). */
 export type FeishuErrorCode = 'BAD_CREDENTIALS' | 'APP_TAKEN' | 'CHAT_NOT_FOUND' | 'NOT_BOUND' | 'INVALID' | 'FEISHU_ERROR'
 

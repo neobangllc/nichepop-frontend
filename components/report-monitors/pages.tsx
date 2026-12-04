@@ -1,7 +1,7 @@
 "use client"
 /* Hallmark · genre: playful · macrostructure: workbench · design-system: design.md · designed-as-app */
 
-import { Suspense, useState, type ReactNode } from "react"
+import { Suspense, useEffect, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowLeft, Check, ChevronRight, Clock, Loader2, Mail, MessageSquare, Pause, Pencil, Play, Plus, Send, Trash2, Zap } from "lucide-react"
@@ -35,7 +35,7 @@ import {
 } from "@/lib/api/report-monitors"
 import { parseMonitorPrefill } from "@/lib/data/ask-intents"
 import { DEMO_MODE } from "@/lib/demo"
-import { monitorRoom } from "@/lib/monitor-limit"
+import { LIMIT_CHECK_MS, limitsJustTimedOut, monitorRoom } from "@/lib/monitor-limit"
 import type { Dictionary } from "@/lib/i18n/en"
 import { cn } from "@/lib/utils"
 import { MonitorForm, newMonitorSettings } from "./monitor-form"
@@ -702,12 +702,18 @@ function NewMonitor() {
   // A failed read shows the form; the save is checked anyway.
   const limits = list.data?.limits
   const full = monitorRoom(limits) !== "room"
+  // Limits that do not come in time do not keep the reader out: the form shows, and the save is checked (#60 follow-up).
+  const [waitedOut, setWaitedOut] = useState(limitsJustTimedOut)
+  useEffect(() => {
+    const timer = setTimeout(() => setWaitedOut(true), LIMIT_CHECK_MS)
+    return () => clearTimeout(timer)
+  }, [])
 
   return (
     <Frame title={t.form.newTitle} intro={t.intro}>
       <div className="space-y-5">
         <BackLink href="/monitors">{t.back}</BackLink>
-        {list.loading && !list.data ? (
+        {list.loading && !list.data && !waitedOut ? (
           <LoadingState />
         ) : full && limits ? (
           <MonitorLimitPanel limits={limits} />
