@@ -37,7 +37,10 @@ export function missingChosen(channels: MonitorChannel[], states: Record<Monitor
   return channels.filter((c) => states[c] === 'missing')
 }
 
-/** A new monitor's channels once it is known which can deliver: those that cannot are dropped. */
+/** A new monitor's channels once it is known which can deliver: those that cannot are dropped, and email stands in when none is left. */
 export function withoutMissing(channels: MonitorChannel[], states: Record<MonitorChannel, ChannelState>): MonitorChannel[] {
-  return channels.filter((c) => states[c] !== 'missing')
+  const usable = channels.filter((c) => states[c] !== 'missing')
+  // The reader asked for a push (Feishu only, say): with nothing left, email takes its place when it can deliver.
+  if (channels.length > 0 && usable.length === 0 && states.email === 'ready') return ['email']
+  return usable
 }

@@ -85,13 +85,30 @@ export function creditSource(row: Pick<CreditTransaction, "source" | "kind" | "a
   return creditSourceName(row)
 }
 
-/** The transaction's note, without the API's English labels for monthly points and replies. */
-export function creditNote(row: Pick<CreditTransaction, "source" | "kind" | "actor_id" | "reason">): string {
+/** The English labels the backend writes in front of a charge's reason (internal/plans, internal/agent). */
+const CHARGE_LABELS: Record<string, Copy> = {
+  "Monitor run": { en: "Monitor run", zh: "监控运行" },
+  "Scheduled report": { en: "Scheduled monitor run", zh: "监控定时运行" },
+  Report: { en: "Report", zh: "报告" },
+  "AI analyst reply": { en: "AI analyst reply", zh: "AI 分析师回答" },
+}
+
+/** The transaction's note in the page's language, without the API's English labels for monthly points and replies. */
+export function creditNote(row: Pick<CreditTransaction, "source" | "kind" | "actor_id" | "reason">, locale: "en" | "zh" = "en"): string {
   if (row.source === "monthly_credits" || row.source === "agent_reply") return ""
   // Charges for a report or a monitor run read "Monitor run · <name>" in English: the source already says what, so the name is the note.
   if (row.kind === "consume" && PLAN_CHARGES.includes(row.source)) {
     const at = row.reason.indexOf(" · ")
     if (at >= 0) return row.reason.slice(at + 3).trim()
+  }
+  // A return reads "refund · <what was charged>" (backend plans.Refund): the source says it is a return, the note says what for (#60).
+  if (row.kind === "refund" && row.reason.startsWith("refund · ")) {
+    const charged = row.reason.slice("refund · ".length).trim()
+    const at = charged.indexOf(" · ")
+    const label = at >= 0 ? charged.slice(0, at) : charged
+    const known = Object.prototype.hasOwnProperty.call(CHARGE_LABELS, label) ? CHARGE_LABELS[label][locale] : null
+    if (known) return at >= 0 ? `${known} · ${charged.slice(at + 3).trim()}` : known
+    return charged
   }
   return creditDescription(row)
 }

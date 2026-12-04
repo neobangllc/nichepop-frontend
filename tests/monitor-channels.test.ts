@@ -30,7 +30,11 @@ test("while loading a channel is not known; a failed check does not hold the rea
 test("a new monitor drops what cannot deliver; a saved one is told which", () => {
   const states = channelStates({ binding: { bound: false }, email: "a@b.co" });
   assert.deepEqual(withoutMissing(["email", "feishu"], states), ["email"]);
-  assert.deepEqual(withoutMissing(["feishu"], states), []);
+  // Only Feishu asked for, and it cannot deliver: email takes its place, so the reader still gets a push.
+  assert.deepEqual(withoutMissing(["feishu"], states), ["email"]);
+  // Nothing asked for stays nothing; with no email either, nothing is left.
+  assert.deepEqual(withoutMissing([], states), []);
+  assert.deepEqual(withoutMissing(["feishu"], channelStates({ binding: { bound: false }, email: "" })), []);
   assert.deepEqual(missingChosen(["email", "feishu"], states), ["feishu"]);
   assert.deepEqual(missingChosen(["email"], states), []);
 });

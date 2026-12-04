@@ -27,3 +27,14 @@ test("a report or monitor run charge is noted by what it was for, without the AP
   assert.equal(creditNote(row("report", "custom note")), "custom note");
   assert.equal(creditNote(row("agent_reply", "AI analyst reply")), "");
 });
+
+test("a return is noted in the page's language: what was charged, and for what", () => {
+  const refund = (reason: string) => ({ source: "monitor_run", kind: "refund", actor_id: undefined, reason });
+  assert.equal(creditNote(refund("refund · Monitor run · PagePulse"), "zh"), "监控运行 · PagePulse");
+  assert.equal(creditNote(refund("refund · Monitor run · PagePulse"), "en"), "Monitor run · PagePulse");
+  assert.equal(creditNote(refund("refund · Scheduled report · PagePulse"), "zh"), "监控定时运行 · PagePulse");
+  assert.equal(creditNote(refund("refund · Report · Notion"), "zh"), "报告 · Notion");
+  assert.equal(creditNote(refund("refund · AI analyst reply"), "zh"), "AI 分析师回答");
+  // Something the page does not know is shown as it came, without the "refund ·".
+  assert.equal(creditNote(refund("refund · Export note 3"), "zh"), "Export note 3");
+});

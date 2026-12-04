@@ -4,6 +4,7 @@ import Link from "next/link"
 import { CalendarClock, Eye } from "lucide-react"
 import { useT } from "@/components/i18n/locale-provider"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
+import { NewMonitorLink } from "@/components/report-monitors/monitor-limit"
 import type { MonitorOffer } from "@/lib/api/agent"
 import type { ReportMonitor } from "@/lib/api/report-monitors"
 import { monitorOfferPrefill, monitorPrefillHref, scheduleText } from "@/lib/data/ask-intents"
@@ -38,10 +39,10 @@ export function MonitorOfferCard({ offer, followsReply, taken }: { offer: Monito
               <p className="text-sm font-semibold text-foreground">{t.title}</p>
               <p className="mt-0.5 text-xs text-muted-foreground">{t.free}</p>
             </div>
-            <Link href={monitorPrefillHref(prefill)} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
+            <NewMonitorLink href={monitorPrefillHref(prefill)} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
               <CalendarClock className="h-3.5 w-3.5" />
               {t.create}
-            </Link>
+            </NewMonitorLink>
           </div>
           <dl className="mt-3 space-y-1.5 border-t border-border pt-3 text-xs">
             {rows.map((row) => (

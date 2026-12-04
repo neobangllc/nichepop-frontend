@@ -34,6 +34,7 @@ const loadRecent = (token: string) => listCreditTransactions(token, 1)
 
 /** This month's points, monitors and X posts from GET /usage, and the latest point transactions. */
 function AccountUsage() {
+  const locale = useLocale()
   const t = useT()
   const tu = t.usage
   const pick = usePick()
@@ -68,7 +69,7 @@ function AccountUsage() {
         {!recent.error && (
           <ul className={cn(cardStyles, "divide-y divide-border text-sm")}>
             {rows.map((item) => {
-              const description = creditNote(item)
+              const description = creditNote(item, locale)
               return (
                 <li key={item.id} className="flex items-center justify-between gap-4 px-4 py-3">
                   <span className="min-w-0">

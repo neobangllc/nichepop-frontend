@@ -11,6 +11,7 @@ import { ReportView } from "@/components/daily-reports/report-view"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { EmptyState, ErrorState, LoadingState } from "@/components/workspace/resource-states"
+import { useAccount } from "@/hooks/use-account"
 import { useMonitorRun, useMonitorRuns, useReportMonitor, useReportMonitors, useWaitFor } from "@/hooks/use-report-monitors"
 import type { SectionKey } from "@/lib/api/daily-reports"
 import {
@@ -34,9 +35,11 @@ import {
 } from "@/lib/api/report-monitors"
 import { parseMonitorPrefill } from "@/lib/data/ask-intents"
 import { DEMO_MODE } from "@/lib/demo"
+import { monitorRoom } from "@/lib/monitor-limit"
 import type { Dictionary } from "@/lib/i18n/en"
 import { cn } from "@/lib/utils"
 import { MonitorForm, newMonitorSettings } from "./monitor-form"
+import { MonitorLimitPanel, NewMonitorLink } from "./monitor-limit"
 
 type Words = Dictionary["reportMonitors"]
 
@@ -105,6 +108,7 @@ const kindOf = (run: MonitorRun): RunKind => (isRunning(run) ? "running" : run.s
 
 /** "Run now", pause or resume, edit and delete; delete asks once more in place. "Run now" waits while a run is going. */
 function MonitorActions({ monitor, running, onChanged, onDeleted, onRan }: { monitor: ReportMonitor; running: boolean; onChanged: () => void; onDeleted: () => void; onRan: (run: MonitorRun) => void }) {
+  const { refresh: refreshAccount } = useAccount()
   const t = useT().reportMonitors
   const locale = useLocale()
   const [busy, setBusy] = useState(false)
@@ -150,6 +154,8 @@ function MonitorActions({ monitor, running, onChanged, onDeleted, onRan }: { mon
             setProblem(null)
             try {
               onRan(await runMonitorNow(monitor.id))
+              // The run is charged when it starts: the sidebar's points change now, not when it ends (#60).
+              void refreshAccount()
             } catch (error) {
               const code = limitCode(error)
               setProblem(code === "INSUFFICIENT_CREDITS" ? { message: t.form.errors.noCredits } : code === "MONITOR_LIMIT" ? { message: t.runNeedsPlan } : { error })
@@ -276,10 +282,10 @@ function MonitorList({ list }: { list: ReturnType<typeof useReportMonitors> }) {
           title={t.emptyTitle}
           text={t.emptyText}
           action={
-            <Link href="/monitors/new" className={cn(buttonStyles.primary, "h-9")}>
+            <NewMonitorLink limits={limits} className={cn(buttonStyles.primary, "h-9")}>
               <Plus className="h-4 w-4" />
               {t.newMonitor}
-            </Link>
+            </NewMonitorLink>
           }
         />
       ) : (
@@ -309,10 +315,10 @@ export function MonitorsPage() {
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{t.intro}</p>
           </div>
           {!empty && (
-            <Link href="/monitors/new" className={cn(buttonStyles.primary, "h-10 shrink-0")}>
+            <NewMonitorLink limits={list.data?.limits} className={cn(buttonStyles.primary, "h-10 shrink-0")}>
               <Plus className="h-4 w-4" />
               {t.newMonitor}
-            </Link>
+            </NewMonitorLink>
           )}
         </header>
 
@@ -692,27 +698,33 @@ function NewMonitor() {
   const list = useReportMonitors()
   const [link] = useState(() => settingsFromLink(new URLSearchParams(params.toString())))
   const [initial] = useState(() => newMonitorSettings(locale, link.prefill))
-  // Said before the reader fills the form in, not only when the save is refused.
+  // With no room for another monitor the page says so instead of the form (#60): nothing to fill in only to be refused.
+  // A failed read shows the form; the save is checked anyway.
   const limits = list.data?.limits
-  const atLimit = Boolean(limits && limits.monitors >= 0 && limits.used >= limits.monitors)
+  const full = monitorRoom(limits) !== "room"
 
   return (
     <Frame title={t.form.newTitle} intro={t.intro}>
       <div className="space-y-5">
         <BackLink href="/monitors">{t.back}</BackLink>
-        {atLimit && limits && <MonitorLimitNotice max={limits.monitors} />}
-        <MonitorForm
-          initial={initial}
-          isNew
-          readAtOnce={link.fromAsk}
-          noMonitors={limits?.monitors === 0}
-          minIntervalHours={list.data?.limits.min_interval_hours}
-          cancelHref="/monitors"
-          onSubmit={async (settings) => {
-            const created = await createMonitor(settings)
-            router.push(`/monitors/${encodeURIComponent(created.id)}`)
-          }}
-        />
+        {list.loading && !list.data ? (
+          <LoadingState />
+        ) : full && limits ? (
+          <MonitorLimitPanel limits={limits} />
+        ) : (
+          <MonitorForm
+            initial={initial}
+            isNew
+            readAtOnce={link.fromAsk}
+            noMonitors={limits?.monitors === 0}
+            minIntervalHours={list.data?.limits.min_interval_hours}
+            cancelHref="/monitors"
+            onSubmit={async (settings) => {
+              const created = await createMonitor(settings)
+              router.push(`/monitors/${encodeURIComponent(created.id)}`)
+            }}
+          />
+        )}
       </div>
     </Frame>
   )
