@@ -28,7 +28,7 @@ export default function AffiliateMarketingUseCasePage() {
 
           {/* Header */}
           <div className="text-center space-y-6 mb-16">
-            <Badge className="bg-card text-success border-border px-4 py-1.5 backdrop-blur-sm">
+            <Badge className="rounded-md bg-card text-success border-border px-4 py-1.5 backdrop-blur-sm">
               For Affiliate Marketers
             </Badge>
 
@@ -41,7 +41,7 @@ export default function AffiliateMarketingUseCasePage() {
             </p>
 
             <Link href="/pricing">
-              <Button size="lg" className="bg-primary hover:bg-primary text-primary-foreground font-bold text-base px-8 py-5 rounded-xl hover:-translate-y-0.5 transition-all duration-200">
+              <Button variant="flat" size="lg" className="bg-primary hover:bg-primary text-primary-foreground font-bold text-base px-8 py-5 rounded-xl hover:-translate-y-0.5 transition-all duration-200">
                 Start Finding Products
                 <ArrowRight className="ml-2 h-5 w-5" />
               </Button>
@@ -49,7 +49,7 @@ export default function AffiliateMarketingUseCasePage() {
           </div>
 
           {/* The Challenge */}
-          <Card className="mb-16 border border-red-200 bg-danger-soft">
+          <Card className="shadow-sm mb-16 border border-red-200 bg-danger-soft">
             <CardHeader>
               <CardTitle className="text-2xl text-foreground font-bold">The Affiliate Marketer's Challenge</CardTitle>
             </CardHeader>
@@ -70,7 +70,7 @@ export default function AffiliateMarketingUseCasePage() {
             </h2>
 
             <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
-              <Card className="border-border hover:border-success/30 transition-all duration-300 hover:shadow-xl bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border hover:border-success/30 transition-all duration-300 hover:shadow-xl bg-card backdrop-blur-sm">
                 <CardHeader>
                   <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary-soft mb-4">
                     <DollarSign className="h-6 w-6 text-primary" />
@@ -82,7 +82,7 @@ export default function AffiliateMarketingUseCasePage() {
                 </CardHeader>
               </Card>
 
-              <Card className="border-border hover:border-primary/40 transition-all duration-300 hover:shadow-xl bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border hover:border-primary/40 transition-all duration-300 hover:shadow-xl bg-card backdrop-blur-sm">
                 <CardHeader>
                   <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary-soft mb-4">
                     <TrendingUp className="h-6 w-6 text-primary" />
@@ -94,7 +94,7 @@ export default function AffiliateMarketingUseCasePage() {
                 </CardHeader>
               </Card>
 
-              <Card className="border-border hover:border-success/30 transition-all duration-300 hover:shadow-xl bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border hover:border-success/30 transition-all duration-300 hover:shadow-xl bg-card backdrop-blur-sm">
                 <CardHeader>
                   <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary-soft mb-4">
                     <Target className="h-6 w-6 text-primary" />
@@ -106,7 +106,7 @@ export default function AffiliateMarketingUseCasePage() {
                 </CardHeader>
               </Card>
 
-              <Card className="border-border hover:border-primary/40 transition-all duration-300 hover:shadow-xl bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border hover:border-primary/40 transition-all duration-300 hover:shadow-xl bg-card backdrop-blur-sm">
                 <CardHeader>
                   <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary-soft mb-4">
                     <Zap className="h-6 w-6 text-primary" />
@@ -127,7 +127,7 @@ export default function AffiliateMarketingUseCasePage() {
             </h2>
 
             <div className="space-y-6">
-              <Card className="border-border bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm">
                 <CardHeader>
                   <CardTitle className="flex items-center gap-3 text-foreground font-bold">
                     <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-white text-sm font-bold">1</span>
@@ -141,7 +141,7 @@ export default function AffiliateMarketingUseCasePage() {
                 </CardContent>
               </Card>
 
-              <Card className="border-border bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm">
                 <CardHeader>
                   <CardTitle className="flex items-center gap-3 text-foreground font-bold">
                     <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-white text-sm font-bold">2</span>
@@ -155,7 +155,7 @@ export default function AffiliateMarketingUseCasePage() {
                 </CardContent>
               </Card>
 
-              <Card className="border-border bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm">
                 <CardHeader>
                   <CardTitle className="flex items-center gap-3 text-foreground font-bold">
                     <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-white text-sm font-bold">3</span>
@@ -169,7 +169,7 @@ export default function AffiliateMarketingUseCasePage() {
                 </CardContent>
               </Card>
 
-              <Card className="border-border bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm">
                 <CardHeader>
                   <CardTitle className="flex items-center gap-3 text-foreground font-bold">
                     <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-white text-sm font-bold">4</span>
@@ -186,7 +186,7 @@ export default function AffiliateMarketingUseCasePage() {
           </div>
 
           {/* Case Study */}
-          <Card className="mb-16 border border-green-200 bg-success-soft">
+          <Card className="shadow-sm mb-16 border border-green-200 bg-success-soft">
             <CardHeader>
               <CardTitle className="text-2xl text-foreground font-bold">Success Story: Fitness Affiliate</CardTitle>
             </CardHeader>
@@ -277,7 +277,7 @@ export default function AffiliateMarketingUseCasePage() {
             </h2>
 
             <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-              <Card className="border-border bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm">
                 <CardHeader>
                   <CardTitle className="text-lg text-foreground font-bold">Product Reviews</CardTitle>
                   <CardDescription className="space-y-2">
@@ -288,7 +288,7 @@ export default function AffiliateMarketingUseCasePage() {
                 </CardHeader>
               </Card>
 
-              <Card className="border-border bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm">
                 <CardHeader>
                   <CardTitle className="text-lg text-foreground font-bold">Comparisons</CardTitle>
                   <CardDescription className="space-y-2">
@@ -299,7 +299,7 @@ export default function AffiliateMarketingUseCasePage() {
                 </CardHeader>
               </Card>
 
-              <Card className="border-border bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm">
                 <CardHeader>
                   <CardTitle className="text-lg text-foreground font-bold">Best Lists</CardTitle>
                   <CardDescription className="space-y-2">
@@ -310,7 +310,7 @@ export default function AffiliateMarketingUseCasePage() {
                 </CardHeader>
               </Card>
 
-              <Card className="border-border bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm">
                 <CardHeader>
                   <CardTitle className="text-lg text-foreground font-bold">Buying Guides</CardTitle>
                   <CardDescription className="space-y-2">
@@ -321,7 +321,7 @@ export default function AffiliateMarketingUseCasePage() {
                 </CardHeader>
               </Card>
 
-              <Card className="border-border bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm">
                 <CardHeader>
                   <CardTitle className="text-lg text-foreground font-bold">Discount/Deal Keywords</CardTitle>
                   <CardDescription className="space-y-2">
@@ -332,7 +332,7 @@ export default function AffiliateMarketingUseCasePage() {
                 </CardHeader>
               </Card>
 
-              <Card className="border-border bg-card backdrop-blur-sm">
+              <Card className="shadow-sm border-border bg-card backdrop-blur-sm">
                 <CardHeader>
                   <CardTitle className="text-lg text-foreground font-bold">Problem-Solution</CardTitle>
                   <CardDescription className="space-y-2">
@@ -357,7 +357,7 @@ export default function AffiliateMarketingUseCasePage() {
                 Join successful affiliate marketers who use NichePop to find profitable keywords and products
               </p>
               <Link href="/reports">
-                <Button size="lg" className="bg-primary hover:bg-primary text-primary-foreground font-bold text-lg px-10 py-6 rounded-xl hover:-translate-y-0.5 transition-all duration-200">
+                <Button variant="flat" size="lg" className="bg-primary hover:bg-primary text-primary-foreground font-bold text-lg px-10 py-6 rounded-xl hover:-translate-y-0.5 transition-all duration-200">
                   Start Free Trial
                   <ArrowRight className="ml-2 h-5 w-5" />
                 </Button>

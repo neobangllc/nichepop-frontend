@@ -81,20 +81,20 @@ export function UserMenu({ variant = "icon", side, className }: UserMenuProps) {
     switch (plan) {
       case "premium":
         return (
-          <Badge className="bg-rose-600 text-white text-xs">
+          <Badge className="rounded-md bg-rose-600 text-white text-xs">
             <Crown className="h-3 w-3 mr-1" />
             {planName}
           </Badge>
         )
       case "pro":
         return (
-          <Badge className="bg-indigo-600 text-white text-xs">
+          <Badge className="rounded-md bg-indigo-600 text-white text-xs">
             <TrendingUp className="h-3 w-3 mr-1" />
             {planName}
           </Badge>
         )
       default:
-        return <Badge variant="secondary" className="text-xs">{planName}</Badge>
+        return <Badge variant="secondary" className="rounded-md text-xs">{planName}</Badge>
     }
   }
 
@@ -180,7 +180,7 @@ export function UserMenu({ variant = "icon", side, className }: UserMenuProps) {
               <CreditCard className="h-4 w-4 text-indigo-600" />
               <span className="text-sm font-medium">{t.points}</span>
             </div>
-            <Badge className="bg-indigo-600 text-white">{usage ? usage.credits.balance : "…"}</Badge>
+            <Badge className="rounded-md bg-indigo-600 text-white">{usage ? usage.credits.balance : "…"}</Badge>
           </Link>
         </div>
 
@@ -222,7 +222,7 @@ export function UserMenu({ variant = "icon", side, className }: UserMenuProps) {
             <Gift className="mr-2 h-4 w-4" />
           )}
           <span aria-live="polite">{copying ? t.copying : copied ? t.copied : t.invite}</span>
-          <Badge variant="secondary" className="ml-auto text-xs">{t.inviteReward}</Badge>
+          <Badge variant="secondary" className="rounded-md ml-auto text-xs">{t.inviteReward}</Badge>
         </DropdownMenuItem>
         {copyFailed && <p role="alert" className="px-2 py-1.5 text-xs text-destructive">{t.copyFailed}</p>}
 

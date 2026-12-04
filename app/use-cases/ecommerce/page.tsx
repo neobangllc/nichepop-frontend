@@ -15,7 +15,7 @@ export default function EcommerceUseCasePage() {
       <main className="pt-24 pb-20 px-4 sm:px-6 lg:px-8">
         <div className="container mx-auto max-w-6xl">
           <div className="text-center space-y-6 mb-16">
-            <Badge className="bg-card text-orange-400 border-border px-4 py-1.5 backdrop-blur-sm">
+            <Badge className="rounded-md bg-card text-orange-400 border-border px-4 py-1.5 backdrop-blur-sm">
               For E-commerce Sellers
             </Badge>
             <h1 className="text-4xl sm:text-5xl font-semibold tracking-tight text-foreground">
@@ -25,12 +25,12 @@ export default function EcommerceUseCasePage() {
               Discover profitable products, optimize your listings, and increase sales with data-driven keyword research.
             </p>
             <Link href="/pricing">
-              <Button size="lg" className="bg-primary hover:bg-primary text-primary-foreground font-bold text-base px-8 py-5 rounded-xl hover:-translate-y-0.5 transition-all duration-200">
+              <Button variant="flat" size="lg" className="bg-primary hover:bg-primary text-primary-foreground font-bold text-base px-8 py-5 rounded-xl hover:-translate-y-0.5 transition-all duration-200">
                 Start Free <ArrowRight className="ml-2 h-5 w-5" />
               </Button>
             </Link>
           </div>
-          <Card className="p-8 border-border bg-card backdrop-blur-sm">
+          <Card className="shadow-sm p-8 border-border bg-card backdrop-blur-sm">
             <CardHeader>
               <CardTitle className="flex items-center gap-3 text-foreground font-bold">
                 <ShoppingCart className="h-6 w-6 text-primary" />

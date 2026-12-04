@@ -291,6 +291,11 @@
   .btn:hover .btn__arrow {
     transform: translateX(3px);
   }
+  /* <Button loading> (components/ui/button.tsx): the spinner stands in for the
+     button's own icons, as the hand-written buttons swap them. */
+  [data-slot="button"][data-loading] > svg:not([data-button-spinner]) {
+    display: none;
+  }
 
   .btn--lg {
     --btn-depth: 4px;

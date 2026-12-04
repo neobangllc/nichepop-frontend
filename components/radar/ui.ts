@@ -2,6 +2,8 @@ import { cn } from "@/lib/utils"
 
 // Shared control styles for the workspace. Buttons are the Hum `.btn` system from
 // app/globals.css: primary = pear push (one per screen), secondary = soft, ghost = text.
+// New code uses the shadcn components instead (<Button>, <Card>, <Input>), which carry the
+// same look; these stay until the pages move over (docs/ui-components.md).
 export const buttonStyles = {
   primary: "btn",
   secondary: "btn btn--soft",

@@ -27,10 +27,10 @@ export function RelatedArticles({ articles, title = "Related Articles" }: Relate
       <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
         {articles.map((article) => (
           <Link key={article.href} href={article.href}>
-            <Card className="h-full border-border/50 hover:border-indigo-500/50 transition-all duration-300 hover:shadow-lg cursor-pointer">
+            <Card className="shadow-sm h-full border-border/50 hover:border-indigo-500/50 transition-all duration-300 hover:shadow-lg cursor-pointer">
               <CardHeader>
                 <div className="flex items-center gap-2 mb-2">
-                  <Badge variant="outline" className="text-xs">
+                  <Badge variant="outline" className="rounded-md text-xs">
                     {article.category}
                   </Badge>
                   <span className="text-xs text-muted-foreground flex items-center gap-1">

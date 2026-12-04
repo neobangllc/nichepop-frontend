@@ -20,7 +20,7 @@ export function PricingModal({ open, onOpenChange, feature }: PricingModalProps)
       <DialogContent className="max-w-[90vw] lg:max-w-[80vw] xl:max-w-[1200px] max-h-[90vh] overflow-y-auto">
         <DialogHeader className="space-y-4 pb-6">
           <div className="flex items-center justify-center">
-            <Badge className="border-primary/20 bg-primary-soft px-4 py-1.5 text-primary">
+            <Badge className="rounded-md border-primary/20 bg-primary-soft px-4 py-1.5 text-primary">
               <Sparkles className="h-3.5 w-3.5 mr-1.5" />
               {t.badge}
             </Badge>

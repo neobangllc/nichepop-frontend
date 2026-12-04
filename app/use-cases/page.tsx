@@ -68,7 +68,7 @@ export default function UseCasesPage() {
         <div className="container mx-auto max-w-6xl">
           {/* Header */}
           <div className="text-center space-y-6 mb-16">
-            <Badge className="bg-card text-success border-border px-4 py-1.5 backdrop-blur-sm">
+            <Badge className="rounded-md bg-card text-success border-border px-4 py-1.5 backdrop-blur-sm">
               Use Cases
             </Badge>
 
@@ -87,7 +87,7 @@ export default function UseCasesPage() {
               const Icon = useCase.icon
               return (
                 <Link key={useCase.slug} href={`/use-cases/${useCase.slug}`}>
-                  <Card className="h-full border-border hover:border-primary/40 transition-all duration-300 hover:shadow-2xl hover:-translate-y-2 cursor-pointer bg-card backdrop-blur-sm">
+                  <Card className="shadow-sm h-full border-border hover:border-primary/40 transition-all duration-300 hover:shadow-2xl hover:-translate-y-2 cursor-pointer bg-card backdrop-blur-sm">
                     <CardHeader>
                       <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary-soft mb-4">
                         <Icon className="h-6 w-6 text-primary" />
@@ -131,7 +131,7 @@ export default function UseCasesPage() {
                 No matter your industry or niche, NichePop helps you discover profitable keyword opportunities
               </p>
               <Link href="/reports">
-                <Button size="lg" className="bg-primary hover:bg-primary text-primary-foreground font-bold text-lg px-10 py-6 rounded-xl hover:-translate-y-0.5 transition-all duration-200">
+                <Button variant="flat" size="lg" className="bg-primary hover:bg-primary text-primary-foreground font-bold text-lg px-10 py-6 rounded-xl hover:-translate-y-0.5 transition-all duration-200">
                   Start Free
                   <ArrowRight className="ml-2 h-5 w-5" />
                 </Button>

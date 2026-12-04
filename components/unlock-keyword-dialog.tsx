@@ -140,6 +140,7 @@ export function UnlockKeywordDialog({
             Cancel
           </Button>
           <Button
+            variant="flat"
             onClick={handleConfirm}
             disabled={(!isUnauthenticated && !hasEnoughCredits) || isUnlocking}
             className="bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500"

@@ -463,6 +463,7 @@ export function RisingKeywords({ showResults = false }: RisingKeywordsProps) {
                             </div>
                           )}
                           <Button
+                            variant="flat"
                             size="sm"
                             className="bg-primary hover:bg-primary-hover text-primary-foreground font-semibold cursor-pointer h-8 text-xs px-3"
                             onClick={(e) => {
