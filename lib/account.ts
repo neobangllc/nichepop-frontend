@@ -68,7 +68,13 @@ const SOURCES: Record<string, Copy> = {
   agent_run: { en: "AI analysis", zh: "AI 分析" },
   agent_reply: { en: "AI analyst reply", zh: "AI 分析师回答" },
   mcp_tool: { en: "Data lookup via API", zh: "通过 API 查询数据" },
+  // Charges named by backend internal/plans (Source(use)): a report, a monitor run, a question to the AI.
+  report: { en: "Report", zh: "报告" },
+  monitor_run: { en: "Monitor run", zh: "监控运行" },
+  ask: { en: "Ask AI", zh: "问 AI" },
 }
+
+const PLAN_CHARGES = ["report", "monitor_run", "ask"]
 
 /** Where a credit transaction came from, NichePop's sources first. */
 export function creditSource(row: Pick<CreditTransaction, "source" | "kind" | "actor_id">): Copy {
@@ -81,5 +87,11 @@ export function creditSource(row: Pick<CreditTransaction, "source" | "kind" | "a
 
 /** The transaction's note, without the API's English labels for monthly points and replies. */
 export function creditNote(row: Pick<CreditTransaction, "source" | "kind" | "actor_id" | "reason">): string {
-  return row.source === "monthly_credits" || row.source === "agent_reply" ? "" : creditDescription(row)
+  if (row.source === "monthly_credits" || row.source === "agent_reply") return ""
+  // Charges for a report or a monitor run read "Monitor run · <name>" in English: the source already says what, so the name is the note.
+  if (row.kind === "consume" && PLAN_CHARGES.includes(row.source)) {
+    const at = row.reason.indexOf(" · ")
+    if (at >= 0) return row.reason.slice(at + 3).trim()
+  }
+  return creditDescription(row)
 }

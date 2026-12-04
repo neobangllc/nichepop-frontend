@@ -278,7 +278,7 @@ export const zh: Dictionary = {
     placeholder: '随便问…',
     inputLabel: '消息',
     send: '发送',
-    costHint: (n: number | null, reply: number) => `普通回答约 ${reply} 点 · 报告会先确认 · 剩余 ${n === null ? '…' : n} 点`,
+    costHint: (n: number | null | undefined, reply: number) => `普通回答约 ${reply} 点 · 报告会先确认${n === undefined ? '' : ` · 剩余 ${n === null ? '…' : n} 点`}`,
     todayTitle: '今天的重点',
     todayTrend: (keyword: string, h: number) => `“${keyword}” ${h} 小时前出现，值得做吗？`,
     todayPosts: (n: number, name: string) => `${name} 有 ${n} 条高意图帖子`,

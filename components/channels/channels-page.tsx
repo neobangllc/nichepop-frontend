@@ -329,11 +329,16 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
       {active ? (
         <>
           <dl className="space-y-2 rounded-lg bg-paper-2 px-4 py-3.5 ring-1 ring-rule">
-            <Row label={t.group}>{b.chat_name || b.chat_id}</Row>
+            {/* chat_name is the group's own name from Feishu's group list (backend internal/feishu); there is no organisation name to show (#57). */}
+            <Row label={t.group}>
+              <span>{b.chat_name || b.chat_id}</span>
+              {b.chat_name && b.chat_id && <span className="ml-2 font-mono text-[11px] font-normal text-muted-foreground">{b.chat_id}</span>}
+            </Row>
             <Row label={t.app}>
               <span className="font-mono text-[13px]">{b.app_id}</span>
             </Row>
           </dl>
+          <p className="-mt-3 text-xs leading-relaxed text-muted-foreground">{t.groupNote}</p>
           {picking && (
             <div className="space-y-2">
               <p className="text-sm font-semibold text-foreground">{t.pickTitle}</p>

@@ -1,0 +1,29 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { creditNote, creditSource } from "../lib/account";
+
+// The usage page names where points went (#57): the charges backend internal/plans makes have words, not codes.
+
+test("the charges of backend internal/plans are named in both languages", () => {
+  const named = (source: string) => creditSource({ source, kind: "consume", actor_id: undefined });
+  assert.deepEqual(named("monitor_run"), { en: "Monitor run", zh: "监控运行" });
+  assert.deepEqual(named("report"), { en: "Report", zh: "报告" });
+  assert.deepEqual(named("ask"), { en: "Ask AI", zh: "问 AI" });
+  assert.deepEqual(creditSource({ source: "monthly_credits", kind: "grant", actor_id: undefined }), { en: "Monthly plan points", zh: "每月套餐点数" });
+  for (const source of ["monitor_run", "report", "ask", "agent_reply", "agent_run", "mcp_tool"]) {
+    assert.notEqual(named(source).zh, source, source);
+  }
+});
+
+test("a returned charge reads as a return, whatever it was for", () => {
+  assert.equal(creditSource({ source: "monitor_run", kind: "refund", actor_id: undefined }).zh, "积分退回");
+});
+
+test("a report or monitor run charge is noted by what it was for, without the API's English label", () => {
+  const row = (source: string, reason: string, kind = "consume") => ({ source, kind, actor_id: undefined, reason });
+  assert.equal(creditNote(row("monitor_run", "Monitor run · PagePulse")), "PagePulse");
+  assert.equal(creditNote(row("monitor_run", "Scheduled report · PagePulse · 竞品")), "PagePulse · 竞品");
+  assert.equal(creditNote(row("report", "Report · Notion")), "Notion");
+  assert.equal(creditNote(row("report", "custom note")), "custom note");
+  assert.equal(creditNote(row("agent_reply", "AI analyst reply")), "");
+});

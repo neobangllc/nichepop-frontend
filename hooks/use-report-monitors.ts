@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useLocale } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
 import { useResource } from "@/hooks/use-resource"
+import { getFeishuBinding } from "@/lib/api/channels"
+import { channelStates } from "@/lib/monitor-channels"
 import { countMisses, getMonitor, getRun, listMonitors, listRuns, POLL_MISS_LIMIT, RUN_POLL_MS, type MonitorRun, type PollOutcome } from "@/lib/api/report-monitors"
 import { DEMO_MODE } from "@/lib/demo"
 
@@ -19,6 +21,19 @@ export function useReportMonitors() {
   const locale = useLocale()
   const load = useCallback(() => listMonitors(locale), [locale])
   return useResource(useSignedIn() ? load : null)
+}
+
+/** Which push channels can deliver for this account (#57): Feishu with a connected group, email with an address. */
+export function useMonitorChannelStates() {
+  const { ready, user } = useAccount()
+  const signedIn = useSignedIn()
+  const feishu = useResource(signedIn ? getFeishuBinding : null)
+  // A demo has no account: its email goes to the example address the channels page shows.
+  const email = DEMO_MODE && !user ? "you@example.com" : !ready ? undefined : (user?.email ?? null)
+  return useMemo(
+    () => channelStates({ binding: feishu.loading ? undefined : feishu.data, bindingError: feishu.error, email }),
+    [feishu.loading, feishu.data, feishu.error, email],
+  )
 }
 
 /** One monitor; data null when there is no such monitor. */
