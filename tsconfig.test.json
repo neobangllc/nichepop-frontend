@@ -44,6 +44,7 @@
     "lib/format.ts",
     "lib/pricing-subscription-cache.ts",
     "lib/data/chat-list.ts",
+    "lib/data/open-conversation.ts",
     "tests/**/*.ts"
   ],
   "exclude": [

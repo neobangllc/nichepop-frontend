@@ -3,11 +3,12 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { CalendarClock, Lightbulb, Map, MessageSquare, MoreHorizontal, Package, Pencil, Search, Trash2 } from "lucide-react"
+import { CalendarClock, Lightbulb, Loader2, Map, MessageSquare, MoreHorizontal, Package, Pencil, Search, Trash2 } from "lucide-react"
 import { useT } from "@/components/i18n/locale-provider"
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import type { Conversation } from "@/lib/data/chat"
+import { deleteWaitsForServer } from "@/lib/data/chat-list"
 import { cn } from "@/lib/utils"
 import { useChatStore } from "./chat-store"
 
@@ -64,6 +65,9 @@ function ChatRow({
   const [renaming, setRenaming] = useState(false)
   const [name, setName] = useState("")
   const [confirming, setConfirming] = useState(false)
+  // Deleting the open chat, or one still answering: the dialog waits for the server and says when it refused.
+  const [busy, setBusy] = useState(false)
+  const [refused, setRefused] = useState(false)
   const title = conversationTitle(conversation, t.ask.starters, tw.newChat)
   const shape = "flex items-center gap-2 rounded-full py-1.5 pl-3 text-sm"
 
@@ -76,14 +80,29 @@ function ChatRow({
     // The new name shows at once; the old one comes back if the account refuses.
     renameConversation(conversation.id, next).catch(() => onFailed({ id: conversation.id, kind: "rename" }))
   }
-  const remove = () => {
+  const remove = async () => {
     const id = conversation.id
-    setConfirming(false)
     onFailed(null)
-    // The row leaves at once (and the chat, if it is the open one); it comes back if the account refuses.
-    onDeleted(id)
+    if (deleteWaitsForServer(conversation, active ? id : null)) {
+      // The reader stays where they are until the server has deleted it (it refuses one still answering).
+      setBusy(true)
+      setRefused(false)
+      try {
+        await removeConversation(id, { waitForServer: true })
+        setConfirming(false)
+        onDeleted(id)
+      } catch {
+        setRefused(true)
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
+    // Any other: the row leaves at once and comes back if the account refuses.
+    setConfirming(false)
     removeConversation(id).catch(() => onFailed({ id, kind: "delete" }))
   }
+
 
   return (
     <li className="group relative">
@@ -141,7 +160,10 @@ function ChatRow({
               </DropdownMenuItem>
               <DropdownMenuItem
                 className="cursor-pointer text-destructive focus:text-destructive"
-                onSelect={() => setConfirming(true)}
+                onSelect={() => {
+                  setRefused(false)
+                  setConfirming(true)
+                }}
               >
                 <Trash2 className="h-4 w-4 text-destructive" />
                 {tw.delete}
@@ -153,21 +175,22 @@ function ChatRow({
 
       {failed && (
         <p role="alert" className="px-3 pb-1 pt-0.5 text-xs text-destructive">
-          {failed === "rename" ? tw.renameFailed : tw.deleteFailed}
+          {failed === "rename" ? tw.renameFailed : tw.deleteRestored}
         </p>
       )}
 
-      <AlertDialog open={confirming} onOpenChange={setConfirming}>
+      <AlertDialog open={confirming} onOpenChange={(open) => !busy && setConfirming(open)}>
         <AlertDialogContent className="radar-theme max-w-md bg-paper">
           <AlertDialogHeader>
             <AlertDialogTitle>{tw.deleteConfirm}</AlertDialogTitle>
-            <AlertDialogDescription>{tw.deleteText(title)}</AlertDialogDescription>
+            <AlertDialogDescription>{refused ? tw.deleteFailed : tw.deleteText(title)}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <button type="button" onClick={() => setConfirming(false)} className="btn btn--soft h-9">
+            <button type="button" onClick={() => setConfirming(false)} disabled={busy} className="btn btn--soft h-9">
               {tw.cancel}
             </button>
-            <button type="button" onClick={remove} className="btn btn--soft h-9 text-destructive">
+            <button type="button" onClick={() => void remove()} disabled={busy} className="btn btn--soft h-9 text-destructive">
+              {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {tw.delete}
             </button>
           </AlertDialogFooter>

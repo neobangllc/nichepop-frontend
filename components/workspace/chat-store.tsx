@@ -6,8 +6,9 @@ import { useLocale } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
 import { deleteConversation, getConversation, listConversations, listMessages, renameConversation as renameOnAccount, type StreamOptions } from "@/lib/api/agent"
 import { getReport } from "@/lib/api/reports"
-import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversations, messagesFromServer, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
-import { changeListFirst, CHAT_LIST_ROOT, chatListKey, chatListQueryOptions, forgetChatLists, removeFromList, renameInList, summariesFromPage, writeChatListCache, type ChatSummary } from "@/lib/data/chat-list"
+import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversations, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
+import { changeListFirst, CHAT_LIST_ROOT, chatListKey, chatListQueryOptions, forgetChatLists, removeAfterServer, removeFromList, renameInList, summariesFromPage, withoutDeleted, writeChatListCache, type ChatSummary } from "@/lib/data/chat-list"
+import { loadSavedConversation } from "@/lib/data/open-conversation"
 import { RunFollowers } from "@/lib/data/run-followers"
 import { DEMO_MODE } from "@/lib/demo"
 import { CHAT_KEY, CHAT_REMOVED_KEY } from "@/lib/storageKeys"
@@ -30,9 +31,10 @@ interface ChatStore {
   updateConversation: (id: string, update: (messages: ChatMessage[]) => ChatMessage[]) => void
   /**
    * Deletes a conversation: on the account for a real build (the API refuses while it is answering), in this browser for a demo.
-   * It leaves the list at once; when the account refuses, it comes back and this rejects.
+   * It leaves the list at once and comes back when the account refuses (this rejects then); with `waitForServer`
+   * (the one being read, or one still answering) it stays until the account has deleted it.
    */
-  removeConversation: (id: string) => Promise<void>
+  removeConversation: (id: string, options?: { waitForServer?: boolean }) => Promise<void>
   /** Gives a conversation a name; an empty one goes back to its first question. Shown at once; when the account refuses, the old name comes back and this rejects. */
   renameConversation: (id: string, title: string) => Promise<void>
   /** Fetches a saved conversation's messages the first time it is opened. Rejects when it cannot be read. */
@@ -81,7 +83,11 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
   const [removed, setRemoved] = useState<string[]>([])
   // Real builds: conversations being deleted, out of the list until the account answers.
   const [removing, setRemoving] = useState<string[]>([])
+  // Conversations the backend deleted with a refusal: kept out of the list even if a list read before that brings them back.
+  const [gone, setGone] = useState<string[]>([])
   const opening = useRef(new Map<string, Promise<void>>())
+  // Goes up whenever the account changes (or signs out), so a conversation still being read for the previous one is dropped.
+  const accountTurn = useRef(0)
   // Conversations the backend deleted when it refused their first message: never read (they are gone).
   const deleted = useRef(new Set<string>())
 
@@ -106,13 +112,16 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
     setCustomFor(token)
     setCustom([])
     setRemoving([])
+    setGone([])
   }
   useEffect(() => {
     if (DEMO_MODE || !token) return
     const followers = runs.current
     const pending = opening.current
+    const turn = accountTurn
     return () => {
       // Signing out, or another account: its conversations leave with it.
+      turn.current++
       pending.clear()
       followers.closeAll()
     }
@@ -121,7 +130,8 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
   // The saved list, kept per account (its user id): shown at once from this browser's copy, then read again.
   const owner = !DEMO_MODE && isAuthenticated ? session?.user.id || "" : ""
   const listQuery = useQuery(chatListQueryOptions(owner, browserStorage, async () => summariesFromPage((await listConversations({ limit: HISTORY_LIMIT })).items)))
-  const listed = owner ? listQuery.data : undefined
+  const fetched = owner ? listQuery.data : undefined
+  const listed = useMemo(() => withoutDeleted(fetched, gone), [fetched, gone])
   useEffect(() => {
     if (owner && listed) writeChatListCache(browserStorage(), owner, listed)
   }, [owner, listed])
@@ -157,21 +167,12 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
       if (known && !known.remote) return Promise.resolve()
       const running = opening.current.get(id)
       if (running) return running
+      // The account it is opened for: what comes back after another one signed in is dropped.
+      const account = accountTurn.current
       const load = (async () => {
-        // The conversation itself too: its title (the list may not have arrived yet) and a run still going.
-        const [detail, saved] = await Promise.all([getConversation(id), listMessages(id)])
-        const messages = messagesFromServer(saved)
-        // A report message carries its id; the body is read separately, and one that cannot be read is left out.
-        const filled = await Promise.all(
-          messages.map(async (message) => {
-            if (message.role !== "report" || !message.reportId || message.report) return message
-            try {
-              return { ...message, report: (await getReport(message.reportId)).report }
-            } catch {
-              return { ...message, status: "failed" as const, error: { code: "generic" } }
-            }
-          }),
-        )
+        const loaded = await loadSavedConversation(id, { getConversation, listMessages, getReport }, () => accountTurn.current === account)
+        if (!loaded) return
+        const { detail, saved, messages: filled } = loaded
         setCustom((prev) => {
           const base = prev.find((c) => c.id === id)
           // The reader may have asked something here while the messages were on their way: keep what was added.
@@ -198,12 +199,14 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
   }, [custom])
 
   const removeConversation = useCallback(
-    async (id: string) => {
-      if (!DEMO_MODE) {
-        // Out of the list at once; back where it was when the account refuses (it is still answering, say).
+    async (id: string, { waitForServer = false } = {}) => {
+      if (!DEMO_MODE && waitForServer) {
+        await removeAfterServer(client, owner, id, () => deleteConversation(id))
+      } else if (!DEMO_MODE) {
+        // Out of the list at once; back where it was when the account refuses.
         setRemoving((prev) => [...prev, id])
         try {
-          await changeListFirst(client, owner, (list) => removeFromList(list, id), () => deleteConversation(id))
+          await changeListFirst(client, owner, id, (list) => removeFromList(list, id), () => deleteConversation(id))
         } finally {
           setRemoving((prev) => prev.filter((c) => c !== id))
         }
@@ -240,7 +243,7 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
       })
       if (DEMO_MODE) return
       try {
-        await changeListFirst(client, owner, (list) => renameInList(list, id, name), () => renameOnAccount(id, name ?? ""))
+        await changeListFirst(client, owner, id, (list) => renameInList(list, id, name), () => renameOnAccount(id, name ?? ""))
       } catch (error) {
         // The old name comes back, unless it has been renamed again since.
         if (before) setCustom((prev) => prev.map((c) => (c.id === id && c.title === name ? { ...c, title: before.title } : c)))
@@ -262,6 +265,7 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
   const forgetConversation = useCallback(
     (id: string) => {
       deleted.current.add(id)
+      setGone((prev) => (prev.includes(id) ? prev : [...prev, id]))
       runs.current.close(id)
       client.setQueryData<ChatSummary[]>(chatListKey(owner), (list) => list && removeFromList(list, id))
       setCustom((prev) => {

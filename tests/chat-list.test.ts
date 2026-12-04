@@ -3,6 +3,9 @@ import { test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import {
   changeListFirst,
+  deleteWaitsForServer,
+  removeAfterServer,
+  withoutDeleted,
   chatListKey,
   chatListQueryOptions,
   forgetChatLists,
@@ -131,7 +134,7 @@ test("a rename shows at once and goes back when the server refuses", async () =>
   const client = newClient();
   client.setQueryData(chatListKey(A), listA);
   const server = deferred<void>();
-  const renaming = changeListFirst(client, A, (list) => renameInList(list, "c1", "Cat beds"), () => server.promise);
+  const renaming = changeListFirst(client, A, "c1", (list) => renameInList(list, "c1", "Cat beds"), () => server.promise);
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(client.getQueryData<ChatSummary[]>(chatListKey(A))?.[0].title, "Cat beds");
 
@@ -144,7 +147,7 @@ test("a rename shows at once and goes back when the server refuses", async () =>
 test("a rename the server accepts stays", async () => {
   const client = newClient();
   client.setQueryData(chatListKey(A), listA);
-  await changeListFirst(client, A, (list) => renameInList(list, "c1", "Cat beds"), async () => undefined);
+  await changeListFirst(client, A, "c1", (list) => renameInList(list, "c1", "Cat beds"), async () => undefined);
   assert.equal(client.getQueryData<ChatSummary[]>(chatListKey(A))?.[0].title, "Cat beds");
   client.clear();
 });
@@ -153,9 +156,9 @@ test("a failed rollback does not undo a later change", async () => {
   const client = newClient();
   client.setQueryData(chatListKey(A), listA);
   const first = deferred<void>();
-  const renaming = changeListFirst(client, A, (list) => renameInList(list, "c1", "One"), () => first.promise);
+  const renaming = changeListFirst(client, A, "c1", (list) => renameInList(list, "c1", "One"), () => first.promise);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  await changeListFirst(client, A, (list) => renameInList(list, "c1", "Two"), async () => undefined);
+  await changeListFirst(client, A, "c1", (list) => renameInList(list, "c1", "Two"), async () => undefined);
   first.reject(new Error("refused"));
   await assert.rejects(renaming);
   assert.equal(client.getQueryData<ChatSummary[]>(chatListKey(A))?.[0].title, "Two");
@@ -166,7 +169,7 @@ test("a delete leaves the list at once and comes back when the server refuses", 
   const client = newClient();
   client.setQueryData(chatListKey(A), listA);
   const server = deferred<void>();
-  const removing = changeListFirst(client, A, (list) => removeFromList(list, "c2"), () => server.promise);
+  const removing = changeListFirst(client, A, "c2", (list) => removeFromList(list, "c2"), () => server.promise);
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(client.getQueryData<ChatSummary[]>(chatListKey(A))?.map((c) => c.id), ["c1"]);
 
@@ -215,4 +218,89 @@ test("signing out, signing in as another account, or the session running out dro
     if (had) g.window = before;
     else delete g.window;
   }
+});
+
+test("quick renames: an earlier one the server confirms late never puts its name back", async () => {
+  const client = newClient();
+  client.setQueryData(chatListKey(A), listA);
+  const title = () => client.getQueryData<ChatSummary[]>(chatListKey(A))?.[0].title;
+  const first = deferred<void>();
+  const second = deferred<void>();
+  const one = changeListFirst(client, A, "c1", (list) => renameInList(list, "c1", "R3-mid"), () => first.promise);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const two = changeListFirst(client, A, "c1", (list) => renameInList(list, "c1", "R3-final"), () => second.promise);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(title(), "R3-final");
+  // Seen at every step: never the earlier name again.
+  const seen: (string | undefined)[] = [];
+  const unsubscribe = client.getQueryCache().subscribe(() => seen.push(title()));
+  first.resolve();
+  await one;
+  assert.equal(title(), "R3-final");
+  second.resolve();
+  await two;
+  assert.equal(title(), "R3-final");
+  assert.ok(!seen.includes("R3-mid"), `seen: ${seen.join(", ")}`);
+  unsubscribe();
+  client.clear();
+});
+
+test("quick renames: the list is read again only once none is waiting for the server", async () => {
+  const client = newClient();
+  let server = "R3-mid";
+  let reads = 0;
+  const observer = new QueryObserver(client, { queryKey: chatListKey(A), queryFn: async () => { reads++; return renameInList(listA, "c1", server); }, staleTime: Infinity });
+  const unsubscribe = observer.subscribe(() => undefined);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  reads = 0;
+  const first = deferred<void>();
+  const second = deferred<void>();
+  const one = changeListFirst(client, A, "c1", (list) => renameInList(list, "c1", "R3-mid"), () => first.promise);
+  const two = changeListFirst(client, A, "c1", (list) => renameInList(list, "c1", "R3-final"), () => second.promise);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  first.resolve();
+  await one;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  // The server has not saved the second name yet: reading now would bring "R3-mid" back.
+  assert.equal(reads, 0);
+  server = "R3-final";
+  second.resolve();
+  await two;
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(reads, 1);
+  assert.equal(client.getQueryData<ChatSummary[]>(chatListKey(A))?.[0].title, "R3-final");
+  unsubscribe();
+  client.clear();
+});
+
+test("deleting the open chat or one still answering waits for the server; others leave at once", () => {
+  const run = (status: "running" | "done") => ({ id: `m-${status}`, role: "ai" as const, type: "text" as const, text: "", sources: [], steps: [], notices: [], points: 0, refunded: 0, status });
+  const idle = { id: "c1", messages: [{ id: "q", role: "user" as const, text: "hi" }, run("done")] };
+  const answering = { id: "c2", messages: [{ id: "q", role: "user" as const, text: "hi" }, run("running")] };
+  assert.equal(deleteWaitsForServer(idle, "c1"), true);
+  assert.equal(deleteWaitsForServer(idle, "c9"), false);
+  assert.equal(deleteWaitsForServer(idle, null), false);
+  assert.equal(deleteWaitsForServer(answering, null), true);
+});
+
+test("a delete that waits for the server keeps the chat listed until it answers, and keeps it when refused", async () => {
+  const client = newClient();
+  client.setQueryData(chatListKey(A), listA);
+  const ids = () => client.getQueryData<ChatSummary[]>(chatListKey(A))?.map((c) => c.id);
+  const refused = deferred<void>();
+  const removing = removeAfterServer(client, A, "c2", () => refused.promise);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(ids(), ["c1", "c2"]);
+  refused.reject(new Error("BUSY"));
+  await assert.rejects(removing, /BUSY/);
+  assert.deepEqual(ids(), ["c1", "c2"]);
+  await removeAfterServer(client, A, "c2", async () => undefined);
+  assert.deepEqual(ids(), ["c1"]);
+  client.clear();
+});
+
+test("a conversation the backend deleted (no points) stays out of a list read before it was deleted", () => {
+  assert.deepEqual(withoutDeleted(listA, ["c1"])?.map((c) => c.id), ["c2"]);
+  assert.equal(withoutDeleted(listA, []), listA);
+  assert.equal(withoutDeleted(undefined, ["c1"]), undefined);
 });

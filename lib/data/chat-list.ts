@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { CHAT_LIST_KEY } from '../storageKeys'
+import { isRunMessage, type Conversation } from './chat'
 
 /**
  * The sidebar's list of the account's saved conversations (GET /agent/platform/conversations), kept
@@ -101,15 +102,36 @@ export function forgetChatLists(client: QueryClient, store: Store | undefined, k
   }
 }
 
+/** The list without the conversations known to be deleted: a list read before they were still has them. */
+export const withoutDeleted = (list: ChatSummary[] | undefined, deleted: readonly string[]) => (list && deleted.length ? list.filter((c) => !deleted.includes(c.id)) : list)
+
 export const renameInList = (list: ChatSummary[], id: string, title: string | undefined) => list.map((c) => (c.id === id ? { ...c, title } : c))
 export const removeFromList = (list: ChatSummary[], id: string) => list.filter((c) => c.id !== id)
 
+/** Per list: the latest change asked for each conversation, and how many changes are still waiting for the server. */
+const changes = new WeakMap<QueryClient, Map<string, { latest: Map<string, number>; pending: number; next: number }>>()
+function changesOf(client: QueryClient, owner: string) {
+  let lists = changes.get(client)
+  if (!lists) changes.set(client, (lists = new Map()))
+  let list = lists.get(owner)
+  if (!list) lists.set(owner, (list = { latest: new Map(), pending: 0, next: 0 }))
+  return list
+}
+
 /**
- * Changes `owner`'s list at once, then asks the server (`call`). When the server refuses, the list
- * goes back to how it was (unless it has changed again since) and the error is passed on.
+ * Changes conversation `id` in `owner`'s list at once, then asks the server (`call`). When the server
+ * refuses, the list goes back to how it was (unless it has changed again since) and the error is
+ * passed on. Only the latest change of a conversation counts: an earlier rename the server confirms
+ * late never puts its name back over a newer one. The list is read again from the server once no
+ * change is waiting any more (read earlier, it would bring back names the server has not saved yet).
  */
-export async function changeListFirst<T>(client: QueryClient, owner: string, change: (list: ChatSummary[]) => ChatSummary[], call: () => Promise<T>): Promise<T> {
+export async function changeListFirst<T>(client: QueryClient, owner: string, id: string, change: (list: ChatSummary[]) => ChatSummary[], call: () => Promise<T>): Promise<T> {
   const key = chatListKey(owner)
+  const book = changesOf(client, owner)
+  const turn = ++book.next
+  book.latest.set(id, turn)
+  book.pending++
+  const isLatest = () => book.latest.get(id) === turn
   // A list still on its way would put the old name back.
   await client.cancelQueries({ queryKey: key })
   const before = client.getQueryData<ChatSummary[]>(key)
@@ -118,13 +140,31 @@ export async function changeListFirst<T>(client: QueryClient, owner: string, cha
   try {
     const result = await call()
     // A list read while the server was answering may have brought the old state back.
-    client.setQueryData<ChatSummary[]>(key, (list) => list && change(list))
+    if (isLatest()) client.setQueryData<ChatSummary[]>(key, (list) => list && change(list))
     return result
   } catch (error) {
-    if (after && client.getQueryData(key) === after) client.setQueryData(key, before)
+    if (after && isLatest() && client.getQueryData(key) === after) client.setQueryData(key, before)
     throw error
   } finally {
-    // Then the server's own list, to be sure.
-    void client.invalidateQueries({ queryKey: key })
+    if (isLatest()) book.latest.delete(id)
+    // Then the server's own list, to be sure, once nothing else is on its way.
+    if (--book.pending === 0) void client.invalidateQueries({ queryKey: key })
   }
 }
+
+/**
+ * Deletes conversation `id` on the server first and only then takes it out of `owner`'s list: for the
+ * one being read or still answering, where leaving it at once would send the reader away from a chat
+ * the server may well keep (it refuses while answering).
+ */
+export async function removeAfterServer(client: QueryClient, owner: string, id: string, call: () => Promise<void>): Promise<void> {
+  await call()
+  const key = chatListKey(owner)
+  await client.cancelQueries({ queryKey: key })
+  client.setQueryData<ChatSummary[]>(key, (list) => list && removeFromList(list, id))
+  if (changesOf(client, owner).pending === 0) void client.invalidateQueries({ queryKey: key })
+}
+
+/** Deleting the chat being read, or one still answering, waits for the server; any other leaves the list at once. */
+export const deleteWaitsForServer = (conversation: Pick<Conversation, 'id' | 'messages'>, activeId: string | null | undefined) =>
+  conversation.id === activeId || conversation.messages.some((m) => isRunMessage(m) && m.status === 'running')
