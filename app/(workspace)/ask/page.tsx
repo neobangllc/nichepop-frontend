@@ -27,9 +27,8 @@ import { monitorFor } from "@/lib/data/ask-intents"
 import { SCHEDULE_EXAMPLE, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
-import { OFFERED_KINDS, REPORT_PLANS } from "@/lib/data/reports"
+import { OFFERED_KINDS, REPORT_PLANS, switchableKinds } from "@/lib/data/reports"
 import { cn } from "@/lib/utils"
-import { isDomain } from "@/lib/utils/domain"
 import type { RadarReport, ReportKind } from "@/lib/types"
 
 const KIND_ICONS: Record<ReportKind, LucideIcon> = { keyword: Search, idea: Lightbulb, product: Package, market: Map }
@@ -483,8 +482,8 @@ function OfferCard({ message, messages, answered, balance, cap, estimates, onSwi
   const estimate = kind === offer.kind ? offer.estimate_credits : estimates?.[kind]
   // Starting needs the top of the estimate in the balance; the server checks it again.
   const enough = balance === null || !estimate || balance >= estimate[1]
-  // Only a product and a market report are offered; a subject the backend files under another kind may still be switched to one of these.
-  const others = OFFERED_KINDS.filter((k) => k !== kind && (k !== "product" || isDomain(offer.subject)))
+  // The backend's kinds, always including the one it suggested so the card can switch back.
+  const others = switchableKinds(offer, kind)
   const intro = (under ? ta.intro : ta.introAsked)[kind]?.(offer.subject)
   const costs = [estimate && ta.estimate(estimate[0], estimate[1]), cap !== null && ta.cap(cap), ta.noChargeOnFail].filter(Boolean).join(" · ")
   const body = (

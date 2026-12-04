@@ -85,6 +85,21 @@ export const REPORT_KINDS: ReportKind[] = ['keyword', 'idea', 'product', 'market
 export const OFFERED_KINDS: ReportKind[] = ['product', 'market']
 export const offeredKind = (kind: ReportKind): ReportKind => (OFFERED_KINDS.includes(kind) ? kind : 'market')
 
+/**
+ * The kinds a report offer's card can be switched to, besides the one it shows now. The backend's
+ * `kinds` decides (any it lists outside product and market are left out; none listed, as in older
+ * saved offers, means both), and the kind it suggested is always among them, so the card can be
+ * switched back. A product report needs a product: when the backend suggested one, its subject is
+ * one (a name such as "Notion" will do); otherwise only a domain is.
+ */
+export function switchableKinds(offer: { kind: ReportKind; subject: string; kinds?: ReportKind[] }, current: ReportKind): ReportKind[] {
+  const suggested = offeredKind(offer.kind)
+  const listed = offer.kinds?.length ? offer.kinds : OFFERED_KINDS
+  return OFFERED_KINDS.filter(
+    (k) => k !== current && (k === suggested || listed.includes(k)) && (k !== 'product' || suggested === 'product' || isDomain(offer.subject)),
+  )
+}
+
 
 const names = (text: string) => isDomain(text) || /\b[\w-]+\.(com|io|dev|app|ai|net|org|co)\b/.test(text.toLowerCase())
 const MARKET_WORDS = /赛道|市场|行业|还能进|想做|点子|做一个|做个|\bmarket\b|\bniche\b|\bindustry\b|\bspace\b|\bcategory\b|\bidea\b|\bbuild an?\b|\bstartup\b|\bapp for\b/
