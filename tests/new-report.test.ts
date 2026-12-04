@@ -232,3 +232,41 @@ test("demo: the failed example says why", async () => {
   assert.ok(failed?.run_id);
   assert.equal((await list.reportFailure(failed.run_id))?.code, "TIMEOUT");
 });
+
+test("a request cut off by the page going away is kept for the next visit; one the reader saw end is not", () => {
+  const { helpers, api } = load();
+  const aborted = Object.assign(new Error("The user aborted a request."), { name: "AbortError" });
+  const offline = new TypeError("Failed to fetch");
+  // Leaving: the browser aborted it, the reader saw nothing.
+  assert.equal(helpers.keepPending(aborted, true), true);
+  assert.equal(helpers.keepPending(offline, true), true);
+  // Staying: the reader saw the error in the dialog.
+  assert.equal(helpers.keepPending(aborted, false), false);
+  assert.equal(helpers.keepPending(offline, false), false);
+  // The server answered, or the wait ran out: shown to the reader, even if the page then went away.
+  assert.equal(helpers.keepPending(new api.ApiError("boom", 500, 500, null), true), false);
+  assert.equal(helpers.keepPending(new helpers.NewReportTimeout(), true), false);
+});
+
+test("a request sent again: refusals say why; no clear answer is 'not confirmed', never 'nothing charged'", () => {
+  const { helpers, api } = load();
+  assert.deepEqual(helpers.resendOutcome(new api.ApiError("credits", 402, 402, { code: "INSUFFICIENT_CREDITS", need: 20, balance: 3 })), { kind: "refused", error: { code: "INSUFFICIENT_CREDITS", need: 20, balance: 3 } });
+  assert.equal(helpers.resendOutcome(new api.ApiError("busy", 409, 409, { code: "BUSY" })).kind, "refused");
+  assert.equal(helpers.resendOutcome(new api.ApiError("bad", 400, 400, null)).kind, "refused");
+  assert.equal(helpers.resendOutcome(new helpers.NewReportTimeout()).kind, "unsure");
+  assert.equal(helpers.resendOutcome(new api.ApiError("boom", 500, 500, null)).kind, "unsure");
+  assert.equal(helpers.resendOutcome(new TypeError("Failed to fetch")).kind, "unsure");
+});
+
+test("the report a request made is found in the list by kind and subject, made since it was sent", () => {
+  const { helpers } = load();
+  const sentAt = Date.parse("2026-12-04T10:00:00Z");
+  const rows = [
+    { kind: "product", subject: "raycast.com", created_at: "2026-12-04T10:00:05Z" },
+    { kind: "market", subject: "AI video", created_at: "2026-12-03T10:00:00Z" },
+  ];
+  assert.equal(helpers.listedSince(rows, { kind: "product", subject: "https://www.Raycast.com/" }, sentAt), true);
+  assert.equal(helpers.listedSince(rows, { kind: "market", subject: "raycast.com" }, sentAt), false);
+  // An older report on the same subject is not this one.
+  assert.equal(helpers.listedSince(rows, { kind: "market", subject: "AI video" }, sentAt), false);
+});

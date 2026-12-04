@@ -158,7 +158,16 @@ export const dailyReportsEn = {
     },
     retry: 'Try again',
     openBusy: 'Open it in Ask AI',
-    resendFailed: (subject: string) => `A report you started before leaving the page (${subject}) could not be sent. Nothing was charged; make it again if you still need it.`,
+    resendUnsure: (subject: string) => `The report you started before leaving the page (${subject}) is not confirmed yet. Look for it in the list in a moment before making it again: it may already be on its way.`,
+    resendRefused: (subject: string, reason: string) => `The report you started before leaving the page (${subject}) was not made: ${reason} Nothing was charged.`,
+    resendReasons: {
+      INSUFFICIENT_CREDITS: 'there were not enough points.',
+      BUSY: 'another report or answer was still being written. Make it again once that one is done.',
+      INVALID: 'what it was about could not be used.',
+      QUOTA_EXCEEDED: 'this month’s AI quota is used up.',
+      MODEL_UNAVAILABLE: 'reports were unavailable.',
+      generic: 'it was refused.',
+    } as Record<string, string>,
   },
 
   settings: {
@@ -387,7 +396,16 @@ export const dailyReportsZh: DailyReportsDictionary = {
     },
     retry: '再试一次',
     openBusy: '在问 AI 里打开',
-    resendFailed: (subject: string) => `离开页面前发出的一份报告（${subject}）没能发出，没有扣点。还需要的话请重新新建。`,
+    resendUnsure: (subject: string) => `离开页面前发出的报告（${subject}）还没确认。请稍后看列表：它可能已经在生成，出现了就不用再建。`,
+    resendRefused: (subject: string, reason: string) => `离开页面前发出的报告（${subject}）没有生成：${reason}没有扣点。`,
+    resendReasons: {
+      INSUFFICIENT_CREDITS: '点数不够。',
+      BUSY: '当时还有一份报告或回答在生成，等它完成后可以再新建。',
+      INVALID: '填的对象没法用。',
+      QUOTA_EXCEEDED: '本月的 AI 额度已经用完。',
+      MODEL_UNAVAILABLE: '报告暂时生成不了。',
+      generic: '被拒绝了。',
+    },
   },
 
   settings: {

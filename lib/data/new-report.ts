@@ -101,14 +101,70 @@ export const canAfford = (balance: number | null, price: number | null) => balan
 /* ---------- A request sent but not answered yet ---------- */
 
 /**
- * A request is kept from just before it is sent until its answer (or an error) arrives: only while it
- * is in flight. When the page is reloaded or closed in between, the Reports page sends it again once
- * with the same request id: the backend then returns the report the first one started (or starts it,
- * if the first never arrived), so nothing is lost or made twice. Any answer, an error included, clears
- * it: an error the reader has seen is theirs to retry (or not), never sent again behind their back.
- * It belongs to the account that sent it (`user_id`): another account never sends it.
+ * A request is kept from just before it is sent until the reader sees what became of it: only while it
+ * is in flight. When the page is reloaded or closed in between, the browser aborts the request; the
+ * record is then kept (see keepPending), and the Reports page sends it again once with the same request
+ * id: the backend returns the report the first one started (or starts it, if the first never arrived),
+ * so nothing is lost or made twice. Any answer the reader sees, an error included, clears it: an error
+ * they have seen is theirs to retry (or not), never sent again behind their back. It belongs to the
+ * account that sent it (`user_id`): another account never sends it.
  */
 export type PendingRequest = NewReportRequest & { sent_at: number; user_id: string }
+
+/* The page is going away (a reload, a closed tab, another site): set on beforeunload / pagehide, before
+   the browser aborts what is still in flight; cleared when the page is shown again from the cache. */
+let leaving = false
+let watching = false
+
+/** Starts noting when the page is going away (once per page; does nothing outside a browser). */
+export function watchLeaving() {
+  if (watching || typeof window === 'undefined') return
+  watching = true
+  const away = () => {
+    leaving = true
+  }
+  window.addEventListener('beforeunload', away)
+  window.addEventListener('pagehide', away)
+  window.addEventListener('pageshow', () => {
+    leaving = false
+  })
+}
+
+export const isLeavingPage = () => leaving
+
+/**
+ * Whether a request that ended with `error` stays recorded for the next visit: only when the page was
+ * going away and the request got no answer from the server (the browser aborted it, so the reader saw
+ * nothing). An answer from the server (an ApiError), a timeout, or a failure while the page stays are
+ * all shown to the reader, and the record goes.
+ */
+export function keepPending(error: unknown, pageLeaving: boolean): boolean {
+  return pageLeaving && !(error instanceof ApiError) && !(error instanceof NewReportTimeout)
+}
+
+/**
+ * What became of a request sent again on the next visit, for the page to say:
+ * - `refused`: the backend said no before starting it (no points, busy, not a product, quota, down):
+ *   nothing was made or charged, and why.
+ * - `unsure`: no clear answer (a timeout, a lost connection, a server error): it may have started, so
+ *   the page says to look at the list rather than to make it again.
+ */
+export type ResendOutcome = { kind: 'refused'; error: NewReportError } | { kind: 'unsure' }
+
+const REFUSALS = new Set(['INVALID', 'INSUFFICIENT_CREDITS', 'BUSY', 'QUOTA_EXCEEDED', 'MODEL_UNAVAILABLE'])
+
+export function resendOutcome(error: unknown): ResendOutcome {
+  const reason = newReportError(error)
+  return REFUSALS.has(reason.code) ? { kind: 'refused', error: reason } : { kind: 'unsure' }
+}
+
+/** Whether the list now has the report a request (sent at `sentAt`) made: same kind and subject, made since. */
+export function listedSince(rows: { kind: string; subject?: string; created_at: string }[], request: { kind: string; subject: string }, sentAt: number): boolean {
+  // A product subject may come back as its domain (https://www.Raycast.com/ → raycast.com): compare loosely.
+  const bare = (text: string) => text.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/+$/, '')
+  const wanted = bare(request.subject)
+  return rows.some((row) => row.kind === request.kind && Date.parse(row.created_at) >= sentAt - 60_000 && bare(row.subject ?? '') === wanted)
+}
 
 /** After this long an unanswered request is dropped rather than sent again. */
 export const PENDING_TTL_MS = 10 * 60_000

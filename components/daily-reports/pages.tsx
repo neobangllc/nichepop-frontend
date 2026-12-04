@@ -9,7 +9,21 @@ import { useAccount } from "@/hooks/use-account"
 import { useReportHistory } from "@/hooks/use-daily-reports"
 import { createReport } from "@/lib/api/report-list"
 import { DEMO_MODE } from "@/lib/demo"
-import { clearPending, isNewReportKind, readPending, withTimeout } from "@/lib/data/new-report"
+import { usePoll } from "@/hooks/use-report-monitors"
+import {
+  clearPending,
+  isLeavingPage,
+  isNewReportKind,
+  keepPending,
+  listedSince,
+  readPending,
+  resendOutcome,
+  watchLeaving,
+  withTimeout,
+  type NewReportError,
+  type ResendOutcome,
+} from "@/lib/data/new-report"
+import { cn } from "@/lib/utils"
 import { PENDING_REPORT_KEY } from "@/lib/storageKeys"
 import { NewReportDialog, type NewReportDraft } from "./new-report-dialog"
 import { ReportFrame } from "./report-frame"
@@ -48,23 +62,46 @@ function History() {
     if (linked) router.replace("/reports")
   }
 
-  // A request still on its way when the page was reloaded or closed (its answer never reached the
-  // reader): sent again once, by the account that sent it, with the same request id, so its report is
-  // in the list and made once. The record is dropped before sending: whatever happens, it is not sent
-  // a third time; a failure is said on the page.
+  // A request still on its way when the page was reloaded or closed (the browser aborted it, so its
+  // answer never reached the reader): sent again, by the account that sent it, with the same request id,
+  // so its report is in the list and made once. Whatever answer comes back clears the record; only
+  // another reload in the middle keeps it (the same id again, so still one report).
   const resent = useRef(false)
-  const [resendFailed, setResendFailed] = useState<string | null>(null)
+  const [resend, setResend] = useState<{ subject: string; kind: string; sentAt: number; outcome: ResendOutcome } | null>(null)
   useEffect(() => {
     if (!userId || resent.current) return
     resent.current = true
     const pending = readPending(PENDING_REPORT_KEY, userId)
     if (!pending) return
-    clearPending(PENDING_REPORT_KEY, pending.request_id)
+    watchLeaving()
+    const about = { subject: pending.subject, kind: pending.kind, sentAt: pending.sent_at }
     const sent = createReport(pending)
-    // An answer that comes after the wait still puts the report in the list.
-    void sent.then(() => refresh(), () => undefined)
-    withTimeout(sent).catch(() => setResendFailed(pending.subject))
+    // Answered, even after the wait: the report is in the list, and nothing more needs saying.
+    void sent.then(
+      () => {
+        clearPending(PENDING_REPORT_KEY, pending.request_id)
+        setResend(null)
+        return refresh()
+      },
+      (error) => {
+        // Refused after the wait ran out: say why instead of "not confirmed".
+        const outcome = resendOutcome(error)
+        if (outcome.kind === "refused") setResend((shown) => (shown ? { ...shown, outcome } : shown))
+      },
+    )
+    withTimeout(sent).catch((error) => {
+      if (keepPending(error, isLeavingPage())) return
+      clearPending(PENDING_REPORT_KEY, pending.request_id)
+      const outcome = resendOutcome(error)
+      setResend({ ...about, outcome })
+      // It may well have started: look at the list now, not only on the next poll.
+      if (outcome.kind === "unsure") void refresh()
+    })
   }, [userId, refresh])
+  // Not sure it started: the list is read again until it shows up there (then nothing more needs saying).
+  const unsure = resend?.outcome.kind === "unsure"
+  const arrived = unsure && listedSince(history.reports, resend, resend.sentAt)
+  usePoll(unsure && !arrived, refresh)
 
   // The new report is listed (as being generated) once the list is read again.
   const created = useCallback(() => refresh().then(() => undefined), [refresh])
@@ -81,10 +118,14 @@ function History() {
         </div>
       }
     >
-      {resendFailed && (
-        <div role="status" className="mb-4 flex items-start gap-3 rounded-lg bg-danger-soft px-3 py-2.5 text-sm text-destructive">
-          <span className="min-w-0 flex-1">{t.create.resendFailed(resendFailed)}</span>
-          <button type="button" onClick={() => setResendFailed(null)} aria-label={t.list.cancel} className="cursor-pointer opacity-70 hover:opacity-100">
+      {resend && !arrived && (
+        <div role="status" className={cn("mb-4 flex items-start gap-3 rounded-lg px-3 py-2.5 text-sm", unsure ? "bg-subtle text-body" : "bg-danger-soft text-destructive")}>
+          <span className="min-w-0 flex-1">
+            {resend.outcome.kind === "unsure"
+              ? t.create.resendUnsure(resend.subject)
+              : t.create.resendRefused(resend.subject, resendReason(t.create.resendReasons, resend.outcome.error))}
+          </span>
+          <button type="button" onClick={() => setResend(null)} aria-label={t.list.cancel} className="cursor-pointer opacity-70 hover:opacity-100">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -114,4 +155,9 @@ export function ReportPage({ id }: { id: string }) {
       <SingleReport id={id} />
     </ReportFrame>
   )
+}
+
+/** Why a request sent again was refused, in the reader's words. */
+function resendReason(reasons: Record<string, string>, error: NewReportError): string {
+  return reasons[error.code] ?? reasons.generic
 }
