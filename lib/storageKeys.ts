@@ -32,6 +32,8 @@ export const RADAR_MONITORS_KEY = createStorageKey('radar_monitors');
 export const CHAT_KEY = createStorageKey('chat_v2');
 // Demo chats the reader deleted, so a deleted example does not come back.
 export const CHAT_REMOVED_KEY = createStorageKey('chat_removed');
+// The signed-in account's conversation list (names and times only), so a reload shows it at once (frontend#65). One account's at a time; cleared on sign-out and when the account changes.
+export const CHAT_LIST_KEY = createStorageKey('chat_list');
 // Reports made from the Reports page in demo mode, so they are still there after a reload.
 export const DEMO_REPORTS_KEY = createStorageKey('demo_reports');
 // A new report sent from the Reports page whose answer has not come back yet (a reload in between sends it again with the same request id).

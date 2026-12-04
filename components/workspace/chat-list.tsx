@@ -1,9 +1,9 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { CalendarClock, Lightbulb, Loader2, Map, MessageSquare, MoreHorizontal, Package, Pencil, Search, Trash2 } from "lucide-react"
+import { CalendarClock, Lightbulb, Map, MessageSquare, MoreHorizontal, Package, Pencil, Search, Trash2 } from "lucide-react"
 import { useT } from "@/components/i18n/locale-provider"
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -33,20 +33,37 @@ function ChatIcon({ conversation }: { conversation: Conversation }) {
   return <MessageSquare className={className} />
 }
 
+/** Why a rename or a delete did not go through, under the conversation it was about. */
+type Notice = { id: string; kind: "rename" | "delete" }
+
 /**
  * One conversation, the way chat apps do it: the row is a link, a "more" button appears on hover
  * (always there on the open one and on touch) and opens a menu with Rename and Delete. Renaming
  * edits the name in the row: Enter or clicking away saves, Escape leaves it. Deleting asks in a dialog.
+ * Both show at once; when the account refuses, the name or the row comes back and `onFailed` says so.
  */
-function ChatRow({ conversation, active, onNavigate, onDeleted }: { conversation: Conversation; active: boolean; onNavigate?: () => void; onDeleted: (id: string) => void }) {
+function ChatRow({
+  conversation,
+  active,
+  failed,
+  onNavigate,
+  onDeleted,
+  onFailed,
+}: {
+  conversation: Conversation
+  active: boolean
+  /** The last rename or delete of this one did not go through. */
+  failed?: Notice["kind"]
+  onNavigate?: () => void
+  onDeleted: (id: string) => void
+  onFailed: (notice: Notice | null) => void
+}) {
   const t = useT()
   const tw = t.workspace
   const { removeConversation, renameConversation } = useChatStore()
   const [renaming, setRenaming] = useState(false)
   const [name, setName] = useState("")
   const [confirming, setConfirming] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
   const title = conversationTitle(conversation, t.ask.starters, tw.newChat)
   const shape = "flex items-center gap-2 rounded-full py-1.5 pl-3 text-sm"
 
@@ -55,24 +72,17 @@ function ChatRow({ conversation, active, onNavigate, onDeleted }: { conversation
     setRenaming(false)
     // Nothing typed, or nothing changed: the name stays.
     if (!next || next === title) return
-    try {
-      await renameConversation(conversation.id, next)
-    } catch {
-      // The old name is still shown; the reader can try again from the menu.
-    }
+    onFailed(null)
+    // The new name shows at once; the old one comes back if the account refuses.
+    renameConversation(conversation.id, next).catch(() => onFailed({ id: conversation.id, kind: "rename" }))
   }
-  const remove = async () => {
-    setBusy(true)
-    setFailed(false)
-    try {
-      await removeConversation(conversation.id)
-      setConfirming(false)
-      onDeleted(conversation.id)
-    } catch {
-      setFailed(true)
-    } finally {
-      setBusy(false)
-    }
+  const remove = () => {
+    const id = conversation.id
+    setConfirming(false)
+    onFailed(null)
+    // The row leaves at once (and the chat, if it is the open one); it comes back if the account refuses.
+    onDeleted(id)
+    removeConversation(id).catch(() => onFailed({ id, kind: "delete" }))
   }
 
   return (
@@ -131,10 +141,7 @@ function ChatRow({ conversation, active, onNavigate, onDeleted }: { conversation
               </DropdownMenuItem>
               <DropdownMenuItem
                 className="cursor-pointer text-destructive focus:text-destructive"
-                onSelect={() => {
-                  setFailed(false)
-                  setConfirming(true)
-                }}
+                onSelect={() => setConfirming(true)}
               >
                 <Trash2 className="h-4 w-4 text-destructive" />
                 {tw.delete}
@@ -144,18 +151,23 @@ function ChatRow({ conversation, active, onNavigate, onDeleted }: { conversation
         </>
       )}
 
-      <AlertDialog open={confirming} onOpenChange={(open) => !busy && setConfirming(open)}>
+      {failed && (
+        <p role="alert" className="px-3 pb-1 pt-0.5 text-xs text-destructive">
+          {failed === "rename" ? tw.renameFailed : tw.deleteFailed}
+        </p>
+      )}
+
+      <AlertDialog open={confirming} onOpenChange={setConfirming}>
         <AlertDialogContent className="radar-theme max-w-md bg-paper">
           <AlertDialogHeader>
             <AlertDialogTitle>{tw.deleteConfirm}</AlertDialogTitle>
-            <AlertDialogDescription>{failed ? tw.deleteFailed : tw.deleteText(title)}</AlertDialogDescription>
+            <AlertDialogDescription>{tw.deleteText(title)}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <button type="button" onClick={() => setConfirming(false)} disabled={busy} className="btn btn--soft h-9">
+            <button type="button" onClick={() => setConfirming(false)} className="btn btn--soft h-9">
               {tw.cancel}
             </button>
-            <button type="button" onClick={() => void remove()} disabled={busy} className="btn btn--soft h-9 text-destructive">
-              {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            <button type="button" onClick={remove} className="btn btn--soft h-9 text-destructive">
               {tw.delete}
             </button>
           </AlertDialogFooter>
@@ -179,12 +191,19 @@ export function RecentChats({ onNavigate }: { onNavigate?: () => void }) {
   const t = useT().workspace
   const { conversations, loadingHistory } = useChatStore()
   const { activeId, onDeleted } = useActiveChat()
+  const [notice, setNotice] = useState<Notice | null>(null)
+  // The notice goes after a while, or with the next rename or delete.
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), 8000)
+    return () => clearTimeout(timer)
+  }, [notice])
 
   if (conversations.length === 0) return <p className="px-3 py-1 text-xs text-muted-foreground">{loadingHistory ? t.loadingChats : t.noChats}</p>
   return (
     <ul className="space-y-0.5 pb-3">
       {conversations.map((c) => (
-        <ChatRow key={c.id} conversation={c} active={c.id === activeId} onNavigate={onNavigate} onDeleted={onDeleted} />
+        <ChatRow key={c.id} conversation={c} active={c.id === activeId} failed={notice?.id === c.id ? notice.kind : undefined} onNavigate={onNavigate} onDeleted={onDeleted} onFailed={setNotice} />
       ))}
     </ul>
   )

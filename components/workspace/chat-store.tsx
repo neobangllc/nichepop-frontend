@@ -1,11 +1,13 @@
 "use client"
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useLocale } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
 import { deleteConversation, getConversation, listConversations, listMessages, renameConversation as renameOnAccount, type StreamOptions } from "@/lib/api/agent"
 import { getReport } from "@/lib/api/reports"
 import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversations, messagesFromServer, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
+import { changeListFirst, CHAT_LIST_ROOT, chatListKey, chatListQueryOptions, forgetChatLists, removeFromList, renameInList, summariesFromPage, writeChatListCache, type ChatSummary } from "@/lib/data/chat-list"
 import { RunFollowers } from "@/lib/data/run-followers"
 import { DEMO_MODE } from "@/lib/demo"
 import { CHAT_KEY, CHAT_REMOVED_KEY } from "@/lib/storageKeys"
@@ -13,13 +15,25 @@ import { CHAT_KEY, CHAT_REMOVED_KEY } from "@/lib/storageKeys"
 /** How many of the account's conversations the workspace lists. */
 const HISTORY_LIMIT = 100
 
+/** This browser's storage, where it can be used. */
+const browserStorage = () => {
+  try {
+    return typeof window === "undefined" ? undefined : window.localStorage
+  } catch {
+    return undefined
+  }
+}
+
 interface ChatStore {
   conversations: Conversation[]
   /** Update or create a conversation; demo conversations become the user's own once continued. */
   updateConversation: (id: string, update: (messages: ChatMessage[]) => ChatMessage[]) => void
-  /** Deletes a conversation: on the account for a real build (the API refuses while it is answering), in this browser for a demo. */
+  /**
+   * Deletes a conversation: on the account for a real build (the API refuses while it is answering), in this browser for a demo.
+   * It leaves the list at once; when the account refuses, it comes back and this rejects.
+   */
   removeConversation: (id: string) => Promise<void>
-  /** Gives a conversation a name; an empty one goes back to its first question. */
+  /** Gives a conversation a name; an empty one goes back to its first question. Shown at once; when the account refuses, the old name comes back and this rejects. */
   renameConversation: (id: string, title: string) => Promise<void>
   /** Fetches a saved conversation's messages the first time it is opened. Rejects when it cannot be read. */
   openConversation: (id: string) => Promise<void>
@@ -50,12 +64,14 @@ const ChatStoreContext = createContext<ChatStore | null>(null)
 /**
  * Chats shared by the workspace sidebar and the Ask AI page, so a reply keeps streaming into its
  * chat while the reader is on another page. Demo builds keep them in localStorage next to the
- * seeded examples. Real builds list the account's saved conversations and fetch each one's
- * messages when it is opened; what this visit adds sits on top.
+ * seeded examples. Real builds list the account's saved conversations (TanStack Query, with a copy in
+ * this browser for the next visit: lib/data/chat-list.ts) and fetch each one's messages when it is
+ * opened; what this visit adds sits on top.
  */
 export function ChatStoreProvider({ children }: { children: ReactNode }) {
   const locale = useLocale()
-  const { isAuthenticated, session, refresh } = useAccount()
+  const { ready, isAuthenticated, session, refresh } = useAccount()
+  const client = useQueryClient()
   // The runs being read, kept here so leaving the Ask AI page and coming back never reads one twice.
   const runs = useRef(new RunFollowers())
   const seeds = useMemo(() => (DEMO_MODE ? getSeedConversations(locale) : []), [locale])
@@ -63,8 +79,8 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
   const [spent, setSpent] = useState(0)
   // Demo: the seeded examples the reader deleted.
   const [removed, setRemoved] = useState<string[]>([])
-  // The account whose saved conversations have been listed (or could not be).
-  const [listedFor, setListedFor] = useState("")
+  // Real builds: conversations being deleted, out of the list until the account answers.
+  const [removing, setRemoving] = useState<string[]>([])
   const opening = useRef(new Map<string, Promise<void>>())
   // Conversations the backend deleted when it refused their first message: never read (they are gone).
   const deleted = useRef(new Set<string>())
@@ -84,32 +100,37 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
 
   // Real builds: the account's conversations, newest first. Another account starts from its own list.
   const token = !DEMO_MODE && isAuthenticated ? session?.token || "" : ""
+  // What this visit added belongs to the account it was added for: another one never sees it, not even for one render.
+  const [customFor, setCustomFor] = useState(token)
+  if (customFor !== token) {
+    setCustomFor(token)
+    setCustom([])
+    setRemoving([])
+  }
   useEffect(() => {
     if (DEMO_MODE || !token) return
-    let stale = false
     const followers = runs.current
-    listConversations({ limit: HISTORY_LIMIT })
-      .then((page) => {
-        if (stale) return
-        const saved: Conversation[] = (page.items ?? []).map((c) => ({ id: c.id, title: c.title || undefined, messages: [], updatedAt: Date.parse(c.updated_at) || Date.now(), remote: true }))
-        // What this visit already holds (a chat started before the list arrived) wins over the saved copy.
-        setCustom((prev) => [...prev, ...saved.filter((c) => !prev.some((p) => p.id === c.id))])
-      })
-      .catch(() => {
-        // The list is a convenience: without it the workspace still works for this visit's chats.
-      })
-      .finally(() => {
-        if (!stale) setListedFor(token)
-      })
+    const pending = opening.current
     return () => {
       // Signing out, or another account: its conversations leave with it.
-      stale = true
-      opening.current.clear()
+      pending.clear()
       followers.closeAll()
-      setCustom([])
     }
   }, [token])
-  const loadingHistory = Boolean(token) && listedFor !== token
+
+  // The saved list, kept per account (its user id): shown at once from this browser's copy, then read again.
+  const owner = !DEMO_MODE && isAuthenticated ? session?.user.id || "" : ""
+  const listQuery = useQuery(chatListQueryOptions(owner, browserStorage, async () => summariesFromPage((await listConversations({ limit: HISTORY_LIMIT })).items)))
+  const listed = owner ? listQuery.data : undefined
+  useEffect(() => {
+    if (owner && listed) writeChatListCache(browserStorage(), owner, listed)
+  }, [owner, listed])
+  // Signed out: every list goes, in memory and in this browser. Another account: the previous one's does.
+  // (lib/auth.ts also clears the browser's copy when the session ends or changes hands, wherever that happens.)
+  useEffect(() => {
+    if (ready) forgetChatLists(client, browserStorage(), owner)
+  }, [client, ready, owner])
+  const loadingHistory = Boolean(owner) && listQuery.isPending
 
   const persist = useCallback((list: Conversation[]) => {
     if (DEMO_MODE) window.localStorage.setItem(CHAT_KEY, JSON.stringify(list))
@@ -156,8 +177,10 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
           // The reader may have asked something here while the messages were on their way: keep what was added.
           if (base && !base.remote) return prev
           const running = activeRunMessage(detail.active_run, saved)
-          const title = base?.title ?? (detail.conversation.title || undefined)
-          const updatedAt = base?.updatedAt ?? (Date.parse(detail.conversation.updated_at) || Date.now())
+          // The list's name wins: it may have been renamed while the messages were on their way.
+          const summary = client.getQueryData<ChatSummary[]>(chatListKey(owner))?.find((c) => c.id === id)
+          const title = base?.title ?? (summary ? summary.title : detail.conversation.title || undefined)
+          const updatedAt = base?.updatedAt ?? summary?.updatedAt ?? (Date.parse(detail.conversation.updated_at) || Date.now())
           const next: Conversation = { id, title, updatedAt, messages: running ? [...filled, running] : filled, remote: false }
           return base ? prev.map((c) => (c.id === id ? next : c)) : [next, ...prev]
         })
@@ -165,12 +188,26 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
       opening.current.set(id, load)
       return load
     },
-    [custom, token],
+    [client, custom, owner, token],
   )
+
+  // The conversations as last rendered, to put a name back when renaming fails.
+  const customRef = useRef(custom)
+  useEffect(() => {
+    customRef.current = custom
+  }, [custom])
 
   const removeConversation = useCallback(
     async (id: string) => {
-      if (!DEMO_MODE) await deleteConversation(id)
+      if (!DEMO_MODE) {
+        // Out of the list at once; back where it was when the account refuses (it is still answering, say).
+        setRemoving((prev) => [...prev, id])
+        try {
+          await changeListFirst(client, owner, (list) => removeFromList(list, id), () => deleteConversation(id))
+        } finally {
+          setRemoving((prev) => prev.filter((c) => c !== id))
+        }
+      }
       runs.current.close(id)
       setCustom((prev) => {
         const list = prev.filter((c) => c.id !== id)
@@ -185,24 +222,32 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
         })
       }
     },
-    [persist],
+    [client, owner, persist],
   )
 
   const renameConversation = useCallback(
     async (id: string, title: string) => {
-      const name = title.trim().slice(0, 120)
-      if (!DEMO_MODE) await renameOnAccount(id, name)
+      const name = title.trim().slice(0, 120) || undefined
+      const before = customRef.current.find((c) => c.id === id)
       setCustom((prev) => {
         // A seeded example becomes the reader's own once it is renamed.
         const base = prev.find((c) => c.id === id) ?? seeds.find((c) => c.id === id)
         if (!base) return prev
-        const next: Conversation = { ...base, demo: false, title: name || undefined }
+        const next: Conversation = { ...base, demo: false, title: name }
         const list = prev.some((c) => c.id === id) ? prev.map((c) => (c.id === id ? next : c)) : [next, ...prev]
         persist(list)
         return list
       })
+      if (DEMO_MODE) return
+      try {
+        await changeListFirst(client, owner, (list) => renameInList(list, id, name), () => renameOnAccount(id, name ?? ""))
+      } catch (error) {
+        // The old name comes back, unless it has been renamed again since.
+        if (before) setCustom((prev) => prev.map((c) => (c.id === id && c.title === name ? { ...c, title: before.title } : c)))
+        throw error
+      }
     },
-    [seeds, persist],
+    [client, owner, seeds, persist],
   )
 
   const spend = useCallback((points: number) => setSpent((value) => value + points), [])
@@ -218,13 +263,14 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
     (id: string) => {
       deleted.current.add(id)
       runs.current.close(id)
+      client.setQueryData<ChatSummary[]>(chatListKey(owner), (list) => list && removeFromList(list, id))
       setCustom((prev) => {
         const list = prev.filter((c) => c.id !== id)
         persist(list)
         return list
       })
     },
-    [persist],
+    [client, owner, persist],
   )
 
   const followRun = useCallback(
@@ -248,18 +294,24 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
         },
         onEnd: (last) => {
           void refresh()
+          // The list again: a new conversation is on it now, with the name the backend gave it.
+          void client.invalidateQueries({ queryKey: CHAT_LIST_ROOT })
           // A lookup still running when a run stops is charged and refunded after its last event; read the balance again.
           if (last === "run.canceled" || last === "run.failed") setTimeout(() => void refresh(), 15_000)
         },
       }),
-    [forgetConversation, locale, refresh, spend, updateConversation],
+    [client, forgetConversation, locale, refresh, spend, updateConversation],
   )
   const isFollowing = useCallback((messageId: string) => runs.current.isFollowing(messageId), [])
 
-  const conversations = useMemo(
-    () => [...custom, ...seeds.filter((seed) => !removed.includes(seed.id) && !custom.some((c) => c.id === seed.id))].sort((a, b) => b.updatedAt - a.updatedAt),
-    [custom, seeds, removed],
-  )
+  const conversations = useMemo(() => {
+    const summaries = new Map((listed ?? []).map((c) => [c.id, c]))
+    // What this visit holds wins over the saved copy; a chat without a name of its own takes the account's (the backend names new ones).
+    const own = custom.map((c) => (c.title === undefined && summaries.get(c.id)?.title ? { ...c, title: summaries.get(c.id)?.title } : c))
+    const saved: Conversation[] = (listed ?? []).filter((c) => !custom.some((p) => p.id === c.id)).map((c) => ({ ...c, messages: [], remote: true }))
+    const examples = seeds.filter((seed) => !removed.includes(seed.id) && !custom.some((c) => c.id === seed.id))
+    return [...own, ...saved, ...examples].filter((c) => !removing.includes(c.id)).sort((a, b) => b.updatedAt - a.updatedAt)
+  }, [custom, listed, seeds, removed, removing])
 
   const value = useMemo(
     () => ({ conversations, updateConversation, removeConversation, renameConversation, openConversation, loadingHistory, spent, spend, followRun, isFollowing }),

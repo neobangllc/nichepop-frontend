@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
 import { LocaleProvider } from "@/components/i18n/locale-provider"
 import { ChatStoreProvider } from "@/components/workspace/chat-store"
+import { QueryProvider } from "@/components/workspace/query-provider"
 import { WorkspaceShell } from "@/components/workspace/workspace-shell"
 import { getRequestLocale } from "@/lib/i18n/server"
 
@@ -9,9 +10,11 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
   const locale = await getRequestLocale()
   return (
     <LocaleProvider locale={locale}>
-      <ChatStoreProvider>
-        <WorkspaceShell>{children}</WorkspaceShell>
-      </ChatStoreProvider>
+      <QueryProvider>
+        <ChatStoreProvider>
+          <WorkspaceShell>{children}</WorkspaceShell>
+        </ChatStoreProvider>
+      </QueryProvider>
     </LocaleProvider>
   )
 }
