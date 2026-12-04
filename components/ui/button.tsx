@@ -4,9 +4,11 @@ import * as React from 'react'
 import { Slot } from '@radix-ui/react-slot'
 import { Loader2 } from 'lucide-react'
 
-import { buttonVariants, type ButtonVariantProps } from '@/components/ui/variants'
+import { cn } from '@/lib/utils'
+import { buttonVariants, inertChildProps, type ButtonVariantProps } from '@/components/ui/variants'
 
-// <Button> is the pear push button; variant="secondary" is the soft white one.
+// <Button> is the pear push button; variant="secondary" is the soft white one and
+// variant="quiet" the text-weight one.
 // `loading` disables the button and shows a spinner in place of its icons.
 // See docs/ui-components.md.
 function Button({
@@ -26,14 +28,18 @@ function Button({
   const classes = buttonVariants({ variant, size, className })
 
   if (asChild) {
+    // A link has no `disabled`: while disabled or loading it is made inert instead
+    // (announced as disabled, out of the Tab order, clicks swallowed). The spinner
+    // needs a real <button>, so here loading only looks and acts disabled.
+    const inert = disabled || loading
     return (
       <Slot
         data-slot="button"
         data-loading={loading || undefined}
         aria-busy={loading || undefined}
-        aria-disabled={disabled || loading || undefined}
-        className={classes}
+        className={inert ? cn(classes, 'pointer-events-none opacity-50') : classes}
         {...props}
+        {...inertChildProps<React.MouseEvent<HTMLElement>>(inert)}
       >
         {children}
       </Slot>

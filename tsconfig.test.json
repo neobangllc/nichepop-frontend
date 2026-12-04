@@ -45,6 +45,7 @@
     "lib/pricing-subscription-cache.ts",
     "lib/data/chat-list.ts",
     "lib/data/open-conversation.ts",
+    "components/ui/button.tsx",
     "tests/**/*.ts"
   ],
   "exclude": [

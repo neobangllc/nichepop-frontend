@@ -29,8 +29,8 @@ import { Button } from "@/components/ui/button"
 // 次按钮：白底细边
 <Button variant="secondary" onClick={cancel}>取消</Button>
 
-// 文字按钮：没有底色，悬停时变浅灰
-<Button variant="ghost">稍后再说</Button>
+// 文字按钮：没有底色，悬停时变浅灰（和主按钮一样 40px 高、全圆角）
+<Button variant="quiet">稍后再说</Button>
 
 // 尺寸：sm 32px 高，默认 40px，lg 48px
 <Button size="sm">升级</Button>
@@ -40,11 +40,16 @@ import { Button } from "@/components/ui/button"
 
 // 链接长得像按钮：用 asChild 包住 Link
 <Button asChild><Link href="/monitors/new">新建监控</Link></Button>
+
+// 链接按钮暂时不能点：加 disabled 或 loading，链接会变淡、点了不跳、Tab 也跳过它
+<Button asChild disabled={!ready}><Link href="/monitors/new">新建监控</Link></Button>
 ```
 
 - 按钮里的图标默认 16px，要别的大小写 `size-3.5` 这种（写 `h-3.5 w-3.5` 不生效）。
 - 悬停上浮、按下下沉、禁用变淡，都已经带上了，不用自己写。
 - `variant="flat"` 是以前的蓝色平面按钮，只留给还没改的官网旧页面（`use-cases`、博客），新页面不要用。
+- `variant="quiet"` 和 `variant="ghost"` 长得不一样：`quiet` 就是手写的 `btn--ghost`（40px 高、全圆角、粗一点的字），放在主按钮、次按钮旁边当"取消""稍后"用；`ghost` 是 shadcn 原来的（36px 高、10px 圆角），只用在菜单、工具栏里的小图标按钮这类地方。两者悬停时底色一样。
+- 链接按钮（`asChild`）加 `loading` 时不会出现转圈（转圈要真正的按钮才能放），只是变淡、不能点；要转圈就用普通 `<Button>`，在点击里自己跳转。
 - `outline`、`destructive`、`link` 是 shadcn 原来的样子，需要时可以用。
 
 ## 手写样式逐步替换
@@ -55,7 +60,7 @@ import { Button } from "@/components/ui/button"
 |---|---|
 | `className="btn"`、`buttonStyles.primary` | `<Button>` |
 | `btn btn--soft`、`buttonStyles.secondary` | `<Button variant="secondary">` |
-| `btn btn--ghost`、`buttonStyles.ghost` | `<Button variant="ghost">` |
+| `btn btn--ghost`、`buttonStyles.ghost` | `<Button variant="quiet">`（不是 `ghost`，见上） |
 | `btn--sm` / `btn--lg` | `size="sm"` / `size="lg"` |
 | `cardStyles`（`components/radar/ui.ts`） | `<Card>`（只要外观、不要内边距时：`<Card className="gap-0 py-0">`） |
 | `inputStyles`（`components/radar/ui.ts`） | `<Input>` / `<Textarea>` |
