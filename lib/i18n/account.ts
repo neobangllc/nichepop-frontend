@@ -9,7 +9,8 @@ export const accountEn = {
     credits: 'Point history',
     referrals: 'Invite friends',
   },
-  plans: { free: 'Free', starter: 'Starter', pro: 'Pro', premium: 'Premium', lifetime: 'Lifetime' } as Record<string, string>,
+  // The template's membership plans as NichePop sells them (backend internal/plans): pro is Growth, premium is Team.
+  plans: { free: 'Free', starter: 'Starter', pro: 'Growth', premium: 'Team', growth: 'Growth', team: 'Team', lifetime: 'Lifetime' } as Record<string, string>,
   gate: {
     loading: 'Loading your account…',
     title: 'Sign in to continue',
@@ -105,7 +106,7 @@ export const accountZh: AccountDictionary = {
     credits: '点数明细',
     referrals: '邀请好友',
   },
-  plans: { free: '免费版', starter: '入门版', pro: 'Pro', premium: 'Premium', lifetime: '终身版' },
+  plans: { free: '免费版', starter: 'Starter', pro: 'Growth', premium: 'Team', growth: 'Growth', team: 'Team', lifetime: '终身版' },
   gate: {
     loading: '正在读取账户…',
     title: '登录后继续',

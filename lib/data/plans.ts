@@ -1,23 +1,42 @@
 import type { ReportKind } from '../types'
+import type { PlansView } from '../plans'
 
-// Plan limits used by the app UI. Keep in sync with the pricing copy in lib/i18n/{en,zh}.ts.
+// Demo data only: what the demo build shows without a backend. Signed-in pages read the
+// real numbers from GET /usage and GET /plans; the backend (internal/plans) owns them.
 
-export type PlanId = 'free' | 'pro' | 'premium'
+/** NichePop's tiers: free (no paid plan) and the three on sale. */
+export type PlanId = 'free' | 'starter' | 'growth' | 'team'
 
 export interface PlanLimits {
-  /** AI points per month for Ask AI. */
+  /** Points granted each month. */
   points: number
   monitors: number
-  /** X posts read per month across all monitors (X bills $0.005 per post read). */
+  /** X posts read per month across all monitors. */
   xPosts: number
-  checkEvery: 'day' | 'hour'
+  /** The fastest a monitor runs: "day", "hour" or e.g. "6h" (backend EveryLabel). */
+  checkEvery: string
 }
 
-// Free monitors skip X (rankings and competitors only), so free accounts cost almost nothing in X reads.
+/**
+ * Demo copy of GET /plans (backend internal/plans/limits.go, 2026-12). Only the demo build reads it;
+ * every other build asks the API and shows an error rather than these numbers.
+ */
+export const DEMO_PLANS: PlansView = {
+  plans: [
+    { plan: 'starter', billing_plan: 'starter', monthly_usd: 49, yearly_usd: 39, monthly_credits: 500, monitors: 3, monitor_every_seconds: 86400 },
+    { plan: 'growth', billing_plan: 'pro', monthly_usd: 149, yearly_usd: 119, monthly_credits: 2000, monitors: 10, monitor_every_seconds: 21600 },
+    { plan: 'team', billing_plan: 'premium', monthly_usd: 399, yearly_usd: 319, monthly_credits: 6000, monitors: 30, monitor_every_seconds: 3600 },
+  ],
+  costs: { ask: 1, monitor_run: 5, report: 20 },
+  trial_days: 3,
+}
+
+// Free: no monthly points (the signup bonus is all there is) and one daily monitor (host.reports.free_monitors).
 export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
-  free: { points: 20, monitors: 1, xPosts: 0, checkEvery: 'day' },
-  pro: { points: 300, monitors: 5, xPosts: 2000, checkEvery: 'hour' },
-  premium: { points: 800, monitors: 15, xPosts: 4000, checkEvery: 'hour' },
+  free: { points: 0, monitors: 1, xPosts: 0, checkEvery: 'day' },
+  starter: { points: 500, monitors: 3, xPosts: 0, checkEvery: 'day' },
+  growth: { points: 2000, monitors: 10, xPosts: 2000, checkEvery: '6h' },
+  team: { points: 6000, monitors: 30, xPosts: 4000, checkEvery: 'hour' },
 }
 
 export type PointCharge = { date: string; task: ReportKind | 'followUp'; query: string; points: number }
@@ -40,13 +59,11 @@ export const demoPointHistory = (plan: PlanId) => (plan === 'free' ? DEMO_POINT_
  */
 export const DEMO_SIGNUP_POINTS = 100
 
+const spent = (plan: PlanId) => demoPointHistory(plan).reduce((sum, c) => sum + c.points, 0)
+
 /** Demo balances so the app shows realistic usage. */
-export const DEMO_POINTS_USED: Record<PlanId, number> = {
-  free: demoPointHistory('free').reduce((sum, c) => sum + c.points, 0),
-  pro: demoPointHistory('pro').reduce((sum, c) => sum + c.points, 0),
-  premium: demoPointHistory('premium').reduce((sum, c) => sum + c.points, 0),
-}
-export const DEMO_X_POSTS_USED: Record<PlanId, number> = { free: 0, pro: 452, premium: 952 }
+export const DEMO_POINTS_USED: Record<PlanId, number> = { free: spent('free'), starter: spent('starter'), growth: spent('growth'), team: spent('team') }
+export const DEMO_X_POSTS_USED: Record<PlanId, number> = { free: 0, starter: 0, growth: 452, team: 952 }
 
 /** A single Ask AI task never spends more than this without asking first. */
 export const TASK_POINT_CAP = 15

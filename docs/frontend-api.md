@@ -359,7 +359,42 @@
 
 ---
 
-## 5. 新结构下前端不再调用的接口
+## 5. 套餐、价格和结账（前端 #25）
+
+定价页（`/pricing`、`/zh/pricing`）和工作台里的套餐弹窗用同一套卡片（`components/pricing-cards.tsx`）。套餐名、价格、点数、监控个数、最快频率、试用天数都读后端，前端不写死任何数值；以后改价格只改后端（`internal/plans`）和 Stripe 的价格。
+
+| 方法 | 地址 | 用途 | 状态 |
+|---|---|---|---|
+| GET | `/plans` | 在卖的套餐、每样东西扣多少点、试用天数。不用登录 | 已有 |
+| GET | `/capabilities` | `billing.offers.subscriptions`：哪些套餐、按月按年现在能买 | 已有（模板） |
+| GET | `/stripe/subscription` | 已有订阅的用户点别的套餐时，改走"更改套餐"，不再付一次钱 | 已有（模板） |
+| POST | `/stripe/checkout/session` | 创建付款，跳 Stripe | 已有（模板） |
+| GET | `/usage` | 当前套餐 `plan`（`free` / `starter` / `growth` / `team`）、`check_every`、点数 | 已有 |
+
+**`GET /plans` 前端读的字段**（`lib/plans.ts`）：
+
+- `plans[]`，便宜的在前，每个读：
+  - `plan`：显示名，首字母大写显示（`starter` → Starter）；
+  - `billing_plan`：**结账和改套餐时发给后端的就是它**（Starter `starter`、Growth `pro`、Team `premium`），前端不自己拼；
+  - `monthly_usd`：按月价格；`yearly_usd`：按年付时折合每月的价格（卡片上按年显示的每年总价 = 它 × 12）。**两个价格各自判断**：缺失或不大于 0 的，这一档就不按这种方式卖，卡片上显示“—”和“暂不提供按年/按月付费”，按钮不能点，不会显示 $0；两个都没有的整档不显示；
+  - `monthly_credits`、`monitors`、`monitor_every_seconds`（换成"每天 / 每 6 小时 / 每小时"）。
+- `costs`：`report`、`monitor_run`、`ask`，用来写"一份报告多少点"和每张卡片上的"每月大约能做"。
+- `trial_days`：按钮"免费试用 N 天"，说明写"首次订阅可免费试用 N 天"；是 0 时按钮写"订阅"，不提试用。
+- 按年"省 N%"按两种价格都有的套餐 `yearly_usd / monthly_usd` 算，取最小的那个。
+- **能不能买**再看 `GET /capabilities` 的 `billing.offers.subscriptions`：某档的某种计费方式不在里面（或 `billing.enabled` 为 false），按钮不能点，写"暂时不能购买"。读不到 `/capabilities` 时不拦，点击时结账流程会再查一次。
+- **试用**：后端对订阅过的用户不再给试用（go-modules `HasUsedTrial`，看用户有没有过 trialing / active / canceling / canceled / past_due 的订阅）。前端只能从 `GET /stripe/subscription` 的 `status` 看到当前这一份订阅：是上面这几种时，按钮写"订阅"、说明写"你之前订阅过，这次订阅没有免费试用"；其他情况看不出来，所以文案一律写"首次订阅可免费试用"。**需要后端加一个字段**（比如 `/stripe/subscription` 或 `/usage` 里的 `trial_available`），前端才能对每个人说准。
+- 缺 `billing_plan` 或价格的套餐不显示；一个都没有、或接口读不到时，页面显示"暂时读不到套餐和价格"和重试按钮，**不显示任何价格**。
+- 示例模式（`NEXT_PUBLIC_DEMO_MODE=true`）不请求接口，用 `lib/data/plans.ts` 里的 `DEMO_PLANS`（和 2026-12-05 的真实返回一致，有测试对照）。
+
+**结账**：入参 `{ product_type: "subscription", plan: <billing_plan>, interval: "monthly" | "yearly", success_url, cancel_url, metadata? }`。付完回 `/billing?checkout=success`，取消回定价页（带 `checkout=cancelled`）。没登录先弹登录，登录后接着买。
+
+**免费版**：`/plans` 里没有免费档，定价页按创始人 11-28 的决定不放免费档（没有价格为 0 的卡片，也没有"免费开始"）。没付费的用户 `GET /usage` 的 `plan` 是 `free`，工作台里显示"免费版"。
+
+**套餐名**：`/usage`、`/reports/monitors` 的 `plan` 是 `free` / `starter` / `growth` / `team`；订阅和会员接口（`/stripe/*`、`/account/membership`）里是模板的 `starter` / `pro` / `premium` / `lifetime`。前端统一显示成免费版 / Starter / Growth / Team（`pro` 显示 Growth，`premium` 显示 Team，`lifetime` 显示终身版）。
+
+---
+
+## 6. 新结构下前端不再调用的接口
 
 这些接口对应的页面和代码已经从前端删掉，后端可以不再为网页维护：
 
@@ -373,11 +408,11 @@
 
 仓库里还留着、但只被**已隐藏的趋势页**使用的接口（`/niches`、`/niche-trends/month`、`/niche-tracks`、`/watchlist`、`/digest-subscriptions`、`/digest-reports`）：不属于 MVP 主流程，趋势功能已经去掉，这些页面没有入口。
 
-账户、订阅、点数、付费相关的接口不在这份清单里，由负责账户基建的同学维护。
+除第 5 节的套餐和结账外，账户、订阅、点数、付费相关的接口不在这份清单里，由负责账户基建的同学维护。
 
 ---
 
-## 6. 需要后端做的事，按对主流程的影响排
+## 7. 需要后端做的事，按对主流程的影响排
 
 | 顺序 | 事项 | 不做的后果 |
 |---|---|---|

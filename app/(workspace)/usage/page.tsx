@@ -51,7 +51,7 @@ function AccountUsage() {
   return (
     <>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Meter label={tu.left} value={usage.credits.balance.toLocaleString("en-US")} used={usage.credits.balance} max={Math.max(usage.credits.balance, usage.credits.monthly)} hint={tu.leftHint(usage.credits.monthly)} />
+        <Meter label={tu.left} value={usage.credits.balance.toLocaleString("en-US")} used={usage.credits.balance} max={Math.max(usage.credits.balance, usage.credits.monthly)} hint={usage.credits.monthly > 0 ? tu.leftHint(usage.credits.monthly) : tu.leftHintFree} />
         <Meter label={tu.usedThisMonth} value={usage.credits.used_this_month.toLocaleString("en-US")} used={usage.credits.used_this_month} max={usage.credits.monthly} />
         <Meter label={tu.monitors} value={tu.used(usage.monitors.used, usage.monitors.limit)} used={usage.monitors.used} max={usage.monitors.limit} />
         <Meter label={tu.xPosts} value={usage.x_posts.limit > 0 ? tu.used(usage.x_posts.used, usage.x_posts.limit) : tu.xLocked} used={usage.x_posts.used} max={usage.x_posts.limit} />
