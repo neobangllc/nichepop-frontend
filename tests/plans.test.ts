@@ -123,15 +123,28 @@ test("a reader with an ongoing subscription changes it: the buttons say so, neve
     assert.equal(subscriberNote(sub(status)), "change", status);
   }
   assert.equal(subscriberNote(sub("past_due")), "payment");
-  assert.equal(planAction("premium", "monthly", sub("past_due")), "change");
-  // A scheduled change away from the current plan: choosing the current plan keeps it.
-  assert.equal(planAction("pro", "monthly", sub("active", { scheduled_change: { plan: "starter", billing_cycle: "monthly" } })), "keep");
+  // A payment due: every other plan says to settle it first; the current plan stays the current plan.
+  for (const pastDue of [sub("past_due"), sub("active", { pending_payment: { amount_due: 900, currency: "usd" } })]) {
+    assert.equal(planAction("premium", "monthly", pastDue), "payment");
+    assert.equal(planAction("starter", "monthly", pastDue), "payment");
+    assert.equal(planAction("pro", "yearly", pastDue), "payment");
+    assert.equal(planAction("pro", "monthly", pastDue), "current");
+  }
+  // A scheduled change away from the current plan: choosing the current plan keeps it, the plan
+  // it changes to says the change is already scheduled, the others still change.
+  const scheduled = sub("active", { scheduled_change: { plan: "starter", billing_cycle: "monthly" } });
+  assert.equal(planAction("pro", "monthly", scheduled), "keep");
+  assert.equal(planAction("starter", "monthly", scheduled), "scheduled");
+  assert.equal(planAction("starter", "yearly", scheduled), "change");
+  assert.equal(planAction("premium", "monthly", scheduled), "change");
   // Ended or no subscription: a new checkout (the trial wording decides itself).
   for (const subscription of [null, sub("canceled"), { plan: "free", status: "inactive" }]) {
     assert.equal(planAction("pro", "monthly", subscription), "subscribe");
     assert.equal(subscriberNote(subscription), null);
   }
+  // Lifetime: the buttons and the note both point to Plan & billing (never "no trial this time").
   assert.equal(planAction("pro", "monthly", { plan: "lifetime", status: "active" }), "manage");
+  assert.equal(subscriberNote({ plan: "lifetime", status: "active" }), "manage");
 });
 
 test("no entry promises a trial it does not start", () => {

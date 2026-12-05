@@ -576,6 +576,8 @@ export const en = {
       keep: 'Keep current plan',
       change: 'Switch to this plan',
       manage: 'Manage in Plan & billing',
+      payment: 'Settle payment first',
+      scheduled: 'Change already scheduled',
       interval: (yearly: boolean): string => (yearly ? 'Switch to yearly' : 'Switch to monthly'),
     },
     noMonthly: 'Not available monthly',

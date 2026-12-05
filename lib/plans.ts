@@ -8,6 +8,7 @@ import { apiRequest, type CapabilitiesView, type SubscriptionView } from "./api"
 import { isBillingIntentAvailable } from "./billing-selection";
 import { hasOngoingRecurringSubscription } from "./billing-state";
 import { subscriptionChangeBlocker, subscriptionPlanIntent } from "./subscription-change";
+import { isScheduledSelection } from "./subscription-management";
 
 /** One plan on sale (GET /plans `plans[]`). Fields the pages do not use are left out. */
 export type SoldPlan = {
@@ -146,12 +147,19 @@ export function hadSubscription(subscription: { status?: string } | null | undef
  * What a plan's button does for this reader, the same rules the purchase follows
  * (lib/pricing-checkout.ts): without an ongoing subscription it starts a new one; with one it
  * changes that subscription (reviewed in the change dialog with what is due and when), is the
- * current plan, keeps it against a scheduled change, or needs Plan & billing.
+ * current plan, keeps it against a scheduled change, or needs Plan & billing. While a payment is
+ * due, every other plan says to settle it first (the change dialog only offers Plan & billing then);
+ * the plan a change is already scheduled to says so (the dialog shows when it takes effect).
  */
-export type PlanAction = "subscribe" | "current" | "keep" | "change" | "interval" | "manage";
+export type PlanAction = "subscribe" | "current" | "keep" | "change" | "interval" | "manage" | "payment" | "scheduled";
 
 export function planAction(billingPlan: string, interval: Interval, subscription: SubscriptionView | null): PlanAction {
-  const intent = subscriptionPlanIntent({ plan: billingPlan, interval }, subscription);
+  const selection = { plan: billingPlan, interval };
+  const intent = subscriptionPlanIntent(selection, subscription);
+  if (subscription && ["keep", "upgrade", "downgrade", "interval"].includes(intent)) {
+    if (subscriptionChangeBlocker(subscription) === "payment") return "payment";
+    if (isScheduledSelection(selection, subscription)) return "scheduled";
+  }
   switch (intent) {
     case "subscribe": return "subscribe";
     case "current": return "current";
@@ -163,10 +171,14 @@ export function planAction(billingPlan: string, interval: Interval, subscription
   }
 }
 
-/** The note above the cards for a reader with an ongoing subscription; null without one. */
+/**
+ * The note above the cards for a lifetime member ("manage", as their buttons say) or a reader with an
+ * ongoing subscription; null for anyone else. Lifetime is checked first: it is not a recurring
+ * subscription, so it would otherwise get no note and the "no trial this time" line.
+ */
 export function subscriberNote(subscription: SubscriptionView | null): "change" | "payment" | "manage" | null {
+  if (subscription?.plan === "lifetime") return "manage";
   if (!hasOngoingRecurringSubscription(subscription) || !subscription) return null;
-  if (subscription.plan === "lifetime") return "manage";
   return subscriptionChangeBlocker(subscription) === "payment" ? "payment" : "change";
 }
 

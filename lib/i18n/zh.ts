@@ -565,6 +565,8 @@ export const zh: Dictionary = {
       keep: '保留当前套餐',
       change: '更改为此套餐',
       manage: '在订阅与账单里管理',
+      payment: '先处理待付款',
+      scheduled: '已安排更改到此套餐',
       interval: (yearly: boolean) => (yearly ? '改为按年付费' : '改为按月付费'),
     },
     noMonthly: '暂不提供按月付费',

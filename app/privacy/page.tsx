@@ -29,7 +29,7 @@ export default function PrivacyPage() {
               Privacy Policy
             </h1>
             <p className="text-lg text-muted-foreground">
-              Last updated: November 29, 2026
+              Last updated: December 5, 2026
             </p>
           </div>
 
