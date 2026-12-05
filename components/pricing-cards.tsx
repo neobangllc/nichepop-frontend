@@ -1,6 +1,6 @@
 "use client"
 
-import Link from "next/link"
+import { useEffect, useState } from "react"
 import { ArrowRight, Check } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -10,7 +10,10 @@ import { Notice } from "@/components/account/ui"
 import { useT } from "@/components/i18n/locale-provider"
 import { usePlanCheckout } from "@/components/payment/use-plan-checkout"
 import { usePlans } from "@/components/payment/use-plans"
-import { everyLabel, formatUSD, monthlyExample, POPULAR_PLAN, soldPlanName, yearlySavingPercent, type PlansView } from "@/lib/plans"
+import { useAccount } from "@/hooks/use-account"
+import { getCapabilities, getSubscription, type CapabilitiesView } from "@/lib/api"
+import { DEMO_MODE } from "@/lib/demo"
+import { everyLabel, formatUSD, hadSubscription, monthlyExample, planPrice, POPULAR_PLAN, soldPlanName, unavailableReason, yearlySavingPercent, type PlansView } from "@/lib/plans"
 import { cn } from "@/lib/utils"
 
 export const SALES_EMAIL = "support@nichepop.app"
@@ -79,38 +82,56 @@ export function PlansError({ onRetry }: { onRetry: () => void }) {
   )
 }
 
-/** Free is not for sale: it is what a reader has without a plan, so it gets a note and a way in, not a checkout. */
-function FreeNote() {
-  const t = useT().pricing.free
-  return (
-    <Card className="mt-6 flex-col gap-4 p-6 sm:flex-row sm:items-center sm:justify-between">
-      <div>
-        <h3 className="text-base font-semibold text-foreground">{t.title}</h3>
-        <p className="mt-1 text-sm text-muted-foreground">{t.text}</p>
-      </div>
-      <Button asChild variant="secondary" className="shrink-0">
-        <Link href="/start">{t.cta}</Link>
-      </Button>
-    </Card>
-  )
-}
-
 /**
  * The plans of GET /plans as cards with the monthly/yearly switch, then the Enterprise row. Used
- * on the pricing page and in the upgrade dialog; `showFree` adds the note on the free plan.
+ * on the pricing page and in the upgrade dialog. There is no free card: Free is what a reader has
+ * without a plan, not something sold (#25, 2026-11-28).
  * Every button buys its plan's billing_plan through components/payment/use-plan-checkout.tsx.
  */
-export function PricingCards({ showFree = false }: { showFree?: boolean }) {
+export function PricingCards() {
   const { plans, error, retry } = usePlans()
-  if (plans) return <PlanCards view={plans} showFree={showFree} />
+  if (plans) return <PlanCards view={plans} />
   if (error) return <PlansError onRetry={retry} />
   return <LoadingCards />
 }
 
-function PlanCards({ view, showFree }: { view: PlansView; showFree: boolean }) {
+/**
+ * What the buttons need besides the plans: which plans checkout sells (GET /capabilities; null
+ * until known or in a demo) and whether the signed-in reader has had a subscription, which
+ * means checkout gives no trial (GET /stripe/subscription).
+ */
+function usePurchaseContext() {
+  const { session } = useAccount()
+  const token = session?.token || ""
+  const [capabilities, setCapabilities] = useState<CapabilitiesView | null>(null)
+  const [subscribed, setSubscribed] = useState<{ token: string; had: boolean } | null>(null)
+
+  useEffect(() => {
+    if (DEMO_MODE) return
+    const controller = new AbortController()
+    getCapabilities(controller.signal).then((caps) => { if (!controller.signal.aborted) setCapabilities(caps) }, () => undefined)
+    return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
+    if (DEMO_MODE || !token) return
+    let live = true
+    getSubscription(token).then((sub) => { if (live) setSubscribed({ token, had: hadSubscription(sub) }) }, () => undefined)
+    return () => {
+      live = false
+    }
+  }, [token])
+
+  return { capabilities, hadSubscription: Boolean(token && subscribed?.token === token && subscribed.had) }
+}
+
+function PlanCards({ view }: { view: PlansView }) {
   const t = useT().pricing
   const { isYearly, setIsYearly, loading, processingTier, handleUpgrade, dialogs, notice } = usePlanCheckout()
-  const trialNote = t.trialNote(view.trial_days)
+  const { capabilities, hadSubscription: noTrial } = usePurchaseContext()
+  const trialDays = noTrial ? 0 : view.trial_days
+  const trialNote = noTrial && view.trial_days > 0 ? t.noTrialNote : t.trialNote(view.trial_days)
+  const interval = isYearly ? "yearly" : "monthly"
 
   return (
     <>
@@ -123,7 +144,8 @@ function PlanCards({ view, showFree }: { view: PlansView; showFree: boolean }) {
       <div className={cn("grid gap-6", view.plans.length >= 3 ? "md:grid-cols-3" : "md:grid-cols-2")}>
         {view.plans.map((plan) => {
           const popular = plan.plan === POPULAR_PLAN
-          const price = isYearly ? plan.yearly_usd : plan.monthly_usd
+          const price = planPrice(plan, interval)
+          const blocked = unavailableReason(plan, interval, capabilities)
           const every = t.every(everyLabel(plan.monitor_every_seconds))
           const example = monthlyExample(plan, view.costs)
           const exampleLines = [
@@ -142,14 +164,22 @@ function PlanCards({ view, showFree }: { view: PlansView; showFree: boolean }) {
               {description && <p className="mt-1 min-h-10 text-sm text-muted-foreground">{description}</p>}
 
               <div className="mt-5 flex items-baseline gap-1">
-                <span className="text-4xl font-semibold tracking-tight tabular-nums text-foreground">{formatUSD(price)}</span>
-                <span className="text-sm text-muted-foreground">{t.perMonth}</span>
-              </div>
-              <p className="mt-1 h-5 text-xs text-muted-foreground tabular-nums">
-                {isYearly ? (
+                {price === null ? (
+                  <span className="text-4xl font-semibold tracking-tight text-muted-foreground">—</span>
+                ) : (
                   <>
-                    {plan.yearly_usd < plan.monthly_usd && <span className="mr-1 line-through">{formatUSD(plan.monthly_usd)}</span>}
-                    {t.billedYearly(formatUSD(plan.yearly_usd * 12))}
+                    <span className="text-4xl font-semibold tracking-tight tabular-nums text-foreground">{formatUSD(price)}</span>
+                    <span className="text-sm text-muted-foreground">{t.perMonth}</span>
+                  </>
+                )}
+              </div>
+              <p id={`plan-${plan.plan}-price-note`} className="mt-1 h-5 text-xs text-muted-foreground tabular-nums">
+                {price === null ? (
+                  isYearly ? t.noYearly : t.noMonthly
+                ) : isYearly ? (
+                  <>
+                    {plan.monthly_usd !== null && price < plan.monthly_usd && <span className="mr-1 line-through">{formatUSD(plan.monthly_usd)}</span>}
+                    {t.billedYearly(formatUSD(price * 12))}
                   </>
                 ) : (
                   t.billedMonthlyNote
@@ -161,11 +191,15 @@ function PlanCards({ view, showFree }: { view: PlansView; showFree: boolean }) {
                 variant={popular ? "default" : "secondary"}
                 className="mt-6 w-full"
                 onClick={() => handleUpgrade(plan.billing_plan)}
-                disabled={loading}
+                disabled={loading || blocked !== null}
                 loading={loading && processingTier === plan.billing_plan}
+                aria-describedby={blocked === "no_price" ? `plan-${plan.plan}-price-note` : blocked ? `plan-${plan.plan}-unavailable` : undefined}
               >
-                {loading && processingTier === plan.billing_plan ? t.processing : t.trialCta(view.trial_days)}
+                {loading && processingTier === plan.billing_plan ? t.processing : t.trialCta(trialDays)}
               </Button>
+              {blocked === "not_on_sale" && (
+                <p id={`plan-${plan.plan}-unavailable`} className="mt-2 text-center text-xs text-muted-foreground">{t.notOnSale}</p>
+              )}
 
               {exampleLines.length > 0 && (
                 <div className="mt-6 rounded-xl bg-paper-2 p-4">
@@ -204,8 +238,6 @@ function PlanCards({ view, showFree }: { view: PlansView; showFree: boolean }) {
         </Button>
       </Card>
 
-      {showFree && <FreeNote />}
-
       {view.costs.report > 0 && <p className="mt-6 text-center text-sm text-muted-foreground">{t.pointCosts(view.costs)}</p>}
       {dialogs}
     </>
@@ -221,7 +253,10 @@ export function PricingTable() {
   if (!view) return null
   const plans = view.plans
   const rows: { label: string; values: string[] }[] = [
-    { label: tt.price, values: plans.map((p) => `${tt.pricePerMonth(formatUSD(p.monthly_usd))} · ${tt.yearlyPrice(formatUSD(p.yearly_usd))}`) },
+    {
+      label: tt.price,
+      values: plans.map((p) => [p.monthly_usd !== null && tt.pricePerMonth(formatUSD(p.monthly_usd)), p.yearly_usd !== null && tt.yearlyPrice(formatUSD(p.yearly_usd))].filter(Boolean).join(" · ")),
+    },
     { label: tt.points, values: plans.map((p) => p.monthly_credits.toLocaleString("en-US")) },
     { label: tt.monitors, values: plans.map((p) => String(p.monitors)) },
     { label: tt.frequency, values: plans.map((p) => t.every(everyLabel(p.monitor_every_seconds))) },

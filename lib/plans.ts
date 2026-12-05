@@ -4,7 +4,8 @@
 // change. Checkout takes a plan's `billing_plan` (Starter is sold as
 // "starter", Growth as "pro", Team as "premium"); the page never builds it.
 
-import { apiRequest } from "./api";
+import { apiRequest, type CapabilitiesView } from "./api";
+import { isBillingIntentAvailable } from "./billing-selection";
 
 /** One plan on sale (GET /plans `plans[]`). Fields the pages do not use are left out. */
 export type SoldPlan = {
@@ -12,9 +13,10 @@ export type SoldPlan = {
   plan: string;
   /** What checkout and the subscription calls take: starter, pro, premium. */
   billing_plan: string;
-  monthly_usd: number;
-  /** The price per month when billed yearly. */
-  yearly_usd: number;
+  /** The monthly price; null when the backend gives none above 0 (then it is not sold monthly). */
+  monthly_usd: number | null;
+  /** The price per month when billed yearly; null when the backend gives none above 0 (then it is not sold yearly). */
+  yearly_usd: number | null;
   monthly_credits: number;
   monitors: number;
   /** The shortest time between two runs of a monitor, in seconds. */
@@ -29,19 +31,31 @@ export type PlansView = { plans: SoldPlan[]; costs: PlanCosts; trial_days: numbe
 
 const isCount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 
+/** A price that can be shown and charged: a number above 0, else null. */
+const price = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null);
+
+export type Interval = "monthly" | "yearly";
+
+/** The plan's price per month for that billing; null when it is not sold that way (never shown as $0). */
+export function planPrice(plan: Pick<SoldPlan, "monthly_usd" | "yearly_usd">, interval: Interval): number | null {
+  return interval === "yearly" ? plan.yearly_usd : plan.monthly_usd;
+}
+
 /**
- * The answer of GET /plans as the pages can trust it: plans missing a name, a checkout code or
- * a price are dropped. Throws when no plan is left, so the page shows its error, never a guess.
+ * The answer of GET /plans as the pages can trust it. Each price is checked on its own: one that is
+ * missing or not above 0 becomes null, and the plan is not sold that way. Plans missing a name, a
+ * checkout code or both prices are dropped. Throws when no plan is left, so the page shows its
+ * error, never a guess.
  */
 export function readPlans(data: unknown): PlansView {
   const raw = (data ?? {}) as { plans?: unknown; costs?: unknown; trial_days?: unknown };
   const plans = (Array.isArray(raw.plans) ? raw.plans : []).filter((p): p is SoldPlan => {
     const plan = p as Partial<SoldPlan> | null;
     return Boolean(plan && typeof plan.plan === "string" && plan.plan && typeof plan.billing_plan === "string" && plan.billing_plan
-      && isCount(plan.monthly_usd) && plan.monthly_usd > 0 && isCount(plan.yearly_usd) && isCount(plan.monthly_credits)
+      && (price(plan.monthly_usd) !== null || price(plan.yearly_usd) !== null) && isCount(plan.monthly_credits)
       && isCount(plan.monitors) && isCount(plan.monitor_every_seconds));
   }).map((p) => ({
-    plan: p.plan, billing_plan: p.billing_plan, monthly_usd: p.monthly_usd, yearly_usd: p.yearly_usd,
+    plan: p.plan, billing_plan: p.billing_plan, monthly_usd: price(p.monthly_usd), yearly_usd: price(p.yearly_usd),
     monthly_credits: p.monthly_credits, monitors: p.monitors, monitor_every_seconds: p.monitor_every_seconds,
   }));
   if (plans.length === 0) throw new Error("GET /plans returned no plans");
@@ -73,9 +87,9 @@ export function everyLabel(seconds: number): string {
   return `${Math.round(seconds / 60)}m`;
 }
 
-/** The yearly discount, in whole percent, the smallest across plans so the toggle never promises more than any plan gives; 0 when there is none. */
+/** The yearly discount, in whole percent, the smallest across plans sold both ways, so the toggle never promises more than any plan gives; 0 when there is none. */
 export function yearlySavingPercent(plans: Pick<SoldPlan, "monthly_usd" | "yearly_usd">[]): number {
-  const savings = plans.filter((p) => p.monthly_usd > 0).map((p) => Math.floor((1 - p.yearly_usd / p.monthly_usd) * 100 + 1e-9));
+  const savings = plans.flatMap((p) => (p.monthly_usd && p.yearly_usd ? [Math.floor((1 - p.yearly_usd / p.monthly_usd) * 100 + 1e-9)] : []));
   return savings.length ? Math.max(0, Math.min(...savings)) : 0;
 }
 
@@ -103,6 +117,27 @@ export function monthlyExample(plan: Pick<SoldPlan, "monthly_credits" | "monitor
 /** The points an example spends; at most the plan's monthly points. */
 export function examplePoints(example: { monitors: number; reports: number; questions: number }, plan: Pick<SoldPlan, "monitor_every_seconds">, costs: PlanCosts): number {
   return example.monitors * monthlyRuns(plan) * costs.monitor_run + example.reports * costs.report + example.questions * costs.ask;
+}
+
+/**
+ * Why a plan cannot be bought with this billing, or null when it can: no price for it, or not on
+ * sale at checkout (GET /capabilities). Capabilities not loaded (null) do not block: the purchase
+ * checks them again before any payment.
+ */
+export function unavailableReason(plan: Pick<SoldPlan, "billing_plan" | "monthly_usd" | "yearly_usd">, interval: Interval, capabilities: CapabilitiesView | null): "no_price" | "not_on_sale" | null {
+  if (planPrice(plan, interval) === null) return "no_price";
+  if (capabilities && !isBillingIntentAvailable({ product: "subscription", plan: plan.billing_plan, interval }, capabilities.billing)) return "not_on_sale";
+  return null;
+}
+
+/**
+ * Whether GET /stripe/subscription shows the user has had a subscription: then checkout gives no
+ * free trial (go-modules billing HasUsedTrial counts trialing, active, canceling, canceled and
+ * past_due subscriptions). Only the current subscription is shown there, so false means "not
+ * known", not "never": the pages then word the trial as for a first subscription only.
+ */
+export function hadSubscription(subscription: { status?: string } | null | undefined): boolean {
+  return ["trialing", "active", "canceling", "canceled", "past_due"].includes((subscription?.status || "").trim().toLowerCase());
 }
 
 export const formatUSD = (amount: number) => `$${amount.toLocaleString("en-US")}`;

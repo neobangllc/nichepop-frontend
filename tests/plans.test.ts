@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CapabilitiesView, CheckoutPayload, SubscriptionView } from "../lib/api";
 import { DEMO_PLANS } from "../lib/data/plans";
-import { everyLabel, examplePoints, monthlyExample, readPlans, soldPlanName, yearlySavingPercent } from "../lib/plans";
+import { everyLabel, examplePoints, hadSubscription, monthlyExample, planPrice, readPlans, soldPlanName, unavailableReason, yearlySavingPercent } from "../lib/plans";
 import { preparePricingCheckout } from "../lib/pricing-checkout";
 
 // GET /api/v1/plans as the backend (origin/main 16789d8) answers it, read on 2026-12-05.
@@ -28,8 +28,8 @@ test("GET /plans is read as the backend gives it, and the demo copy matches it",
   assert.deepEqual(DEMO_PLANS, view);
 });
 
-test("a plan without a checkout code or a price is dropped, and no plans at all is an error, not a guess", () => {
-  const broken = { ...LIVE, plans: [{ ...LIVE.plans[0], billing_plan: "" }, { ...LIVE.plans[1], monthly_usd: 0 }, LIVE.plans[2]] };
+test("a plan without a checkout code or any price is dropped, and no plans at all is an error, not a guess", () => {
+  const broken = { ...LIVE, plans: [{ ...LIVE.plans[0], billing_plan: "" }, { ...LIVE.plans[1], monthly_usd: 0, yearly_usd: 0 }, LIVE.plans[2]] };
   assert.deepEqual(readPlans(broken).plans.map((p) => p.plan), ["team"]);
   assert.throws(() => readPlans({ plans: [] }));
   assert.throws(() => readPlans(null));
@@ -75,4 +75,37 @@ test("checkout sends each plan's billing_plan and the chosen interval", async ()
     }
   }
   assert.deepEqual(payloads.map((p) => `${p.plan}/${p.interval}`), ["starter/monthly", "starter/yearly", "pro/monthly", "pro/yearly", "premium/monthly", "premium/yearly"]);
+});
+
+test("each price is checked on its own: a missing or 0 price is not sold that way, never shown as $0", () => {
+  const plans = readPlans({ ...LIVE, plans: [
+    { ...LIVE.plans[0], yearly_usd: 0 },
+    { ...LIVE.plans[1], monthly_usd: -5 },
+    { ...LIVE.plans[2], yearly_usd: undefined },
+  ] }).plans;
+  assert.deepEqual(plans.map((p) => [p.plan, p.monthly_usd, p.yearly_usd]), [["starter", 49, null], ["growth", null, 119], ["team", 399, null]]);
+  const [starter, growth, team] = plans;
+  assert.equal(planPrice(starter, "yearly"), null);
+  assert.equal(unavailableReason(starter, "yearly", null), "no_price");
+  assert.equal(unavailableReason(starter, "monthly", null), null);
+  assert.equal(unavailableReason(growth, "monthly", null), "no_price");
+  assert.equal(unavailableReason(growth, "yearly", null), null);
+  assert.equal(unavailableReason(team, "yearly", null), "no_price");
+  assert.equal(yearlySavingPercent(plans), 0, "no plan is sold both ways: no discount promised");
+});
+
+test("a plan checkout does not sell is not buyable; unknown capabilities do not block", () => {
+  const growth = readPlans(LIVE).plans[1];
+  const caps = (enabled: boolean, subscriptions: { plan: string; intervals: string[] }[]): CapabilitiesView => ({ account: { enabled: true }, referral: { enabled: true }, billing: { enabled, provider: "stripe", offers: { subscriptions, lifetime: false, credits: false } } });
+  assert.equal(unavailableReason(growth, "yearly", caps(true, [{ plan: "pro", intervals: ["monthly", "yearly"] }])), null);
+  assert.equal(unavailableReason(growth, "yearly", caps(true, [{ plan: "pro", intervals: ["monthly"] }])), "not_on_sale");
+  assert.equal(unavailableReason(growth, "monthly", caps(true, [{ plan: "starter", intervals: ["monthly"] }])), "not_on_sale");
+  assert.equal(unavailableReason(growth, "monthly", caps(false, [])), "not_on_sale", "payments off: nothing is on sale");
+  assert.equal(unavailableReason(growth, "monthly", null), null);
+});
+
+test("a reader who has had a subscription gets no trial; anything else is not known", () => {
+  for (const status of ["trialing", "active", "canceling", "canceled", "past_due", "Active "]) assert.equal(hadSubscription({ status }), true, status);
+  for (const status of ["inactive", "incomplete", "incomplete_expired", "", undefined]) assert.equal(hadSubscription({ status }), false, String(status));
+  assert.equal(hadSubscription(null), false);
 });

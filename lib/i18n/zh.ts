@@ -538,10 +538,10 @@ export const zh: Dictionary = {
     remove: (v: string) => `移除 ${v}`,
   },
   pricing: {
-    metaTitle: '价格 - Starter、Growth、Team 三档，均可免费试用',
-    metaDescription: 'NichePop 的海外舆情、竞品和热点报告有 Starter、Growth、Team 三档套餐，按每月点数、监控个数和检查频率区分，按年付更省。每档都可以先免费试用，试用结束前取消不扣费。',
+    metaTitle: '价格 - Starter、Growth、Team 三档，首次订阅可免费试用',
+    metaDescription: 'NichePop 的海外舆情、竞品和热点报告有 Starter、Growth、Team 三档套餐，按每月点数、监控个数和检查频率区分，按年付更省。首次订阅可以先免费试用，试用结束前取消不扣费。',
     eyebrow: '价格',
-    title: '按阶段选套餐，每档都能先免费试用。',
+    title: '按阶段选套餐，首次订阅可先免费试用。',
     subtitle: '所有套餐的报告内容、数据平台和推送方式都一样，区别在每月点数、能建几个监控和监控多久跑一次。',
     billingPeriod: '付费周期',
     monthly: '按月',
@@ -553,7 +553,11 @@ export const zh: Dictionary = {
     billedMonthlyNote: '按月付费',
     processing: '处理中...',
     trialCta: (days: number) => (days > 0 ? `免费试用 ${days} 天` : '订阅'),
-    trialNote: (days: number) => (days > 0 ? `${days} 天免费 · 试用结束前取消不扣费 · 需要绑卡` : ''),
+    trialNote: (days: number) => (days > 0 ? `首次订阅可免费试用 ${days} 天 · 试用结束前取消不扣费 · 需要绑卡` : ''),
+    noTrialNote: '你之前订阅过，这次订阅没有免费试用，付款后立即生效。',
+    noMonthly: '暂不提供按月付费',
+    noYearly: '暂不提供按年付费',
+    notOnSale: '暂时不能购买',
     descriptions: {
       starter: '一个产品，每天看看海外怎么说',
       growth: '几个产品或市场，一天多次检查',
@@ -577,11 +581,6 @@ export const zh: Dictionary = {
       text: '需要比 Team 更多的监控或点数？告诉我们你的需求。',
       cta: '联系我们',
     },
-    free: {
-      title: '还不想订阅？先用免费版',
-      text: '注册送的点数用完为止，不按月补发；可以建少量监控，最多每天跑一次，每次运行扣点数。',
-      cta: '免费开始',
-    },
     loading: '正在读取套餐和价格…',
     loadError: '暂时读不到套餐和价格，请稍后再试。',
     retry: '重试',
@@ -598,7 +597,7 @@ export const zh: Dictionary = {
       points: '每月点数',
       monitors: '监控个数',
       frequency: '监控最快频率',
-      trial: '免费试用',
+      trial: '首次订阅免费试用',
       trialDays: (days: number) => `${days} 天`,
       included: [
         '报告：舆情、竞品、新产品、热点、值得回复的帖子、今天要做的事',
@@ -624,7 +623,7 @@ export const zh: Dictionary = {
       {
         question: '试用怎么扣款、怎么取消？',
         answer:
-          '选好套餐、绑卡后开始试用，试用期间的点数和监控和所选套餐一样。试用结束前取消不扣费；不取消的话，试用结束时自动按所选套餐扣款。随时可以在订阅与账单里取消。',
+          '第一次订阅时，选好套餐、绑卡后开始试用，试用期间的点数和监控和所选套餐一样；每个账号只能试用一次，之前订阅过的再订阅会直接扣款。试用结束前取消不扣费；不取消的话，试用结束时自动按所选套餐扣款。随时可以在订阅与账单里取消。',
       },
       {
         question: '点数用完会怎样？',

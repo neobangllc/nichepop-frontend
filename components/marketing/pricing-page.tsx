@@ -26,7 +26,7 @@ export function PricingPage({ locale }: { locale: Locale }) {
 
             {/* Prices, points and limits are the backend's (GET /plans), loaded in the browser: a price change needs no release here. */}
             <div id="plans" className="mt-10 scroll-mt-24">
-              <PricingCards showFree />
+              <PricingCards />
             </div>
 
             <PricingTable />

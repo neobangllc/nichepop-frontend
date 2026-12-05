@@ -549,10 +549,10 @@ export const en = {
     remove: (v: string) => `Remove ${v}`,
   },
   pricing: {
-    metaTitle: 'Pricing - Starter, Growth and Team, each with a free trial',
-    metaDescription: 'NichePop’s mention, competitor and trend reports come in three plans, Starter, Growth and Team, by monthly points, monitors and how often they check. Yearly billing costs less. Every plan starts with a free trial: cancel before it ends and you are not charged.',
+    metaTitle: 'Pricing - Starter, Growth and Team, with a free trial on your first subscription',
+    metaDescription: 'NichePop’s mention, competitor and trend reports come in three plans, Starter, Growth and Team, by monthly points, monitors and how often they check. Yearly billing costs less. Your first subscription starts with a free trial: cancel before it ends and you are not charged.',
     eyebrow: 'Pricing',
-    title: 'A plan for every stage. Try any of them free.',
+    title: 'A plan for every stage. Your first subscription starts free.',
     subtitle: 'Every plan gets the same reports, platforms and delivery. Plans differ in monthly points, how many monitors you can run and how often they check.',
     billingPeriod: 'Billing period',
     monthly: 'Monthly',
@@ -564,7 +564,11 @@ export const en = {
     billedMonthlyNote: 'Billed monthly',
     processing: 'Processing...',
     trialCta: (days: number) => (days > 0 ? `Start ${days}-day free trial` : 'Subscribe'),
-    trialNote: (days: number) => (days > 0 ? `${days} days free · cancel before the trial ends and you won’t be charged · card required` : ''),
+    trialNote: (days: number) => (days > 0 ? `${days} days free on your first subscription · cancel before the trial ends and you won’t be charged · card required` : ''),
+    noTrialNote: 'You have subscribed before, so this subscription has no free trial and is charged right away.',
+    noMonthly: 'Not available monthly',
+    noYearly: 'Not available yearly',
+    notOnSale: 'Not available to buy right now',
     descriptions: {
       starter: 'One product, a daily look at what people say',
       growth: 'A few products or markets, checked through the day',
@@ -588,11 +592,6 @@ export const en = {
       text: 'Need more monitors or points than Team? Tell us what you need.',
       cta: 'Contact us',
     },
-    free: {
-      title: 'Not ready to subscribe? Start on Free',
-      text: 'Your sign-up points last until they run out and are not topped up monthly. You can set up a few monitors that run at most daily, each run paid from your points.',
-      cta: 'Start free',
-    },
     loading: 'Loading plans and prices…',
     loadError: 'We can’t load the plans and prices right now. Please try again later.',
     retry: 'Retry',
@@ -609,7 +608,7 @@ export const en = {
       points: 'Points a month',
       monitors: 'Monitors',
       frequency: 'Fastest monitor run',
-      trial: 'Free trial',
+      trial: 'Free trial on your first subscription',
       trialDays: (days: number) => `${days} days`,
       included: [
         'Reports: mentions, competitors, new products, trends, posts worth replying to, things to do today',
@@ -635,7 +634,7 @@ export const en = {
       {
         question: 'How does the trial charge and cancel?',
         answer:
-          'Choose a plan and add a card to start the trial, which gets the same points and monitors as the plan you chose. Cancel before it ends and you won’t be charged; otherwise the plan is billed automatically when the trial ends. You can cancel anytime in Plan & billing.',
+          'On your first subscription, choose a plan and add a card to start the trial, which gets the same points and monitors as the plan you chose. Each account gets one trial: if you have subscribed before, a new subscription is charged right away. Cancel before it ends and you won’t be charged; otherwise the plan is billed automatically when the trial ends. You can cancel anytime in Plan & billing.',
       },
       {
         question: 'What happens when I run out of points?',
