@@ -59,9 +59,9 @@ export const dailyReportsEn = {
   sampleBadge: 'Example',
   sampleTitle: 'This is what a daily report looks like',
   sampleText: 'Every morning: what people say about you and your competitors, new launches, trends, and posts worth replying to with a reply draft ready.',
-  startTrial: 'Start 3-day trial',
+  startTrial: 'See plans',
   orSetUp: 'Set up first',
-  freeNote: 'On the free plan reports are not sent every day. Start a trial to get one every morning.',
+  freeNote: 'On the free plan reports are not sent every day. Choose a plan to get one every morning; your first subscription starts with a free trial.',
 
   notFound: 'This report was not found.',
   backToHistory: 'All reports',
@@ -297,9 +297,9 @@ export const dailyReportsZh: DailyReportsDictionary = {
   sampleBadge: '示例',
   sampleTitle: '每天的报告长这样',
   sampleText: '每天早上一份：别人怎么说你和你的竞品、市面新品、热点，还有值得回复的帖子和写好的回复草稿。',
-  startTrial: '开始 3 天试用',
+  startTrial: '查看套餐',
   orSetUp: '先去设置',
-  freeNote: '免费版不会每天生成报告。开始试用后，每天早上都会收到一份。',
+  freeNote: '免费版不会每天生成报告。选好套餐后，每天早上都会收到一份；首次订阅可免费试用。',
 
   notFound: '找不到这份报告。',
   backToHistory: '全部报告',

@@ -13,7 +13,7 @@ const growthWindow: Record<string, string> = { '24h': '24 小时', '48h': '48 �
 export const zh: Dictionary = {
   langName: '中文',
   common: {
-    startTrial: '开始 3 天试用',
+    startFree: '免费开始',
     signIn: '登录',
     openRadar: '进入工作台',
     openMenu: '打开菜单',
@@ -71,7 +71,7 @@ export const zh: Dictionary = {
     boxTry: '试试',
     sourcesLabel: '数据来自',
     sources: ['X', 'Reddit', 'LinkedIn', 'Hacker News', 'App Store', 'Google Play'],
-    trialNote: '3 天试用 · 试用结束自动扣费 · 随时可以取消',
+    trialNote: '免费开始问 AI · 要定时监控和更多点数再选套餐 · 首次订阅可免费试用，需绑卡',
     areasEyebrow: '工作台',
     areasTitle: '问 AI、报告、监控',
     areasText: '从一句提问开始。要深入就生成报告，要持续就交给监控。',
@@ -88,7 +88,7 @@ export const zh: Dictionary = {
       { title: '需要时设成定时', text: '说一句“每天提醒我”，确认后就是一个监控，按你选的时间推到邮件或飞书。' },
     ],
     ctaTitle: '先问一句，看看海外怎么说你。',
-    ctaText: '先试用 3 天。试用结束自动扣费，随时可以取消。',
+    ctaText: '先免费问几句。需要定时监控和更多点数时再选套餐：首次订阅可免费试用（需绑卡），试用结束前取消不扣费。',
     ctaPricing: '查看价格',
   },
   plans: {
@@ -510,7 +510,7 @@ export const zh: Dictionary = {
       market: '画一张你自己的赛道地图',
     },
     ctaText: '完整证据、下一步行动，还能追问。第一份报告免费。',
-    tryFree: '免费试用',
+    tryFree: '免费开始',
     meta: {
       keyword: (q: string) => `“${q}”值得建站吗？`,
       idea: (q: string) => `这个想法值得做吗？${q}`,
@@ -555,6 +555,20 @@ export const zh: Dictionary = {
     trialCta: (days: number) => (days > 0 ? `免费试用 ${days} 天` : '订阅'),
     trialNote: (days: number) => (days > 0 ? `首次订阅可免费试用 ${days} 天 · 试用结束前取消不扣费 · 需要绑卡` : ''),
     noTrialNote: '你之前订阅过，这次订阅没有免费试用，付款后立即生效。',
+    subscriberNote: {
+      change: '你已有订阅：选别的套餐会更改当前订阅，不会新开一份。确认前会显示应付金额和生效时间。',
+      payment: '你的订阅有一笔待付款。更改套餐前，请先在订阅与账单里处理付款。',
+      manage: '你的套餐请在订阅与账单里管理。',
+    } as Record<string, string>,
+    actions: {
+      current: '当前套餐',
+      keep: '保留当前套餐',
+      change: '更改为此套餐',
+      manage: '在订阅与账单里管理',
+      payment: '先处理待付款',
+      scheduled: '已安排更改到此套餐',
+      interval: (yearly: boolean) => (yearly ? '改为按年付费' : '改为按月付费'),
+    },
     noMonthly: '暂不提供按月付费',
     noYearly: '暂不提供按年付费',
     notOnSale: '暂时不能购买',

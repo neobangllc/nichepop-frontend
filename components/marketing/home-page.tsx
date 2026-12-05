@@ -131,7 +131,7 @@ export function HomePage({ locale }: { locale: Locale }) {
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 <Link href="/ask" className="btn btn--lg">
-                  {dict.common.startTrial}
+                  {dict.common.startFree}
                   <ArrowRight className="btn__arrow h-4 w-4" />
                 </Link>
                 <Link href={pricing} className="btn btn--soft btn--lg">

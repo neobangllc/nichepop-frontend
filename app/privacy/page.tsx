@@ -29,7 +29,7 @@ export default function PrivacyPage() {
               Privacy Policy
             </h1>
             <p className="text-lg text-muted-foreground">
-              Last updated: November 29, 2026
+              Last updated: December 5, 2026
             </p>
           </div>
 
@@ -40,7 +40,7 @@ export default function PrivacyPage() {
               <section>
                 <h2 className="text-2xl font-bold text-foreground mb-4">1. Introduction</h2>
                 <p className="text-muted-foreground leading-relaxed">
-                  Welcome to NichePop ("we," "our," or "us"). We are committed to protecting your privacy and ensuring the security of your personal information. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our services. NichePop sends teams that sell overseas a daily report on overseas mentions, competitors and trends, built from public content obtained through third-party data services. New subscriptions start with a 3-day trial; when the trial ends you are charged automatically, and you can cancel anytime.
+                  Welcome to NichePop ("we," "our," or "us"). We are committed to protecting your privacy and ensuring the security of your personal information. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our services. NichePop sends teams that sell overseas a daily report on overseas mentions, competitors and trends, built from public content obtained through third-party data services. Your first subscription starts with a 3-day trial (one per account); when the trial ends you are charged automatically, and you can cancel anytime.
                 </p>
               </section>
 

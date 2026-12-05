@@ -386,6 +386,8 @@
 - 缺 `billing_plan` 或价格的套餐不显示；一个都没有、或接口读不到时，页面显示"暂时读不到套餐和价格"和重试按钮，**不显示任何价格**。
 - 示例模式（`NEXT_PUBLIC_DEMO_MODE=true`）不请求接口，用 `lib/data/plans.ts` 里的 `DEMO_PLANS`（和 2026-12-05 的真实返回一致，有测试对照）。
 
+**已有订阅的用户**（`/stripe/subscription` 是试用中、生效中、已设为到期取消、付款逾期等还在进行的订阅）：卡片按钮和点击后的实际流程一致（`lib/plans.ts` 的 `planAction`，规则同 `lib/pricing-checkout.ts`）：当前档写"当前套餐"且不能点，其他档写"更改为此套餐"，同档换计费方式写"改为按年/按月付费"，点了打开更改套餐弹窗（预览里有应付金额和生效时间），不新建付款，也不提试用。已经安排了更改（比如到期降到 Starter）时，那个目标档写"已安排更改到此套餐"，点开看生效时间；当前档写"保留当前套餐"。付款逾期或有待付款时，其他档都写"先处理待付款"，点开引导去订阅与账单付款。终身版用户的说明和按钮都是"在订阅与账单里管理"。
+
 **结账**：入参 `{ product_type: "subscription", plan: <billing_plan>, interval: "monthly" | "yearly", success_url, cancel_url, metadata? }`。付完回 `/billing?checkout=success`，取消回定价页（带 `checkout=cancelled`）。没登录先弹登录，登录后接着买。
 
 **免费版**：`/plans` 里没有免费档，定价页按创始人 11-28 的决定不放免费档（没有价格为 0 的卡片，也没有"免费开始"）。没付费的用户 `GET /usage` 的 `plan` 是 `free`，工作台里显示"免费版"。
