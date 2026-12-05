@@ -1,15 +1,16 @@
 "use client"
 
-// YOURS. Buying Pro or Premium from the pricing table and the upgrade dialog,
+// YOURS. Buying a plan of GET /plans from the pricing page and the upgrade dialog,
 // on the template's checkout rules (lib/pricing-checkout.ts, as used by its
 // components/use-pricing-checkout.ts): the plan must be on sale
 // (GET /capabilities), a subscriber changes plans in place instead of paying
 // twice, Stripe returns to /billing?checkout=success. Signed-out readers sign in
 // first; after Google sign-in the pricing page picks the purchase up again.
+// Checkout takes the plan's billing_plan from GET /plans (starter, pro for
+// Growth, premium for Team), never a name built on this side.
 
 import Link from "next/link"
 import { useCallback, useEffect, useRef, useState } from "react"
-import { useRouter } from "next/navigation"
 import LoginDialog from "@/components/LoginDialog"
 import { Notice } from "@/components/account/ui"
 import { SubscriptionChangeDialog } from "@/components/account/subscription-change-dialog"
@@ -26,13 +27,10 @@ import { subscriptionChangeBlocker } from "@/lib/subscription-change"
 /** The purchase a signed-out reader started in this tab, resumed after Google sign-in (as in the template). */
 const RESUME_KEY = "go-modules.pricing-purchase"
 
-export type PlanTier = "Free" | "Pro" | "Premium"
-
 type Feedback = { tone: "info" | "error"; message: string; requestId?: string; manage?: boolean }
 type SubscriptionIntent = Extract<BillingIntent, { product: "subscription" }>
 
 export function usePlanCheckout() {
-  const router = useRouter()
   const locale = useLocale()
   const pick = usePick()
   const t = useT().pricing
@@ -40,7 +38,7 @@ export function usePlanCheckout() {
   const { session, refresh } = useAccount()
   const [isYearly, setIsYearly] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [processingTier, setProcessingTier] = useState<PlanTier | null>(null)
+  const [processingTier, setProcessingTier] = useState<string | null>(null)
   const [pending, setPending] = useState<SubscriptionIntent | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [change, setChange] = useState<Extract<PricingCheckoutResult, { kind: "change" }> | null>(null)
@@ -51,7 +49,7 @@ export function usePlanCheckout() {
     if (inFlight.current) return
     inFlight.current = true
     setBusy(true)
-    setProcessingTier(intent.plan === "premium" ? "Premium" : "Pro")
+    setProcessingTier(intent.plan)
     setFeedback(null)
     const current = () => mounted.current && readSession()?.token === signedIn.token
     try {
@@ -110,13 +108,10 @@ export function usePlanCheckout() {
     }
   }, [run])
 
-  const handleUpgrade = (tier: PlanTier) => {
-    if (tier === "Free") {
-      router.push("/start")
-      return
-    }
-    if (inFlight.current) return
-    const intent: SubscriptionIntent = { product: "subscription", plan: tier.toLowerCase(), interval: isYearly ? "yearly" : "monthly" }
+  /** Starts buying the plan checkout knows as `billingPlan` (GET /plans `billing_plan`). */
+  const handleUpgrade = (billingPlan: string) => {
+    if (inFlight.current || !billingPlan) return
+    const intent: SubscriptionIntent = { product: "subscription", plan: billingPlan, interval: isYearly ? "yearly" : "monthly" }
     const signedIn = readSession()
     if (signedIn) {
       void run(intent, signedIn)

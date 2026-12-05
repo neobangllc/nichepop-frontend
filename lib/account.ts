@@ -5,17 +5,18 @@ import { apiRequest } from "./api";
 import { creditDescription, creditSourceName } from "./customer-records";
 import type { CreditTransaction } from "./operations-api";
 
-export type PlanId = "free" | "pro" | "premium";
+/** NichePop's tiers: free (no paid plan or trial) and the three on sale (backend internal/plans). */
+export type PlanId = "free" | "starter" | "growth" | "team";
 
-/** The plans GET /usage names since backend #154 (Starter, Growth, Team), besides the older ones. */
-export type UsagePlan = PlanId | "starter" | "growth" | "team";
+/** The plans GET /usage names (free, starter, growth, team); the template's pro and premium are accepted too. */
+export type UsagePlan = PlanId | "pro" | "premium";
 
 /** The top plan: nothing to upgrade to. */
 export const isTopPlan = (plan: string) => plan === "premium" || plan === "team";
 
 /** What a plan gives (backend internal/plans/limits.go). */
 export type PlanLimits = {
-  plan: PlanId;
+  plan: UsagePlan;
   monthly_credits: number;
   monitors: number;
   x_posts: number;
@@ -33,7 +34,8 @@ export type Usage = {
   period_start: string;
   period_end: string;
   limits: PlanLimits;
-  check_every: "day" | "hour";
+  /** The fastest a monitor runs: "day", "hour" or e.g. "6h" (backend EveryLabel). */
+  check_every: string;
   credits: { balance: number; monthly: number; used_this_month: number; expiring: number; next_expiry_at?: string };
   monitors: Counted;
   x_posts: Counted;
@@ -44,17 +46,21 @@ export function getUsage(token: string, signal?: AbortSignal): Promise<Usage> {
   return apiRequest<Usage>("/usage", { authToken: token, signal });
 }
 
-/** The plan as NichePop shows it; plans it does not sell map onto its tiers. */
+/**
+ * The plan as NichePop shows it. The template's membership plans map onto the tiers they are
+ * sold as (backend plans.Tier): pro is Growth, premium and lifetime are Team.
+ */
 export function planTier(plan?: string | null): PlanId {
   switch ((plan || "").trim().toLowerCase()) {
-    case "pro":
     case "starter":
+      return "starter";
+    case "pro":
     case "growth":
-      return "pro";
+      return "growth";
     case "premium":
     case "team":
     case "lifetime":
-      return "premium";
+      return "team";
     default:
       return "free";
   }

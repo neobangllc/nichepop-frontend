@@ -21,7 +21,8 @@ test("room for a monitor follows the backend's limit and used count", () => {
 test("the prompt names the plan as the pages do, the backend's plan first", () => {
   assert.equal(limitPlanName({ plan: "free" }, "free", zh.usage.planNames), "免费版");
   assert.equal(limitPlanName({ plan: "growth" }, "free", en.usage.planNames), "Growth");
-  assert.equal(limitPlanName({}, "pro", en.usage.planNames), "Pro");
+  assert.equal(limitPlanName({}, "starter", en.usage.planNames), "Starter");
+  assert.equal(limitPlanName({}, "pro", en.usage.planNames), "Growth", "the template's pro is sold as Growth");
   assert.equal(limitPlanName({ plan: "enterprise" }, "free", en.usage.planNames), "enterprise");
 });
 

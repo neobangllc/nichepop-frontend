@@ -24,6 +24,8 @@
     "lib/auth-methods.ts",
     "lib/sign-in-methods-cache.ts",
     "lib/pricing-checkout.ts",
+    "lib/plans.ts",
+    "lib/account.ts",
     "lib/billing-intent.ts",
     "lib/billing-presentation.ts",
     "lib/billing-selection.ts",

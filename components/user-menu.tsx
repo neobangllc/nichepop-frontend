@@ -79,14 +79,15 @@ export function UserMenu({ variant = "icon", side, className }: UserMenuProps) {
   const planName = planNames[usage?.plan ?? plan] ?? planNames[plan]
   const getPlanBadge = () => {
     switch (plan) {
-      case "premium":
+      case "team":
         return (
           <Badge className="rounded-md bg-rose-600 text-white text-xs">
             <Crown className="h-3 w-3 mr-1" />
             {planName}
           </Badge>
         )
-      case "pro":
+      case "starter":
+      case "growth":
         return (
           <Badge className="rounded-md bg-indigo-600 text-white text-xs">
             <TrendingUp className="h-3 w-3 mr-1" />

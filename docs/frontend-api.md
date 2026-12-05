@@ -359,7 +359,40 @@
 
 ---
 
-## 5. 新结构下前端不再调用的接口
+## 5. 套餐、价格和结账（前端 #25）
+
+定价页（`/pricing`、`/zh/pricing`）和工作台里的套餐弹窗用同一套卡片（`components/pricing-cards.tsx`）。套餐名、价格、点数、监控个数、最快频率、试用天数都读后端，前端不写死任何数值；以后改价格只改后端（`internal/plans`）和 Stripe 的价格。
+
+| 方法 | 地址 | 用途 | 状态 |
+|---|---|---|---|
+| GET | `/plans` | 在卖的套餐、每样东西扣多少点、试用天数。不用登录 | 已有 |
+| GET | `/capabilities` | `billing.offers.subscriptions`：哪些套餐、按月按年现在能买 | 已有（模板） |
+| GET | `/stripe/subscription` | 已有订阅的用户点别的套餐时，改走"更改套餐"，不再付一次钱 | 已有（模板） |
+| POST | `/stripe/checkout/session` | 创建付款，跳 Stripe | 已有（模板） |
+| GET | `/usage` | 当前套餐 `plan`（`free` / `starter` / `growth` / `team`）、`check_every`、点数 | 已有 |
+
+**`GET /plans` 前端读的字段**（`lib/plans.ts`）：
+
+- `plans[]`，便宜的在前，每个读：
+  - `plan`：显示名，首字母大写显示（`starter` → Starter）；
+  - `billing_plan`：**结账和改套餐时发给后端的就是它**（Starter `starter`、Growth `pro`、Team `premium`），前端不自己拼；
+  - `monthly_usd`：按月价格；`yearly_usd`：按年付时折合每月的价格（卡片上按年显示的每年总价 = 它 × 12）；
+  - `monthly_credits`、`monitors`、`monitor_every_seconds`（换成"每天 / 每 6 小时 / 每小时"）。
+- `costs`：`report`、`monitor_run`、`ask`，用来写"一份报告多少点"和每张卡片上的"每月大约能做"。
+- `trial_days`：按钮"免费试用 N 天"；是 0 时按钮写"订阅"，不提试用。
+- 按年"省 N%"按各套餐 `yearly_usd / monthly_usd` 算，取最小的那个。
+- 缺 `billing_plan` 或价格的套餐不显示；一个都没有、或接口读不到时，页面显示"暂时读不到套餐和价格"和重试按钮，**不显示任何价格**。
+- 示例模式（`NEXT_PUBLIC_DEMO_MODE=true`）不请求接口，用 `lib/data/plans.ts` 里的 `DEMO_PLANS`（和 2026-12-05 的真实返回一致，有测试对照）。
+
+**结账**：入参 `{ product_type: "subscription", plan: <billing_plan>, interval: "monthly" | "yearly", success_url, cancel_url, metadata? }`。付完回 `/billing?checkout=success`，取消回定价页（带 `checkout=cancelled`）。没登录先弹登录，登录后接着买。
+
+**免费版**：`/plans` 里没有免费档，定价页也不放价格为 0 的卡片和购买按钮，只在卡片下面写一段"先用免费版"的说明，按钮进工作台。没付费的用户 `GET /usage` 的 `plan` 是 `free`，页面显示"免费版"。
+
+**套餐名**：`/usage`、`/reports/monitors` 的 `plan` 是 `free` / `starter` / `growth` / `team`；订阅和会员接口（`/stripe/*`、`/account/membership`）里是模板的 `starter` / `pro` / `premium` / `lifetime`。前端统一显示成免费版 / Starter / Growth / Team（`pro` 显示 Growth，`premium` 显示 Team，`lifetime` 显示终身版）。
+
+---
+
+## 6. 新结构下前端不再调用的接口
 
 这些接口对应的页面和代码已经从前端删掉，后端可以不再为网页维护：
 
@@ -373,11 +406,11 @@
 
 仓库里还留着、但只被**已隐藏的趋势页**使用的接口（`/niches`、`/niche-trends/month`、`/niche-tracks`、`/watchlist`、`/digest-subscriptions`、`/digest-reports`）：不属于 MVP 主流程，趋势功能已经去掉，这些页面没有入口。
 
-账户、订阅、点数、付费相关的接口不在这份清单里，由负责账户基建的同学维护。
+除第 5 节的套餐和结账外，账户、订阅、点数、付费相关的接口不在这份清单里，由负责账户基建的同学维护。
 
 ---
 
-## 6. 需要后端做的事，按对主流程的影响排
+## 7. 需要后端做的事，按对主流程的影响排
 
 | 顺序 | 事项 | 不做的后果 |
 |---|---|---|

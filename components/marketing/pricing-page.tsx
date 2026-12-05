@@ -1,12 +1,10 @@
-/* Hallmark · genre: playful · macrostructure: narrative-workflow / pricing as F3 tabular spec sheet (columns: 3 plans · rule density: every row · numbers: tabular) · design-system: design.md · designed-as-app */
+/* Hallmark · genre: playful · macrostructure: plan cards, then a tabular comparison (columns: the plans of GET /plans · rule density: every row · numbers: tabular) · design-system: design.md · designed-as-app */
 import { Navbar } from "@/components/navbar"
 import { Footer } from "@/components/footer"
 import { PricingCards, PricingTable } from "@/components/pricing-cards"
-import { PricingSchema } from "@/components/seo/pricing-schema"
 import { FAQSchema } from "@/components/seo/structured-data"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { LocaleProvider } from "@/components/i18n/locale-provider"
-import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
 import { getDictionary, type Locale } from "@/lib/i18n"
 
 export function PricingPage({ locale }: { locale: Locale }) {
@@ -16,24 +14,22 @@ export function PricingPage({ locale }: { locale: Locale }) {
   return (
     <LocaleProvider locale={locale} remember>
       <div className="min-h-screen bg-background">
-        <PricingSchema />
         <FAQSchema faqs={faqs} />
         <Navbar />
 
         <main>
           <section className="mx-auto max-w-6xl px-4 pb-16 pt-36 sm:px-6 sm:pt-44">
-            <div className="max-w-2xl">
+            <div className="mx-auto max-w-3xl text-center">
               <h1 className="display-s text-foreground">{t.title}</h1>
               <p className="mt-4 text-lg leading-relaxed text-body">{t.subtitle}</p>
             </div>
 
-            <div className="mt-10 hidden md:block">
-              <PricingTable delayHours={PUBLIC_DELAY_HOURS} />
+            {/* Prices, points and limits are the backend's (GET /plans), loaded in the browser: a price change needs no release here. */}
+            <div id="plans" className="mt-10 scroll-mt-24">
+              <PricingCards showFree />
             </div>
-            {/* Phones get the plans as cards; a 4-column table doesn't fit a 375px screen. */}
-            <div className="mt-10 md:hidden">
-              <PricingCards />
-            </div>
+
+            <PricingTable />
           </section>
 
           <section className="border-t-2 border-ink bg-paper-2 py-16 sm:py-20">
