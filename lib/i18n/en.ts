@@ -12,7 +12,7 @@ const growthWindow: Record<string, string> = { '24h': '24h', '48h': '48h', '72h'
 export const en = {
   langName: 'English',
   common: {
-    startTrial: 'Start 3-day trial',
+    startFree: 'Start free',
     signIn: 'Sign in',
     openRadar: 'Open workspace',
     openMenu: 'Open menu',
@@ -70,7 +70,7 @@ export const en = {
     boxTry: 'Try',
     sourcesLabel: 'Watches',
     sources: ['X', 'Reddit', 'LinkedIn', 'Hacker News', 'App Store', 'Google Play'],
-    trialNote: '3-day trial · billed automatically when it ends · cancel anytime',
+    trialNote: 'Ask the AI for free · choose a plan for scheduled monitors and more points · free trial on your first subscription, card required',
     areasEyebrow: 'The workspace',
     areasTitle: 'Ask AI, Reports, Monitors',
     areasText: 'Start with a question. Get a report when you want depth, and a monitor when you want it to keep going.',
@@ -87,7 +87,7 @@ export const en = {
       { title: 'Put it on a schedule', text: 'Say “remind me every day”. Once you confirm, it becomes a monitor that delivers by email or Feishu at the time you choose.' },
     ],
     ctaTitle: 'Ask one question and see what people say about you.',
-    ctaText: 'Start with a 3-day trial. It is billed automatically when the trial ends, and you can cancel anytime.',
+    ctaText: 'Ask a few questions for free. Choose a plan when you want scheduled monitors and more points: your first subscription starts with a free trial (card required), and cancelling before it ends costs nothing.',
     ctaPricing: 'See pricing',
   },
   plans: {
@@ -566,6 +566,18 @@ export const en = {
     trialCta: (days: number) => (days > 0 ? `Start ${days}-day free trial` : 'Subscribe'),
     trialNote: (days: number) => (days > 0 ? `${days} days free on your first subscription · cancel before the trial ends and you won’t be charged · card required` : ''),
     noTrialNote: 'You have subscribed before, so this subscription has no free trial and is charged right away.',
+    subscriberNote: {
+      change: 'You already have a subscription: choosing another plan changes it rather than starting a new one. You’ll see what is due and when it takes effect before you confirm.',
+      payment: 'Your subscription has a payment due. Settle it in Plan & billing before changing plans.',
+      manage: 'Manage your plan in Plan & billing.',
+    } as Record<string, string>,
+    actions: {
+      current: 'Current plan',
+      keep: 'Keep current plan',
+      change: 'Switch to this plan',
+      manage: 'Manage in Plan & billing',
+      interval: (yearly: boolean): string => (yearly ? 'Switch to yearly' : 'Switch to monthly'),
+    },
     noMonthly: 'Not available monthly',
     noYearly: 'Not available yearly',
     notOnSale: 'Not available to buy right now',

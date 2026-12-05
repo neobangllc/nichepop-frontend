@@ -4,8 +4,10 @@
 // change. Checkout takes a plan's `billing_plan` (Starter is sold as
 // "starter", Growth as "pro", Team as "premium"); the page never builds it.
 
-import { apiRequest, type CapabilitiesView } from "./api";
+import { apiRequest, type CapabilitiesView, type SubscriptionView } from "./api";
 import { isBillingIntentAvailable } from "./billing-selection";
+import { hasOngoingRecurringSubscription } from "./billing-state";
+import { subscriptionChangeBlocker, subscriptionPlanIntent } from "./subscription-change";
 
 /** One plan on sale (GET /plans `plans[]`). Fields the pages do not use are left out. */
 export type SoldPlan = {
@@ -138,6 +140,34 @@ export function unavailableReason(plan: Pick<SoldPlan, "billing_plan" | "monthly
  */
 export function hadSubscription(subscription: { status?: string } | null | undefined): boolean {
   return ["trialing", "active", "canceling", "canceled", "past_due"].includes((subscription?.status || "").trim().toLowerCase());
+}
+
+/**
+ * What a plan's button does for this reader, the same rules the purchase follows
+ * (lib/pricing-checkout.ts): without an ongoing subscription it starts a new one; with one it
+ * changes that subscription (reviewed in the change dialog with what is due and when), is the
+ * current plan, keeps it against a scheduled change, or needs Plan & billing.
+ */
+export type PlanAction = "subscribe" | "current" | "keep" | "change" | "interval" | "manage";
+
+export function planAction(billingPlan: string, interval: Interval, subscription: SubscriptionView | null): PlanAction {
+  const intent = subscriptionPlanIntent({ plan: billingPlan, interval }, subscription);
+  switch (intent) {
+    case "subscribe": return "subscribe";
+    case "current": return "current";
+    case "keep": return "keep";
+    case "upgrade":
+    case "downgrade": return "change";
+    case "interval": return "interval";
+    default: return "manage";
+  }
+}
+
+/** The note above the cards for a reader with an ongoing subscription; null without one. */
+export function subscriberNote(subscription: SubscriptionView | null): "change" | "payment" | "manage" | null {
+  if (!hasOngoingRecurringSubscription(subscription) || !subscription) return null;
+  if (subscription.plan === "lifetime") return "manage";
+  return subscriptionChangeBlocker(subscription) === "payment" ? "payment" : "change";
 }
 
 export const formatUSD = (amount: number) => `$${amount.toLocaleString("en-US")}`;

@@ -11,9 +11,9 @@ import { useT } from "@/components/i18n/locale-provider"
 import { usePlanCheckout } from "@/components/payment/use-plan-checkout"
 import { usePlans } from "@/components/payment/use-plans"
 import { useAccount } from "@/hooks/use-account"
-import { getCapabilities, getSubscription, type CapabilitiesView } from "@/lib/api"
+import { getCapabilities, getSubscription, type CapabilitiesView, type SubscriptionView } from "@/lib/api"
 import { DEMO_MODE } from "@/lib/demo"
-import { everyLabel, formatUSD, hadSubscription, monthlyExample, planPrice, POPULAR_PLAN, soldPlanName, unavailableReason, yearlySavingPercent, type PlansView } from "@/lib/plans"
+import { everyLabel, formatUSD, hadSubscription, monthlyExample, planAction, planPrice, POPULAR_PLAN, soldPlanName, subscriberNote, unavailableReason, yearlySavingPercent, type PlansView } from "@/lib/plans"
 import { cn } from "@/lib/utils"
 
 export const SALES_EMAIL = "support@nichepop.app"
@@ -97,14 +97,14 @@ export function PricingCards() {
 
 /**
  * What the buttons need besides the plans: which plans checkout sells (GET /capabilities; null
- * until known or in a demo) and whether the signed-in reader has had a subscription, which
- * means checkout gives no trial (GET /stripe/subscription).
+ * until known or in a demo) and the signed-in reader's subscription (GET /stripe/subscription):
+ * an ongoing one turns the buttons into plan changes, an ended one means checkout gives no trial.
  */
 function usePurchaseContext() {
   const { session } = useAccount()
   const token = session?.token || ""
   const [capabilities, setCapabilities] = useState<CapabilitiesView | null>(null)
-  const [subscribed, setSubscribed] = useState<{ token: string; had: boolean } | null>(null)
+  const [subscribed, setSubscribed] = useState<{ token: string; subscription: SubscriptionView } | null>(null)
 
   useEffect(() => {
     if (DEMO_MODE) return
@@ -116,22 +116,25 @@ function usePurchaseContext() {
   useEffect(() => {
     if (DEMO_MODE || !token) return
     let live = true
-    getSubscription(token).then((sub) => { if (live) setSubscribed({ token, had: hadSubscription(sub) }) }, () => undefined)
+    getSubscription(token).then((subscription) => { if (live) setSubscribed({ token, subscription }) }, () => undefined)
     return () => {
       live = false
     }
   }, [token])
 
-  return { capabilities, hadSubscription: Boolean(token && subscribed?.token === token && subscribed.had) }
+  const subscription = token && subscribed?.token === token ? subscribed.subscription : null
+  return { capabilities, subscription, hadSubscription: hadSubscription(subscription) }
 }
 
 function PlanCards({ view }: { view: PlansView }) {
   const t = useT().pricing
   const { isYearly, setIsYearly, loading, processingTier, handleUpgrade, dialogs, notice } = usePlanCheckout()
-  const { capabilities, hadSubscription: noTrial } = usePurchaseContext()
+  const { capabilities, subscription, hadSubscription: noTrial } = usePurchaseContext()
   const trialDays = noTrial ? 0 : view.trial_days
-  const trialNote = noTrial && view.trial_days > 0 ? t.noTrialNote : t.trialNote(view.trial_days)
   const interval = isYearly ? "yearly" : "monthly"
+  // With an ongoing subscription the buttons change it (no new checkout, no trial): say that instead.
+  const subscriber = subscriberNote(subscription)
+  const trialNote = subscriber ? t.subscriberNote[subscriber] : noTrial && view.trial_days > 0 ? t.noTrialNote : t.trialNote(view.trial_days)
 
   return (
     <>
@@ -145,7 +148,10 @@ function PlanCards({ view }: { view: PlansView }) {
         {view.plans.map((plan) => {
           const popular = plan.plan === POPULAR_PLAN
           const price = planPrice(plan, interval)
-          const blocked = unavailableReason(plan, interval, capabilities)
+          const action = planAction(plan.billing_plan, interval, subscription)
+          // The current plan is not bought again; a price or an offer missing still blocks the rest.
+          const blocked = action === "current" ? null : unavailableReason(plan, interval, capabilities)
+          const label = action === "subscribe" ? t.trialCta(trialDays) : action === "interval" ? t.actions.interval(isYearly) : t.actions[action]
           const every = t.every(everyLabel(plan.monitor_every_seconds))
           const example = monthlyExample(plan, view.costs)
           const exampleLines = [
@@ -156,7 +162,7 @@ function PlanCards({ view }: { view: PlansView }) {
           const description = t.descriptions[plan.plan]
 
           return (
-            <Card key={plan.plan} data-plan={plan.plan} className={cn("relative gap-0 p-7 text-left", popular && "shadow-lift ring-2 ring-pear-deep")}>
+            <Card key={plan.plan} data-plan={plan.plan} data-action={action} className={cn("relative gap-0 p-7 text-left", popular && "shadow-lift ring-2 ring-pear-deep")}>
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-base font-semibold text-foreground">{soldPlanName(plan)}</h3>
                 {popular && <Badge>{t.mostPopular}</Badge>}
@@ -191,11 +197,11 @@ function PlanCards({ view }: { view: PlansView }) {
                 variant={popular ? "default" : "secondary"}
                 className="mt-6 w-full"
                 onClick={() => handleUpgrade(plan.billing_plan)}
-                disabled={loading || blocked !== null}
+                disabled={loading || blocked !== null || action === "current"}
                 loading={loading && processingTier === plan.billing_plan}
                 aria-describedby={blocked === "no_price" ? `plan-${plan.plan}-price-note` : blocked ? `plan-${plan.plan}-unavailable` : undefined}
               >
-                {loading && processingTier === plan.billing_plan ? t.processing : t.trialCta(trialDays)}
+                {loading && processingTier === plan.billing_plan ? t.processing : label}
               </Button>
               {blocked === "not_on_sale" && (
                 <p id={`plan-${plan.plan}-unavailable`} className="mt-2 text-center text-xs text-muted-foreground">{t.notOnSale}</p>

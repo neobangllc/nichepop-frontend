@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CapabilitiesView, CheckoutPayload, SubscriptionView } from "../lib/api";
 import { DEMO_PLANS } from "../lib/data/plans";
-import { everyLabel, examplePoints, hadSubscription, monthlyExample, planPrice, readPlans, soldPlanName, unavailableReason, yearlySavingPercent } from "../lib/plans";
+import { everyLabel, examplePoints, hadSubscription, monthlyExample, planAction, planPrice, readPlans, soldPlanName, subscriberNote, unavailableReason, yearlySavingPercent } from "../lib/plans";
+import { en } from "../lib/i18n/en";
+import { zh } from "../lib/i18n/zh";
+import { dailyReportsEn, dailyReportsZh } from "../lib/i18n/daily-reports";
 import { preparePricingCheckout } from "../lib/pricing-checkout";
 
 // GET /api/v1/plans as the backend (origin/main 16789d8) answers it, read on 2026-12-05.
@@ -108,4 +111,32 @@ test("a reader who has had a subscription gets no trial; anything else is not kn
   for (const status of ["trialing", "active", "canceling", "canceled", "past_due", "Active "]) assert.equal(hadSubscription({ status }), true, status);
   for (const status of ["inactive", "incomplete", "incomplete_expired", "", undefined]) assert.equal(hadSubscription({ status }), false, String(status));
   assert.equal(hadSubscription(null), false);
+});
+
+test("a reader with an ongoing subscription changes it: the buttons say so, never a new trial", () => {
+  const sub = (status: string, extra: Partial<SubscriptionView> = {}): SubscriptionView => ({ plan: "pro", status, billing_cycle: "monthly", ...extra });
+  for (const status of ["trialing", "active", "canceling"]) {
+    assert.equal(planAction("pro", "monthly", sub(status)), "current", status);
+    assert.equal(planAction("premium", "monthly", sub(status)), "change", status);
+    assert.equal(planAction("starter", "yearly", sub(status)), "change", status);
+    assert.equal(planAction("pro", "yearly", sub(status)), "interval", status);
+    assert.equal(subscriberNote(sub(status)), "change", status);
+  }
+  assert.equal(subscriberNote(sub("past_due")), "payment");
+  assert.equal(planAction("premium", "monthly", sub("past_due")), "change");
+  // A scheduled change away from the current plan: choosing the current plan keeps it.
+  assert.equal(planAction("pro", "monthly", sub("active", { scheduled_change: { plan: "starter", billing_cycle: "monthly" } })), "keep");
+  // Ended or no subscription: a new checkout (the trial wording decides itself).
+  for (const subscription of [null, sub("canceled"), { plan: "free", status: "inactive" }]) {
+    assert.equal(planAction("pro", "monthly", subscription), "subscribe");
+    assert.equal(subscriberNote(subscription), null);
+  }
+  assert.equal(planAction("pro", "monthly", { plan: "lifetime", status: "active" }), "manage");
+});
+
+test("no entry promises a trial it does not start", () => {
+  const texts = [en.common.startFree, zh.common.startFree, en.home.trialNote, zh.home.trialNote, en.home.ctaText, zh.home.ctaText, dailyReportsEn.startTrial, dailyReportsZh.startTrial, zh.share.tryFree];
+  for (const text of texts) assert.doesNotMatch(text, /3[- ]?day|3 天|billed automatically when it ends|试用结束自动扣费/, text);
+  for (const text of [en.home.trialNote, en.home.ctaText, dailyReportsEn.freeNote]) assert.match(text, /first subscription/, text);
+  for (const text of [zh.home.trialNote, zh.home.ctaText, dailyReportsZh.freeNote]) assert.match(text, /首次订阅/, text);
 });

@@ -633,7 +633,7 @@ export default function BlogPost() {
               View Pricing
             </a>
           </div>
-          <p className="text-muted-foreground text-sm mt-4">✅ No credit card required · ✅ 3-day free trial · ✅ Cancel anytime</p>
+          <p className="text-muted-foreground text-sm mt-4">✅ Start free · ✅ Free trial on your first subscription (card required) · ✅ Cancel anytime</p>
         </div>
 
         <p className="text-center text-muted-foreground mt-8">

@@ -73,7 +73,7 @@ export function Navbar() {
                     {t.common.signIn}
                   </button>
                   <Link href="/ask" className="btn btn--sm">
-                    {t.common.startTrial}
+                    {t.common.startFree}
                   </Link>
                 </>
               )}
@@ -82,7 +82,7 @@ export function Navbar() {
             <div className="flex items-center gap-1.5 lg:hidden">
               {!(isAuthenticated && user) && (
                 <Link href="/ask" className="btn btn--sm">
-                  {t.common.startTrial}
+                  {t.common.startFree}
                 </Link>
               )}
               <button

@@ -58,7 +58,7 @@ export default function TermsPage() {
                   <li>An AI analyst for follow-up questions</li>
                 </ul>
                 <p className="text-muted-foreground leading-relaxed mt-4">
-                  New subscriptions start with a 3-day trial. When the trial ends, your payment method is charged automatically for the plan you chose, and you can cancel anytime before or after that.
+                  Your first subscription starts with a 3-day trial; each account gets one trial, and later subscriptions are charged when you subscribe. When the trial ends, your payment method is charged automatically for the plan you chose, and you can cancel anytime before or after that.
                 </p>
               </section>
 
@@ -107,7 +107,7 @@ export default function TermsPage() {
 
                 <h3 className="text-xl font-semibold text-foreground mb-3 mt-6">4.4 Trial</h3>
                 <p className="text-muted-foreground leading-relaxed">
-                  New subscriptions start with a 3-day trial. When the trial ends, your payment method is charged automatically for the plan you chose, and you can cancel anytime before or after that. A payment method is required to start the trial.
+                  Your first subscription starts with a 3-day trial; each account gets one trial, and later subscriptions are charged when you subscribe. When the trial ends, your payment method is charged automatically for the plan you chose, and you can cancel anytime before or after that. A payment method is required to start the trial.
                 </p>
               </section>
 
