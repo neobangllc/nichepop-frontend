@@ -1,4 +1,4 @@
-/* Hallmark · genre: playful · macrostructure: ask-first (hero: text-left / AI box right · three workspace areas · three steps) · design-system: design.md */
+/* Hallmark · genre: playful · macrostructure: ask-first (hero: text-left / AI box right · four things it does · three steps) · design-system: design.md */
 import type { CSSProperties } from "react"
 import Link from "next/link"
 import { ArrowRight } from "lucide-react"
@@ -9,12 +9,12 @@ import { Navbar } from "@/components/navbar"
 import { OrganizationSchema, WebApplicationSchema } from "@/components/seo/structured-data"
 import { getDictionary, localizedHref, type Locale } from "@/lib/i18n"
 
-/** The three areas of the workspace, in the order the cards show them. */
-const AREA_HREFS = ["/ask", "/reports", "/monitors"]
+/** Opens Ask AI with the question already sent, like the starters under the AI box. */
+const askHref = (question: string) => `/ask?${new URLSearchParams({ q: question }).toString()}`
 
 const reveal = (i: number) => ({ "--i": i }) as CSSProperties
 
-/** Homepage: ask the AI up front, then the three areas of the workspace and how a question becomes a report or a monitor. */
+/** Homepage: ask the AI up front, then what it does (each with a question to try) and how a question becomes a report or a monitor. */
 export function HomePage({ locale }: { locale: Locale }) {
   const dict = getDictionary(locale)
   const t = dict.home
@@ -33,9 +33,9 @@ export function HomePage({ locale }: { locale: Locale }) {
             <h1 className="display hero-in max-w-5xl text-foreground" style={{ ...reveal(0), fontSize: "clamp(2.1rem, 3vw + 1rem, 3.75rem)" }}>
               {t.h1Lead}
               {locale === "en" ? " " : <br />}
-              {/* Keep each Chinese clause on one line on wide screens, so the break lands after a comma. */}
+              {/* Keep each Chinese clause on one line on wide screens, so the break lands after a comma. English wraps normally. */}
               {t.h1Accent.split(/(?<=，)/).map((part) => (
-                <span key={part} className="hl sm:whitespace-nowrap">
+                <span key={part} className={locale === "zh" ? "hl sm:whitespace-nowrap" : "hl"}>
                   {part}
                 </span>
               ))}
@@ -65,7 +65,7 @@ export function HomePage({ locale }: { locale: Locale }) {
             </div>
           </section>
 
-          {/* The workspace: ask AI, reports, monitors. */}
+          {/* What it does: find customers, track mentions, research competitors, growth advice. */}
           <section id="features" className="scroll-mt-24 border-t-2 border-ink bg-pear-soft py-20 sm:py-24" aria-labelledby="features-title">
             <div className="mx-auto max-w-6xl px-4 sm:px-6">
               <div className="mb-12 max-w-2xl">
@@ -76,7 +76,7 @@ export function HomePage({ locale }: { locale: Locale }) {
                 <p className="mt-4 text-lg leading-relaxed text-body">{t.areasText}</p>
               </div>
 
-              <ol className="grid gap-4 md:grid-cols-3">
+              <ol className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                 {t.areas.map((area, i) => (
                   <li key={area.label} className="flex flex-col rounded-2xl bg-raised p-6 shadow-card ring-1 ring-rule">
                     <p className="flex items-baseline gap-3">
@@ -85,11 +85,12 @@ export function HomePage({ locale }: { locale: Locale }) {
                     </p>
                     <h3 className="mt-4 text-lg font-semibold leading-snug text-foreground">{area.title}</h3>
                     <p className="mt-2 flex-1 text-sm leading-relaxed text-body">{area.text}</p>
+                    <p className="mt-5 text-sm font-medium leading-snug text-foreground">“{area.example}”</p>
                     <Link
-                      href={AREA_HREFS[i]}
-                      className="group mt-5 inline-flex items-center gap-1.5 self-start whitespace-nowrap text-sm font-semibold text-sky-ink underline decoration-sky/40 decoration-2 underline-offset-[6px] transition-colors hover:decoration-sky"
+                      href={askHref(area.example)}
+                      className="group mt-3 inline-flex items-center gap-1.5 self-start whitespace-nowrap text-sm font-semibold text-sky-ink underline decoration-sky/40 decoration-2 underline-offset-[6px] transition-colors hover:decoration-sky"
                     >
-                      {area.link}
+                      {t.areaAsk}
                       <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0" />
                     </Link>
                   </li>
