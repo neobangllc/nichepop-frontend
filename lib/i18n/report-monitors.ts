@@ -244,7 +244,7 @@ export const reportMonitorsZh: typeof reportMonitorsEn = {
     questionPlaceholder: '例如：Reddit 或 X 上有人在找 Pingward 的替代品时告诉我',
     examplesLabel: '比如',
     examples: [
-      '海外有谁在讨论 pagepulse.dev，有没有人在找这类工具',
+      '有谁在讨论 pagepulse.dev，有没有人在找这类工具',
       'Pingward 和 StatusCake 有没有调价或发新版本',
       'AI agent 可观测性这个方向的新产品和讨论',
     ],

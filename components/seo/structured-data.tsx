@@ -31,7 +31,7 @@ export function OrganizationSchema() {
     '@context': 'https://schema.org',
     '@type': 'Organization',
     name: 'NichePop',
-    description: 'A daily report on overseas mentions, competitors and trends for teams selling abroad, delivered to Feishu and email.',
+    description: 'An AI marketing agent that finds customers, tracks mentions, researches competitors and tells you what to do next.',
     url: siteOrigin,
     logo: `${siteOrigin}/icon.svg`,
     sameAs: [
@@ -56,7 +56,7 @@ export function WebApplicationSchema() {
     '@context': 'https://schema.org',
     '@type': 'SoftwareApplication',
     name: 'NichePop',
-    description: 'A daily report on what people say about your product, what competitors are doing and which trends to ride, from X, Reddit, LinkedIn, Hacker News and the app stores.',
+    description: 'Ask an AI marketing agent to find people looking for a product like yours, track what people say about you, research competitors and suggest what to do next, from X, Reddit, LinkedIn, Hacker News and search data.',
     applicationCategory: 'BusinessApplication',
     operatingSystem: 'Any',
     url: siteOrigin,

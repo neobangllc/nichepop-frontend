@@ -23,11 +23,10 @@ export function Navbar() {
   const t = useT()
 
   const home = localizedHref("/", locale)
-  // Trends (/new-keywords) is hidden for launch: the page stays, the menu no longer links to it.
+  // The keyword-era pages (/new-keywords, /blog, /use-cases) redirect home (next.config.mjs); the menu no longer links to them.
   const navItems = [
     { label: t.nav.howItWorks, href: `${home}#features` },
     { label: t.nav.pricing, href: localizedHref("/pricing", locale) },
-    { label: t.nav.blog, href: "/blog" },
   ]
 
   const isActive = (href: string) => !href.includes("#") && pathname.startsWith(href)

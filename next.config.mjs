@@ -55,6 +55,14 @@ const nextConfig = {
       { source: '/reports/settings', destination: '/monitors', permanent: false },
       { source: '/trends', destination: '/ask', permanent: false },
       { source: '/trends/:path*', destination: '/ask', permanent: false },
+      // The keyword-era pages (new keywords, the keyword blog, use cases for bloggers and affiliates) are off the
+      // AI-marketing-agent positioning: they go to the homepage. Their code stays.
+      { source: '/new-keywords', destination: '/', permanent: false },
+      { source: '/zh/new-keywords', destination: '/zh', permanent: false },
+      { source: '/blog', destination: '/', permanent: false },
+      { source: '/blog/:path*', destination: '/', permanent: false },
+      { source: '/use-cases', destination: '/', permanent: false },
+      { source: '/use-cases/:path*', destination: '/', permanent: false },
     ]
     // The admin dashboard is the go-modules template deployed on its own (docs/template.md).
     const admin = process.env.NEXT_PUBLIC_ADMIN_URL?.trim().replace(/\/+$/, '')

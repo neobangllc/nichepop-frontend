@@ -7,7 +7,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
   const currentDate = new Date()
 
   // Pages that exist in English and Chinese, each listed once per language with hreflang alternates.
-  // Hidden on the daily-report positioning (frontend#23), pages kept: /new-keywords, /dashboard, /use-cases.
+  // The keyword-era pages (/new-keywords, /blog, /use-cases, /dashboard) redirect home or to the workspace (next.config.mjs).
   const localizedPages = [
     { path: '/', changeFrequency: 'daily', priority: 1 },
     { path: '/pricing', changeFrequency: 'weekly', priority: 0.9 },
@@ -29,43 +29,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
 
   return [
     ...localized,
-    // Blog
-    {
-      url: `${baseUrl}/blog`,
-      lastModified: currentDate,
-      changeFrequency: 'weekly',
-      priority: 0.9,
-    },
-    {
-      url: `${baseUrl}/blog/how-to-find-low-competition-keywords`,
-      lastModified: new Date('2026-02-01'),
-      changeFrequency: 'monthly',
-      priority: 0.8,
-    },
-    {
-      url: `${baseUrl}/blog/keyword-opportunity-score-explained`,
-      lastModified: new Date('2026-02-02'),
-      changeFrequency: 'monthly',
-      priority: 0.8,
-    },
-    {
-      url: `${baseUrl}/blog/nichepop-vs-ahrefs-comparison`,
-      lastModified: new Date('2026-02-03'),
-      changeFrequency: 'monthly',
-      priority: 0.8,
-    },
-    {
-      url: `${baseUrl}/blog/estimate-keyword-profitability`,
-      lastModified: new Date('2026-02-03'),
-      changeFrequency: 'monthly',
-      priority: 0.8,
-    },
-    {
-      url: `${baseUrl}/blog/how-to-evaluate-keyword-worth`,
-      lastModified: new Date('2026-03-01'),
-      changeFrequency: 'monthly',
-      priority: 0.8,
-    },
     // Legal pages
     {
       url: `${baseUrl}/privacy`,
