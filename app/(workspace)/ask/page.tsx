@@ -6,7 +6,9 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Sparkles, Square, type LucideIcon } from "lucide-react"
 import { Markdown } from "@/components/chat/markdown"
 import { MonitorOfferCard } from "@/components/chat/monitor-offer-card"
-import { RunCard, RunNotices, RunWaiting, StepList, usePricing } from "@/components/chat/run-steps"
+import { RunCard, RunNotices, RunSteps, RunWaiting, usePricing } from "@/components/chat/run-steps"
+import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnostics"
+import { sourceKey } from "@/lib/data/sources"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { usePoints } from "@/components/monitors/use-plan"
 import { NewMonitorLink } from "@/components/report-monitors/monitor-limit"
@@ -552,7 +554,7 @@ function OfferCard({ message, messages, answered, balance, cap, estimates, onSwi
             {REPORT_PLANS[kind].steps.map((step, i) => (
               <li key={i} className="flex items-baseline justify-between gap-3 text-xs">
                 <span className="text-body">{kindCopy.steps[i]}</span>
-                <span className="shrink-0 text-faint">{t.tools[step.tool]}</span>
+                <span className="shrink-0 text-faint">{t.tools[sourceKey(step.tool)]}</span>
               </li>
             ))}
           </ol>
@@ -616,6 +618,8 @@ function RunProblem({ message, onRetry, onStop, onUpgrade }: { message: RunMessa
             {ta.retry}
           </button>
         )}
+        {/* What support needs, copied rather than shown (#190): never for the reader's own stop or a refusal they can act on. */}
+        {!canceled && !refused && <CopyDiagnostics text={diagnosticsOf(null, { run_id: message.runId, code: error.code })} />}
       </div>
     </div>
   )
@@ -627,19 +631,16 @@ function ReplyView({ message, cap, flat, onRetry, onStop, onUpgrade }: { message
   const running = message.status === "running"
   return (
     <AiBubble>
-      {message.steps.length > 0 && (
-        <div className="rounded-lg border border-border bg-subtle/60 px-3 py-2.5">
-          <StepList steps={message.steps} flat={flat} />
-        </div>
-      )}
+      <RunSteps steps={message.steps} status={message.status} flat={flat} className="rounded-lg border border-border bg-subtle/60 px-3 py-2.5" />
       {message.text ? (
         <div>
           <Markdown text={message.text} />
           {running && <span className="mt-1 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-primary" aria-hidden />}
         </div>
       ) : (
-        // Waiting for a slot (backend #156) or getting started: where the answer will be written.
-        running && <RunWaiting position={message.queuePosition} />
+        // Waiting for a slot (backend #156) or getting started: where the answer will be written. Once
+        // it looks things up, the step line above says what it is doing.
+        running && message.steps.length === 0 && <RunWaiting position={message.queuePosition} />
       )}
       <RunNotices codes={message.notices} cap={cap} />
       {message.sources.length > 0 && (

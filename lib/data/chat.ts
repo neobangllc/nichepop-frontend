@@ -16,8 +16,12 @@ export interface RunStep {
   tool: string
   /** What it looked up, e.g. the keyword. */
   detail: string
-  /** `stopped`: still running when the reader stopped the run. */
-  status: 'running' | 'done' | 'error' | 'stopped'
+  /**
+   * `stopped`: still running when the reader stopped the run. `skipped`: the run's research budget
+   * (time or data calls) ended it before it brought data (backend #189/#190 `outcome`, or an older
+   * backend's limit error): not a failure, the answer is written from what was found.
+   */
+  status: 'running' | 'done' | 'error' | 'stopped' | 'skipped'
   credits: number
 }
 
@@ -45,7 +49,7 @@ export interface RunState {
   runId?: string
   status: 'running' | 'done' | 'failed' | 'canceled'
   steps: RunStep[]
-  /** run.notice codes: ROUND_LIMIT, CREDIT_CAP, INSUFFICIENT_CREDITS. */
+  /** run.notice codes: CREDIT_CAP, INSUFFICIENT_CREDITS, and ones kept only for the record (RESEARCH_STOPPED, ROUND_LIMIT). */
   notices: string[]
   /** Points the run was charged. */
   points: number
@@ -154,6 +158,14 @@ export function messagesFromServer(messages: Message[]): ChatMessage[] {
   return out
 }
 
+/**
+ * run.notice codes the page shows: what the reader's points did to the answer. The research limit
+ * (RESEARCH_STOPPED, an older backend's ROUND_LIMIT) is only for the record (backend #190): the answer
+ * is written from what was found, and the reader is not told about an internal limit.
+ */
+export const SHOWN_NOTICES = ['CREDIT_CAP', 'INSUFFICIENT_CREDITS']
+export const shownNotices = (codes: string[]) => codes.filter((code) => SHOWN_NOTICES.includes(code))
+
 const strings = (value: unknown): string[] => (Array.isArray(value) ? [...new Set(value.filter((v): v is string => typeof v === 'string' && v !== ''))] : [])
 const count = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0)
 
@@ -173,7 +185,8 @@ export function savedReply(value: unknown): (RunState & { sources: string[] }) |
     if (!raw || typeof raw !== 'object') return []
     const step = raw as Record<string, unknown>
     if (typeof step.tool !== 'string' || !step.tool) return []
-    const state = step.status === 'done' || step.status === 'error' || step.status === 'stopped' ? step.status : unfinished
+    // A step `stopped` in a run that was not stopped by the reader was cut by the research budget (#189).
+    const state = step.status === 'stopped' && status !== 'canceled' ? 'skipped' : step.status === 'done' || step.status === 'error' || step.status === 'stopped' ? step.status : unfinished
     return [{ id: typeof step.id === 'string' && step.id ? step.id : `step-${i + 1}`, tool: step.tool, detail: stepDetail(typeof step.detail === 'string' ? step.detail : ''), status: state, credits: count(step.credits) }]
   })
   const run: RunState = { status, steps, notices: strings(payload.notices), points: count(payload.credits_charged), refunded: count(payload.credits_refunded) }
@@ -240,6 +253,8 @@ export function stepDetail(detail = ''): string {
       // Not JSON after all: shown as it came.
     }
   }
+  // Backend #189 starts it with the provider's own tool (`ranked_keywords · notion.com`): only what was looked up is shown.
+  text = text.replace(/^[a-z][a-z0-9]*(?:_[a-z0-9]+)+\s*·\s*/, '')
   text = readableUrl(text)
   return text.length > 80 ? `${text.slice(0, 79)}…` : text
 }
@@ -256,10 +271,24 @@ function readableUrl(text: string): string {
   }
 }
 
+/**
+ * An older backend's error for a step its research budget cut short or refused (before backend #189
+ * sent `outcome`): `internal/service/agent_limits.go` ("stopped: the time for looking data up was
+ * over") and `internal/tools/runner.go` ("… limit reached: at most N … calls …").
+ */
+const LIMIT_ERROR = /^stopped: the time for looking data up|limit reached: at most \d+/i
+
+/** How a finished step ended: `outcome` (stopped / limited) or a limit error is skipped, not failed. */
+export function stepOutcome(data: { error?: string; outcome?: string }): RunStep['status'] {
+  if (data.outcome) return 'skipped'
+  if (!data.error) return 'done'
+  return LIMIT_ERROR.test(data.error) ? 'skipped' : 'error'
+}
+
 function foldStep(run: RunState, event: Extract<RunEvent, { type: 'tool.started' | 'tool.completed' }>): RunStep[] {
-  const { id, tool, detail, error } = event.data
+  const { id, tool, detail } = event.data
   const done = event.type === 'tool.completed'
-  const status: RunStep['status'] = !done ? 'running' : error ? 'error' : 'done'
+  const status: RunStep['status'] = !done ? 'running' : stepOutcome(event.data)
   const index = id ? run.steps.findIndex((step) => step.id === id) : -1
   if (index < 0) return [...run.steps, { id: id || `step-${run.steps.length + 1}`, tool, detail: stepDetail(detail), status, credits: 0 }]
   return run.steps.map((step, i) => (i === index ? { ...step, status, detail: step.detail || stepDetail(detail) } : step))
@@ -367,7 +396,7 @@ export const isEmptyReply = (message: ChatMessage) =>
 export function isHiddenReply(messages: ChatMessage[], index: number): boolean {
   const message = messages[index]
   if (!message || !isEmptyReply(message) || !isRunMessage(message)) return false
-  if (message.points > 0 || message.notices.length > 0 || (message.role === 'ai' && message.type === 'text' && message.sources.length > 0)) return false
+  if (message.points > 0 || shownNotices(message.notices).length > 0 || (message.role === 'ai' && message.type === 'text' && message.sources.length > 0)) return false
   return isOffer(messages[index + 1]) || message.status !== 'running'
 }
 
@@ -406,7 +435,12 @@ export function applyRunEvent(messages: ChatMessage[], messageId: string, event:
 
 /** Ends a run that never got going: refused (not enough points, busy) or its stream was lost. */
 export function failRun(messages: ChatMessage[], messageId: string, error: RunError): ChatMessage[] {
-  return messages.map((m) => (m.id === messageId && isRunMessage(m) && m.status === 'running' ? { ...leftQueue(m), status: 'failed', error } : m))
+  // A lookup still going when the stream was lost is not left spinning: it ended without data.
+  return messages.map((m) =>
+    m.id === messageId && isRunMessage(m) && m.status === 'running'
+      ? { ...leftQueue(m), status: 'failed', error, steps: m.steps.map((step) => (step.status === 'running' ? { ...step, status: 'skipped' as const } : step)) }
+      : m,
+  )
 }
 
 /* ---------- Demo conversations ---------- */

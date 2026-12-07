@@ -143,6 +143,11 @@ export interface ToolEventData {
   /** The call's input: a query, or JSON. */
   detail?: string
   error?: string
+  /**
+   * tool.completed since backend #189: `stopped` (cut at the research time) or `limited` (refused by
+   * the data budget). The step brought no data but did not fail; `error` is then empty.
+   */
+  outcome?: string
 }
 
 export interface RunEndData {
@@ -166,7 +171,7 @@ export interface RunEventData {
   'run.started': { run_id: string }
   'tool.started': ToolEventData
   'tool.completed': ToolEventData
-  /** ROUND_LIMIT, CREDIT_CAP or INSUFFICIENT_CREDITS: the answer uses the data found so far. */
+  /** CREDIT_CAP or INSUFFICIENT_CREDITS: the answer uses the data found so far; RESEARCH_STOPPED (ROUND_LIMIT before backend #189) only for the record. */
   'run.notice': { code: string; message?: string }
   /** A paid lookup was charged; credits_charged is the run's total so far. */
   'credits.charged': { tool: string; credits: number; credits_charged?: number; balance?: number }

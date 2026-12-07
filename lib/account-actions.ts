@@ -5,6 +5,7 @@ export function accountLogoutFailure(error: unknown, locale: "en" | "zh"): strin
   const message = error instanceof ApiError && error.status === 403
     ? (zh ? "暂时无法退出，请重试。" : "Unable to sign out. Please retry.")
     : (zh ? "退出失败，请检查网络后重试。" : "Sign-out failed. Check your connection and retry.");
-  return error instanceof ApiError && error.status >= 500 && error.requestId
-    ? `${message} ${zh ? "请求编号" : "Request ID"}: ${error.requestId}` : message;
+  // The request ID is for support (#190): it goes to the console, not into the sentence.
+  if (error instanceof ApiError && error.status >= 500 && error.requestId && typeof window !== "undefined") console.warn("[nichepop] sign-out failed", error.requestId, error);
+  return message;
 }

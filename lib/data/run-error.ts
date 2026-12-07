@@ -15,6 +15,8 @@ export function heldPoints(available: number | undefined, balance: number | null
 
 /** Why a send or a report did not start, or its stream was lost (app/(workspace)/ask). */
 export function runError(error: unknown): RunError {
+  // The backend's own words stay in the console (#190): the page shows the code's plain sentence.
+  if (typeof window !== 'undefined') console.warn('[nichepop] run failed', error)
   if (error instanceof StreamLostError) return { code: 'STREAM_LOST' }
   const code = errorCode(error)
   const data = error instanceof ApiError ? (error.data as { need?: number; balance?: number; conversation_id?: string; run_id?: string; conversation_deleted?: boolean } | null) : null

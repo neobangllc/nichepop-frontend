@@ -7,7 +7,6 @@ import { SignInForm } from "@/components/auth/sign-in-form"
 import { BrandMark } from "@/components/brand-logo"
 import { useT } from "@/components/i18n/locale-provider"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
-import { ApiError } from "@/lib/api"
 import { readSession, writeReferralCode } from "@/lib/auth"
 import { exchangeOAuthCodeOnce } from "@/lib/oauth-exchange"
 import { consumeOAuthCallbackError, resolveOAuthReturnTo } from "@/lib/oauth-flow"
@@ -64,7 +63,9 @@ function LoginPageInner() {
         router.replace(resolveOAuthReturnTo(returnTo, session.user.role))
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof ApiError && err.message ? err.message : t.failed)
+        // The backend's own message stays in the console (#190): the reader gets the plain words.
+        console.warn("[nichepop] Google sign-in failed", err)
+        if (!cancelled) setError(t.failed)
       })
       .finally(() => {
         if (!cancelled) setExchanging(false)

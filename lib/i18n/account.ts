@@ -27,7 +27,7 @@ export const accountEn = {
     generic: "Something went wrong. Please try again.",
     requestId: 'Request ID',
     retry: 'Try again',
-    apiMissing: 'The NichePop API address is not configured for this site (NEXT_PUBLIC_API_BASE_URL). Sign-in and payments are unavailable.',
+    apiMissing: 'NichePop cannot be reached from this site right now, so sign-in and payments are unavailable. Try again later.',
   },
   pager: {
     previous: 'Previous',
@@ -123,7 +123,7 @@ export const accountZh: AccountDictionary = {
     generic: '出了点问题，请重试。',
     requestId: '请求编号',
     retry: '重试',
-    apiMissing: '网站没有配置 NichePop 接口地址（NEXT_PUBLIC_API_BASE_URL），登录和付款暂不可用。',
+    apiMissing: '网站暂时连不上 NichePop 服务，登录和付款暂不可用，请稍后再试。',
   },
   pager: {
     previous: '上一页',

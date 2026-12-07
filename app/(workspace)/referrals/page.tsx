@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useT } from "@/components/i18n/locale-provider"
 import { AccountGate, AccountPage, Card, Metric, Notice, Pager, useAccountDate } from "@/components/account/ui"
 import { buttonStyles, cardStyles, inputStyles } from "@/components/radar/ui"
+import { CopyDiagnostics } from "@/components/workspace/diagnostics"
 import { usePageReturn } from "@/components/use-page-return"
 import { useAccount } from "@/hooks/use-account"
 import {
@@ -51,7 +52,7 @@ function FailureNotice({ failure, message, onRetry }: { failure: RequestFailure;
   return (
     <Notice tone="error">
       <span>{message}</span>
-      {failure.requestId && <span className="mt-1 block text-xs">{t.requestId}: <code>{failure.requestId}</code></span>}
+      {failure.requestId && <CopyDiagnostics text={`request_id: ${failure.requestId}`} className="mt-1 flex" />}
       {failure.retryable && onRetry && (
         <button type="button" onClick={onRetry} className={cn(buttonStyles.secondary, "mt-2 h-8")}>
           {t.retry}

@@ -40,7 +40,8 @@ test("a completed reply comes back with its steps, sources and points", () => {
   assert.deepEqual(answer.sources, completed.sources);
   assert.deepEqual(answer.steps, [
     { id: "item_2", tool: "nichepop.hn_search", detail: "Raycast", status: "done", credits: 0 },
-    { id: "item_5", tool: "apify.reddit-scraper", detail: "Raycast", status: "stopped", credits: 0 },
+    // Stopped in a run the reader did not stop: cut by the research budget (#189), shown as skipped (#190).
+    { id: "item_5", tool: "apify.reddit-scraper", detail: "Raycast", status: "skipped", credits: 0 },
   ]);
   assert.deepEqual(answer.notices, []);
   assert.equal(isHiddenReply(messages, 1), false);
@@ -56,7 +57,9 @@ test("a saved reply reads like the same run did live", () => {
     ev("tool.completed", { id: "item_1", tool: "nichepop.keyword_metrics" }),
     ev("tool.started", { id: "item_2", tool: "web_search", detail: "https://www.raycast.com/pricing?ref=x" }),
     ev("tool.completed", { id: "item_2", tool: "web_search", error: "blocked" }),
-    ev("run.notice", { code: "ROUND_LIMIT" }),
+    ev("tool.started", { id: "item_3", tool: "dataforseo.dfs_labs", detail: "ranked_keywords · notion.com" }),
+    ev("tool.completed", { id: "item_3", tool: "dataforseo.dfs_labs", outcome: "limited" }),
+    ev("run.notice", { code: "RESEARCH_STOPPED" }),
     ev("message.delta", { delta: "Answer." }),
     ev("source.added", { url: "https://a.example" }),
     ev("source.added", { url: "https://a.example" }),
@@ -79,8 +82,9 @@ test("a saved reply reads like the same run did live", () => {
         steps: [
           { id: "item_1", tool: "nichepop.keyword_metrics", detail: "uptime monitor", status: "done", credits: 2 },
           { id: "item_2", tool: "web_search", detail: "https://www.raycast.com/pricing?ref=x", status: "error", credits: 0 },
+          { id: "item_3", tool: "dataforseo.dfs_labs", detail: "ranked_keywords · notion.com", status: "stopped", credits: 0 },
         ],
-        notices: ["ROUND_LIMIT"],
+        notices: ["RESEARCH_STOPPED"],
       },
     }),
   ]);

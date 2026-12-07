@@ -7,6 +7,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import { useT } from "@/components/i18n/locale-provider"
+import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnostics"
 import { buttonStyles, inputStyles } from "@/components/radar/ui"
 import { ApiError, sendCode, verifyCode, type OAuthProvider } from "@/lib/api"
 import { clearReferralCode, readReferralCode, readSession, REFERRAL_EVENT, writeSession, type AuthSession } from "@/lib/auth"
@@ -28,9 +29,21 @@ function oauthDestination(returnTo?: string): string {
   return returnTo === undefined && destination === "/account" && window.location.pathname !== "/account" ? DEFAULT_RETURN : destination
 }
 
-function errorMessage(error: unknown, fallback: string): string {
-  return error instanceof ApiError || error instanceof Error ? error.message || fallback : fallback
+/**
+ * Why sending the code or signing in failed, in the reader's words (#190): the backend's own message
+ * is English and technical, so it only goes to the console and the copied diagnostics.
+ */
+function signInError(error: unknown, words: { network: string; tooMany: string; refused: string; generic: string }): string {
+  console.warn("[nichepop] sign-in failed", error)
+  if (error instanceof TypeError || (error instanceof ApiError && error.status === 0)) return words.network
+  if (!(error instanceof ApiError)) return words.generic
+  if (error.status === 429) return words.tooMany
+  if (error.status >= 400 && error.status < 500) return words.refused
+  return words.generic
 }
+
+/** A server-side failure's details for support; nothing for the reader's own mistakes. */
+const serverDiagnostics = (error: unknown) => (error instanceof ApiError && (error.status >= 500 || error.status === 0) ? diagnosticsOf(error) : "")
 
 function GoogleIcon() {
   return (
@@ -68,6 +81,7 @@ export function SignInForm({ returnTo, onSignedIn }: SignInFormProps) {
   const [countdown, setCountdown] = useState(0)
   const [busy, setBusy] = useState<"" | "send" | "verify" | OAuthProvider>("")
   const [error, setError] = useState("")
+  const [diagnostics, setDiagnostics] = useState("")
   const [referralCode, setReferralCode] = useState("")
   const [methods, setMethods] = useState<ResourceState<AuthMethodCapabilities>>(() => {
     const cached = peekSignInMethods()
@@ -130,19 +144,24 @@ export function SignInForm({ returnTo, onSignedIn }: SignInFormProps) {
   async function handleSendCode() {
     if (!email.includes("@")) {
       setError(t.invalidEmail)
+      setDiagnostics("")
       return
     }
     const generation = beginRequestGeneration(emailGeneration)
     const token = readSession()?.token || ""
     setBusy("send")
     setError("")
+    setDiagnostics("")
     try {
       const result = await sendCode(email)
       if (!current(generation, token)) return
       setSent({ email: result.email, debugCode: result.debug_code })
       setCountdown(60)
     } catch (err) {
-      if (current(generation, token)) setError(errorMessage(err, te.generic))
+      if (current(generation, token)) {
+        setError(signInError(err, { network: t.network, tooMany: t.tooMany, refused: t.sendFailed, generic: te.generic }))
+        setDiagnostics(serverDiagnostics(err))
+      }
     } finally {
       if (mounted.current && isCurrentRequestGeneration(emailGeneration, generation)) setBusy("")
     }
@@ -152,12 +171,14 @@ export function SignInForm({ returnTo, onSignedIn }: SignInFormProps) {
     if (!sent) return
     if (code.trim().length < 4) {
       setError(t.enterCode)
+      setDiagnostics("")
       return
     }
     const generation = beginRequestGeneration(emailGeneration)
     const token = readSession()?.token || ""
     setBusy("verify")
     setError("")
+    setDiagnostics("")
     try {
       const session = await verifyCode(sent.email, code.trim(), readReferralCode())
       if (!current(generation, token)) return
@@ -165,7 +186,10 @@ export function SignInForm({ returnTo, onSignedIn }: SignInFormProps) {
       writeSession(session)
       onSignedIn?.(session)
     } catch (err) {
-      if (current(generation, token)) setError(errorMessage(err, t.loginFailed))
+      if (current(generation, token)) {
+        setError(signInError(err, { network: t.network, tooMany: t.tooMany, refused: t.loginFailed, generic: te.generic }))
+        setDiagnostics(serverDiagnostics(err))
+      }
     } finally {
       if (mounted.current && isCurrentRequestGeneration(emailGeneration, generation)) setBusy("")
     }
@@ -174,10 +198,12 @@ export function SignInForm({ returnTo, onSignedIn }: SignInFormProps) {
   async function handleOAuth(provider: OAuthProvider) {
     setBusy(provider)
     setError("")
+    setDiagnostics("")
     try {
       window.location.href = await getOAuthRedirectURL(provider, oauthDestination(returnTo))
     } catch (err) {
-      setError(errorMessage(err, t.network))
+      setError(signInError(err, { network: t.network, tooMany: t.tooMany, refused: te.generic, generic: te.generic }))
+      setDiagnostics(serverDiagnostics(err))
       setBusy("")
     }
   }
@@ -200,7 +226,7 @@ export function SignInForm({ returnTo, onSignedIn }: SignInFormProps) {
       {methods.status === "error" && (
         <div role="alert" className="rounded-2xl border border-destructive/30 bg-danger-soft px-4 py-3 text-sm text-destructive">
           {ts.methodsFailed}
-          {methods.failure.requestId && <span className="mt-1 block text-xs">{te.requestId}: <code>{methods.failure.requestId}</code></span>}
+          {methods.failure.requestId && <CopyDiagnostics text={`request_id: ${methods.failure.requestId}`} className="mt-1 flex" />}
           {methods.failure.retryable && (
             <button type="button" onClick={() => void loadMethods(true)} className={cn(buttonStyles.secondary, "mt-2 h-8")}>
               {te.retry}
@@ -299,7 +325,10 @@ export function SignInForm({ returnTo, onSignedIn }: SignInFormProps) {
       )}
       {sent?.debugCode && <p role="status" className="text-center text-xs text-muted-foreground">{ts.debugCode(sent.debugCode)}</p>}
       {error && (
-        <p role="alert" className="rounded-2xl border border-destructive/30 bg-danger-soft px-4 py-3 text-sm text-destructive">{error}</p>
+        <div role="alert" className="rounded-2xl border border-destructive/30 bg-danger-soft px-4 py-3 text-sm text-destructive">
+          <p>{error}</p>
+          {diagnostics && <CopyDiagnostics text={diagnostics} className="mt-1.5" />}
+        </div>
       )}
     </div>
   )

@@ -1,13 +1,14 @@
 "use client"
 
-import { useCallback } from "react"
-import { AlertTriangle, Check, Hourglass, Loader2, Square, X } from "lucide-react"
+import { useCallback, useId, useState } from "react"
+import { AlertTriangle, Check, ChevronDown, Hourglass, Loader2, Minus, Square } from "lucide-react"
 import { useT } from "@/components/i18n/locale-provider"
 import { cardStyles } from "@/components/radar/ui"
 import { useAccount } from "@/hooks/use-account"
 import { useResource } from "@/hooks/use-resource"
 import { getPricing, type Pricing } from "@/lib/api/agent"
-import { baseTool, type RunMessage, type RunStep } from "@/lib/data/chat"
+import { shownNotices, type RunMessage, type RunStep } from "@/lib/data/chat"
+import { sourceKey } from "@/lib/data/sources"
 import { DEMO_MODE } from "@/lib/demo"
 import { cn } from "@/lib/utils"
 
@@ -26,21 +27,15 @@ export function usePricing(): Pricing | null {
   return useResource(DEMO_MODE || isAuthenticated ? load : null).data
 }
 
-/** Provider steps that are not research tools of the backend. */
-const PROVIDER_TOOLS: Record<string, string> = { web_search: "web", web_fetch: "web" }
-
-/** The data source of a tool call in the reader's language: `serp_top` → its ask_tool → "DataForSEO SERP". */
+/**
+ * The data source of a tool call in the reader's language (lib/data/sources.ts): `dataforseo.dfs_serp`
+ * or `serp_top` (its ask_tool) → "Google 搜索结果"; one the page does not know → "数据查询".
+ */
 export function useToolName() {
   const t = useT()
   const prices = usePricing()
   return useCallback(
-    (tool: string) => {
-      const name = baseTool(tool)
-      const source = prices?.tools.find((entry) => entry.name === name)?.ask_tool ?? PROVIDER_TOOLS[name] ?? name
-      const label = (t.tools as Record<string, unknown>)[source]
-      // Anything else (a shell command, a draft) is the analyst's own work.
-      return typeof label === "string" ? label : t.tools.ai
-    },
+    (tool: string) => t.tools[sourceKey(tool, (name) => prices?.tools.find((entry) => entry.name === name)?.ask_tool)],
     [prices, t],
   )
 }
@@ -50,17 +45,18 @@ function StepIcon({ status }: { status: RunStep["status"] }) {
     <span
       className={cn(
         "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold",
-        status === "done" ? "bg-success text-white" : status === "error" ? "bg-destructive text-white" : status === "stopped" ? "bg-paper-3 text-muted-foreground" : "bg-primary-soft text-primary",
+        status === "done" ? "bg-success text-white" : status === "running" ? "bg-primary-soft text-primary" : "bg-paper-3 text-muted-foreground",
       )}
     >
       {status === "done" ? (
         <Check className="h-3 w-3" />
-      ) : status === "error" ? (
-        <X className="h-3 w-3" />
       ) : status === "stopped" ? (
         <Square className="h-2.5 w-2.5 fill-current" />
-      ) : (
+      ) : status === "running" ? (
         <Loader2 className="h-3 w-3 animate-spin" />
+      ) : (
+        // Skipped at the research budget, or brought no data: neither is the reader's problem (#190).
+        <Minus className="h-3 w-3" />
       )}
     </span>
   )
@@ -69,6 +65,7 @@ function StepIcon({ status }: { status: RunStep["status"] }) {
 /**
  * Each tool call as the backend reported it: the data source, what it looked up, and its points.
  * With flat prices (GET /pricing `flat`) a call is not charged on its own, so no points are shown.
+ * A step that brought nothing is said plainly, never as a failure (backend #190).
  */
 export function StepList({ steps, flat = false }: { steps: RunStep[]; flat?: boolean }) {
   const t = useT()
@@ -80,6 +77,7 @@ export function StepList({ steps, flat = false }: { steps: RunStep[]; flat?: boo
         const label = toolName(step.tool)
         const n = (calls.get(label) ?? 0) + 1
         calls.set(label, n)
+        const status = step.status === "error" ? t.ask.stepFailed : step.status === "skipped" ? t.ask.stepSkipped : step.status === "stopped" ? t.ask.stepStopped : ""
         return (
           <li key={step.id} className="flex items-start gap-3 text-sm">
             <StepIcon status={step.status} />
@@ -87,8 +85,8 @@ export function StepList({ steps, flat = false }: { steps: RunStep[]; flat?: boo
               <span className="block text-body">{label}</span>
               <span className="mt-0.5 block truncate text-xs text-faint">{[step.detail, t.ask.callNumber(n)].filter(Boolean).join(" · ")}</span>
             </span>
-            <span className={cn("shrink-0 text-xs tabular-nums", step.credits > 0 ? "font-medium text-foreground" : "text-muted-foreground")}>
-              {step.status === "error" ? t.ask.stepFailed : step.status === "stopped" ? t.ask.stepStopped : flat ? "" : step.credits > 0 ? `+${step.credits}` : step.status === "done" ? t.ask.stepFree : ""}
+            <span className={cn("shrink-0 text-xs tabular-nums", step.credits > 0 && !status ? "font-medium text-foreground" : "text-muted-foreground")}>
+              {status || (flat ? "" : step.credits > 0 ? `+${step.credits}` : step.status === "done" ? t.ask.stepFree : "")}
             </span>
           </li>
         )
@@ -97,15 +95,82 @@ export function StepList({ steps, flat = false }: { steps: RunStep[]; flat?: boo
   )
 }
 
-/** Why an answer may be incomplete: the lookup limit, the task's point cap, or an empty balance. */
+/** The step a running run is on: the latest one still going, if any. */
+export const currentStep = (steps: RunStep[]) => [...steps].reverse().find((step) => step.status === "running")
+
+/**
+ * A run's lookups, folded to one line by default (#190): while it runs, the step it is on (or that
+ * it is writing up what it found); once it ended, how many lookups brought data. Opening it shows
+ * every step. A reloaded conversation shows its saved steps the same way.
+ */
+export function RunSteps({ steps, status, flat = false, className }: { steps: RunStep[]; status: RunMessage["status"]; flat?: boolean; className?: string }) {
+  const t = useT()
+  const toolName = useToolName()
+  const [open, setOpen] = useState(false)
+  const panel = useId()
+  const running = status === "running"
+  if (steps.length === 0) return null
+  const now = running ? currentStep(steps) : undefined
+  const found = steps.filter((step) => step.status === "done").length
+  return (
+    <div className={className}>
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        aria-controls={panel}
+        className="flex w-full cursor-pointer items-center gap-2.5 text-left text-sm text-body hover:text-foreground"
+      >
+        {running ? (
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
+        ) : status === "done" ? (
+          <Check className="h-4 w-4 shrink-0 text-muted-foreground" />
+        ) : (
+          // Stopped or not finished: the problem under it says why; no tick here.
+          <Minus className="h-4 w-4 shrink-0 text-muted-foreground" />
+        )}
+        <span className="min-w-0 flex-1 truncate">
+          {now ? (
+            <>
+              {t.ask.stepsNow(toolName(now.tool))}
+              {now.detail && <span className="text-faint"> · {now.detail}</span>}
+            </>
+          ) : running ? (
+            t.ask.stepsWriting
+          ) : found > 0 ? (
+            t.ask.stepsSummary(found)
+          ) : (
+            t.ask.stepsNone
+          )}
+        </span>
+        <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+          {open ? t.ask.stepsHide : t.ask.stepsShow(steps.length)}
+          <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
+        </span>
+      </button>
+      {/* Announced apart from the button, whose name changes with every step. */}
+      {running && (
+        <span className="sr-only" aria-live="polite">
+          {now ? t.ask.stepsNow(toolName(now.tool)) : t.ask.stepsWriting}
+        </span>
+      )}
+      {open && (
+        <div id={panel} className="mt-3 border-t border-border pt-3">
+          <StepList steps={steps} flat={flat} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * What the reader's points did to the answer: the task's point cap, or an empty balance. The
+ * research limit (RESEARCH_STOPPED, formerly ROUND_LIMIT) is not shown (backend #190).
+ */
 export function RunNotices({ codes, cap }: { codes: string[]; cap: number | null }) {
   const t = useT().ask
-  const text = (code: string) => {
-    if (code === "CREDIT_CAP") return t.notices.CREDIT_CAP(cap ?? 0)
-    if (code === "ROUND_LIMIT" || code === "INSUFFICIENT_CREDITS") return t.notices[code]
-    return null
-  }
-  const shown = codes.map((code) => [code, text(code)] as const).filter(([, line]) => line)
+  const text = (code: string) => (code === "CREDIT_CAP" ? t.notices.CREDIT_CAP(cap ?? 0) : code === "INSUFFICIENT_CREDITS" ? t.notices.INSUFFICIENT_CREDITS : null)
+  const shown = shownNotices(codes).map((code) => [code, text(code)] as const).filter(([, line]) => line)
   if (shown.length === 0) return null
   return (
     <ul className="space-y-1.5">
@@ -176,7 +241,7 @@ export function RunCard({ message, title, cap, price, onStop }: { message: Extra
         <StopButton onStop={onStop} disabled={!message.runId} />
       </div>
       <div className="mt-4 space-y-3">
-        {message.steps.length > 0 ? <StepList steps={message.steps} flat={flat} /> : <RunWaiting position={message.queuePosition} />}
+        {message.steps.length > 0 ? <RunSteps steps={message.steps} status={message.status} flat={flat} /> : <RunWaiting position={message.queuePosition} />}
         <RunNotices codes={message.notices} cap={cap} />
       </div>
       <p className="mt-4 border-t border-border pt-3 text-right text-xs font-medium tabular-nums text-foreground">
