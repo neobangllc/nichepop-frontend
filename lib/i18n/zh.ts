@@ -331,7 +331,7 @@ export const zh: Dictionary = {
     errors: {
       BUSY: '这个对话还有回答在生成。等它结束或停止它，再发送。',
       QUOTA_EXCEEDED: '本月的 AI 额度已经用完。',
-      INSUFFICIENT_CREDITS: (need: number, balance: number) => `点数不够：这次最多需要 ${need} 点，你现在可用 ${balance} 点（其他正在生成的任务会先占着它们需要的点数）。`,
+      INSUFFICIENT_CREDITS: (need: number, balance: number) => `点数不够：这次最多需要 ${need} 点，你现在可用 ${balance} 点。`,
       TIMEOUT: '分析师用时太长，已经停止。',
       QUEUE_TIMEOUT: '现在用的人太多，排了很久还没轮到，这次没有开始。可以稍后再试。',
       MODEL_UNAVAILABLE: 'AI 分析师暂时不可用，请稍后再试。',
@@ -343,6 +343,7 @@ export const zh: Dictionary = {
     },
     openBusy: '打开那个对话',
     stopBusy: '停止正在生成的回答',
+    creditsRanOut: '轮到它的时候点数已经不够了（被其他任务用掉了），这次没有开始，没有扣点。',
     spent: (n: number) => `本次用了 ${n} 点`,
     after: {
       keyword: '想持续跟进的话，可以把它加入监控：有新的讨论和新出现的产品时告诉你。',

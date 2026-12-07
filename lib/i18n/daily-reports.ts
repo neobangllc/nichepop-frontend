@@ -94,7 +94,7 @@ export const dailyReportsEn = {
     /** Waiting for a slot (backend #156): `queue_position` is a guess, so the copy never promises it. */
     queued: 'Queued',
     queuedText: (position: number) =>
-      `${position <= 1 ? 'Queued: it is up next.' : `Queued: about ${position - 1} ahead of it.`} Lots of reports are being written right now; it starts by itself when its turn comes, and nothing is charged while it waits.`,
+      `${position <= 1 ? 'Queued — it is up next.' : `Queued — about ${position - 1} ahead of it.`} Lots of people are using it right now. It starts by itself when its turn comes, and nothing is charged while it waits.`,
     failedText: 'This report could not be generated. Nothing was charged.',
     openChat: 'Continue in Ask AI',
     emptyTitle: 'No reports yet',
@@ -154,7 +154,7 @@ export const dailyReportsEn = {
         product: 'This does not look like a product. Enter its website (raycast.com) or its name with a capital letter (Raycast).',
         market: 'This cannot be used as a market. Describe it in a sentence.',
       },
-      INSUFFICIENT_CREDITS: (need: number, balance: number) => `Not enough points: this report takes ${need}, and ${balance} ${balance === 1 ? 'is' : 'are'} available now (what is still being written holds the points it may need).`,
+      INSUFFICIENT_CREDITS: (need: number, balance: number) => `Not enough points: this report takes ${need}, and ${balance} ${balance === 1 ? 'is' : 'are'} available now.`,
       BUSY: 'Another report or answer is still being written. Wait for it to finish, then try again.',
       QUOTA_EXCEEDED: 'This month’s AI quota is used up.',
       MODEL_UNAVAILABLE: 'Reports are unavailable right now. Try again later.',
@@ -395,7 +395,7 @@ export const dailyReportsZh: DailyReportsDictionary = {
         product: '这看起来不是一个产品。请填网址（如 raycast.com），或首字母大写的产品名（如 Raycast）。',
         market: '这个描述没法用来做赛道报告，换一句话描述试试。',
       },
-      INSUFFICIENT_CREDITS: (need: number, balance: number) => `点数不够：这份报告需要 ${need} 点，你现在可用 ${balance} 点（其他正在生成的任务会先占着它们需要的点数）。`,
+      INSUFFICIENT_CREDITS: (need: number, balance: number) => `点数不够：这份报告需要 ${need} 点，你现在可用 ${balance} 点。`,
       BUSY: '还有一份报告或一个回答正在生成。等它完成后再试。',
       QUOTA_EXCEEDED: '本月的 AI 额度已经用完。',
       MODEL_UNAVAILABLE: '报告暂时生成不了，请稍后再试。',

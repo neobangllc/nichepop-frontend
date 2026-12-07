@@ -71,6 +71,13 @@ export const QUEUE_TIMEOUT = 'QUEUE_TIMEOUT'
  */
 const QUEUE_TIMEOUT_MESSAGE = /^too many replies and reports are being written/i
 
+/**
+ * A run's TIMEOUT is a queue timeout: the backend's queue message says so, or, without a message,
+ * the run never started (`started`).
+ */
+export const isQueueTimeout = (code: string, message: unknown, started: boolean) =>
+  code === 'TIMEOUT' && (typeof message === 'string' && message ? QUEUE_TIMEOUT_MESSAGE.test(message) : !started)
+
 /** A place in the queue as the backend gives it: a whole number from 1, else nothing. */
 export const queuePlace = (value: unknown): number | undefined => (typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : undefined)
 
@@ -173,6 +180,7 @@ export function savedReply(value: unknown): (RunState & { sources: string[] }) |
   if (status !== 'done') {
     const error = payload.error && typeof payload.error === 'object' ? (payload.error as Record<string, unknown>) : {}
     const code = typeof error.code === 'string' && error.code ? error.code : status === 'failed' ? 'PROVIDER_ERROR' : 'CANCELLED'
+    // The saved payload keeps no run.started: only the message tells.
     const queued = code === 'TIMEOUT' && typeof error.message === 'string' && QUEUE_TIMEOUT_MESSAGE.test(error.message)
     run.error = { code: queued ? QUEUE_TIMEOUT : code }
   }
@@ -284,7 +292,10 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
     case 'run.queued': {
       // Its place in the queue, until it starts. One that came late (after run.started) is not shown.
       const queuePosition = queuePlace(event.data.position)
-      if (hasStarted(message) || message.status !== 'running' || !queuePosition || queuePosition === message.queuePosition) return message
+      if (hasStarted(message) || message.status !== 'running' || !queuePosition) return message
+      // A place only goes down: replaying the stream after a reload brings back older, larger places
+      // than the one GET …/conversations/:id gave.
+      if (message.queuePosition !== undefined && queuePosition >= message.queuePosition) return message
       return { ...message, queuePosition }
     }
     case 'run.started': {
@@ -307,7 +318,7 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
     case 'run.canceled': {
       const code = event.data.code || (event.type === 'run.failed' ? 'PROVIDER_ERROR' : 'CANCELLED')
       // Ran out of time before it ever started: it waited for a slot (backend #156), it did not run slow.
-      const queued = event.type === 'run.failed' && code === 'TIMEOUT' && !hasStarted(message)
+      const queued = event.type === 'run.failed' && isQueueTimeout(code, event.data.error, hasStarted(message))
       return {
         ...leftQueue(message),
         status: event.type === 'run.failed' ? 'failed' : 'canceled',

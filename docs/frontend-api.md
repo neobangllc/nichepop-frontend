@@ -74,7 +74,7 @@
 - **刷新页面后**：`GET …/conversations/:id` 的 `active_run` 排队时 `status: "queued"`，带 `queue_position`。前端立刻按它显示排队中，再从头重读事件跟上。刚建的任务是 `queued` 但还没有 `queue_position`（没等满 2 秒），按"正在准备"显示。
 - **排队中停止**：照常 `POST …/runs/:id/cancel`，什么都没扣，显示"已停止生成。没有扣点。"
 - **排队超时**（默认 10 分钟）：`run.failed`、`code: "TIMEOUT"`，而且这一轮**没有收到过 `run.started`**（也没有步骤、文字、扣点）。前端把它当成另一种情况（页面内部的 `QUEUE_TIMEOUT`），写"现在用的人太多，排了很久还没轮到，这次没有开始。可以稍后再试。没有扣点。"，给"再试一次"；不显示"用时太长"，不显示错误码。历史里的回答没有 `run.started` 可看，前端按 `payload.error.message` 是后端排队超时那句（`too many replies and reports are being written…`）来认；后端改这句话时请告诉前端。
-- **402 `INSUFFICIENT_CREDITS` 的 `balance`** 现在是扣掉这个账号其他进行中任务预留之后**可用**的点数。前端写"你现在可用 N 点（其他正在生成的任务会先占着它们需要的点数）"。
+- **402 `INSUFFICIENT_CREDITS` 的 `balance`** 现在是扣掉这个账号其他进行中任务预留之后**可用**的点数。前端写"你现在可用 N 点"。排队中的任务轮到它时点数已被别处用掉，后端以 `run.failed`、`code: "INSUFFICIENT_CREDITS"` 结束（不带 `need`、`balance`），前端写"轮到它的时候点数已经不够了（被其他任务用掉了），这次没有开始，没有扣点"。
 
 **点数不够时第一句话被拒**（后端 #169）：`POST …/messages` 返回 402 `INSUFFICIENT_CREDITS` 且数据里有 `conversation_deleted: true` 时，后端已经删掉了这个空对话。前端把它从侧栏去掉（不再读它），页面回到新对话，问题放回输入框，输入框下面显示点数不够的提示和"获取点数"。没有这个标记（旧后端，或对话里已有消息）时照旧：对话留着，提示显示在回答的位置。旧的月额度模式（429 `QUOTA_EXCEEDED`）后端也会删空对话但不带标记，前端不知道，这个对话会留在侧栏、点开显示"找不到"（只影响旧模式）。
 

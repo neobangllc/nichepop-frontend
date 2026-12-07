@@ -339,7 +339,7 @@ export const en = {
     errors: {
       BUSY: 'This chat is still writing a reply. Wait for it or stop it, then send again.',
       QUOTA_EXCEEDED: 'You have used this month’s AI quota.',
-      INSUFFICIENT_CREDITS: (need: number, balance: number) => `Not enough points: this needs up to ${need}, and ${balance} ${balance === 1 ? 'is' : 'are'} available now (what is still being written holds the points it may need).`,
+      INSUFFICIENT_CREDITS: (need: number, balance: number) => `Not enough points: this needs up to ${need}, and ${balance} ${balance === 1 ? 'is' : 'are'} available now.`,
       TIMEOUT: 'The analyst took too long and stopped.',
       QUEUE_TIMEOUT: 'It is very busy right now, and this waited a long time without its turn coming, so it did not start. Try again in a little while.',
       MODEL_UNAVAILABLE: 'The AI analyst is not available right now. Try again later.',
@@ -351,6 +351,7 @@ export const en = {
     } as Record<string, string | ((need: number, balance: number) => string)>,
     openBusy: 'Open that chat',
     stopBusy: 'Stop the reply in progress',
+    creditsRanOut: 'By the time its turn came, the points had been used elsewhere, so it did not start. Nothing was charged.',
     spent: (n: number) => `Used ${n} ${n === 1 ? 'point' : 'points'}`,
     after: {
       keyword: 'To keep following it, add it to monitors: you hear about new discussions and new products.',

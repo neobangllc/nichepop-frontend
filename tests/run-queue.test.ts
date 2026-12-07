@@ -125,3 +125,22 @@ test("the stream passes run.queued on to the page", async () => {
   await agent.resumeRun("run_1", { onEvent: (event) => types.push(event.type) });
   assert.deepEqual(types, ["run.created", "run.queued", "run.started", "run.completed"]);
 });
+
+test("a place only goes down: an older, larger place replayed after a reload is not shown", () => {
+  const messages = play(reply(), "m", [ev("run.queued", { run_id: "run_1", position: 12 }), ev("run.queued", { run_id: "run_1", position: 17 }), ev("run.queued", { run_id: "run_1", position: 9 })]);
+  assert.equal(run(messages).queuePosition, 9);
+});
+
+test("points spent elsewhere while it waited: INSUFFICIENT_CREDITS without the refusal's numbers", () => {
+  const failed = run(play(reply(), "m", [ev("run.queued", { run_id: "run_1", position: 2 }), ev("run.failed", { code: "INSUFFICIENT_CREDITS", credits_refunded: 0 })]));
+  assert.deepEqual([failed.status, failed.error?.code, failed.error?.need], ["failed", "INSUFFICIENT_CREDITS", undefined]);
+});
+
+test("the backend's queue message decides a TIMEOUT when it is there; without it, whether the run started", () => {
+  const queuedMessage = "too many replies and reports are being written right now; it did not start in time. Send it again later";
+  // No run.started seen (a lost write), but the message says the run ran out of time: a real TIMEOUT.
+  const slow = run(play(reply(), "m", [ev("run.failed", { code: "TIMEOUT", error: "the reply took too long" })]));
+  assert.equal(slow.error?.code, "TIMEOUT");
+  const queued = run(play(reply(), "m", [ev("run.started", { run_id: "run_1" }), ev("run.failed", { code: "TIMEOUT", error: queuedMessage })]));
+  assert.equal(queued.error?.code, QUEUE_TIMEOUT);
+});

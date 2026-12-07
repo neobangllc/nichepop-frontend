@@ -6,7 +6,7 @@
  */
 
 import { ApiError } from '../api'
-import { QUEUE_TIMEOUT } from '../data/chat'
+import { QUEUE_TIMEOUT, isQueueTimeout } from '../data/chat'
 import { demoReport } from '../data/daily-reports'
 import type { NewReportRequest } from '../data/new-report'
 import { OFFERED_KINDS, findReport, getReports, reportFor } from '../data/reports'
@@ -255,7 +255,7 @@ export function reportFailure(runId: string, wait = 15_000): Promise<ReportFailu
           if (event.type !== 'run.failed') return
           const code = event.data?.code || 'generic'
           // Out of time before it ever started: it waited too long for a slot (backend #156).
-          result.found = { code: code === 'TIMEOUT' && !result.started ? QUEUE_TIMEOUT : code, refunded: event.data?.credits_refunded }
+          result.found = { code: isQueueTimeout(code, event.data?.error, result.started) ? QUEUE_TIMEOUT : code, refunded: event.data?.credits_refunded }
           controller.abort()
         },
       })
