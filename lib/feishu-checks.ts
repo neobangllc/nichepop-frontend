@@ -59,10 +59,35 @@ const KNOWN_STATUSES = ['ok', 'fail', 'warn', 'unknown', 'skipped', 'manual']
  */
 export const isForReader = (check: FeishuCheck) => check.status === 'manual' || check.reason === 'cannot_check'
 
-export function describeCheck(check: FeishuCheck, words: FeishuCheckWords, context: { chatCount: number }): CheckView {
+/**
+ * What a sentence depends on beyond its own check. `ready: false` with the groups listed: they cannot be
+ * picked yet, so the groups' sentence does not say "pick one below". `publishedOk`: a version is out, so a
+ * failed connection is not put down to publishing.
+ */
+export interface CheckContext {
+  chatCount: number
+  ready?: boolean
+  publishedOk?: boolean
+}
+
+/** The context of every check of one answer. */
+export function checkContext(checks: FeishuCheck[], ready: boolean, chatCount: number): CheckContext {
+  const published = checks.find((c) => c.id === 'published')
+  return { chatCount, ready, publishedOk: published?.status === 'ok' || published?.status === 'warn' }
+}
+
+/** The sentence's key, when its context changes it (see CheckContext). */
+function contextKey(check: FeishuCheck, status: string, context: CheckContext): string {
+  if (check.id === 'chats' && status === 'ok' && context.ready === false) return 'chats:ok:not_ready'
+  if (check.id === 'connection' && status === 'fail' && context.publishedOk) return 'connection:fail:published'
+  return ''
+}
+
+export function describeCheck(check: FeishuCheck, words: FeishuCheckWords, context: CheckContext): CheckView {
   const status = KNOWN_STATUSES.includes(check.status) ? check.status : 'unknown'
   const reason = check.reason ?? ''
-  const template = (reason && words.texts[`${check.id}:${status}:${reason}`]) || words.texts[`${check.id}:${status}`] || words.fallback[status] || words.fallback.unknown
+  const special = contextKey(check, status, context)
+  const template = (special && words.texts[special]) || (reason && words.texts[`${check.id}:${status}:${reason}`]) || words.texts[`${check.id}:${status}`] || words.fallback[status] || words.fallback.unknown
   const text = template
     .replaceAll('{scopes}', (check.missing_scopes ?? []).join(', ') || '—')
     .replaceAll('{count}', String(context.chatCount))
@@ -79,9 +104,22 @@ export function describeCheck(check: FeishuCheck, words: FeishuCheckWords, conte
     title: words.titles[check.id] ?? words.otherTitle,
     label: words.statuses[shownStatus] ?? shownStatus,
     text,
-    step: status === 'ok' || status === 'skipped' ? null : step,
+    // A connection that failed after publishing is not about step 3: check again, or copy the diagnostics.
+    step: status === 'ok' || status === 'skipped' || special === 'connection:fail:published' ? null : step,
     console: fixInConsole || shownStatus === 'manual' || (check.id === 'chats' && reason === 'missing') || (check.id === 'credentials' && status === 'fail'),
   }
+}
+
+export type FeishuTone = 'on' | 'half' | 'off'
+
+/**
+ * The connection's state at a glance, the same in the panel's label and the tab's dot. Only a chosen
+ * group gets pushes: until then it is one step short, even when every check passed.
+ */
+export function feishuStatus(binding: { bound?: boolean; state?: string } | null | undefined, ready: boolean): { tone: FeishuTone; label: 'connected' | 'pickGroup' | 'unfinished' | 'notConnected' } {
+  if (!binding?.bound) return { tone: 'off', label: 'notConnected' }
+  if (binding.state === 'active') return { tone: 'on', label: 'connected' }
+  return { tone: 'half', label: ready ? 'pickGroup' : 'unfinished' }
 }
 
 /**

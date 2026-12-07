@@ -258,3 +258,38 @@ test("while the bot cannot be told, the groups wait for the earlier steps instea
   assert.match(channelsZh.feishu.check.words.texts["published:fail:not_published"], /如果已经发布过，请企业管理员确认应用处于启用状态/);
   assert.match(channelsZh.feishu.errorReasons.not_published, /确认应用处于启用状态/);
 });
+
+test("only the connection failed: the groups are not offered yet, and the connection is not put down to publishing", () => {
+  const { checks } = loadLayer();
+  const words = channelsZh.feishu.check.words;
+  const list = FEISHU_DEMO_EXAMPLES.ready.checks.map((c) => (c.id === "connection" ? { id: "connection", status: "fail", reason: "error" } : c));
+  const context = checks.checkContext(list, false, 3);
+  const chats = checks.describeCheck(list.find((c) => c.id === "chats")!, words, context);
+  assert.doesNotMatch(chats.text, /在下面选/);
+  assert.match(chats.text, /重新检查通过后就能选群/);
+  const connection = checks.describeCheck(list.find((c) => c.id === "connection")!, words, context);
+  assert.doesNotMatch(connection.text, /没发布|还没发布/);
+  assert.match(connection.text, /复制诊断信息/);
+  assert.equal(connection.step, null);
+  // Not published yet: the connection still points at publishing.
+  const unpublished = FEISHU_DEMO_EXAMPLES.unpublished.checks;
+  const before = checks.describeCheck(unpublished.find((c) => c.id === "connection")!, words, checks.checkContext(unpublished, false, 0));
+  assert.match(before.text, /还没发布版本/);
+  assert.equal(before.step, checks.FEISHU_STEP.publish);
+  // Ready: the groups are right below.
+  assert.match(checks.describeCheck({ id: "chats", status: "ok" }, words, checks.checkContext(FEISHU_DEMO_EXAMPLES.ready.checks, true, 3)).text, /在下面选一个/);
+  for (const w of [channelsEn.feishu.check.words, channelsZh.feishu.check.words]) {
+    assert.ok(w.texts["chats:ok:not_ready"] && w.texts["connection:fail:published"]);
+  }
+});
+
+test("the label and the tab's dot agree: every check passed but no group chosen is one step short", () => {
+  const { checks } = loadLayer();
+  const pending = { bound: true, state: "pending" };
+  assert.deepEqual(checks.feishuStatus(pending, true), { tone: "half", label: "pickGroup" });
+  // The tab's dot does not know the check: the same tone.
+  assert.equal(checks.feishuStatus(pending, false).tone, checks.feishuStatus(pending, true).tone);
+  assert.deepEqual(checks.feishuStatus({ bound: true, state: "active" }, false), { tone: "on", label: "connected" });
+  assert.deepEqual(checks.feishuStatus({ bound: false }, false), { tone: "off", label: "notConnected" });
+  assert.equal(channelsZh.connectedPickGroup, "还差一步：选一个群");
+});

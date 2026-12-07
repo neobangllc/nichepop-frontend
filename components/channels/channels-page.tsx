@@ -31,7 +31,7 @@ import {
   type FeishuSetupResult,
 } from "@/lib/api/channels"
 import { DEMO_MODE } from "@/lib/demo"
-import { FEISHU_STEP, describeCheck, feishuDiagnostics, feishuErrorMessage, firstProblem, isForReader, presentChecks, stepStates, toDo, type CheckView, type StepState } from "@/lib/feishu-checks"
+import { FEISHU_STEP, describeCheck, checkContext, feishuDiagnostics, feishuErrorMessage, feishuStatus, firstProblem, isForReader, presentChecks, stepStates, toDo, type CheckView, type StepState } from "@/lib/feishu-checks"
 import { channelsEn } from "@/lib/i18n/channels"
 import { cn } from "@/lib/utils"
 
@@ -359,12 +359,12 @@ function CheckRow({ view }: { view: CheckView }) {
 }
 
 /** The checks as a list, in the backend's order (the order of the steps). */
-function CheckList({ checks, chatCount }: { checks: FeishuCheck[]; chatCount: number }) {
+function CheckList({ checks, chatCount, ready = false }: { checks: FeishuCheck[]; chatCount: number; ready?: boolean }) {
   const words = useT().channels.feishu.check.words
   return (
     <ul className="divide-y divide-border rounded-lg bg-raised ring-1 ring-rule">
       {checks.map((check) => (
-        <CheckRow key={check.id} view={describeCheck(check, words, { chatCount })} />
+        <CheckRow key={check.id} view={describeCheck(check, words, checkContext(checks, ready, chatCount))} />
       ))}
     </ul>
   )
@@ -386,7 +386,7 @@ function CheckSummary({ checks, ready }: { checks: FeishuCheck[]; ready: boolean
   if (!first) return null
   // Only checks that could not be told right now: nothing for the reader to do but check again.
   if (first.status !== "fail" && !isForReader(first)) return <p className="rounded-lg bg-warning-soft px-4 py-3 text-sm leading-relaxed text-foreground">{t.unknownOnly}</p>
-  const view = describeCheck(first, t.words, { chatCount: 0 })
+  const view = describeCheck(first, t.words, checkContext(checks, ready, 0))
   const confirm = first.status !== "fail"
   return (
     <div role="status" className={cn("rounded-lg px-4 py-3 text-sm leading-relaxed text-foreground", confirm ? "bg-sky-soft" : "bg-coral-soft")}>
@@ -737,7 +737,7 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
               )}
             </div>
           )}
-          {shown.checks.length > 0 && <CheckList checks={presentChecks(shown.checks)} chatCount={shown.chats.length} />}
+          {shown.checks.length > 0 && <CheckList checks={presentChecks(shown.checks)} chatCount={shown.chats.length} ready={shown.ready} />}
           {shown.checks.length > 0 && <CopyDiagnostics binding={b} checks={shown.checks} />}
         </>
       )}
@@ -779,15 +779,8 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
     </section>
   )
 
-  const status = active ? (
-    <Status tone="on">{tc.connected}</Status>
-  ) : shown?.ready ? (
-    <Status tone="on">{tc.connectedPickGroup}</Status>
-  ) : b.bound ? (
-    <Status tone="half">{tc.setupUnfinished}</Status>
-  ) : (
-    <Status tone="off">{tc.notConnected}</Status>
-  )
+  const state = feishuStatus(b, Boolean(shown?.ready))
+  const status = <Status tone={state.tone}>{{ connected: tc.connected, pickGroup: tc.connectedPickGroup, unfinished: tc.setupUnfinished, notConnected: tc.notConnected }[state.label]}</Status>
 
   return (
     <div className="space-y-6">
@@ -942,7 +935,8 @@ function Channels() {
   // The last check's answer stays with the binding it came with, so leaving the tab and coming back keeps it.
   const setFeishu = useCallback((binding: FeishuBinding, setup?: FeishuSetupResult) => setChanged({ owner, binding, setup: setup ?? null }), [owner])
   const [tab, setTab] = useState<ChannelId>("feishu")
-  const feishuTone: Tone = feishu?.bound ? (feishu.state === "active" ? "on" : "half") : "off"
+  // The same state as the panel's label (lib/feishu-checks.ts); a group not chosen yet is one step short.
+  const feishuTone: Tone = feishuStatus(feishu, false).tone
   const tabs: { id: ChannelId; label: string; icon: typeof Mail; tone: Tone }[] = [
     { id: "feishu", label: t.tabNames.feishu, icon: Send, tone: feishuTone },
     { id: "email", label: t.tabNames.email, icon: Mail, tone: "on" },
