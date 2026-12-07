@@ -7,7 +7,7 @@ import { cardStyles } from "@/components/radar/ui"
 import { useAccount } from "@/hooks/use-account"
 import { useResource } from "@/hooks/use-resource"
 import { getPricing, type Pricing } from "@/lib/api/agent"
-import { shownNotices, type RunMessage, type RunStep } from "@/lib/data/chat"
+import { runPhase, shownNotices, WRITING_AFTER_MS, type RunMessage, type RunStep } from "@/lib/data/chat"
 import { sourceKey } from "@/lib/data/sources"
 import { DEMO_MODE } from "@/lib/demo"
 import { cn } from "@/lib/utils"
@@ -98,15 +98,11 @@ export function StepList({ steps, flat = false }: { steps: RunStep[]; flat?: boo
 /** The step a running run is on: the latest one still going, if any. */
 export const currentStep = (steps: RunStep[]) => [...steps].reverse().find((step) => step.status === "running")
 
-/** How long no lookup may run before a report is taken to be writing up what it found. */
-const WRITING_AFTER_MS = 8000
-
 /**
  * A run's lookups, folded to one line by default (#190): while it runs, the step it is on; once it
  * ended, how many lookups brought data. Opening it shows every step. A reloaded conversation shows
- * its saved steps the same way. Between two lookups the line does not jump to "writing it up" and
- * back: it says it is still looking things up, until the answer starts (`writing`) or, for a report
- * that streams no text, no lookup has started for a while.
+ * its saved steps the same way. Between lookups the line follows `runPhase` (lib/data/chat.ts): it
+ * does not jump to "writing it up" and back between two lookups.
  */
 export function RunSteps({ steps, status, flat = false, writing, className }: { steps: RunStep[]; status: RunMessage["status"]; flat?: boolean; writing?: boolean; className?: string }) {
   const t = useT()
@@ -115,8 +111,9 @@ export function RunSteps({ steps, status, flat = false, writing, className }: { 
   const panel = useId()
   const running = status === "running"
   const now = running ? currentStep(steps) : undefined
-  // The lull since the last step changed: "writing" once it lasts, for a run that streams no text.
-  const lull = running && !now && steps.length > 0 && writing === undefined ? `${steps.length}:${steps[steps.length - 1].status}` : null
+  // The lull since the last step changed: once it lasts, it is writing up what it found. Codex often
+  // sends a reply's text only at the end, so a reply that shows no text yet goes by it too.
+  const lull = running && !now && steps.length > 0 && !writing ? `${steps.length}:${steps[steps.length - 1].status}` : null
   const [settled, setSettled] = useState<string | null>(null)
   useEffect(() => {
     if (!lull) return
@@ -124,8 +121,8 @@ export function RunSteps({ steps, status, flat = false, writing, className }: { 
     return () => clearTimeout(timer)
   }, [lull])
   if (steps.length === 0) return null
-  const idle = writing ?? (lull !== null && settled === lull)
-  const between = idle ? t.ask.stepsWriting : t.ask.stepsBetween
+  const phase = runPhase({ running, looking: Boolean(now), writing: Boolean(writing), lull: lull !== null && settled === lull })
+  const between = phase === "answering" ? t.ask.stepsAnswering : phase === "writing" ? t.ask.stepsWriting : t.ask.stepsBetween
   const found = steps.filter((step) => step.status === "done").length
   return (
     <div className={className}>

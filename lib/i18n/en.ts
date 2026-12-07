@@ -316,7 +316,7 @@ export const en = {
     } as Record<string, (q: string) => string>,
     generate: (label: string) => `Generate ${label}`,
     estimate: (min: number, max: number) => (min === max ? `${min} ${min === 1 ? 'point' : 'points'}` : `Estimated ${min}–${max} points`),
-    cap: (n: number) => `capped at ${n}`,
+    cap: (n: number) => `at most ${n} points`,
     noChargeOnFail: 'nothing charged if it fails',
     switchTo: 'Or:',
     stepFree: 'free',
@@ -326,6 +326,7 @@ export const en = {
     stepsNow: (source: string) => `Looking up: ${source}`,
     stepsWriting: 'Putting together what it found…',
     stepsBetween: 'Looking things up…',
+    stepsAnswering: 'Writing the answer…',
     stepsSummary: (n: number) => `Looked up ${n} ${n === 1 ? 'source' : 'sources'}`,
     stepsNone: 'Research steps',
     stepsShow: (n: number) => `All ${n} ${n === 1 ? 'step' : 'steps'}`,
@@ -346,7 +347,7 @@ export const en = {
     retry: 'Try again',
     replySources: 'Sources',
     notices: {
-      CREDIT_CAP: (cap: number) => `This task reached its ${cap}-point cap and answers with the data found so far. To dig further, narrow the question or ask a follow-up.`,
+      CREDIT_CAP: (cap: number) => `This has now spent ${cap} points, so it answers with what it found so far. To dig further, narrow the question or ask a follow-up.`,
       INSUFFICIENT_CREDITS: 'You ran out of points, so this answers with the data found so far.',
     },
     errors: {
