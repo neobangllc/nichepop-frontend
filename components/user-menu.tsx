@@ -17,7 +17,7 @@ import { useT } from "@/components/i18n/locale-provider"
 import { getReferralCode } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
-/** The admin dashboard (the go-modules template, deployed on its own; docs/template.md). */
+/** The admin dashboard (the go-modules template, deployed on its own in admin-only mode, at its root; docs/template.md). */
 const ADMIN_URL = process.env.NEXT_PUBLIC_ADMIN_URL?.trim().replace(/\/+$/, "") || ""
 
 interface UserMenuProps {
@@ -198,7 +198,7 @@ export function UserMenu({ variant = "icon", side, className }: UserMenuProps) {
 
         {user.role === "admin" && ADMIN_URL && (
           <DropdownMenuItem asChild className="cursor-pointer">
-            <a href={`${ADMIN_URL}/admin`}>
+            <a href={ADMIN_URL}>
               <Shield className="mr-2 h-4 w-4" />
               <span>{t.admin}</span>
             </a>

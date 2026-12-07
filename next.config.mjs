@@ -64,9 +64,10 @@ const nextConfig = {
       { source: '/use-cases', destination: '/', permanent: false },
       { source: '/use-cases/:path*', destination: '/', permanent: false },
     ]
-    // The admin dashboard is the go-modules template deployed on its own (docs/template.md).
+    // The admin dashboard is the go-modules template deployed on its own in admin-only mode, so its pages
+    // are at the root of that domain (/admin/users there is /users; docs/template.md).
     const admin = process.env.NEXT_PUBLIC_ADMIN_URL?.trim().replace(/\/+$/, '')
-    if (admin) redirects.push({ source: '/admin/:path*', destination: `${admin}/admin/:path*`, permanent: false })
+    if (admin) redirects.push({ source: '/admin/:path*', destination: `${admin}/:path*`, permanent: false })
     return redirects
   },
 
