@@ -3,6 +3,10 @@
  * status and reason, the guide step it belongs to, and whether to go to the Feishu developer console.
  * The words are in lib/i18n/channels.ts (`feishu.checks`); this only picks and fills them, so a check
  * the page does not know yet (a new reason, a new id) still gets a sentence by its status, never an error.
+ *
+ * Feishu's own words and codes (binding.connection_error, feishu_code) are never part of a sentence
+ * (backend #190): every case has its own words and what to do. They are only in the diagnostics the
+ * reader can copy for support (feishuDiagnostics).
  */
 
 import { ApiError } from './api'
@@ -16,14 +20,12 @@ export interface FeishuCheckWords {
   titles: Record<string, string>
   /** The short state next to the icon, by status. */
   statuses: Record<string, string>
-  /** Sentences by `id:status:reason`, then `id:status`; may hold {scopes}, {error}, {count}. */
+  /** Sentences by `id:status:reason`, then `id:status`; may hold {scopes} and {count}. */
   texts: Record<string, string>
   /** By status, for a check without a sentence of its own. */
   fallback: Record<string, string>
   /** For a check id the page does not know. */
   otherTitle: string
-  /** {error} when the backend gave no connection error. */
-  noDetail: string
 }
 
 export interface CheckView {
@@ -36,7 +38,6 @@ export interface CheckView {
   step: number | null
   /** The fix is in the Feishu developer console. */
   console: boolean
-  feishuCode: number
 }
 
 const STEP_OF: Record<string, number> = {
@@ -52,37 +53,81 @@ const STEP_OF: Record<string, number> = {
 
 const KNOWN_STATUSES = ['ok', 'fail', 'warn', 'unknown', 'skipped', 'manual']
 
-/** Statuses the reader has something to do about. */
-export const needsAction = (status: string) => status === 'fail' || status === 'unknown'
+/**
+ * A check NichePop cannot settle (`cannot_check`: the events, or whether the app is published when
+ * Feishu cannot tell): the reader makes sure. Shown as "please confirm", never as passed.
+ */
+export const isForReader = (check: FeishuCheck) => check.status === 'manual' || check.reason === 'cannot_check'
 
-export function describeCheck(check: FeishuCheck, words: FeishuCheckWords, context: { connectionError?: string; chatCount: number }): CheckView {
+export function describeCheck(check: FeishuCheck, words: FeishuCheckWords, context: { chatCount: number }): CheckView {
   const status = KNOWN_STATUSES.includes(check.status) ? check.status : 'unknown'
   const reason = check.reason ?? ''
   const template = (reason && words.texts[`${check.id}:${status}:${reason}`]) || words.texts[`${check.id}:${status}`] || words.fallback[status] || words.fallback.unknown
   const text = template
     .replaceAll('{scopes}', (check.missing_scopes ?? []).join(', ') || '—')
-    .replaceAll('{error}', context.connectionError?.trim() || words.noDetail)
     .replaceAll('{count}', String(context.chatCount))
   // A missing permission found by listing the groups is fixed where the permissions are.
   const step = check.id === 'chats' && reason === 'missing' ? FEISHU_STEP.scopes : STEP_OF[check.id] ?? null
   // Approving a version and enabling the app are done by the admin in the Admin Console, not on the Open Platform.
   const adminFix = check.id === 'published' && (reason === 'pending_approval' || reason === 'app_disabled')
   const fixInConsole = (status === 'fail' || status === 'warn' || status === 'manual') && !adminFix && check.id !== 'chats' && check.id !== 'connection' && check.id !== 'credentials'
+  // What cannot be checked automatically is the reader's to confirm, whatever its status.
+  const shownStatus = status === 'unknown' && reason === 'cannot_check' ? 'manual' : status
   return {
     id: check.id,
-    status,
+    status: shownStatus,
     title: words.titles[check.id] ?? words.otherTitle,
-    label: words.statuses[status] ?? status,
+    label: words.statuses[shownStatus] ?? shownStatus,
     text,
     step: status === 'ok' || status === 'skipped' ? null : step,
-    console: fixInConsole || (check.id === 'chats' && reason === 'missing') || (check.id === 'credentials' && status === 'fail'),
-    feishuCode: typeof check.feishu_code === 'number' ? check.feishu_code : 0,
+    console: fixInConsole || shownStatus === 'manual' || (check.id === 'chats' && reason === 'missing') || (check.id === 'credentials' && status === 'fail'),
   }
 }
 
-/** The first thing to fix, for the line above the list: a failed check first, then one that could not be told. */
+/**
+ * The checks as the page shows them. While the bot cannot be told (`bot` unknown), whatever listing the
+ * groups answered is a consequence of it, not a step of its own: the groups wait for the earlier steps
+ * ("skipped / needs_bot") instead of adding a second hint. The diagnostics keep the backend's answer.
+ */
+export function presentChecks(checks: FeishuCheck[]): FeishuCheck[] {
+  const botUnknown = checks.some((c) => c.id === 'bot' && c.status === 'unknown')
+  if (!botUnknown) return checks
+  return checks.map((c) => (c.id === 'chats' && c.status !== 'ok' && c.status !== 'skipped' ? { id: 'chats', status: 'skipped', reason: 'needs_bot' } : c))
+}
+
+/**
+ * The first thing to fix, for the line above the list: a failed check first, then one the reader has
+ * to confirm before the app is ready (unknown / cannot_check), then one that could not be told.
+ */
 export function firstProblem(checks: FeishuCheck[]): FeishuCheck | null {
-  return checks.find((c) => c.status === 'fail') ?? checks.find((c) => !KNOWN_STATUSES.includes(c.status) || c.status === 'unknown') ?? null
+  return (
+    checks.find((c) => c.status === 'fail') ??
+    checks.find((c) => c.status === 'unknown' && c.reason === 'cannot_check') ??
+    checks.find((c) => !KNOWN_STATUSES.includes(c.status) || c.status === 'unknown') ??
+    null
+  )
+}
+
+/** The checks that hold the app back and the reader can act on: failed, or to confirm (manual ones that do not block aside). */
+export function toDo(checks: FeishuCheck[]): FeishuCheck[] {
+  return checks.filter((c) => c.status === 'fail' || (c.status === 'unknown' && c.reason === 'cannot_check'))
+}
+
+/**
+ * What the page knows about the last check, as plain text the reader can copy for support: Feishu's own
+ * codes and connection error, which the page itself does not show. No secret is in it (the backend never returns one).
+ */
+export function feishuDiagnostics(input: { appId?: string; connected?: boolean; connectionError?: string; checks: FeishuCheck[]; at?: Date }): string {
+  const lines = [`NichePop Feishu setup check · ${(input.at ?? new Date()).toISOString()}`, `app_id: ${input.appId || '-'}`, `connected: ${input.connected ?? '-'}`]
+  if (input.connectionError) lines.push(`connection_error: ${input.connectionError}`)
+  for (const c of input.checks) {
+    const parts = [`${c.id}: ${c.status}`]
+    if (c.reason) parts.push(`reason=${c.reason}`)
+    if (c.feishu_code) parts.push(`feishu_code=${c.feishu_code}`)
+    if (c.missing_scopes?.length) parts.push(`missing=${c.missing_scopes.join(',')}`)
+    lines.push(parts.join(' '))
+  }
+  return lines.join('\n')
 }
 
 export type StepState = 'done' | 'problem' | 'open'

@@ -31,7 +31,7 @@ import {
   type FeishuSetupResult,
 } from "@/lib/api/channels"
 import { DEMO_MODE } from "@/lib/demo"
-import { FEISHU_STEP, describeCheck, feishuErrorMessage, firstProblem, stepStates, type CheckView, type StepState } from "@/lib/feishu-checks"
+import { FEISHU_STEP, describeCheck, feishuDiagnostics, feishuErrorMessage, firstProblem, isForReader, presentChecks, stepStates, toDo, type CheckView, type StepState } from "@/lib/feishu-checks"
 import { channelsEn } from "@/lib/i18n/channels"
 import { cn } from "@/lib/utils"
 
@@ -338,7 +338,7 @@ function CheckRow({ view }: { view: CheckView }) {
           <span className={cn("rounded-md px-1.5 py-0.5 text-[11px] font-medium", LABEL_TONE[view.status] ?? LABEL_TONE.unknown)}>{view.label}</span>
         </div>
         <p className={cn("mt-0.5 text-sm leading-relaxed", muted ? "text-muted-foreground" : "text-body")}>{view.text}</p>
-        {(view.step || view.console || view.feishuCode > 0) && (
+        {(view.step || view.console) && (
           <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
             {view.step && (
               <button type="button" onClick={() => goToStep(view.step!)} className="cursor-pointer font-medium text-sky-ink hover:underline">
@@ -351,7 +351,6 @@ function CheckRow({ view }: { view: CheckView }) {
                 <ArrowUpRight className="h-3.5 w-3.5" />
               </a>
             )}
-            {view.feishuCode > 0 && <span className="font-mono text-muted-foreground">{t.feishuCode(view.feishuCode)}</span>}
           </div>
         )}
       </div>
@@ -360,19 +359,19 @@ function CheckRow({ view }: { view: CheckView }) {
 }
 
 /** The checks as a list, in the backend's order (the order of the steps). */
-function CheckList({ checks, connectionError, chatCount }: { checks: FeishuCheck[]; connectionError?: string; chatCount: number }) {
+function CheckList({ checks, chatCount }: { checks: FeishuCheck[]; chatCount: number }) {
   const words = useT().channels.feishu.check.words
   return (
     <ul className="divide-y divide-border rounded-lg bg-raised ring-1 ring-rule">
       {checks.map((check) => (
-        <CheckRow key={check.id} view={describeCheck(check, words, { connectionError, chatCount })} />
+        <CheckRow key={check.id} view={describeCheck(check, words, { chatCount })} />
       ))}
     </ul>
   )
 }
 
 /** The line above the list: connected, or the one thing to do first. */
-function CheckSummary({ checks, ready, connectionError }: { checks: FeishuCheck[]; ready: boolean; connectionError?: string }) {
+function CheckSummary({ checks, ready }: { checks: FeishuCheck[]; ready: boolean }) {
   const t = useT().channels.feishu.check
   if (ready) {
     return (
@@ -383,18 +382,47 @@ function CheckSummary({ checks, ready, connectionError }: { checks: FeishuCheck[
     )
   }
   const first = firstProblem(checks)
-  const fails = checks.filter((c) => c.status === "fail").length
+  const todo = toDo(checks).length
   if (!first) return null
-  if (first.status !== "fail") return <p className="rounded-lg bg-warning-soft px-4 py-3 text-sm leading-relaxed text-foreground">{t.unknownOnly}</p>
-  const view = describeCheck(first, t.words, { connectionError, chatCount: 0 })
+  // Only checks that could not be told right now: nothing for the reader to do but check again.
+  if (first.status !== "fail" && !isForReader(first)) return <p className="rounded-lg bg-warning-soft px-4 py-3 text-sm leading-relaxed text-foreground">{t.unknownOnly}</p>
+  const view = describeCheck(first, t.words, { chatCount: 0 })
+  const confirm = first.status !== "fail"
   return (
-    <div role="status" className="rounded-lg bg-coral-soft px-4 py-3 text-sm leading-relaxed text-foreground">
-      <p className="font-semibold text-destructive">{fails > 1 ? t.notReady(fails) : t.notReadyOne}</p>
+    <div role="status" className={cn("rounded-lg px-4 py-3 text-sm leading-relaxed text-foreground", confirm ? "bg-sky-soft" : "bg-coral-soft")}>
+      <p className={cn("font-semibold", confirm ? "text-sky-ink" : "text-destructive")}>{todo > 1 ? t.notReady(todo) : t.notReadyOne}</p>
       <p className="mt-0.5">
         <span className="font-semibold">{view.title}</span>
         {t.colon}
         {view.text}
       </p>
+    </div>
+  )
+}
+
+/**
+ * Feishu's own codes and connection error are not shown on the page (backend #190); for support, the
+ * reader can copy them with the checks, without seeing them.
+ */
+function CopyDiagnostics({ binding, checks }: { binding: FeishuBinding; checks: FeishuCheck[] }) {
+  const t = useT().channels.feishu.check
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 3000)
+    return () => clearTimeout(timer)
+  }, [copied])
+  const copy = async () => {
+    const ok = await copyText(feishuDiagnostics({ appId: binding.app_id, connected: binding.connected, connectionError: binding.connection_error, checks }))
+    setCopied(ok)
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <button type="button" onClick={() => void copy()} className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground hover:underline">
+        <Copy className="h-3.5 w-3.5" />
+        {t.copyDiagnostics}
+      </button>
+      <span role="status">{copied ? t.diagnosticsCopied : ""}</span>
     </div>
   )
 }
@@ -698,7 +726,7 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
       )}
       {shown && (
         <>
-          <CheckSummary checks={shown.checks} ready={shown.ready} connectionError={b.connection_error} />
+          <CheckSummary checks={presentChecks(shown.checks)} ready={shown.ready} />
           {shown.ready && (
             <div className="space-y-2">
               <p className="text-sm font-semibold text-foreground">{t.pickTitle}</p>
@@ -709,14 +737,15 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
               )}
             </div>
           )}
-          {shown.checks.length > 0 && <CheckList checks={shown.checks} connectionError={b.connection_error} chatCount={shown.chats.length} />}
+          {shown.checks.length > 0 && <CheckList checks={presentChecks(shown.checks)} chatCount={shown.chats.length} />}
+          {shown.checks.length > 0 && <CopyDiagnostics binding={b} checks={shown.checks} />}
         </>
       )}
       {problem}
     </section>
   )
 
-  const states: Record<number, StepState> = shown ? stepStates(shown.checks) : {}
+  const states: Record<number, StepState> = shown ? stepStates(presentChecks(shown.checks)) : {}
   const stepState = (n: number): StepState => {
     if (active) return "done"
     if (n === FEISHU_STEP.credentials) return credentialsFailed || refused.some((c) => c.status === "fail") ? "problem" : b.bound ? "done" : "open"
@@ -763,7 +792,7 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
   return (
     <div className="space-y-6">
       <PanelHead title={t.title} text={t.text} status={status} />
-      {active && b.connected === false && <p className="rounded-lg bg-warning-soft px-4 py-3 text-sm leading-relaxed text-body">{b.connection_error || t.offline}</p>}
+      {active && b.connected === false && <p className="rounded-lg bg-warning-soft px-4 py-3 text-sm leading-relaxed text-body">{t.offline}</p>}
 
       {active ? (
         <>

@@ -4,7 +4,8 @@
  * and callbacks come from GET /feishu/setup, and the checks from PUT /feishu/binding and
  * POST /feishu/binding/check (lib/api/channels.ts).
  *
- * In a demo build the App ID picks the case: one with "unpub" has no published version, "scope"
+ * In a demo build the App ID picks the case: one with "unpub" has no published version, "unsure" is an
+ * app Feishu cannot tell about (published? bot?), "scope"
  * lacks a permission, "nochat" has the bot in no group, "timeout" cannot reach Feishu, "many" is in
  * forty groups; a wrong-looking App ID (not "cli_…") or a secret shorter than 8 is refused. Checking
  * again walks on as if the reader did the missing step.
@@ -12,7 +13,7 @@
 
 import type { FeishuChat, FeishuCheck, FeishuSetupGuide } from '../api/channels'
 
-export type FeishuDemoScenario = 'bad_credentials' | 'unpublished' | 'missing_scopes' | 'no_chats' | 'ready' | 'many_chats' | 'unavailable'
+export type FeishuDemoScenario = 'bad_credentials' | 'unpublished' | 'unsure' | 'missing_scopes' | 'no_chats' | 'ready' | 'many_chats' | 'unavailable'
 
 /** A case the backend answers with checks (not a refusal before saving). */
 export type FeishuDemoStage = Exclude<FeishuDemoScenario, 'unavailable'>
@@ -43,6 +44,22 @@ export const FEISHU_DEMO_EXAMPLES: Record<FeishuDemoStage, Example> = {
       { id: 'connection', status: 'fail', reason: 'error' },
       ...manual,
       { id: 'chats', status: 'skipped', reason: 'needs_published' },
+    ],
+    chats: [],
+    ready: false,
+    connected: false,
+    connectionError: 'app not installed in the tenant',
+  },
+  // Feishu cannot tell whether the app is published (no permission granted yet) nor whether the bot is on (#199 review).
+  unsure: {
+    checks: [
+      { id: 'credentials', status: 'ok' },
+      { id: 'bot', status: 'unknown', reason: 'cannot_check', feishu_code: 11205 },
+      { id: 'scopes', status: 'fail', reason: 'not_granted', missing_scopes: ['im:message:send_as_bot', 'im:message.group_at_msg:readonly', 'im:chat:readonly'] },
+      { id: 'published', status: 'unknown', reason: 'cannot_check' },
+      { id: 'connection', status: 'fail', reason: 'error' },
+      ...manual,
+      { id: 'chats', status: 'unknown', reason: 'feishu_error', feishu_code: 232034 },
     ],
     chats: [],
     ready: false,
@@ -110,6 +127,7 @@ export const FEISHU_DEMO_EXAMPLES: Record<FeishuDemoStage, Example> = {
 /** Checking again in the demo: the next step as if the reader did the missing one. */
 export const DEMO_NEXT: Partial<Record<FeishuDemoStage, FeishuDemoStage>> = {
   unpublished: 'missing_scopes',
+  unsure: 'missing_scopes',
   missing_scopes: 'no_chats',
   no_chats: 'ready',
 }
@@ -119,6 +137,7 @@ export function demoScenario(appId: string, secret: string): FeishuDemoScenario 
   if (!id.startsWith('cli_') || secret.length < 8) return 'bad_credentials'
   if (id.includes('timeout')) return 'unavailable'
   if (id.includes('unpub')) return 'unpublished'
+  if (id.includes('unsure')) return 'unsure'
   if (id.includes('scope')) return 'missing_scopes'
   if (id.includes('nochat')) return 'no_chats'
   if (id.includes('many')) return 'many_chats'

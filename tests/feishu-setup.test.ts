@@ -145,9 +145,9 @@ test("Feishu's refusals: the new codes are known, and FEISHU_ERROR's reason name
 // Every row of the backend PR's table (#199 「每项检查显示什么」).
 const TABLE: [string, string, string?][] = [
   ["credentials", "ok"], ["credentials", "fail", "bad_credentials"], ["credentials", "unknown", "unavailable"], ["credentials", "unknown", "feishu_error"],
-  ["bot", "ok"], ["bot", "fail", "not_enabled"], ["bot", "skipped", "needs_published"], ["bot", "unknown", "feishu_error"],
-  ["scopes", "ok"], ["scopes", "fail", "missing"], ["scopes", "fail", "not_granted"], ["scopes", "warn", "optional_missing"], ["scopes", "skipped", "needs_published"], ["scopes", "unknown", "feishu_error"],
-  ["published", "ok"], ["published", "fail", "not_published"], ["published", "fail", "pending_approval"], ["published", "warn", "pending_approval"], ["published", "fail", "app_disabled"], ["published", "unknown", "cannot_check"],
+  ["bot", "ok"], ["bot", "fail", "not_enabled"], ["bot", "skipped", "needs_published"], ["bot", "unknown", "cannot_check"], ["bot", "unknown", "feishu_error"], ["bot", "unknown", "unavailable"],
+  ["scopes", "ok"], ["scopes", "fail", "missing"], ["scopes", "fail", "not_granted"], ["scopes", "warn", "optional_missing"], ["scopes", "skipped", "needs_published"], ["scopes", "unknown", "feishu_error"], ["scopes", "unknown", "unavailable"],
+  ["published", "ok"], ["published", "fail", "not_published"], ["published", "fail", "pending_approval"], ["published", "warn", "pending_approval"], ["published", "fail", "app_disabled"], ["published", "unknown", "cannot_check"], ["published", "unknown", "feishu_error"],
   ["connection", "ok"], ["connection", "fail", "error"], ["connection", "unknown", "connecting"], ["connection", "skipped", "needs_credentials"],
   ["events", "manual", "cannot_check"], ["callbacks", "manual", "cannot_check"],
   ["chats", "ok"], ["chats", "fail", "no_chats"], ["chats", "fail", "missing"], ["chats", "skipped", "needs_published"], ["chats", "skipped", "needs_bot"], ["chats", "skipped", "needs_credentials"], ["chats", "unknown", "feishu_error"],
@@ -157,8 +157,10 @@ test("every check of the backend's table has its own sentence, in both languages
   const { checks } = loadLayer();
   for (const words of [channelsEn.feishu.check.words, channelsZh.feishu.check.words]) {
     for (const [id, status, reason] of TABLE) {
-      const view = checks.describeCheck({ id, status, reason, missing_scopes: ["im:chat:readonly"], feishu_code: 99991672 }, words, { connectionError: "dial tcp: timeout", chatCount: 3 });
+      const view = checks.describeCheck({ id, status, reason, missing_scopes: ["im:chat:readonly"], feishu_code: 99991672 }, words, { chatCount: 3 });
       assert.notEqual(view.text, words.fallback[status], `${id}:${status}:${reason} falls back`);
+      // Feishu's own codes never reach the page (backend #190).
+      assert.doesNotMatch(view.text, /99991672/, `${id}:${status}:${reason} shows Feishu's code`);
       assert.doesNotMatch(view.text, /\{\w+\}/, `${id}:${status}:${reason} leaves a placeholder`);
       assert.equal(view.title, words.titles[id]);
     }
@@ -173,13 +175,16 @@ test("a check fills in what is missing, and says where to fix it", () => {
   assert.match(scopes.text, /im:chat:readonly, cardkit:card:write/);
   assert.equal(scopes.step, checks.FEISHU_STEP.scopes);
   assert.equal(scopes.console, true);
-  const connection = checks.describeCheck({ id: "connection", status: "fail", reason: "error" }, words, { connectionError: "", chatCount: 0 });
-  assert.match(connection.text, new RegExp(words.noDetail));
+  // The connection's own error from Feishu is not shown: the sentence says what to do.
+  const connection = checks.describeCheck({ id: "connection", status: "fail", reason: "error" }, words, { chatCount: 0 });
+  assert.match(connection.text, /发布后（第 3 步）点「重新检查」/);
   const noChats = checks.describeCheck({ id: "chats", status: "fail", reason: "no_chats" }, words, { chatCount: 0 });
   assert.match(noChats.text, /把机器人拉进一个群，然后点「重新检查」/);
   assert.equal(noChats.step, checks.FEISHU_STEP.group);
   assert.equal(checks.describeCheck({ id: "chats", status: "ok" }, words, { chatCount: 3 }).text, "机器人在 3 个群里，在下面选一个。");
-  assert.equal(checks.describeCheck({ id: "published", status: "fail", reason: "not_published", feishu_code: 212100 }, words, { chatCount: 0 }).feishuCode, 212100);
+  const published = checks.describeCheck({ id: "published", status: "fail", reason: "not_published", feishu_code: 212100 }, words, { chatCount: 0 });
+  assert.doesNotMatch(JSON.stringify(published), /212100/);
+  assert.match(published.text, /被停用/);
 });
 
 test("what cannot be checked says so: never shown as passed", () => {
@@ -188,6 +193,16 @@ test("what cannot be checked says so: never shown as passed", () => {
   const events = checks.describeCheck({ id: "events", status: "manual", reason: "cannot_check" }, words, { chatCount: 0 });
   assert.equal(events.label, "请自己确认");
   assert.notEqual(events.label, words.statuses.ok);
+  // Whether the bot is on or the app published, when Feishu cannot tell (#199 review): the reader confirms.
+  for (const id of ["bot", "published"]) {
+    const view = checks.describeCheck({ id, status: "unknown", reason: "cannot_check" }, words, { chatCount: 0 });
+    assert.equal(view.status, "manual");
+    assert.equal(view.label, "请自己确认");
+    assert.equal(view.console, true);
+  }
+  const unsure = [{ id: "bot", status: "unknown", reason: "cannot_check" }, { id: "published", status: "unknown", reason: "cannot_check" }, { id: "chats", status: "unknown", reason: "feishu_error" }];
+  assert.equal(checks.firstProblem(unsure)?.id, "bot");
+  assert.equal(checks.toDo(unsure).length, 2);
   // A new reason or status from a later backend: a sentence by status, no error.
   assert.equal(checks.describeCheck({ id: "bot", status: "fail", reason: "something_new" }, words, { chatCount: 0 }).text, words.fallback.fail);
   const strange = checks.describeCheck({ id: "brand_new", status: "odd" }, words, { chatCount: 0 });
@@ -219,4 +234,27 @@ test("the demo's examples follow the backend's rule for ready", () => {
   assert.equal(demoScenario("cli_x", "short"), "bad_credentials");
   assert.equal(demoScenario("cli_unpublished", "12345678"), "unpublished");
   assert.equal(demoScenario("cli_timeout", "12345678"), "unavailable");
+});
+
+test("Feishu's own codes and errors are only in the diagnostics the reader can copy", () => {
+  const { checks } = loadLayer();
+  const text = checks.feishuDiagnostics({ appId: "cli_1", connected: false, connectionError: "app not installed in the tenant", checks: FEISHU_DEMO_EXAMPLES.unpublished.checks, at: new Date("2026-12-07T00:00:00Z") });
+  assert.match(text, /app_id: cli_1/);
+  assert.match(text, /connection_error: app not installed in the tenant/);
+  assert.match(text, /published: fail reason=not_published feishu_code=212100/);
+  // Every sentence of the page is free of Feishu's words and codes.
+  for (const words of [channelsEn.feishu.check.words, channelsZh.feishu.check.words]) {
+    for (const sentence of Object.values(words.texts)) assert.doesNotMatch(sentence, /\{error\}|\{code\}/);
+  }
+});
+
+test("while the bot cannot be told, the groups wait for the earlier steps instead of a second hint", () => {
+  const { checks } = loadLayer();
+  const shown = checks.presentChecks(FEISHU_DEMO_EXAMPLES.unsure.checks);
+  assert.deepEqual(shown.find((c) => c.id === "chats"), { id: "chats", status: "skipped", reason: "needs_bot" });
+  assert.equal(checks.describeCheck(shown.find((c) => c.id === "chats")!, channelsZh.feishu.check.words, { chatCount: 0 }).label, "等前面的步骤");
+  // Otherwise the checks are shown as the backend gave them.
+  assert.equal(checks.presentChecks(FEISHU_DEMO_EXAMPLES.no_chats.checks), FEISHU_DEMO_EXAMPLES.no_chats.checks);
+  assert.match(channelsZh.feishu.check.words.texts["published:fail:not_published"], /如果已经发布过，请企业管理员确认应用处于启用状态/);
+  assert.match(channelsZh.feishu.errorReasons.not_published, /确认应用处于启用状态/);
 });

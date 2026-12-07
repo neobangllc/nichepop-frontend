@@ -361,12 +361,16 @@
 
 - 保存成功后直接用返回里的 `binding` 和 `chats`，不再调 `GET /feishu/chats`。`ready: true` 时马上显示「已连接」并列出 `chats` 让用户选群。
 - 每项的文字由前端按 `id` + `status` + `reason` 定（`lib/feishu-checks.ts`，文字在 `lib/i18n/channels.ts` 的 `feishu.check.words`）；不认识的 reason 或 status 按 status 显示通用文字，不报错。`manual`（事件、回调）显示「请自己确认」，不算通过。
+- 「无法自动检查」的项一律显示成「请自己确认」，不算通过：`manual`（事件、回调），以及 `unknown / cannot_check`（后端 #199 复查后：飞书看不出是否已发布时的 `published`，和这时说「没有机器人」的 `bot`）。它们和 `fail` 一起排在顶部「还要处理或确认」的提示里。
+- `bot` 是 `unknown` 时，`chats` 那一项按「等前面的步骤」显示（`skipped / needs_bot`），不再单独提示（`presentChecks`）。
+- `scopes` 也可能是 `unknown`（`feishu_error` / `unavailable`）；重新检查时 `credentials` 是 `unknown`（超时、限流），`connection` 照常检查。
+- 飞书的原文和错误码不显示在页面上（后端 #190）：`binding.connection_error`、`feishu_code` 只放进检查下面的「复制诊断信息」（点了才复制，页面上不展示）；每种情况用自己的中英文说明和要做的事。
 - 页面打开时，已保存但还没选群的应用会自动重新检查一次。
 - 凭证不对：400 `BAD_CREDENTIALS`，`data.checks` 里只有 credentials 一项，前端显示在表单下面，不保存。
 
-错误码 `BAD_CREDENTIALS`、`APP_TAKEN`、`CHAT_NOT_FOUND`、`NOT_BOUND`、`INVALID`、`SECRET_UNREADABLE`、`FEISHU_ERROR`（502，带 `feishu_code`，可能带 `reason`：`not_published` / `app_disabled` / `not_enabled` / `missing`，前端按 reason 说是哪步没做）、`FEISHU_UNAVAILABLE`（502，连不上飞书）前端各有提示。网关超时（504）显示「飞书太久没有回应」。
+错误码 `BAD_CREDENTIALS`、`APP_TAKEN`、`CHAT_NOT_FOUND`、`NOT_BOUND`、`INVALID`、`SECRET_UNREADABLE`、`FEISHU_ERROR`（502，带 `feishu_code`，可能带 `reason`：`not_published` / `app_disabled` / `not_enabled` / `missing`，前端按 reason 说是哪步没做；11207、99991662 现在算 `not_published`，文字里含「或被停用」）、`FEISHU_UNAVAILABLE`（502，连不上飞书）前端各有提示。网关超时（504）显示「飞书太久没有回应」。
 
-示例模式（`NEXT_PUBLIC_DEMO_MODE=true`）下由 App ID 决定飞书怎么回答，见 `lib/data/feishu-setup.ts`：含 `unpub` 没发布、`scope` 缺权限、`nochat` 没进群、`timeout` 连不上飞书、`many` 在 40 个群里；不以 `cli_` 开头或 Secret 少于 8 位算凭证错。「重新检查」会往下走一步。
+示例模式（`NEXT_PUBLIC_DEMO_MODE=true`）下由 App ID 决定飞书怎么回答，见 `lib/data/feishu-setup.ts`：含 `unpub` 没发布、`unsure` 看不出是否发布、`scope` 缺权限、`nochat` 没进群、`timeout` 连不上飞书、`many` 在 40 个群里；不以 `cli_` 开头或 Secret 少于 8 位算凭证错。「重新检查」会往下走一步。
 
 邮件发到登录邮箱，前端没有调用任何接口。
 
