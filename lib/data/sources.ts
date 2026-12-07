@@ -1,33 +1,43 @@
 import type { AskTool } from '../types'
 
 // The one table of where a step or a report's data came from, as the page names it (lib/i18n
-// `tools`). The backend names a step `<server>.<data type>` (`dataforseo.dfs_labs`, `aisa.x`,
-// `hackernews.community`, backend #189), an own research tool (`serp_top`, its data type in GET
-// /pricing `ask_tool`), or a provider step (`web_search`). Anything else, such as a value a newer
-// backend adds, is named neutrally ("数据查询"): never shown raw, never as another platform (#190).
+// `tools`). Since backend #200 a step is `<server>.<source>` (`dataforseo.dfs_labs`, `aisa.reddit`,
+// `hackernews.hackernews`: a free public source's server goes through the backend's `platformAsk`,
+// so its source is in this table too) and a report's `sources[].tool` is the source alone. An older
+// backend sends its own research tools (`serp_top`, their data type in GET /pricing `ask_tool`) and
+// provider steps (`web_fetch`). Anything else is named neutrally ("数据查询"): never shown raw,
+// never as another platform (#190).
 
-/** The data types the page has a name for. */
-export const SOURCES: readonly AskTool[] = ['nichepop', 'dfs_labs', 'dfs_serp', 'dfs_keywords', 'dfs_trends', 'dfs_content', 'x', 'community', 'web', 'gsc', 'ai', 'google_suggest']
+/** Sources of backend #200 beyond the data types the reports already name (AskTool). */
+const PLATFORM_SOURCES = [
+  'dfs_backlinks', 'ai_search', 'site_tech',
+  'reddit', 'hackernews', 'linkedin', 'youtube', 'tiktok', 'instagram', 'facebook', 'threads', 'bluesky',
+  'producthunt', 'github', 'reviews', 'app_store', 'amazon', 'maps', 'web_page', 'web_search',
+] as const
 
-/** A source the page names: a known data type, or `lookup` for one it does not know. */
-export type SourceKey = AskTool | 'lookup'
+/** The sources the page has a name for. */
+export const SOURCES: readonly string[] = ['nichepop', 'dfs_labs', 'dfs_serp', 'dfs_keywords', 'dfs_trends', 'dfs_content', 'x', 'community', 'web', 'gsc', 'ai', 'google_suggest', ...PLATFORM_SOURCES] satisfies readonly (AskTool | (typeof PLATFORM_SOURCES)[number])[]
+
+/** A source the page names: a known one, or `lookup` for one it does not know. */
+export type SourceKey = AskTool | (typeof PLATFORM_SOURCES)[number] | 'lookup'
 
 /**
  * Names that are not data types: the model provider's own steps, and the backend's own research tools
  * (internal/tools/research.go, their `AskTool`), so a step is named before GET /pricing is read.
  */
-const ALIASES: Record<string, AskTool> = {
-  web_search: 'web', web_fetch: 'web', fetch_page: 'web', site_pages: 'web',
-  google_suggest: 'google_suggest',
+const ALIASES: Record<string, SourceKey> = {
+  web_fetch: 'web_page', fetch_page: 'web_page', site_pages: 'web',
   keyword_metrics: 'dfs_keywords',
-  related_keywords: 'dfs_labs', domain_overview: 'dfs_labs', domain_keywords: 'dfs_labs', domain_competitors: 'dfs_labs', domain_backlinks: 'dfs_labs', keyword_gap: 'dfs_labs',
+  related_keywords: 'dfs_labs', domain_overview: 'dfs_labs', domain_keywords: 'dfs_labs', domain_competitors: 'dfs_labs', keyword_gap: 'dfs_labs',
+  domain_backlinks: 'dfs_backlinks',
   serp_top: 'dfs_serp',
   google_trends: 'dfs_trends',
   x_search: 'x', x_counts: 'x',
-  reddit_search: 'community', hn_search: 'community', bluesky_search: 'community', youtube_search: 'community', tiktok_search: 'community', product_hunt: 'community', product_hunt_website: 'community',
+  reddit_search: 'reddit', hn_search: 'hackernews', bluesky_search: 'bluesky', youtube_search: 'youtube', tiktok_search: 'tiktok',
+  product_hunt: 'producthunt', product_hunt_website: 'producthunt',
 }
 
-const isSource = (value: unknown): value is AskTool => typeof value === 'string' && (SOURCES as readonly string[]).includes(value)
+const isSource = (value: unknown): value is SourceKey => typeof value === 'string' && SOURCES.includes(value)
 
 /**
  * Where a step's or a source's data came from. `askTool` reads an own research tool's data type

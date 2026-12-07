@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { sourceKey } from "../lib/data/sources";
+import { SOURCES, sourceKey } from "../lib/data/sources";
 import { getDictionary } from "../lib/i18n";
 
 // One table of the sources the page names (#190): backend #189 steps (`<server>.<data type>`), the
@@ -12,7 +12,17 @@ test("steps and sources are named by their data type, unknown ones neutrally", (
   assert.equal(sourceKey("aisa.x"), "x");
   assert.equal(sourceKey("hackernews.community"), "community");
   assert.equal(sourceKey("dfs_trends"), "dfs_trends");
-  assert.equal(sourceKey("web_search"), "web");
+  assert.equal(sourceKey("web_search"), "web_search");
+  assert.equal(sourceKey("web_fetch"), "web_page");
+  // Backend #200's final sources: `<server>.<source>`, free public sources as `<source>.<source>`, reports' source alone.
+  assert.equal(sourceKey("hackernews.hackernews"), "hackernews");
+  assert.equal(sourceKey("producthunt.producthunt"), "producthunt");
+  assert.equal(sourceKey("aisa.reddit"), "reddit");
+  assert.equal(sourceKey("apify.reviews"), "reviews");
+  assert.equal(sourceKey("dataforseo.dfs_backlinks"), "dfs_backlinks");
+  assert.equal(sourceKey("dataforseo.ai_search"), "ai_search");
+  assert.equal(sourceKey("apify.web_page"), "web_page");
+  assert.equal(sourceKey("app_store"), "app_store");
   assert.equal(sourceKey("nichepop.serp_top", askTool), "dfs_serp");
   // The backend's own tools are named before GET /pricing is read.
   assert.equal(sourceKey("nichepop.keyword_metrics"), "dfs_keywords");
@@ -26,7 +36,8 @@ test("steps and sources are named by their data type, unknown ones neutrally", (
   assert.equal(sourceKey(""), "lookup");
   for (const locale of ["en", "zh"] as const) {
     const tools = getDictionary(locale).tools as Record<string, unknown>;
-    for (const key of ["lookup", "dfs_labs", "dfs_serp", "dfs_keywords", "dfs_trends", "dfs_content", "x", "community", "web", "ai"]) assert.equal(typeof tools[key], "string", `${locale}.${key}`);
+    for (const key of SOURCES) assert.equal(typeof tools[key], "string", `${locale}.${key}`);
+    assert.equal(typeof tools.lookup, "string");
   }
   assert.equal(getDictionary("zh").tools.lookup, "数据查询");
 });
