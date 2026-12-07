@@ -8,6 +8,7 @@
 import { ApiError } from '../api'
 import { DEMO_MODE, demoOr } from '../demo'
 import { apiClient, errorCode } from './client'
+import { DEMO_NEXT, FEISHU_DEMO_EXAMPLES, FEISHU_DEMO_GUIDE, demoScenario, type FeishuDemoStage } from '../data/feishu-setup'
 
 export interface FeishuBinding {
   bound: boolean
@@ -36,23 +37,111 @@ export function isBoundChat(binding: Pick<FeishuBinding, 'chat_id' | 'chat_name'
   return Boolean(binding.chat_id) && binding.chat_id === chat.chat_id && (binding.chat_name ?? '') === (chat.name ?? '')
 }
 
-/** BAD_CREDENTIALS, APP_TAKEN, CHAT_NOT_FOUND, NOT_BOUND, INVALID, FEISHU_ERROR (docs/feishu.md). */
-export type FeishuErrorCode = 'BAD_CREDENTIALS' | 'APP_TAKEN' | 'CHAT_NOT_FOUND' | 'NOT_BOUND' | 'INVALID' | 'FEISHU_ERROR'
+/**
+ * The codes of a refusal (backend docs/feishu.md): BAD_CREDENTIALS (with `data.checks`), APP_TAKEN,
+ * CHAT_NOT_FOUND, NOT_BOUND, INVALID, SECRET_UNREADABLE (the key that seals secrets changed: enter
+ * the secret again), FEISHU_ERROR (Feishu refused, 502, with `feishu_code` and maybe `reason`),
+ * FEISHU_UNAVAILABLE (Feishu could not be reached, 502).
+ */
+export const FEISHU_ERROR_CODES = ['BAD_CREDENTIALS', 'APP_TAKEN', 'CHAT_NOT_FOUND', 'NOT_BOUND', 'INVALID', 'SECRET_UNREADABLE', 'FEISHU_ERROR', 'FEISHU_UNAVAILABLE'] as const
+export type FeishuErrorCode = (typeof FEISHU_ERROR_CODES)[number]
 
 export function feishuErrorCode(error: unknown): FeishuErrorCode | null {
   const code = errorCode(error)
-  return code && ['BAD_CREDENTIALS', 'APP_TAKEN', 'CHAT_NOT_FOUND', 'NOT_BOUND', 'INVALID', 'FEISHU_ERROR'].includes(code) ? (code as FeishuErrorCode) : null
+  return (FEISHU_ERROR_CODES as readonly string[]).includes(code) ? (code as FeishuErrorCode) : null
 }
 
-// Demo builds keep the binding in memory. An App ID that does not start with "cli_" is refused, so the error shows.
+/** FEISHU_ERROR's `reason`: the setup step Feishu's code points at (not_published, app_disabled, not_enabled, missing), or "". */
+export function feishuErrorReason(error: unknown): string {
+  return error instanceof ApiError ? error.reason : ''
+}
+
+/** FEISHU_ERROR's `feishu_code`, or 0. */
+export function feishuErrorFeishuCode(error: unknown): number {
+  const code = error instanceof ApiError ? (error.data as { feishu_code?: unknown } | null | undefined)?.feishu_code : undefined
+  return typeof code === 'number' ? code : 0
+}
+
+// ---- The setup check (backend #193, docs/feishu.md「接入检查」) ----
+// Every field name of the check lives here: if the backend renames one, only this block changes.
+
+/** The checks, in the order of the setup steps. A later backend may add others: they are shown by status. */
+export type FeishuCheckId = 'credentials' | 'bot' | 'scopes' | 'published' | 'connection' | 'events' | 'callbacks' | 'chats' | (string & {})
+/**
+ * ok: done. fail: not done, `reason` says what is missing. warn: works, a little worse. unknown: could
+ * not be told (Feishu answered something else, or could not be reached). skipped: an earlier step has to
+ * be done first. manual: Feishu does not let it be checked, the reader makes sure.
+ */
+export type FeishuCheckStatus = 'ok' | 'fail' | 'warn' | 'unknown' | 'skipped' | 'manual' | (string & {})
+
+export interface FeishuCheck {
+  id: FeishuCheckId
+  status: FeishuCheckStatus
+  reason?: string
+  /** Scopes to add or to publish (scopes, chats). */
+  missing_scopes?: string[]
+  /** Feishu's own error code, when Feishu answered one. */
+  feishu_code?: number
+}
+
+/** What saving the app and checking it again both answer. */
+export interface FeishuSetupResult {
+  binding: FeishuBinding
+  /** The groups the bot is in; always a list, maybe empty. */
+  chats: FeishuChat[]
+  checks: FeishuCheck[]
+  /** Nothing failed, is unknown or skipped: only the group is left to pick. */
+  ready: boolean
+}
+
+type SetupAnswer = { binding: FeishuBinding; chats?: FeishuChat[] | null; checks?: FeishuCheck[] | null; ready?: boolean }
+
+export function toSetupResult(data: SetupAnswer): FeishuSetupResult {
+  const checks = Array.isArray(data.checks) ? data.checks.filter((c) => c && typeof c.id === 'string' && typeof c.status === 'string') : []
+  return {
+    binding: data.binding,
+    chats: Array.isArray(data.chats) ? data.chats : [],
+    checks,
+    // A backend from before the check (#193) answers neither: then the groups are shown as before.
+    ready: typeof data.ready === 'boolean' ? data.ready : data.checks == null,
+  }
+}
+
+/** BAD_CREDENTIALS carries the credentials check in `data.checks`; [] for any other error. */
+export function refusedChecks(error: unknown): FeishuCheck[] {
+  if (!(error instanceof ApiError)) return []
+  const checks = (error.data as { checks?: unknown } | null | undefined)?.checks
+  return Array.isArray(checks) ? (checks as FeishuCheck[]).filter((c) => c && typeof c.id === 'string' && typeof c.status === 'string') : []
+}
+
+/** The guide's content (GET /feishu/setup): the same for every account. */
+export interface FeishuSetupGuide {
+  /** The JSON text to paste in 权限管理 → 批量导入/导出权限, as is. */
+  scopes_import: string
+  permissions: { scope: string; name: string; optional: boolean; why: string }[]
+  events: { key: string; name: string; why: string }[]
+  callbacks: { key: string; name: string; why: string }[]
+}
+
+function toGuide(data: Partial<FeishuSetupGuide> | null | undefined): FeishuSetupGuide {
+  return {
+    scopes_import: typeof data?.scopes_import === 'string' ? data.scopes_import : '',
+    permissions: Array.isArray(data?.permissions) ? data.permissions : [],
+    events: Array.isArray(data?.events) ? data.events : [],
+    callbacks: Array.isArray(data?.callbacks) ? data.callbacks : [],
+  }
+}
+
+// Demo builds keep the binding in memory, and pick what Feishu answers from the App ID (lib/data/feishu-setup.ts).
 let demoBinding: FeishuBinding = { bound: false }
-const DEMO_CHATS: FeishuChat[] = [
-  { chat_id: 'oc_demo_growth', name: '增长小组 Growth' },
-  { chat_id: 'oc_demo_product', name: '产品日报 Product daily' },
-]
+let demoStage: FeishuDemoStage = 'ready'
 const later = <T,>(value: () => T, ms = 500) => new Promise<T>((resolve, reject) => setTimeout(() => { try { resolve(value()) } catch (error) { reject(error) } }, ms))
-const refuse = (code: FeishuErrorCode): never => {
-  throw new ApiError(code, 400, 400, { code })
+const refuse = (code: FeishuErrorCode, status = 400, data: Record<string, unknown> = {}): never => {
+  throw new ApiError(code, status, status, { code, ...data })
+}
+const demoAnswer = (): FeishuSetupResult => {
+  const example = FEISHU_DEMO_EXAMPLES[demoStage]
+  return { binding: demoBinding, chats: example.chats, checks: example.checks, ready: example.ready }
 }
 
 /** GET /feishu/binding: `{bound: false}` before an app is saved. */
@@ -63,22 +152,67 @@ export function getFeishuBinding(): Promise<FeishuBinding> {
   )
 }
 
-/** PUT /feishu/binding: checks the app with Feishu and saves it; answers the groups the bot is already in. */
-export function saveFeishuApp(appId: string, appSecret: string): Promise<{ binding: FeishuBinding; chats: FeishuChat[] }> {
+/**
+ * PUT /feishu/binding: checks the app with Feishu, step by step, and saves it; answers the binding,
+ * each step's check and the groups the bot is in, all at once (no second request for the groups).
+ * Wrong credentials: BAD_CREDENTIALS, nothing saved, the check in refusedChecks(error).
+ * Can take up to about 20 seconds.
+ */
+export function saveFeishuApp(appId: string, appSecret: string): Promise<FeishuSetupResult> {
   if (DEMO_MODE) {
     return later(() => {
-      if (!appId.startsWith('cli_') || appSecret.length < 8) refuse('BAD_CREDENTIALS')
-      demoBinding = { bound: true, app_id: appId, state: 'pending', connected: true, updated_at: new Date().toISOString() }
-      return { binding: demoBinding, chats: DEMO_CHATS }
-    })
+      const scenario = demoScenario(appId, appSecret)
+      if (scenario === 'bad_credentials') return refuse('BAD_CREDENTIALS', 400, { checks: FEISHU_DEMO_EXAMPLES.bad_credentials.checks })
+      if (scenario === 'unavailable') return refuse('FEISHU_UNAVAILABLE', 502)
+      demoStage = scenario
+      demoBinding = { bound: true, app_id: appId, state: 'pending', connected: FEISHU_DEMO_EXAMPLES[scenario].connected, connection_error: FEISHU_DEMO_EXAMPLES[scenario].connectionError ?? '', updated_at: new Date().toISOString() }
+      return demoAnswer()
+    }, 1200)
   }
-  return apiClient.put<{ binding: FeishuBinding; chats: FeishuChat[] | null }>('/feishu/binding', { app_id: appId, app_secret: appSecret }).then((data) => ({ binding: data.binding, chats: data.chats ?? [] }))
+  return apiClient.put<SetupAnswer>('/feishu/binding', { app_id: appId, app_secret: appSecret }).then(toSetupResult)
+}
+
+/**
+ * POST /feishu/binding/check: checks the saved app again, without the secret, after the reader did a
+ * step in Feishu. Answers like saveFeishuApp; NOT_BOUND when there is no app. Can take up to about 20 seconds.
+ */
+export function recheckFeishu(): Promise<FeishuSetupResult> {
+  if (DEMO_MODE) {
+    return later(() => {
+      if (!demoBinding.bound) refuse('NOT_BOUND', 404)
+      // The demo walks on as if the reader did the missing step.
+      demoStage = DEMO_NEXT[demoStage] ?? demoStage
+      demoBinding = { ...demoBinding, connected: FEISHU_DEMO_EXAMPLES[demoStage].connected, connection_error: FEISHU_DEMO_EXAMPLES[demoStage].connectionError ?? '' }
+      return demoAnswer()
+    }, 1200)
+  }
+  return apiClient.post<SetupAnswer>('/feishu/binding/check').then(toSetupResult, async (error: unknown) => {
+    // A backend from before the check (#193) has no such route (a 404 without NichePop's code): list the groups as before.
+    if (error instanceof ApiError && error.status === 404 && !errorCode(error)) {
+      const [binding, chats] = await Promise.all([getFeishuBinding(), listFeishuChats()])
+      return toSetupResult({ binding, chats })
+    }
+    throw error
+  })
+}
+
+let guideRequest: Promise<FeishuSetupGuide> | null = null
+
+/** GET /feishu/setup: the permissions to import, the events and callbacks. Asked once per page load. */
+export function getFeishuSetupGuide(): Promise<FeishuSetupGuide> {
+  if (DEMO_MODE) return Promise.resolve(FEISHU_DEMO_GUIDE)
+  guideRequest ??= apiClient.get<Partial<FeishuSetupGuide>>('/feishu/setup').then(toGuide)
+  // A failed read is asked again next time.
+  guideRequest.catch(() => {
+    guideRequest = null
+  })
+  return guideRequest
 }
 
 /** GET /feishu/chats: the groups the bot is in. */
 export function listFeishuChats(): Promise<FeishuChat[]> {
   return demoOr(
-    () => (demoBinding.bound ? DEMO_CHATS : []),
+    () => (demoBinding.bound ? FEISHU_DEMO_EXAMPLES.ready.chats : []),
     async () => (await apiClient.get<{ chats: FeishuChat[] | null }>('/feishu/chats')).chats ?? [],
   )
 }
@@ -87,7 +221,7 @@ export function listFeishuChats(): Promise<FeishuChat[]> {
 export function chooseFeishuChat(chatId: string): Promise<FeishuBinding> {
   if (DEMO_MODE) {
     return later(() => {
-      const chat = DEMO_CHATS.find((c) => c.chat_id === chatId) ?? refuse('CHAT_NOT_FOUND')
+      const chat = FEISHU_DEMO_EXAMPLES.ready.chats.find((c) => c.chat_id === chatId) ?? refuse('CHAT_NOT_FOUND')
       demoBinding = { ...demoBinding, state: 'active', chat_id: chat.chat_id, chat_name: chat.name, updated_at: new Date().toISOString() }
       return demoBinding
     })
