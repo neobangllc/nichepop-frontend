@@ -4,7 +4,7 @@ import { afterEach, test } from "node:test";
 // The Ask AI page follows a run over server-sent events (backend docs/agent-platform.md) and folds
 // each event into the message it belongs to (lib/data/chat.ts).
 
-import { applyRunEvent, failRun, isEmptyReply, isHiddenReply, isOffer, newRun, shownNotices, stepDetail, type ChatMessage } from "../lib/data/chat";
+import { applyRunEvent, failRun, isEmptyReply, isHiddenReply, isOffer, newRun, runPhase, shownNotices, stepDetail, WRITING_AFTER_MS, type ChatMessage } from "../lib/data/chat";
 import type { RunEvent } from "../lib/api/agent";
 import { followRun, readSse, StreamLostError } from "../lib/api/run-stream";
 
@@ -411,4 +411,23 @@ test("backend main's AIsa quote and schema calls are not steps, and session IDs 
   // What was looked up stays.
   assert.equal(stepDetail("notion vs obsidian"), "notion vs obsidian");
   assert.equal(stepDetail("site_pages"), "site_pages");
+  // Words joined by `_` are what was looked up, not ids (#190 round 2).
+  assert.equal(stepDetail("call_center software"), "call_center software");
+  assert.equal(stepDetail("session_replay tools"), "session_replay tools");
+  assert.equal(stepDetail("batch_cooking recipes"), "batch_cooking recipes");
+  assert.equal(stepDetail("batch_cooking2024 ideas"), "batch_cooking2024 ideas");
+  assert.equal(stepDetail("run_club apps · notion"), "run_club apps · notion");
+  assert.equal(stepDetail("req_01hx7k2m9qz8v3c4b5n6 · notion"), "notion");
+});
+
+test("the step line between lookups: still looking, then writing it up after a lull, answering once text comes (#190 round 2)", () => {
+  const phase = (over: Partial<Parameters<typeof runPhase>[0]>) => runPhase({ running: true, looking: false, writing: false, lull: false, ...over });
+  assert.equal(phase({ looking: true }), "looking");
+  assert.equal(phase({ looking: true, writing: true }), "looking");
+  assert.equal(phase({}), "between");
+  // A reply whose text comes only at the end: after the lull it is writing up, not still looking things up.
+  assert.equal(phase({ lull: true }), "writing");
+  assert.equal(phase({ writing: true }), "answering");
+  assert.equal(phase({ running: false, writing: true }), "ended");
+  assert.equal(WRITING_AFTER_MS, 8000);
 });

@@ -4,6 +4,7 @@ import { useState } from "react"
 import { Check, Copy } from "lucide-react"
 import { useT } from "@/components/i18n/locale-provider"
 import { ApiError } from "@/lib/api"
+import { diagnosticsPage, scrubDiagnostics } from "@/lib/diagnostics"
 import { cn } from "@/lib/utils"
 
 /**
@@ -35,8 +36,8 @@ export function CopyDiagnostics({ text, className, words }: { text: string; clas
   const [seen] = useState(() => new Date().toISOString())
   if (!text) return null
   const copy = async () => {
-    // The whole address, so the conversation (?c=) or report it happened on comes along.
-    const full = `${text}\npage: ${window.location.pathname}${window.location.search}\nshown: ${seen}\ncopied: ${new Date().toISOString()}`
+    // The path only: a query may carry a one-time sign-in code (/login?code=…). A run or a conversation is named in the text itself.
+    const full = scrubDiagnostics(`${text}\npage: ${diagnosticsPage(window.location.pathname)}\nshown: ${seen}\ncopied: ${new Date().toISOString()}`)
     console.info("[nichepop] diagnostics\n" + full)
     try {
       await navigator.clipboard.writeText(full)

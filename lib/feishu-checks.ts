@@ -1,3 +1,4 @@
+import { scrubDiagnostics } from './diagnostics'
 /**
  * What each setup check (backend #193, lib/api/channels.ts) tells the reader: a sentence by its id,
  * status and reason, the guide step it belongs to, and whether to go to the Feishu developer console.
@@ -157,7 +158,8 @@ export function toDo(checks: FeishuCheck[]): FeishuCheck[] {
  */
 export function feishuDiagnostics(input: { appId?: string; connected?: boolean; connectionError?: string; checks: FeishuCheck[]; at?: Date }): string {
   const lines = [`NichePop Feishu setup check · ${(input.at ?? new Date()).toISOString()}`, `app_id: ${input.appId || '-'}`, `connected: ${input.connected ?? '-'}`]
-  if (input.connectionError) lines.push(`connection_error: ${input.connectionError}`)
+  // The connection error is Feishu's text: any URL query or token in it stays out of what is copied.
+  if (input.connectionError) lines.push(`connection_error: ${scrubDiagnostics(input.connectionError)}`)
   for (const c of input.checks) {
     const parts = [`${c.id}: ${c.status}`]
     if (c.reason) parts.push(`reason=${c.reason}`)

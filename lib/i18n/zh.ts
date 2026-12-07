@@ -308,7 +308,7 @@ export const zh: Dictionary = {
     },
     generate: (label: string) => `生成${label}`,
     estimate: (min: number, max: number) => (min === max ? `${min} 点` : `预计 ${min}–${max} 点`),
-    cap: (n: number) => `上限 ${n} 点`,
+    cap: (n: number) => `最多花 ${n} 点`,
     noChargeOnFail: '失败不扣点',
     switchTo: '或者：',
     stepFree: '免费',
@@ -318,6 +318,7 @@ export const zh: Dictionary = {
     stepsNow: (source: string) => `正在查：${source}`,
     stepsWriting: '正在整理查到的内容…',
     stepsBetween: '正在查资料…',
+    stepsAnswering: '正在写回答…',
     stepsSummary: (n: number) => `查了 ${n} 项数据`,
     stepsNone: '查询步骤',
     stepsShow: (n: number) => `全部 ${n} 步`,
@@ -338,7 +339,7 @@ export const zh: Dictionary = {
     retry: '再试一次',
     replySources: '来源',
     notices: {
-      CREDIT_CAP: (cap: number) => `这次任务已经用到单次上限 ${cap} 点，用已经查到的数据作答。想看得更细，可以缩小问题范围，或者接着追问。`,
+      CREDIT_CAP: (cap: number) => `这次已经花到 ${cap} 点，先用查到的内容回答。想看得更细，可以缩小问题范围，或者接着追问。`,
       INSUFFICIENT_CREDITS: '点数用完了，用已经查到的数据作答。',
     },
     errors: {

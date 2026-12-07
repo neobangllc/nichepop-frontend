@@ -235,6 +235,21 @@ export function activeRunMessage(run: Run | null | undefined, saved: Message[] =
 
 export const isRunMessage = (message: ChatMessage): message is RunMessage => 'status' in message
 
+/** How long no lookup may run before a run is taken to be writing up what it found. */
+export const WRITING_AFTER_MS = 8000
+
+/**
+ * What a running run's step line says when no lookup is going: the answer's text is coming in
+ * (`answering`); no lookup has started for WRITING_AFTER_MS, so it is putting together what it found
+ * (`writing`: Codex often sends a reply's whole text only at the end); else between two lookups.
+ */
+export function runPhase({ running, looking, writing, lull }: { running: boolean; looking: boolean; writing: boolean; lull: boolean }): 'looking' | 'between' | 'writing' | 'answering' | 'ended' {
+  if (!running) return 'ended'
+  if (looking) return 'looking'
+  if (writing) return 'answering'
+  return lull ? 'writing' : 'between'
+}
+
 /** The tool without the MCP server Codex calls it through: `nichepop.serp_top` → `serp_top`. */
 export const baseTool = (tool: string) => tool.slice(tool.lastIndexOf('.') + 1)
 
@@ -261,16 +276,17 @@ export function stepDetail(detail = ''): string {
 }
 
 /**
- * An identifier only the backend reads: a session (`ses_4a7c2045-cd60-…`, AIsa's batch_use on
- * backend main), a run or conversation id, a bare UUID. Never shown to a reader.
+ * An identifier only the backend reads, never shown to a reader: a UUID, bare or behind a prefix
+ * (`ses_4a7c2045-cd60-…`, AIsa's batch_use on backend main), or a run, session or request id made of
+ * hex or a long random token with digits (`ses_abc123def`). Words joined by `_` are what was looked
+ * up and stay: `call_center`, `session_replay`, `batch_cooking2024`.
  */
-const INTERNAL_ID = /\b(?:[a-z]{2,16}_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b(?:ses|sess|session|run|conv|conversation|req|msg|call|batch)_[A-Za-z0-9-]{6,}\b/gi
+const INTERNAL_ID = /\b(?:[a-z]{2,16}_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b(?:ses|sess|session|run|conv|conversation|req|msg|call|batch)_(?=[a-z0-9-]*\d)(?:[0-9a-f-]{8,}|[a-z0-9]{16,})\b/gi
 
 function withoutInternalIds(text: string): string {
-  if (!INTERNAL_ID.test(text)) return text
-  INTERNAL_ID.lastIndex = 0
-  return text
-    .replace(INTERNAL_ID, '')
+  const kept = text.replace(INTERNAL_ID, '')
+  if (kept === text) return text
+  return kept
     .split(/\s*·\s*/)
     .map((part) => part.trim())
     .filter(Boolean)

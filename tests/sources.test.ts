@@ -46,3 +46,13 @@ test("steps and sources are named by their data type, unknown ones neutrally", (
   }
   assert.equal(getDictionary("zh").tools.lookup, "数据查询");
 });
+
+test("the reader's own point ceiling is said without 上限 / limit / cap (#190, S8)", () => {
+  const zh = getDictionary("zh").ask;
+  const en = getDictionary("en").ask;
+  assert.equal(zh.cap(20), "最多花 20 点");
+  assert.equal(zh.notices.CREDIT_CAP(20), "这次已经花到 20 点，先用查到的内容回答。想看得更细，可以缩小问题范围，或者接着追问。");
+  assert.equal(en.cap(20), "at most 20 points");
+  for (const line of [zh.cap(20), zh.notices.CREDIT_CAP(20), zh.queuedNote]) assert.doesNotMatch(line, /上限/);
+  for (const line of [en.cap(20), en.notices.CREDIT_CAP(20), en.queuedNote]) assert.doesNotMatch(line, /\b(limit|cap|capped)\b/i);
+});

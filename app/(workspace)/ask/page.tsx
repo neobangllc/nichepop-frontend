@@ -651,7 +651,7 @@ function RunProblem({ message, onRetry, onStop, onUpgrade }: { message: RunMessa
           </button>
         )}
         {/* What support needs, copied rather than shown (#190): never for the reader's own stop or a refusal they can act on. */}
-        {!canceled && !refused && <CopyDiagnostics text={diagnosticsOf(null, { run_id: message.runId, code: error.code })} />}
+        {!canceled && !refused && <CopyDiagnostics text={diagnosticsOf(null, { conversation: searchParams.get("c") ?? undefined, run_id: message.runId, code: error.code })} />}
       </div>
     </div>
   )
