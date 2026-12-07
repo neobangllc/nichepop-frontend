@@ -27,6 +27,11 @@ test("steps and sources are named by their data type, unknown ones neutrally", (
   // The backend's own tools are named before GET /pricing is read.
   assert.equal(sourceKey("nichepop.keyword_metrics"), "dfs_keywords");
   assert.equal(sourceKey("x_search"), "x");
+  // The finer platform wins over backend main's pricing data type, before and after GET /pricing is read.
+  const mainPricing = (name: string) => ({ reddit_search: "community", hn_search: "community", domain_backlinks: "dfs_labs" })[name];
+  assert.equal(sourceKey("nichepop.reddit_search", mainPricing), "reddit");
+  assert.equal(sourceKey("hn_search", mainPricing), "hackernews");
+  assert.equal(sourceKey("domain_backlinks", mainPricing), "dfs_backlinks");
   assert.equal(sourceKey(undefined), "lookup");
   assert.equal(sourceKey(null), "lookup");
   // Not known: never the raw value, never another platform's name.

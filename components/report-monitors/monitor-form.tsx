@@ -9,6 +9,7 @@ import { useT } from "@/components/i18n/locale-provider"
 import { TagInput } from "@/components/radar/tag-input"
 import { buttonStyles, cardStyles, inputStyles } from "@/components/radar/ui"
 import { useMonitorChannelStates } from "@/hooks/use-report-monitors"
+import { isNetworkError } from "@/lib/api/client"
 import { REPORT_PLATFORMS } from "@/lib/api/daily-reports"
 import { EVERY_HOURS, intervalHours, limitCode, MONITOR_CHANNELS, MONITOR_LIMITS, planMonitor, type MonitorSettings } from "@/lib/api/report-monitors"
 import type { Locale } from "@/lib/i18n"
@@ -152,7 +153,7 @@ export function MonitorForm({
   const [stage, setStage] = useState<"describe" | "confirm">(isNew ? "describe" : "confirm")
   const [reading, setReading] = useState(false)
   // The AI's reading in a sentence, or that it could not read the sentence.
-  const [reply, setReply] = useState<{ summary?: string; failed?: boolean } | null>(null)
+  const [reply, setReply] = useState<{ summary?: string; failed?: boolean; offline?: boolean } | null>(null)
   const [errors, setErrors] = useState<Partial<Record<ErrorKey, string>>>({})
   const [failure, setFailure] = useState<unknown>(null)
   const [limitMessage, setLimitMessage] = useState("")
@@ -192,8 +193,8 @@ export function MonitorForm({
       const { summary, ...plan } = await planMonitor(question, s.locale)
       update(plan)
       setReply({ summary })
-    } catch {
-      setReply({ failed: true })
+    } catch (error) {
+      setReply({ failed: true, offline: isNetworkError(error) })
     } finally {
       setReading(false)
       setStage("confirm")
@@ -348,7 +349,7 @@ export function MonitorForm({
             {reply.summary}
           </p>
         )}
-        {reply?.failed && <p className="rounded-lg bg-warning-soft px-4 py-3 text-sm leading-relaxed text-body">{tf.planFailed}</p>}
+        {reply?.failed && <p className="rounded-lg bg-warning-soft px-4 py-3 text-sm leading-relaxed text-body">{reply.offline ? tf.planOffline : tf.planFailed}</p>}
       </div>
 
       {/* What it will watch: the plan to confirm. */}

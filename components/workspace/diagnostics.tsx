@@ -31,10 +31,12 @@ export function CopyDiagnostics({ text, className, words }: { text: string; clas
   const t = words ?? common
   const [copied, setCopied] = useState(false)
   const [shown, setShown] = useState("")
+  // When the problem was shown: for a live failure that is when it happened, not when it is copied.
+  const [seen] = useState(() => new Date().toISOString())
   if (!text) return null
   const copy = async () => {
-    // Where and when, as of the click.
-    const full = `${text}\npage: ${window.location.pathname}\ntime: ${new Date().toISOString()}`
+    // The whole address, so the conversation (?c=) or report it happened on comes along.
+    const full = `${text}\npage: ${window.location.pathname}${window.location.search}\nshown: ${seen}\ncopied: ${new Date().toISOString()}`
     console.info("[nichepop] diagnostics\n" + full)
     try {
       await navigator.clipboard.writeText(full)

@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useId, useState } from "react"
+import { useCallback, useEffect, useId, useState } from "react"
 import { AlertTriangle, Check, ChevronDown, Hourglass, Loader2, Minus, Square } from "lucide-react"
 import { useT } from "@/components/i18n/locale-provider"
 import { cardStyles } from "@/components/radar/ui"
@@ -98,19 +98,34 @@ export function StepList({ steps, flat = false }: { steps: RunStep[]; flat?: boo
 /** The step a running run is on: the latest one still going, if any. */
 export const currentStep = (steps: RunStep[]) => [...steps].reverse().find((step) => step.status === "running")
 
+/** How long no lookup may run before a report is taken to be writing up what it found. */
+const WRITING_AFTER_MS = 8000
+
 /**
- * A run's lookups, folded to one line by default (#190): while it runs, the step it is on (or that
- * it is writing up what it found); once it ended, how many lookups brought data. Opening it shows
- * every step. A reloaded conversation shows its saved steps the same way.
+ * A run's lookups, folded to one line by default (#190): while it runs, the step it is on; once it
+ * ended, how many lookups brought data. Opening it shows every step. A reloaded conversation shows
+ * its saved steps the same way. Between two lookups the line does not jump to "writing it up" and
+ * back: it says it is still looking things up, until the answer starts (`writing`) or, for a report
+ * that streams no text, no lookup has started for a while.
  */
-export function RunSteps({ steps, status, flat = false, className }: { steps: RunStep[]; status: RunMessage["status"]; flat?: boolean; className?: string }) {
+export function RunSteps({ steps, status, flat = false, writing, className }: { steps: RunStep[]; status: RunMessage["status"]; flat?: boolean; writing?: boolean; className?: string }) {
   const t = useT()
   const toolName = useToolName()
   const [open, setOpen] = useState(false)
   const panel = useId()
   const running = status === "running"
-  if (steps.length === 0) return null
   const now = running ? currentStep(steps) : undefined
+  // The lull since the last step changed: "writing" once it lasts, for a run that streams no text.
+  const lull = running && !now && steps.length > 0 && writing === undefined ? `${steps.length}:${steps[steps.length - 1].status}` : null
+  const [settled, setSettled] = useState<string | null>(null)
+  useEffect(() => {
+    if (!lull) return
+    const timer = setTimeout(() => setSettled(lull), WRITING_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [lull])
+  if (steps.length === 0) return null
+  const idle = writing ?? (lull !== null && settled === lull)
+  const between = idle ? t.ask.stepsWriting : t.ask.stepsBetween
   const found = steps.filter((step) => step.status === "done").length
   return (
     <div className={className}>
@@ -136,7 +151,7 @@ export function RunSteps({ steps, status, flat = false, className }: { steps: Ru
               {now.detail && <span className="text-faint"> · {now.detail}</span>}
             </>
           ) : running ? (
-            t.ask.stepsWriting
+            between
           ) : found > 0 ? (
             t.ask.stepsSummary(found)
           ) : (
@@ -151,7 +166,7 @@ export function RunSteps({ steps, status, flat = false, className }: { steps: Ru
       {/* Announced apart from the button, whose name changes with every step. */}
       {running && (
         <span className="sr-only" aria-live="polite">
-          {now ? t.ask.stepsNow(toolName(now.tool)) : t.ask.stepsWriting}
+          {now ? t.ask.stepsNow(toolName(now.tool)) : between}
         </span>
       )}
       {open && (
@@ -191,11 +206,18 @@ export function RunNotices({ codes, cap }: { codes: string[]; cap: number | null
  */
 export function RunWaiting({ position }: { position?: number }) {
   const t = useT().ask
+  // Nothing comes for a while when the AI analyst is slow to answer: say it is still waiting, not stuck.
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (position) return
+    const timer = setTimeout(() => setSlow(true), 30_000)
+    return () => clearTimeout(timer)
+  }, [position])
   if (!position) {
     return (
       <p className="flex items-center gap-2 text-sm text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin text-primary" />
-        {t.preparing}
+        {slow ? t.preparingSlow : t.preparing}
       </p>
     )
   }

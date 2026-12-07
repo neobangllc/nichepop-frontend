@@ -147,6 +147,15 @@ test("replies saved before #169 show as before: text only, empty ones left out",
   assert.equal(savedReply({}), null);
   assert.equal(savedReply({ status: "running" }), null);
   assert.equal(savedReply(null), null);
+  // Backend main saved AIsa's quote with the steps, and a session ID as the lookup's detail: neither is shown.
+  const aisa = savedReply({
+    status: "completed",
+    steps: [
+      { id: "q", tool: "aisa.batch_quote", status: "done" },
+      { id: "u", tool: "aisa.batch_use", detail: "ses_4a7c2045-cd60-42f7-9d39-a252622c95c8", status: "done" },
+    ],
+  });
+  assert.deepEqual(aisa?.steps.map((s) => [s.id, s.detail]), [["u", ""]]);
 });
 
 test("a reply that only carried an offer stays hidden once saved", () => {
@@ -168,6 +177,11 @@ test("a first message refused for points says the backend deleted its conversati
   assert.deepEqual(runError(new ApiError("busy", 409, 409, { code: "BUSY", conversation_id: "c", run_id: "r" })), { code: "BUSY", conversationId: "c", runId: "r" });
   assert.deepEqual(runError(new StreamLostError()), { code: "STREAM_LOST" });
   assert.deepEqual(runError(new Error("x")), { code: "generic" });
+  // Problems the reader can act on, said as such (#190 review): offline, too many tries, too long.
+  assert.deepEqual(runError(new TypeError("Failed to fetch")), { code: "OFFLINE" });
+  assert.deepEqual(runError(new ApiError("http 429", 429, 429)), { code: "RATE_LIMITED" });
+  assert.deepEqual(runError(new ApiError("content exceeds 20000 characters", 400, 400)), { code: "TOO_LONG" });
+  assert.deepEqual(runError(new ApiError("bad request", 400, 400)), { code: "generic" });
 });
 
 test("demo: the seeded answers carry their lookups and points, as a saved reply does", () => {

@@ -95,7 +95,7 @@ export const dailyReportsEn = {
     /** Waiting for a slot (backend #156): `queue_position` is a guess, so the copy never promises it. */
     queued: 'Queued',
     queuedText: (position: number) =>
-      `${position <= 1 ? 'Queued — first in line.' : `Queued — about ${position - 1} ahead of it.`} The limit of replies and reports written at once is reached; it starts by itself when a slot frees up, after any of your own still being written. Nothing is charged while it waits.`,
+      `${position <= 1 ? 'Queued — first in line.' : `Queued — about ${position - 1} ahead of it.`} Other replies and reports are being written right now (some may be your own); it starts by itself when a slot frees up, after any of your own still being written. Nothing is charged while it waits.`,
     failedText: 'This report could not be generated. Nothing was charged.',
     openChat: 'Continue in Ask AI',
     emptyTitle: 'No reports yet',
@@ -339,7 +339,7 @@ export const dailyReportsZh: DailyReportsDictionary = {
     generating: '生成中',
     generatingText: '报告正在生成，一般需要几分钟。',
     queued: '排队中',
-    queuedText: (position: number) => `${position <= 1 ? '排队中，排在最前面。' : `排队中，前面大约还有 ${position - 1} 个。`}同时生成的回答和报告到了上限，有空位后会自动开始；你自己还有回答或报告在生成时，会在它们之后开始。排队不扣点。`,
+    queuedText: (position: number) => `${position <= 1 ? '排队中，排在最前面。' : `排队中，前面大约还有 ${position - 1} 个。`}前面还有回答和报告在生成（可能也有你自己的），空出位置后会自动开始；你自己还有回答或报告在生成时，会在它们之后开始。排队不扣点。`,
     failedText: '这份报告没有生成成功，没有扣点。',
     openChat: '在问 AI 里继续追问',
     emptyTitle: '还没有报告',

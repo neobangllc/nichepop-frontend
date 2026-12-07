@@ -184,7 +184,7 @@ export function savedReply(value: unknown): (RunState & { sources: string[] }) |
   const steps = (Array.isArray(payload.steps) ? payload.steps : []).flatMap((raw, i): RunStep[] => {
     if (!raw || typeof raw !== 'object') return []
     const step = raw as Record<string, unknown>
-    if (typeof step.tool !== 'string' || !step.tool) return []
+    if (typeof step.tool !== 'string' || !step.tool || !isLookupStep(step.tool)) return []
     // A step `stopped` in a run that was not stopped by the reader was cut by the research budget (#189).
     const state = step.status === 'stopped' && status !== 'canceled' ? 'skipped' : step.status === 'done' || step.status === 'error' || step.status === 'stopped' ? step.status : unfinished
     return [{ id: typeof step.id === 'string' && step.id ? step.id : `step-${i + 1}`, tool: step.tool, detail: stepDetail(typeof step.detail === 'string' ? step.detail : ''), status: state, credits: count(step.credits) }]
@@ -255,9 +255,35 @@ export function stepDetail(detail = ''): string {
   }
   // Backend #189 starts it with the provider's own tool (`ranked_keywords · notion.com`): only what was looked up is shown.
   text = text.replace(/^[a-z][a-z0-9]*(?:_[a-z0-9]+)+\s*·\s*/, '')
+  text = withoutInternalIds(text)
   text = readableUrl(text)
   return text.length > 80 ? `${text.slice(0, 79)}…` : text
 }
+
+/**
+ * An identifier only the backend reads: a session (`ses_4a7c2045-cd60-…`, AIsa's batch_use on
+ * backend main), a run or conversation id, a bare UUID. Never shown to a reader.
+ */
+const INTERNAL_ID = /\b(?:[a-z]{2,16}_)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b(?:ses|sess|session|run|conv|conversation|req|msg|call|batch)_[A-Za-z0-9-]{6,}\b/gi
+
+function withoutInternalIds(text: string): string {
+  if (!INTERNAL_ID.test(text)) return text
+  INTERNAL_ID.lastIndex = 0
+  return text
+    .replace(INTERNAL_ID, '')
+    .split(/\s*·\s*/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(' · ')
+}
+
+/**
+ * Calls that look nothing up for the reader: AIsa's catalog search, schema and price quote (backend
+ * main runs them before `batch_use`). They are not steps, and not counted.
+ */
+const NOT_LOOKUPS = new Set(['batch_quote', 'batch_get_schema', 'aisa.search', 'aisa.account', 'account', 'open_social_view'])
+
+export const isLookupStep = (tool: string) => !NOT_LOOKUPS.has(tool.trim()) && !NOT_LOOKUPS.has(baseTool(tool.trim()))
 
 /** A page the analyst read, without the scheme, `www.` and the query: `https://www.raycast.com/pricing?x=1` → `raycast.com/pricing`. */
 function readableUrl(text: string): string {
@@ -287,6 +313,7 @@ export function stepOutcome(data: { error?: string; outcome?: string }): RunStep
 
 function foldStep(run: RunState, event: Extract<RunEvent, { type: 'tool.started' | 'tool.completed' }>): RunStep[] {
   const { id, tool, detail } = event.data
+  if (!isLookupStep(tool)) return run.steps
   const done = event.type === 'tool.completed'
   const status: RunStep['status'] = !done ? 'running' : stepOutcome(event.data)
   const index = id ? run.steps.findIndex((step) => step.id === id) : -1

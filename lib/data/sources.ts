@@ -49,7 +49,8 @@ export function sourceKey(tool: unknown, askTool?: (name: string) => string | un
   if (isSource(name)) return name
   const base = name.slice(name.lastIndexOf('.') + 1)
   if (isSource(base)) return base
+  // The finer platform name wins over the pricing data type (main prices reddit_search as `community`).
+  if (Object.hasOwn(ALIASES, base)) return ALIASES[base]
   const priced = askTool?.(base)
-  if (isSource(priced)) return priced
-  return Object.hasOwn(ALIASES, base) ? ALIASES[base] : 'lookup'
+  return isSource(priced) ? priced : 'lookup'
 }

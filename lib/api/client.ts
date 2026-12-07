@@ -91,6 +91,11 @@ export const apiClient = new ApiClient();
 export const segment = (value: string) => encodeURIComponent(value);
 
 /** NichePop's reason for a refusal, from `data.code`: e.g. PLAN_LIMIT_REACHED, DUPLICATE, BUSY, INSUFFICIENT_CREDITS; "" otherwise. */
+/** The request never reached the backend: offline, or the connection dropped (fetch throws a TypeError). */
+export function isNetworkError(error: unknown): boolean {
+  return error instanceof TypeError || (error instanceof ApiError && error.status === 0);
+}
+
 export function errorCode(error: unknown): string {
   const code = error instanceof ApiError ? (error.data as { code?: unknown } | null | undefined)?.code : undefined;
   return typeof code === 'string' ? code : '';

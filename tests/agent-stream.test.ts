@@ -387,3 +387,28 @@ test("a lost stream leaves no step spinning, and a provider's own rate limit is 
   assert.equal(stepDetail("ranked_keywords · notion.com"), "notion.com");
   assert.equal(stepDetail("Notion AI · reviews"), "Notion AI · reviews");
 });
+
+test("backend main's AIsa quote and schema calls are not steps, and session IDs are never shown (#190)", () => {
+  let messages: ChatMessage[] = [{ id: "m", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  for (const event of [
+    ev("tool.started", { id: "s", tool: "aisa.search", detail: "reddit notion" }),
+    ev("tool.completed", { id: "s", tool: "aisa.search" }),
+    ev("tool.started", { id: "q", tool: "aisa.batch_quote", detail: "" }),
+    ev("tool.completed", { id: "q", tool: "aisa.batch_quote" }),
+    ev("tool.started", { id: "u", tool: "aisa.batch_use", detail: "ses_4a7c2045-cd60-42f7-9d39-a252622c95c8" }),
+    ev("tool.completed", { id: "u", tool: "aisa.batch_use" }),
+    ev("tool.started", { id: "g", tool: "aisa.batch_get_schema" }),
+  ]) {
+    messages = applyRunEvent(messages, "m", event);
+  }
+  const reply = messages[0];
+  assert.ok(reply.role === "ai" && reply.type === "text");
+  assert.deepEqual(reply.steps.map((s) => [s.tool, s.detail, s.status]), [["aisa.batch_use", "", "done"]]);
+  assert.equal(stepDetail("ses_4a7c2045-cd60-42f7-9d39-a252622c95c8 · notion"), "notion");
+  assert.equal(stepDetail("run_435ed63e-11aa-4bcd-9f00-1234567890ab"), "");
+  assert.equal(stepDetail("4a7c2045-cd60-42f7-9d39-a252622c95c8"), "");
+  assert.equal(stepDetail("ses_abc123def"), "");
+  // What was looked up stays.
+  assert.equal(stepDetail("notion vs obsidian"), "notion vs obsidian");
+  assert.equal(stepDetail("site_pages"), "site_pages");
+});
