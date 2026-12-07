@@ -186,7 +186,14 @@ export function recheckFeishu(): Promise<FeishuSetupResult> {
       return demoAnswer()
     }, 1200)
   }
-  return apiClient.post<SetupAnswer>('/feishu/binding/check').then(toSetupResult)
+  return apiClient.post<SetupAnswer>('/feishu/binding/check').then(toSetupResult, async (error: unknown) => {
+    // A backend from before the check (#193) has no such route (a 404 without NichePop's code): list the groups as before.
+    if (error instanceof ApiError && error.status === 404 && !errorCode(error)) {
+      const [binding, chats] = await Promise.all([getFeishuBinding(), listFeishuChats()])
+      return toSetupResult({ binding, chats })
+    }
+    throw error
+  })
 }
 
 let guideRequest: Promise<FeishuSetupGuide> | null = null

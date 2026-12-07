@@ -65,7 +65,9 @@ export function describeCheck(check: FeishuCheck, words: FeishuCheckWords, conte
     .replaceAll('{count}', String(context.chatCount))
   // A missing permission found by listing the groups is fixed where the permissions are.
   const step = check.id === 'chats' && reason === 'missing' ? FEISHU_STEP.scopes : STEP_OF[check.id] ?? null
-  const fixInConsole = (status === 'fail' || status === 'warn' || status === 'manual') && check.id !== 'chats' && check.id !== 'connection' && check.id !== 'credentials'
+  // Approving a version and enabling the app are done by the admin in the Admin Console, not on the Open Platform.
+  const adminFix = check.id === 'published' && (reason === 'pending_approval' || reason === 'app_disabled')
+  const fixInConsole = (status === 'fail' || status === 'warn' || status === 'manual') && !adminFix && check.id !== 'chats' && check.id !== 'connection' && check.id !== 'credentials'
   return {
     id: check.id,
     status,
@@ -110,12 +112,22 @@ export function stepStates(checks: FeishuCheck[]): Record<number, StepState> {
  * again. null: not a Feishu answer (offline, signed out…), shown by the page's general error notice.
  */
 export function feishuErrorMessage(error: unknown, words: { errors: Record<string, string>; errorReasons: Record<string, string> }, when: 'save' | 'check' | 'other'): string | null {
+  const unavailable = when === 'save' ? words.errors.FEISHU_UNAVAILABLE : when === 'check' ? words.errors.unavailableRecheck : words.errors.unavailableOther
   const code = feishuErrorCode(error)
-  if (code === 'FEISHU_UNAVAILABLE') return when === 'save' ? words.errors.FEISHU_UNAVAILABLE : words.errors.unavailableRecheck
-  if (code === 'FEISHU_ERROR') return words.errorReasons[feishuErrorReason(error)] ?? words.errors.FEISHU_ERROR
+  if (code === 'FEISHU_UNAVAILABLE') return unavailable
+  if (code === 'FEISHU_ERROR') {
+    const reason = words.errorReasons[feishuErrorReason(error)]
+    if (reason) return reason
+    // Saving only asks Feishu for a token: a code that is not about the credentials (a rate limit, Feishu's own error) is passing.
+    if (when === 'save') return words.errors.feishuErrorSave
+    return words.errors.FEISHU_ERROR
+  }
   if (code) return words.errors[code] ?? words.errors.FEISHU_ERROR
-  // A gateway that gave up waiting (the check can take 20 seconds), or Feishu unreachable without a code.
-  if (error instanceof ApiError && (error.status === 504 || error.status === 408)) return words.errors.slow
-  if (error instanceof ApiError && error.status === 502) return when === 'save' ? words.errors.FEISHU_UNAVAILABLE : words.errors.unavailableRecheck
+  if (!(error instanceof ApiError)) return null
+  if (error.status === 429) return words.errors.tooMany
+  // A gateway that gave up waiting (the check can take 20 seconds).
+  if (error.status === 504 || error.status === 408) return words.errors.slow
+  // Feishu unreachable, or the backend's own trouble talking to it, without a code.
+  if (error.status === 502 || error.status === 500) return unavailable
   return null
 }

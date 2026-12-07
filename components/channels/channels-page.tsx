@@ -204,6 +204,19 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
+/** The guide's content did not load: say so where it is missing, with a retry. */
+function GuideFailed({ guide }: { guide: Resource<FeishuSetupGuide> }) {
+  const t = useT().channels.feishu
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-lg bg-coral-soft px-4 py-3 text-sm text-destructive">
+      {t.guideFailed}
+      <Button variant="secondary" size="sm" onClick={() => void guide.reload()} loading={guide.loading}>
+        {t.retry}
+      </Button>
+    </div>
+  )
+}
+
 /** Step 2: the permissions as Feishu's batch import takes them, a copy button, and what each one is for. */
 function ImportPermissions({ guide }: { guide: Resource<FeishuSetupGuide> }) {
   const t = useT().channels.feishu
@@ -213,16 +226,7 @@ function ImportPermissions({ guide }: { guide: Resource<FeishuSetupGuide> }) {
     const timer = setTimeout(() => setCopied(""), 2500)
     return () => clearTimeout(timer)
   }, [copied])
-  if (guide.error && !guide.data) {
-    return (
-      <div className="flex flex-wrap items-center gap-3 rounded-lg bg-coral-soft px-4 py-3 text-sm text-destructive">
-        {t.guideFailed}
-        <Button variant="secondary" size="sm" onClick={() => void guide.reload()}>
-          {t.retry}
-        </Button>
-      </div>
-    )
-  }
+  if (guide.error && !guide.data) return <GuideFailed guide={guide} />
   if (!guide.data) return <LoadingState />
   const { scopes_import: text, permissions } = guide.data
   return (
@@ -271,7 +275,7 @@ function ImportPermissions({ guide }: { guide: Resource<FeishuSetupGuide> }) {
 /** Step 5: the event and callback to add, by the names the Feishu console shows. */
 function EventsTable({ guide }: { guide: Resource<FeishuSetupGuide> }) {
   const t = useT().channels.feishu
-  if (!guide.data) return guide.error ? null : <LoadingState />
+  if (!guide.data) return guide.error ? <GuideFailed guide={guide} /> : <LoadingState />
   const rows = [...guide.data.events.map((e) => ({ ...e, where: t.eventWhere })), ...guide.data.callbacks.map((c) => ({ ...c, where: t.callbackWhere }))]
   if (rows.length === 0) return null
   return (
@@ -368,7 +372,7 @@ function CheckList({ checks, connectionError, chatCount }: { checks: FeishuCheck
 }
 
 /** The line above the list: connected, or the one thing to do first. */
-function CheckSummary({ checks, ready }: { checks: FeishuCheck[]; ready: boolean }) {
+function CheckSummary({ checks, ready, connectionError }: { checks: FeishuCheck[]; ready: boolean; connectionError?: string }) {
   const t = useT().channels.feishu.check
   if (ready) {
     return (
@@ -382,7 +386,7 @@ function CheckSummary({ checks, ready }: { checks: FeishuCheck[]; ready: boolean
   const fails = checks.filter((c) => c.status === "fail").length
   if (!first) return null
   if (first.status !== "fail") return <p className="rounded-lg bg-warning-soft px-4 py-3 text-sm leading-relaxed text-foreground">{t.unknownOnly}</p>
-  const view = describeCheck(first, t.words, { chatCount: 0 })
+  const view = describeCheck(first, t.words, { connectionError, chatCount: 0 })
   return (
     <div role="status" className="rounded-lg bg-coral-soft px-4 py-3 text-sm leading-relaxed text-foreground">
       <p className="font-semibold text-destructive">{fails > 1 ? t.notReady(fails) : t.notReadyOne}</p>
@@ -442,7 +446,7 @@ type SetupState = { appId: string; checks: FeishuCheck[]; chats: FeishuChat[]; r
  * step passed or not, what to do about it, "check again", and, when all passed, the groups to pick from
  * the same answer (#193). Connected, it shows the group, a sentence to try, and the steps folded away.
  */
-function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: (binding: FeishuBinding) => void }) {
+function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding; lastSetup: FeishuSetupResult | null; onChange: (binding: FeishuBinding, setup?: FeishuSetupResult) => void }) {
   const tc = useT().channels
   const t = tc.feishu
   const b = binding
@@ -455,10 +459,10 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
   const wantsChats = active && picking
   const loadChatList = useCallback(() => listFeishuChats(), [])
   const chatsResource = useResource<FeishuChat[]>(wantsChats ? loadChatList : null)
-  const [setup, setSetup] = useState<SetupState | null>(null)
+  const [setup, setSetup] = useState<SetupState | null>(() => (lastSetup ? { appId: lastSetup.binding.app_id ?? "", checks: lastSetup.checks, chats: lastSetup.chats, ready: lastSetup.ready } : null))
   // The credentials check of a refused save (BAD_CREDENTIALS): nothing was saved, the form stays.
   const [refused, setRefused] = useState<FeishuCheck[]>([])
-  const [appId, setAppId] = useState("")
+  const [appId, setAppId] = useState(() => (lastSetup?.checks.some((c) => c.id === "credentials" && c.status === "fail") ? (lastSetup.binding.app_id ?? "") : ""))
   const [secret, setSecret] = useState("")
   const [busy, setBusy] = useState<"" | "save" | "check" | "choose" | "test" | "unbind">("")
   const [chosen, setChosen] = useState("")
@@ -483,13 +487,13 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
   // Only the check of the app saved now counts (another app was saved in between, or the app was disconnected).
   const shown = setup && b.bound && setup.appId === b.app_id ? setup : null
 
-  const fail = (error: unknown, when: "save" | "check" | "other") => {
+  const fail = (error: unknown, when: "save" | "check" | "other", scroll: boolean) => {
     const text = feishuErrorMessage(error, t, when)
     if (text) setMessage(text)
     else setFailure(error)
-    setFailed((n) => n + 1)
+    if (scroll) setFailed((n) => n + 1)
   }
-  const act = async (what: Exclude<typeof busy, "">, action: () => Promise<void>, when: "save" | "check" | "other" = "other") => {
+  const act = async (what: Exclude<typeof busy, "">, action: () => Promise<void>, when: "save" | "check" | "other" = "other", scroll = true) => {
     // One action at a time, also against a second click before the button turns busy.
     if (busyRef.current) return
     busyRef.current = true
@@ -500,36 +504,42 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
     try {
       await action()
     } catch (error) {
-      if (alive.current) fail(error, when)
+      if (alive.current) fail(error, when, scroll)
     } finally {
       busyRef.current = false
       if (alive.current) setBusy("")
     }
   }
 
-  const applySetup = (result: FeishuSetupResult) => {
+  // The page (Channels) keeps the answer even when this panel is gone meanwhile (the 邮件 tab), so it is
+  // shown on coming back; only this panel's own state waits for it to be there.
+  const applySetup = (result: FeishuSetupResult, scroll: boolean) => {
+    onChange(result.binding, result)
     if (!alive.current) return
     setSetup({ appId: result.binding.app_id ?? "", checks: result.checks, chats: result.chats, ready: result.ready })
-    onChange(result.binding)
-    setChecked((n) => n + 1)
+    // The saved secret stopped working: the form comes back with the App ID filled in.
+    if (result.checks.some((c) => c.id === "credentials" && c.status === "fail")) setAppId(result.binding.app_id ?? "")
+    if (scroll) setChecked((n) => n + 1)
   }
 
-  const recheck = () =>
+  // `byReader`: the reader clicked it, so the page moves to the answer; the check made on opening the page does not move it.
+  const recheck = (byReader = true) =>
     void act(
       "check",
       async () => {
         try {
-          applySetup(await recheckFeishu())
+          applySetup(await recheckFeishu(), byReader)
         } catch (error) {
           // Disconnected meanwhile (another tab): back to the form.
-          if (feishuErrorCode(error) === "NOT_BOUND" && alive.current) {
-            setSetup(null)
+          if (feishuErrorCode(error) === "NOT_BOUND") {
             onChange({ bound: false })
+            if (alive.current) setSetup(null)
           }
           throw error
         }
       },
       "check",
+      byReader,
     )
 
   // A saved app without a group, opened again: check it at once, so the page tells what is left.
@@ -537,7 +547,7 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
   useEffect(() => {
     if (!b.bound || active || shown || !b.app_id || autoChecked.current === b.app_id) return
     autoChecked.current = b.app_id
-    recheck()
+    recheck(false)
     // Once per app; recheck reads the latest state itself.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [b.bound, b.app_id, active, shown])
@@ -570,11 +580,11 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
       async () => {
         try {
           const result = await saveFeishuApp(appId.trim(), secret.trim())
+          applySetup(result, true)
           if (!alive.current) return
           setSecret("")
           // This app was just checked: opening it again later checks it then.
           autoChecked.current = result.binding.app_id ?? ""
-          applySetup(result)
         } catch (error) {
           const checks = refusedChecks(error)
           // Wrong credentials: the check says it, in the same words as the others.
@@ -593,16 +603,16 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
     setChosen(chatId)
     void act("choose", async () => {
       const next = await chooseFeishuChat(chatId)
-      if (!alive.current) return
       onChange(next)
+      if (!alive.current) return
       setPicking(false)
     })
   }
   const unbind = () =>
     void act("unbind", async () => {
       await unbindFeishu()
-      if (!alive.current) return
       onChange({ bound: false })
+      if (!alive.current) return
       setSetup(null)
       setRefused([])
       autoChecked.current = ""
@@ -622,7 +632,9 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
     </div>
   )
 
-  const credentials = b.bound ? (
+  // The saved secret stopped working (reset in Feishu): the form comes back, with the App ID filled in.
+  const credentialsFailed = Boolean(shown?.checks.some((c) => c.id === "credentials" && c.status === "fail"))
+  const credentials = b.bound && !credentialsFailed ? (
     <p className="font-mono text-[13px] text-foreground">{b.app_id}</p>
   ) : (
     <form onSubmit={save} noValidate className="space-y-3.5">
@@ -673,7 +685,7 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
             {shown ? null : ` · ${t.check.notChecked}`}
           </p>
         </div>
-        <Button variant="secondary" size="sm" onClick={recheck} loading={busy === "check"} disabled={busy !== "" && busy !== "check"}>
+        <Button variant="secondary" size="sm" onClick={() => recheck()} loading={busy === "check"} disabled={busy !== "" && busy !== "check"}>
           <RefreshCw />
           {t.check.recheck}
         </Button>
@@ -686,7 +698,7 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
       )}
       {shown && (
         <>
-          <CheckSummary checks={shown.checks} ready={shown.ready} />
+          <CheckSummary checks={shown.checks} ready={shown.ready} connectionError={b.connection_error} />
           {shown.ready && (
             <div className="space-y-2">
               <p className="text-sm font-semibold text-foreground">{t.pickTitle}</p>
@@ -707,7 +719,7 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
   const states: Record<number, StepState> = shown ? stepStates(shown.checks) : {}
   const stepState = (n: number): StepState => {
     if (active) return "done"
-    if (n === FEISHU_STEP.credentials) return b.bound ? "done" : refused.some((c) => c.status === "fail") ? "problem" : "open"
+    if (n === FEISHU_STEP.credentials) return credentialsFailed || refused.some((c) => c.status === "fail") ? "problem" : b.bound ? "done" : "open"
     return states[n] ?? "open"
   }
 
@@ -895,9 +907,11 @@ function Channels() {
   // A change made on this page belongs to the account that made it: another account starts from its own binding.
   const { session } = useAccount()
   const owner = session?.token ?? ""
-  const [changed, setChanged] = useState<{ owner: string; binding: FeishuBinding } | null>(null)
-  const feishu = (changed?.owner === owner ? changed.binding : null) ?? loaded.data
-  const setFeishu = useCallback((binding: FeishuBinding) => setChanged({ owner, binding }), [owner])
+  const [changed, setChanged] = useState<{ owner: string; binding: FeishuBinding; setup: FeishuSetupResult | null } | null>(null)
+  const mine = changed?.owner === owner ? changed : null
+  const feishu = mine?.binding ?? loaded.data
+  // The last check's answer stays with the binding it came with, so leaving the tab and coming back keeps it.
+  const setFeishu = useCallback((binding: FeishuBinding, setup?: FeishuSetupResult) => setChanged({ owner, binding, setup: setup ?? null }), [owner])
   const [tab, setTab] = useState<ChannelId>("feishu")
   const feishuTone: Tone = feishu?.bound ? (feishu.state === "active" ? "on" : "half") : "off"
   const tabs: { id: ChannelId; label: string; icon: typeof Mail; tone: Tone }[] = [
@@ -940,7 +954,7 @@ function Channels() {
         ) : !feishu ? (
           <LoadingState />
         ) : (
-          <FeishuPanel key={owner} binding={feishu} onChange={setFeishu} />
+          <FeishuPanel key={owner} binding={feishu} lastSetup={mine?.setup ?? null} onChange={setFeishu} />
         )}
       </section>
 

@@ -71,6 +71,31 @@ test("a backend from before the check (no checks, no ready) still shows its grou
   assert.equal(result.ready, true);
 });
 
+test("a backend without the check route: checking again lists the groups as before", async () => {
+  const { channels } = loadLayer();
+  respond((url, init) => {
+    if (url.endsWith("/feishu/binding/check")) return { status: 404, body: { code: 404, msg: "not found", data: null } };
+    if (url.endsWith("/feishu/chats")) return ok({ chats: [{ chat_id: "oc_1", name: "A" }] });
+    if (url.endsWith("/feishu/binding") && (init?.method ?? "GET") === "GET") return ok({ bound: true, app_id: "cli_1", state: "pending" });
+    throw new Error(`unexpected ${url}`);
+  });
+  const result = await channels.recheckFeishu();
+  assert.equal(result.ready, true);
+  assert.deepEqual(result.chats, [{ chat_id: "oc_1", name: "A" }]);
+  // NOT_BOUND is a 404 with NichePop's code: it stays an error.
+  respond(() => ({ status: 404, body: { code: 404, msg: "x", data: { code: "NOT_BOUND" } } }));
+  assert.equal(channels.feishuErrorCode(await channels.recheckFeishu().catch((e: unknown) => e)), "NOT_BOUND");
+});
+
+test("a check found the saved secret wrong: the console fix is in the credentials page, an admin fix is not on the Open Platform", () => {
+  const { checks } = loadLayer();
+  const words = channelsZh.feishu.check.words;
+  assert.equal(checks.describeCheck({ id: "published", status: "fail", reason: "pending_approval" }, words, { chatCount: 0 }).console, false);
+  assert.equal(checks.describeCheck({ id: "published", status: "fail", reason: "app_disabled" }, words, { chatCount: 0 }).console, false);
+  assert.equal(checks.describeCheck({ id: "published", status: "fail", reason: "not_published" }, words, { chatCount: 0 }).console, true);
+  assert.equal(checks.describeCheck({ id: "credentials", status: "fail", reason: "bad_credentials" }, words, { chatCount: 0 }).step, checks.FEISHU_STEP.credentials);
+});
+
 test("wrong credentials: nothing saved, the credentials check comes with the refusal", async () => {
   const { channels, api } = loadLayer();
   respond(() => ({ status: 400, body: { code: 400, msg: "bad", data: { code: "BAD_CREDENTIALS", checks: [{ id: "credentials", status: "fail", reason: "bad_credentials", feishu_code: 10015 }] } } }));
@@ -107,6 +132,11 @@ test("Feishu's refusals: the new codes are known, and FEISHU_ERROR's reason name
   assert.equal(checks.feishuErrorMessage(refusal(502, { code: "FEISHU_ERROR", feishu_code: 212100, reason: "not_published" }), words, "other"), words.errorReasons.not_published);
   assert.equal(checks.feishuErrorMessage(refusal(502, { code: "FEISHU_ERROR", feishu_code: 1 }), words, "other"), words.errors.FEISHU_ERROR);
   assert.equal(checks.feishuErrorMessage(refusal(504, null), words, "check"), words.errors.slow);
+  // No "check again" button outside the check: the other actions say "try again".
+  assert.equal(checks.feishuErrorMessage(refusal(502, { code: "FEISHU_UNAVAILABLE" }), words, "other"), words.errors.unavailableOther);
+  // Saving asks Feishu only for a token: a refusal without a step is not about permissions.
+  assert.equal(checks.feishuErrorMessage(refusal(502, { code: "FEISHU_ERROR", feishu_code: 99991400 }), words, "save"), words.errors.feishuErrorSave);
+  assert.equal(checks.feishuErrorMessage(refusal(429, null), words, "check"), words.errors.tooMany);
   // Not Feishu's answer (offline, signed out): the page's general notice.
   assert.equal(checks.feishuErrorMessage(new TypeError("Failed to fetch"), words, "save"), null);
   assert.equal(checks.feishuErrorMessage(refusal(401, null), words, "save"), null);

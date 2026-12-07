@@ -199,7 +199,7 @@ export const channelsEn = {
       required: 'Fill in both the App ID and the App Secret.',
       BAD_CREDENTIALS: 'Feishu does not recognise this App ID and Secret. Copy them again from the app’s credentials page.',
       APP_TAKEN: 'This app is already connected to another NichePop account.',
-      CHAT_NOT_FOUND: 'The bot is not in this group anymore. Add it to the group, then check again.',
+      CHAT_NOT_FOUND: 'The bot is not in this group anymore. Add it to the group, then try again.',
       NOT_BOUND: 'Connect an app first.',
       INVALID: 'Check the App ID and Secret.',
       SECRET_UNREADABLE: 'The saved App Secret can no longer be read. Disconnect, then enter the App ID and App Secret again.',
@@ -207,6 +207,9 @@ export const channelsEn = {
       FEISHU_UNAVAILABLE: 'Feishu cannot be reached right now. Nothing was saved; try “Save and connect” again in a moment.',
       unavailableRecheck: 'Feishu cannot be reached right now. Check again in a moment.',
       slow: 'Feishu took too long to answer, so the check did not finish. Try again in a moment.',
+      unavailableOther: 'Feishu cannot be reached right now. Try again in a moment.',
+      feishuErrorSave: 'Feishu could not check the App ID and Secret just now (it may be busy). Nothing was saved; try “Save and connect” again in a moment.',
+      tooMany: 'Too many tries in a short time. Wait a minute, then try again.',
     } as Record<string, string>,
     /** FEISHU_ERROR's reason: the step Feishu's error points at. */
     errorReasons: {
@@ -414,7 +417,7 @@ export const channelsZh: typeof channelsEn = {
       required: 'App ID 和 App Secret 都要填。',
       BAD_CREDENTIALS: '飞书不认这组 App ID 和 Secret。到应用的凭证页重新复制一次。',
       APP_TAKEN: '这个应用已经连接到另一个 NichePop 账号。',
-      CHAT_NOT_FOUND: '机器人已经不在这个群里了。先把它拉进群，再点重新检查。',
+      CHAT_NOT_FOUND: '机器人已经不在这个群里了。先把它拉进群，再试一次。',
       NOT_BOUND: '先连接一个应用。',
       INVALID: '检查一下 App ID 和 Secret。',
       SECRET_UNREADABLE: '保存的 App Secret 读不出来了。请点「断开连接」，再重新填一次 App ID 和 App Secret。',
@@ -422,6 +425,9 @@ export const channelsZh: typeof channelsEn = {
       FEISHU_UNAVAILABLE: '暂时连不上飞书，这次没有保存。请稍后再点「保存并连接」。',
       unavailableRecheck: '暂时连不上飞书，请稍后再点「重新检查」。',
       slow: '飞书太久没有回应，检查没做完。请稍后再试。',
+      unavailableOther: '暂时连不上飞书，请稍后再试。',
+      feishuErrorSave: '飞书暂时没能核对 App ID 和 Secret（可能是飞书忙），这次没有保存。请稍后再点「保存并连接」。',
+      tooMany: '操作太频繁，请等一分钟再试。',
     },
     errorReasons: {
       not_published: '应用还没有发布的版本（或还没审核通过）：创建版本并发布，请管理员审核通过。',
