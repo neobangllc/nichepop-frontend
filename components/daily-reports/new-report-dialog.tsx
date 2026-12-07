@@ -29,6 +29,7 @@ import {
   type NewReportError,
   type NewReportKind,
 } from "@/lib/data/new-report"
+import { heldPoints } from "@/lib/data/run-error"
 import { PENDING_REPORT_KEY } from "@/lib/storageKeys"
 import { cn } from "@/lib/utils"
 
@@ -125,7 +126,7 @@ export function NewReportDialog({
   const serverError =
     failure && failure.code !== "INVALID"
       ? failure.code === "INSUFFICIENT_CREDITS"
-        ? t.errors.INSUFFICIENT_CREDITS(failure.need ?? price ?? 0, failure.balance ?? balance ?? 0)
+        ? t.errors.INSUFFICIENT_CREDITS(failure.need ?? price ?? 0, failure.balance ?? balance ?? 0, heldPoints(failure.balance, balance))
         : t.errors[failure.code]
       : null
   const short = !enough || failure?.code === "INSUFFICIENT_CREDITS"

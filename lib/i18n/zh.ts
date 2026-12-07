@@ -314,8 +314,10 @@ export const zh: Dictionary = {
     callNumber: (n: number) => `第 ${n} 次`,
     preparing: '正在准备…',
     /** Waiting for a slot (backend #156): the place is a guess, so the line never promises it. */
-    queued: (position: number) => (position <= 1 ? '排队中，马上就轮到你' : `排队中，前面大约还有 ${position - 1} 个`),
-    queuedNote: '现在用的人比较多，轮到后会自动开始。排队不扣点，可以随时停止。',
+    // Backend #156 waits for a free slot of the site or of the account (yours may still be writing
+    // others) and does not say which: the copy holds for both and promises no time.
+    queued: (position: number) => (position <= 1 ? '排队中，排在最前面' : `排队中，前面大约还有 ${position - 1} 个`),
+    queuedNote: '同时生成的回答和报告到了上限，有空位后会自动开始；你自己还有回答或报告在生成时，会在它们之后开始。排队不扣点，可以随时停止。',
     chargedOnDelivery: (n: number) => `${n} 点，送达时扣`,
     spentSoFar: (n: number) => `已用 ${n} 点`,
     stop: '停止',
@@ -331,9 +333,12 @@ export const zh: Dictionary = {
     errors: {
       BUSY: '这个对话还有回答在生成。等它结束或停止它，再发送。',
       QUOTA_EXCEEDED: '本月的 AI 额度已经用完。',
-      INSUFFICIENT_CREDITS: (need: number, balance: number) => `点数不够：这次最多需要 ${need} 点，你现在可用 ${balance} 点。`,
+      INSUFFICIENT_CREDITS: (need: number, balance: number, held = 0) =>
+        held > 0
+          ? `点数不够：这次最多需要 ${need} 点。你的余额里有 ${held} 点留给了正在生成或排队的任务，现在可用 ${balance} 点。`
+          : `点数不够：这次最多需要 ${need} 点，你现在可用 ${balance} 点。`,
       TIMEOUT: '分析师用时太长，已经停止。',
-      QUEUE_TIMEOUT: '现在用的人太多，排了很久还没轮到，这次没有开始。可以稍后再试。',
+      QUEUE_TIMEOUT: '同时生成的任务太多，排了很久还没轮到，这次没有开始。可以稍后再试。',
       MODEL_UNAVAILABLE: 'AI 分析师暂时不可用，请稍后再试。',
       PROVIDER_ERROR: 'AI 服务出错，没有给出回答。',
       INTERRUPTED: '服务器重启打断了这次回答，请重新发送。',

@@ -23,7 +23,7 @@ import { useResource } from "@/hooks/use-resource"
 import { useChatStore } from "@/components/workspace/chat-store"
 import { cancelRun, createConversation, getConversation, resumeRun, streamMessage, type StreamOptions } from "@/lib/api/agent"
 import { shareReport, streamReport } from "@/lib/api/reports"
-import { runError } from "@/lib/data/run-error"
+import { heldPoints, runError } from "@/lib/data/run-error"
 import { monitorFor } from "@/lib/data/ask-intents"
 import { SCHEDULE_EXAMPLE, applyRunEvent, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
@@ -292,7 +292,7 @@ function ChatWorkspace() {
         </div>
         {composerError ? (
           <p className="mt-1.5 px-1 text-[11px] text-destructive" role="alert">
-            {problemText(ta, composerError)}
+            {problemText(ta, composerError, balance)}
             {composerError.code === "INSUFFICIENT_CREDITS" && (
               <button type="button" onClick={() => setShowPricing(true)} className="ml-2 font-medium text-primary hover:text-primary-hover cursor-pointer">
                 {ta.getPoints}
@@ -426,13 +426,16 @@ function followsReply(messages: ChatMessage[], offer: ChatMessage) {
   return before?.role === "ai" && before.type === "text" && Boolean(before.text)
 }
 
-/** What went wrong, in the reader's words. */
-function problemText(ta: AskCopy, error: RunError) {
+/**
+ * What went wrong, in the reader's words. `balance`: the whole balance the sidebar shows (GET /usage);
+ * a 402 says how much of it other runs hold, so its smaller number reads right beside it.
+ */
+function problemText(ta: AskCopy, error: RunError, balance: number | null) {
   // A run that waited its turn and found the points spent elsewhere (backend #156) ends with
   // INSUFFICIENT_CREDITS but without the numbers a refusal brings.
   if (error.code === "INSUFFICIENT_CREDITS" && error.need === undefined) return ta.creditsRanOut
   const copy = ta.errors[error.code] ?? ta.errors.generic
-  if (typeof copy === "function") return copy(error.need ?? 0, error.balance ?? 0)
+  if (typeof copy === "function") return copy(error.need ?? 0, error.balance ?? 0, heldPoints(error.balance, balance))
   return copy
 }
 
@@ -575,7 +578,8 @@ function OfferCard({ message, messages, answered, balance, cap, estimates, onSwi
 /** Why a run ended without delivering, what was given back, and what the reader can do about it. */
 function RunProblem({ message, onRetry, onStop, onUpgrade }: { message: RunMessage; onRetry?: () => void; onStop: (runId?: string) => void; onUpgrade: () => void }) {
   const ta = useT().ask
-  const { conversations } = useChatStore()
+  const { conversations, spent } = useChatStore()
+  const { balance } = usePoints(spent)
   const searchParams = useSearchParams()
   const error = message.error ?? { code: "generic" }
   const refused = ["INSUFFICIENT_CREDITS", "BUSY", "QUOTA_EXCEEDED"].includes(error.code)
@@ -586,7 +590,7 @@ function RunProblem({ message, onRetry, onStop, onUpgrade }: { message: RunMessa
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border bg-subtle px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:gap-3">
       <p className="min-w-0 flex-1 text-body">
-        {canceled ? ta.stopped : problemText(ta, error)}
+        {canceled ? ta.stopped : problemText(ta, error, balance)}
         {!refused && <span className="ml-1 text-muted-foreground">{ta.refunded(message.refunded)}</span>}
       </p>
       <div className="flex shrink-0 flex-wrap items-center gap-2">

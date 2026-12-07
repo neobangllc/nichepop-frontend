@@ -3,6 +3,16 @@ import { errorCode } from '../api/client'
 import { StreamLostError } from '../api/run-stream'
 import type { RunError } from './chat'
 
+/**
+ * Points of the balance held for the account's other replies and reports still being written or
+ * waiting (backend #156): a 402's `balance` is what is left beside them, while the sidebar and
+ * GET /usage show the whole balance. 0 when the two agree or either is unknown.
+ */
+export function heldPoints(available: number | undefined, balance: number | null | undefined): number {
+  if (typeof available !== 'number' || typeof balance !== 'number' || !Number.isFinite(available) || !Number.isFinite(balance)) return 0
+  return balance > available ? balance - available : 0
+}
+
 /** Why a send or a report did not start, or its stream was lost (app/(workspace)/ask). */
 export function runError(error: unknown): RunError {
   if (error instanceof StreamLostError) return { code: 'STREAM_LOST' }

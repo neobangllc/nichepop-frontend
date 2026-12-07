@@ -322,8 +322,10 @@ export const en = {
     callNumber: (n: number) => `call ${n}`,
     preparing: 'Getting started…',
     /** Waiting for a slot (backend #156): the place is a guess, so the line never promises it. */
-    queued: (position: number) => (position <= 1 ? 'Queued — you are up next' : `Queued — about ${position - 1} ahead of you`),
-    queuedNote: 'Lots of people are asking right now. It starts by itself when its turn comes. Nothing is charged while it waits, and you can stop it any time.',
+    // Backend #156 waits for a free slot of the site or of the account (yours may still be writing
+    // others) and does not say which: the copy holds for both and promises no time.
+    queued: (position: number) => (position <= 1 ? 'Queued — first in line' : `Queued — about ${position - 1} ahead of you`),
+    queuedNote: 'The limit of replies and reports written at once is reached. It starts by itself when a slot frees up, after any of your own that are still being written. Nothing is charged while it waits, and you can stop it any time.',
     chargedOnDelivery: (n: number) => `${n} ${n === 1 ? 'point' : 'points'}, charged when it is delivered`,
     spentSoFar: (n: number) => `${n} ${n === 1 ? 'point' : 'points'} used`,
     stop: 'Stop',
@@ -339,16 +341,19 @@ export const en = {
     errors: {
       BUSY: 'This chat is still writing a reply. Wait for it or stop it, then send again.',
       QUOTA_EXCEEDED: 'You have used this month’s AI quota.',
-      INSUFFICIENT_CREDITS: (need: number, balance: number) => `Not enough points: this needs up to ${need}, and ${balance} ${balance === 1 ? 'is' : 'are'} available now.`,
+      INSUFFICIENT_CREDITS: (need: number, balance: number, held = 0) =>
+        held > 0
+          ? `Not enough points: this needs up to ${need}. ${held} of your balance ${held === 1 ? 'is' : 'are'} held for replies and reports still being written or waiting, so ${balance} ${balance === 1 ? 'is' : 'are'} available now.`
+          : `Not enough points: this needs up to ${need}, and ${balance} ${balance === 1 ? 'is' : 'are'} available now.`,
       TIMEOUT: 'The analyst took too long and stopped.',
-      QUEUE_TIMEOUT: 'It is very busy right now, and this waited a long time without its turn coming, so it did not start. Try again in a little while.',
+      QUEUE_TIMEOUT: 'Too many replies and reports were being written at once, and this waited a long time without its turn coming, so it did not start. Try again in a little while.',
       MODEL_UNAVAILABLE: 'The AI analyst is not available right now. Try again later.',
       PROVIDER_ERROR: 'The AI service failed to answer.',
       INTERRUPTED: 'The reply was interrupted by a server restart. Send it again.',
       REPORT_INVALID: 'The report came out incomplete, so it was not saved.',
       STREAM_LOST: 'The connection to the analyst was lost.',
       generic: 'Something went wrong. Try again.',
-    } as Record<string, string | ((need: number, balance: number) => string)>,
+    } as Record<string, string | ((need: number, balance: number, held?: number) => string)>,
     openBusy: 'Open that chat',
     stopBusy: 'Stop the reply in progress',
     creditsRanOut: 'By the time its turn came, the points had been used elsewhere, so it did not start. Nothing was charged.',
