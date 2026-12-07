@@ -12,7 +12,7 @@ import { LeadCard, ReportItem, Tag } from "./report-item"
 const SENTIMENT_TONES = { positive: "good", negative: "bad", question: "info" } as const
 
 function sectionCount(report: DailyReport, key: SectionKey) {
-  return report.counts[key] ?? report.content[key].items.length
+  return report.counts?.[key] ?? report.content[key]?.items?.length ?? 0
 }
 
 function SectionCard({ id, title, summary, children }: { id: string; title: string; summary?: string; children: ReactNode }) {
@@ -23,11 +23,6 @@ function SectionCard({ id, title, summary, children }: { id: string; title: stri
       {children}
     </section>
   )
-}
-
-function Empty() {
-  const t = useT().dailyReports
-  return <p className={cn(cardStyles, "px-5 py-6 text-center text-sm text-muted-foreground")}>{t.sectionEmpty}</p>
 }
 
 /**
@@ -42,7 +37,6 @@ function ItemList<T extends ReportItemBase>({ items, stateOf, render, onUndo }: 
 }) {
   const t = useT().dailyReports.item
   const [showIgnored, setShowIgnored] = useState(false)
-  if (items.length === 0) return <Empty />
   const shown = items.filter((item) => stateOf(item) !== "ignored")
   const ignored = items.filter((item) => stateOf(item) === "ignored")
 
@@ -87,7 +81,7 @@ function ItemList<T extends ReportItemBase>({ items, stateOf, render, onUndo }: 
 }
 
 /**
- * A report's six sections in order, with a table of contents. `interactive` is false for the
+ * A report's sections in order, with a table of contents: only those with something in them. `interactive` is false for the
  * example report: no marks are saved for it.
  */
 export function ReportView({ report, interactive = true }: { report: DailyReport; interactive?: boolean }) {
@@ -97,10 +91,18 @@ export function ReportView({ report, interactive = true }: { report: DailyReport
   const stateOf = (item: { id: string; state?: ItemState }) => (interactive ? marks.stateOf(item) : item.state ?? "")
   const undo = interactive ? (item: { id: string; state?: ItemState }) => void marks.mark(item, "") : undefined
 
+  // A section with nothing in it is left out, as on the Feishu card and in the email (backend #191);
+  // a run with nothing at all says so in one line.
+  // A run may leave an empty section out of its content altogether.
+  const shown = SECTION_KEYS.filter((key) => (c?.[key]?.items?.length ?? 0) > 0)
+  if (shown.length === 0) {
+    return <p className={cn(cardStyles, "px-5 py-8 text-center text-sm leading-relaxed text-muted-foreground")}>{t.runEmpty}</p>
+  }
+
   return (
     <div className="space-y-8">
       <nav aria-label={t.contents} className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
-        {SECTION_KEYS.map((key) => {
+        {shown.map((key) => {
           const count = sectionCount(report, key)
           return (
             <a
@@ -124,88 +126,96 @@ export function ReportView({ report, interactive = true }: { report: DailyReport
         </p>
       )}
 
-      <SectionCard id="section-sentiment" title={t.sections.sentiment} summary={c.sentiment.summary}>
-        <ItemList
-          items={c.sentiment.items}
-          stateOf={stateOf}
-          onUndo={undo}
-          render={(item, state) => (
-            <ReportItem item={item} state={state} tags={t.sentiment[item.sentiment] && <Tag tone={SENTIMENT_TONES[item.sentiment] ?? "plain"}>{t.sentiment[item.sentiment]}</Tag>} />
-          )}
-        />
-      </SectionCard>
+      {shown.includes("sentiment") && (
+        <SectionCard id="section-sentiment" title={t.sections.sentiment} summary={c.sentiment.summary}>
+          <ItemList
+            items={c.sentiment.items}
+            stateOf={stateOf}
+            onUndo={undo}
+            render={(item, state) => (
+              <ReportItem item={item} state={state} tags={t.sentiment[item.sentiment] && <Tag tone={SENTIMENT_TONES[item.sentiment] ?? "plain"}>{t.sentiment[item.sentiment]}</Tag>} />
+            )}
+          />
+        </SectionCard>
+      )}
 
-      <SectionCard id="section-competitors" title={t.sections.competitors} summary={c.competitors.summary}>
-        <ItemList
-          items={c.competitors.items}
-          stateOf={stateOf}
-          onUndo={undo}
-          render={(item, state) => (
-            <ReportItem
-              item={item}
-              state={state}
-              tags={
-                <>
-                  {item.competitor && <Tag tone="info">{item.competitor}</Tag>}
-                  {t.competitorKinds[item.kind] && <Tag>{t.competitorKinds[item.kind]}</Tag>}
-                </>
-              }
-            />
-          )}
-        />
-      </SectionCard>
+      {shown.includes("competitors") && (
+        <SectionCard id="section-competitors" title={t.sections.competitors} summary={c.competitors.summary}>
+          <ItemList
+            items={c.competitors.items}
+            stateOf={stateOf}
+            onUndo={undo}
+            render={(item, state) => (
+              <ReportItem
+                item={item}
+                state={state}
+                tags={
+                  <>
+                    {item.competitor && <Tag tone="info">{item.competitor}</Tag>}
+                    {t.competitorKinds[item.kind] && <Tag>{t.competitorKinds[item.kind]}</Tag>}
+                  </>
+                }
+              />
+            )}
+          />
+        </SectionCard>
+      )}
 
-      <SectionCard id="section-launches" title={t.sections.launches} summary={c.launches.summary}>
-        <ItemList
-          items={c.launches.items}
-          stateOf={stateOf}
-          onUndo={undo}
-          render={(item, state) => (
-            <ReportItem
-              item={item}
-              state={state}
-              tags={
-                <>
-                  {item.name && <Tag tone="info">{item.name}</Tag>}
-                  {t.launchKinds[item.kind] && <Tag>{t.launchKinds[item.kind]}</Tag>}
-                </>
-              }
-            />
-          )}
-        />
-      </SectionCard>
+      {shown.includes("launches") && (
+        <SectionCard id="section-launches" title={t.sections.launches} summary={c.launches.summary}>
+          <ItemList
+            items={c.launches.items}
+            stateOf={stateOf}
+            onUndo={undo}
+            render={(item, state) => (
+              <ReportItem
+                item={item}
+                state={state}
+                tags={
+                  <>
+                    {item.name && <Tag tone="info">{item.name}</Tag>}
+                    {t.launchKinds[item.kind] && <Tag>{t.launchKinds[item.kind]}</Tag>}
+                  </>
+                }
+              />
+            )}
+          />
+        </SectionCard>
+      )}
 
-      <SectionCard id="section-trends" title={t.sections.trends} summary={c.trends.summary}>
-        <ItemList
-          items={c.trends.items}
-          stateOf={stateOf}
-          onUndo={undo}
-          render={(item, state) => (
-            <ReportItem item={item} state={state} tags={item.topic && <Tag tone="info">{item.topic}</Tag>}>
-              {item.angle && (
-                <p className="mt-2 rounded-lg bg-primary-soft px-3 py-2 text-sm leading-relaxed text-body">
-                  <span className="mr-1.5 font-semibold text-primary">{t.item.angle}</span>
-                  {item.angle}
-                </p>
-              )}
-            </ReportItem>
-          )}
-        />
-      </SectionCard>
+      {shown.includes("trends") && (
+        <SectionCard id="section-trends" title={t.sections.trends} summary={c.trends.summary}>
+          <ItemList
+            items={c.trends.items}
+            stateOf={stateOf}
+            onUndo={undo}
+            render={(item, state) => (
+              <ReportItem item={item} state={state} tags={item.topic && <Tag tone="info">{item.topic}</Tag>}>
+                {item.angle && (
+                  <p className="mt-2 rounded-lg bg-primary-soft px-3 py-2 text-sm leading-relaxed text-body">
+                    <span className="mr-1.5 font-semibold text-primary">{t.item.angle}</span>
+                    {item.angle}
+                  </p>
+                )}
+              </ReportItem>
+            )}
+          />
+        </SectionCard>
+      )}
 
-      <SectionCard id="section-leads" title={t.sections.leads} summary={c.leads.summary}>
-        <ItemList
-          items={c.leads.items}
-          stateOf={stateOf}
-          onUndo={undo}
-          render={(item, state) => <LeadCard item={item} state={state} onMark={interactive ? (next) => void marks.mark(item, next) : undefined} />}
-        />
-      </SectionCard>
+      {shown.includes("leads") && (
+        <SectionCard id="section-leads" title={t.sections.leads} summary={c.leads.summary}>
+          <ItemList
+            items={c.leads.items}
+            stateOf={stateOf}
+            onUndo={undo}
+            render={(item, state) => <LeadCard item={item} state={state} onMark={interactive ? (next) => void marks.mark(item, next) : undefined} />}
+          />
+        </SectionCard>
+      )}
 
-      <SectionCard id="section-actions" title={t.sections.actions} summary={c.actions.summary}>
-        {c.actions.items.length === 0 ? (
-          <Empty />
-        ) : (
+      {shown.includes("actions") && (
+        <SectionCard id="section-actions" title={t.sections.actions} summary={c.actions.summary}>
           <ol className={cn(cardStyles, "divide-y divide-border")}>
             {c.actions.items.map((action, index) => (
               <li key={index} className="flex gap-3 px-4 py-4 sm:px-5">
@@ -227,8 +237,8 @@ export function ReportView({ report, interactive = true }: { report: DailyReport
               </li>
             ))}
           </ol>
-        )}
-      </SectionCard>
+        </SectionCard>
+      )}
     </div>
   )
 }

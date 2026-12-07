@@ -4,7 +4,7 @@ import { afterEach, test } from "node:test";
 // The Ask AI page follows a run over server-sent events (backend docs/agent-platform.md) and folds
 // each event into the message it belongs to (lib/data/chat.ts).
 
-import { applyRunEvent, failRun, isEmptyReply, isHiddenReply, isOffer, newRun, stepDetail, type ChatMessage } from "../lib/data/chat";
+import { applyRunEvent, failRun, isEmptyReply, isHiddenReply, isOffer, newRun, shownNotices, stepDetail, type ChatMessage } from "../lib/data/chat";
 import type { RunEvent } from "../lib/api/agent";
 import { followRun, readSse, StreamLostError } from "../lib/api/run-stream";
 
@@ -250,7 +250,9 @@ test("a monitor offer goes under its reply like a report offer, once, and asked 
   const ended = (...events: RunEvent[]) =>
     events.reduce<ChatMessage[]>((list, event) => applyRunEvent(list, "m5", event), [{ id: "q5", role: "user", text: "?" }, { id: "m5", role: "ai", type: "text", text: "", sources: [], ...newRun() }]);
   assert.equal(isHiddenReply(ended(ev("run.completed", { credits_charged: 1 })), 1), false);
-  assert.equal(isHiddenReply(ended(ev("run.notice", { code: "ROUND_LIMIT" }), ev("run.completed", { credits_charged: 0 })), 1), false);
+  assert.equal(isHiddenReply(ended(ev("run.notice", { code: "CREDIT_CAP" }), ev("run.completed", { credits_charged: 0 })), 1), false);
+  // The research limit is only for the record (backend #190): it does not keep an empty reply on the page.
+  assert.equal(isHiddenReply(ended(ev("run.notice", { code: "RESEARCH_STOPPED" }), ev("run.completed", { credits_charged: 0 })), 1), true);
   assert.equal(isHiddenReply(ended(ev("source.added", { url: "https://x.test" }), ev("run.completed", { credits_charged: 0 })), 1), false);
   assert.equal(isHiddenReply(ended(ev("run.completed", { credits_charged: 0 })), 1), true);
   // Charged with an offer under it: it shows too, so the points are not lost.
@@ -282,7 +284,7 @@ test("a report collects its steps, then the report and its follow-ups; a failed 
     ev("tool.started", { id: "b", tool: "serp_top", detail: '{"keyword":"driftbound wiki"}' }),
     ev("credits.charged", { tool: "serp_top", credits: 1, credits_charged: 1 }),
     ev("tool.completed", { id: "b", tool: "serp_top" }),
-    ev("tool.completed", { id: "a", tool: "serp_top", error: "limit reached" }),
+    ev("tool.completed", { id: "a", tool: "serp_top", error: "serp_top limit reached: at most 6 serp_top calls per reply" }),
     ev("report.completed", { report_id: "rpt_1", report }),
     ev("report.followup", { report_id: "rpt_1", follow_ups: ["Who ranks now?"] }),
     ev("report.followup", { report_id: "rpt_1", follow_ups: ["Who ranks now?"] }),
@@ -292,7 +294,7 @@ test("a report collects its steps, then the report and its follow-ups; a failed 
   }
   const [done, followUp, later] = messages;
   assert.ok(done.role === "report");
-  assert.deepEqual(done.steps.map((s) => [s.id, s.status, s.credits]), [["a", "error", 0], ["b", "done", 1]]);
+  assert.deepEqual(done.steps.map((s) => [s.id, s.status, s.credits]), [["a", "skipped", 0], ["b", "done", 1]]);
   assert.equal(done.report, report);
   assert.equal(done.reportId, "rpt_1");
   assert.equal(done.points, 3);
@@ -346,4 +348,67 @@ test("a page the analyst read is shown as its site and path, not the full URL", 
   assert.equal(stepDetail("https://hn.algolia.com/api/v1/search?tags=comment,story_49187337&hitsPerPage=7"), "hn.algolia.com/api/v1/search");
   assert.equal(stepDetail('{"url":"https://raycast.com/"}'), "raycast.com");
   assert.equal(stepDetail("raycast.com"), "raycast.com");
+});
+
+test("steps cut by the research budget are skipped, not failed: backend #189 outcome and older limit errors (#190)", () => {
+  const steps = (...events: RunEvent[]) =>
+    events.reduce<ChatMessage[]>((list, event) => applyRunEvent(list, "m", event), [{ id: "m", role: "ai", type: "text", text: "", sources: [], ...newRun() }])[0] as Extract<ChatMessage, { role: "ai"; type: "text" }>;
+  const reply = steps(
+    ev("tool.started", { id: "a", tool: "dataforseo.dfs_labs", detail: "ranked_keywords · notion.com" }),
+    ev("tool.completed", { id: "a", tool: "dataforseo.dfs_labs" }),
+    ev("tool.started", { id: "b", tool: "aisa.x" }),
+    ev("tool.completed", { id: "b", tool: "aisa.x", outcome: "limited" }),
+    ev("tool.started", { id: "c", tool: "aisa.community" }),
+    ev("tool.completed", { id: "c", tool: "aisa.community", outcome: "stopped" }),
+    // An older backend: the time limit's error, and a tool's own call limit.
+    ev("tool.started", { id: "d", tool: "nichepop.serp_top" }),
+    ev("tool.completed", { id: "d", tool: "nichepop.serp_top", error: "stopped: the time for looking data up was over" }),
+    ev("tool.started", { id: "e", tool: "nichepop.x_search" }),
+    ev("tool.completed", { id: "e", tool: "nichepop.x_search", error: "x_search limit reached: at most 3 x_search calls per reply. Do not call it again" }),
+    // A real failure stays an error (shown neutrally by the page).
+    ev("tool.started", { id: "f", tool: "dataforseo.dfs_serp" }),
+    ev("tool.completed", { id: "f", tool: "dataforseo.dfs_serp", error: "MCP error -32001: Request timed out" }),
+    ev("run.notice", { code: "RESEARCH_STOPPED" }),
+    ev("run.completed", { credits_charged: 1 }),
+  );
+  assert.deepEqual(reply.steps.map((step) => step.status), ["done", "skipped", "skipped", "skipped", "skipped", "error"]);
+  assert.deepEqual(reply.notices, ["RESEARCH_STOPPED"]);
+  assert.deepEqual(shownNotices(["RESEARCH_STOPPED", "ROUND_LIMIT", "CREDIT_CAP"]), ["CREDIT_CAP"]);
+});
+
+test("a lost stream leaves no step spinning, and a provider's own rate limit is not taken for the research limit (#190)", () => {
+  let list: ChatMessage[] = [{ id: "m", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  list = applyRunEvent(list, "m", ev("tool.started", { id: "a", tool: "aisa.x" }));
+  list = applyRunEvent(list, "m", ev("tool.started", { id: "b", tool: "dataforseo.dfs_serp" }));
+  list = applyRunEvent(list, "m", ev("tool.completed", { id: "b", tool: "dataforseo.dfs_serp", error: "upstream rate limit reached, retry later" }));
+  list = failRun(list, "m", { code: "STREAM_LOST" });
+  const reply = list[0] as Extract<ChatMessage, { role: "ai"; type: "text" }>;
+  assert.deepEqual(reply.steps.map((step) => step.status), ["skipped", "error"]);
+  assert.equal(stepDetail("ranked_keywords · notion.com"), "notion.com");
+  assert.equal(stepDetail("Notion AI · reviews"), "Notion AI · reviews");
+});
+
+test("backend main's AIsa quote and schema calls are not steps, and session IDs are never shown (#190)", () => {
+  let messages: ChatMessage[] = [{ id: "m", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  for (const event of [
+    ev("tool.started", { id: "s", tool: "aisa.search", detail: "reddit notion" }),
+    ev("tool.completed", { id: "s", tool: "aisa.search" }),
+    ev("tool.started", { id: "q", tool: "aisa.batch_quote", detail: "" }),
+    ev("tool.completed", { id: "q", tool: "aisa.batch_quote" }),
+    ev("tool.started", { id: "u", tool: "aisa.batch_use", detail: "ses_4a7c2045-cd60-42f7-9d39-a252622c95c8" }),
+    ev("tool.completed", { id: "u", tool: "aisa.batch_use" }),
+    ev("tool.started", { id: "g", tool: "aisa.batch_get_schema" }),
+  ]) {
+    messages = applyRunEvent(messages, "m", event);
+  }
+  const reply = messages[0];
+  assert.ok(reply.role === "ai" && reply.type === "text");
+  assert.deepEqual(reply.steps.map((s) => [s.tool, s.detail, s.status]), [["aisa.batch_use", "", "done"]]);
+  assert.equal(stepDetail("ses_4a7c2045-cd60-42f7-9d39-a252622c95c8 · notion"), "notion");
+  assert.equal(stepDetail("run_435ed63e-11aa-4bcd-9f00-1234567890ab"), "");
+  assert.equal(stepDetail("4a7c2045-cd60-42f7-9d39-a252622c95c8"), "");
+  assert.equal(stepDetail("ses_abc123def"), "");
+  // What was looked up stays.
+  assert.equal(stepDetail("notion vs obsidian"), "notion vs obsidian");
+  assert.equal(stepDetail("site_pages"), "site_pages");
 });

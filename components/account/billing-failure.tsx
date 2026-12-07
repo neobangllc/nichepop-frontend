@@ -8,6 +8,7 @@ import { useState } from "react"
 import LoginDialog from "@/components/LoginDialog"
 import { usePick, useT } from "@/components/i18n/locale-provider"
 import { buttonStyles } from "@/components/radar/ui"
+import { CopyDiagnostics } from "@/components/workspace/diagnostics"
 import { billingFailureText, type BillingRequestFailure } from "@/lib/billing-presentation"
 import { cn } from "@/lib/utils"
 
@@ -20,11 +21,7 @@ export function BillingFailure({ failure, onRetry }: { failure: BillingRequestFa
     <div role="alert" className="rounded-xl border border-destructive/30 bg-danger-soft px-4 py-3 text-sm text-destructive">
       <p className="font-semibold">{pick(copy.title)}</p>
       <p className="mt-1">{pick(copy.message)}</p>
-      {failure.requestId && (
-        <p className="mt-1 text-xs">
-          {t.requestId}: <code>{failure.requestId}</code>
-        </p>
-      )}
+      {failure.requestId && <CopyDiagnostics text={`request_id: ${failure.requestId}`} className="mt-1 flex" />}
       {failure.kind === "auth" ? (
         <>
           <button type="button" onClick={() => setSignIn(true)} className={cn(buttonStyles.secondary, "mt-2 h-8")}>

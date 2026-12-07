@@ -40,7 +40,8 @@ test("a completed reply comes back with its steps, sources and points", () => {
   assert.deepEqual(answer.sources, completed.sources);
   assert.deepEqual(answer.steps, [
     { id: "item_2", tool: "nichepop.hn_search", detail: "Raycast", status: "done", credits: 0 },
-    { id: "item_5", tool: "apify.reddit-scraper", detail: "Raycast", status: "stopped", credits: 0 },
+    // Stopped in a run the reader did not stop: cut by the research budget (#189), shown as skipped (#190).
+    { id: "item_5", tool: "apify.reddit-scraper", detail: "Raycast", status: "skipped", credits: 0 },
   ]);
   assert.deepEqual(answer.notices, []);
   assert.equal(isHiddenReply(messages, 1), false);
@@ -56,7 +57,9 @@ test("a saved reply reads like the same run did live", () => {
     ev("tool.completed", { id: "item_1", tool: "nichepop.keyword_metrics" }),
     ev("tool.started", { id: "item_2", tool: "web_search", detail: "https://www.raycast.com/pricing?ref=x" }),
     ev("tool.completed", { id: "item_2", tool: "web_search", error: "blocked" }),
-    ev("run.notice", { code: "ROUND_LIMIT" }),
+    ev("tool.started", { id: "item_3", tool: "dataforseo.dfs_labs", detail: "ranked_keywords · notion.com" }),
+    ev("tool.completed", { id: "item_3", tool: "dataforseo.dfs_labs", outcome: "limited" }),
+    ev("run.notice", { code: "RESEARCH_STOPPED" }),
     ev("message.delta", { delta: "Answer." }),
     ev("source.added", { url: "https://a.example" }),
     ev("source.added", { url: "https://a.example" }),
@@ -79,8 +82,9 @@ test("a saved reply reads like the same run did live", () => {
         steps: [
           { id: "item_1", tool: "nichepop.keyword_metrics", detail: "uptime monitor", status: "done", credits: 2 },
           { id: "item_2", tool: "web_search", detail: "https://www.raycast.com/pricing?ref=x", status: "error", credits: 0 },
+          { id: "item_3", tool: "dataforseo.dfs_labs", detail: "ranked_keywords · notion.com", status: "stopped", credits: 0 },
         ],
-        notices: ["ROUND_LIMIT"],
+        notices: ["RESEARCH_STOPPED"],
       },
     }),
   ]);
@@ -143,6 +147,15 @@ test("replies saved before #169 show as before: text only, empty ones left out",
   assert.equal(savedReply({}), null);
   assert.equal(savedReply({ status: "running" }), null);
   assert.equal(savedReply(null), null);
+  // Backend main saved AIsa's quote with the steps, and a session ID as the lookup's detail: neither is shown.
+  const aisa = savedReply({
+    status: "completed",
+    steps: [
+      { id: "q", tool: "aisa.batch_quote", status: "done" },
+      { id: "u", tool: "aisa.batch_use", detail: "ses_4a7c2045-cd60-42f7-9d39-a252622c95c8", status: "done" },
+    ],
+  });
+  assert.deepEqual(aisa?.steps.map((s) => [s.id, s.detail]), [["u", ""]]);
 });
 
 test("a reply that only carried an offer stays hidden once saved", () => {
@@ -164,6 +177,11 @@ test("a first message refused for points says the backend deleted its conversati
   assert.deepEqual(runError(new ApiError("busy", 409, 409, { code: "BUSY", conversation_id: "c", run_id: "r" })), { code: "BUSY", conversationId: "c", runId: "r" });
   assert.deepEqual(runError(new StreamLostError()), { code: "STREAM_LOST" });
   assert.deepEqual(runError(new Error("x")), { code: "generic" });
+  // Problems the reader can act on, said as such (#190 review): offline, too many tries, too long.
+  assert.deepEqual(runError(new TypeError("Failed to fetch")), { code: "OFFLINE" });
+  assert.deepEqual(runError(new ApiError("http 429", 429, 429)), { code: "RATE_LIMITED" });
+  assert.deepEqual(runError(new ApiError("content exceeds 20000 characters", 400, 400)), { code: "TOO_LONG" });
+  assert.deepEqual(runError(new ApiError("bad request", 400, 400)), { code: "generic" });
 });
 
 test("demo: the seeded answers carry their lookups and points, as a saved reply does", () => {

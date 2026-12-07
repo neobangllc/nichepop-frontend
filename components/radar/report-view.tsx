@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react"
 import { AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, ChevronDown, CheckCircle2, Database, Lightbulb, Lock, Map, Package, Search } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { sourceKey, type SourceKey } from "@/lib/data/sources"
 import type { AskTool, CompetitorRow, IdeaReport, KeywordReport, MarketReport, ProductReport, RadarReport, ReportScore, ReportSource } from "@/lib/types"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { localizedHref } from "@/lib/i18n"
@@ -57,7 +58,7 @@ function ScoreGrid({ scores, sources }: { scores: ReportScore[]; sources?: AskTo
           <p className="mt-1 text-xs leading-relaxed text-body">{score.note}</p>
           {sources?.[index] && (
             <p className="mt-2 text-[11px] text-faint">
-              {t.report.source}: {t.tools[sources[index]]}
+              {t.report.source}: {t.tools[sourceKey(sources[index])]}
             </p>
           )}
         </div>
@@ -459,6 +460,16 @@ function MarketReportBody({ report, shared }: { report: MarketReport; shared: bo
   )
 }
 
+/** Calls per source as the page names them: two values it names the same (say, two it does not know) are one. */
+function bySource(sources: ReportSource[]): [SourceKey, number][] {
+  const calls: Partial<Record<SourceKey, number>> = {}
+  for (const source of sources) {
+    const key = sourceKey(source.tool)
+    calls[key] = (calls[key] ?? 0) + source.calls
+  }
+  return Object.entries(calls) as [SourceKey, number][]
+}
+
 /** The data calls behind a report, so every claim can be traced to where it came from. */
 function SourcesSection({ sources }: { sources: ReportSource[] }) {
   const t = useT()
@@ -469,9 +480,9 @@ function SourcesSection({ sources }: { sources: ReportSource[] }) {
         {t.report.sources}
       </h3>
       <div className="flex flex-wrap gap-1.5">
-        {sources.map((source, index) => (
-          <span key={`${source.tool}-${index}`} className="rounded-md border border-border bg-subtle px-2 py-1 text-xs text-body">
-            {t.tools[source.tool]} <span className="tabular-nums text-muted-foreground">{t.tools.calls(source.calls)}</span>
+        {bySource(sources).map(([key, calls]) => (
+          <span key={key} className="rounded-md border border-border bg-subtle px-2 py-1 text-xs text-body">
+            {t.tools[key]} <span className="tabular-nums text-muted-foreground">{t.tools.calls(calls)}</span>
           </span>
         ))}
       </div>

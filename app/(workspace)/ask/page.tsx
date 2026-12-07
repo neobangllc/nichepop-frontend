@@ -6,7 +6,9 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Sparkles, Square, type LucideIcon } from "lucide-react"
 import { Markdown } from "@/components/chat/markdown"
 import { MonitorOfferCard } from "@/components/chat/monitor-offer-card"
-import { RunCard, RunNotices, RunWaiting, StepList, usePricing } from "@/components/chat/run-steps"
+import { RunCard, RunNotices, RunSteps, RunWaiting, usePricing } from "@/components/chat/run-steps"
+import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnostics"
+import { sourceKey } from "@/lib/data/sources"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { usePoints } from "@/components/monitors/use-plan"
 import { NewMonitorLink } from "@/components/report-monitors/monitor-limit"
@@ -16,6 +18,7 @@ import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { EmptyState } from "@/components/workspace/resource-states"
 import { useAccount } from "@/hooks/use-account"
 import { getFeishuBinding } from "@/lib/api/channels"
+import { ApiError } from "@/lib/api"
 import { DEMO_MODE } from "@/lib/demo"
 import { useAuthGate } from "@/hooks/use-auth-gate"
 import { useReportMonitors } from "@/hooks/use-report-monitors"
@@ -76,18 +79,27 @@ function ChatWorkspace() {
   const found = conversations.find((c) => c.id === activeId) ?? null
   // A saved conversation shows once its messages are here.
   const active = found && !found.remote ? found : null
-  // The conversation the link names that could not be read.
-  const [missing, setMissing] = useState<string | null>(null)
+  // The conversation the link names that could not be read: `gone` when the backend says there is no
+  // such conversation (404); otherwise the network or the service failed, and it is still there.
+  const [missing, setMissing] = useState<{ id: string; gone: boolean } | null>(null)
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     if (!activeId || DEMO_MODE || !ready || !isAuthenticated) return
     let stale = false
-    openConversation(activeId).catch(() => !stale && setMissing(activeId))
+    openConversation(activeId).catch((error: unknown) => {
+      if (stale) return
+      // 404, or 400 for a link whose id is not one: there is no such conversation for this account.
+      const gone = error instanceof ApiError && (error.status === 404 || error.status === 400)
+      if (!gone) console.warn("[nichepop] opening a conversation failed", error)
+      setMissing({ id: activeId, gone })
+    })
     return () => {
       stale = true
     }
-  }, [activeId, ready, isAuthenticated, openConversation])
+  }, [activeId, ready, isAuthenticated, openConversation, attempt])
+  const failed = missing?.id === activeId ? missing : null
   // Opening: a saved conversation whose messages are on their way, or one the list has not brought yet.
-  const opening = !DEMO_MODE && Boolean(activeId) && !active && missing !== activeId && isAuthenticated
+  const opening = !DEMO_MODE && Boolean(activeId) && !active && !failed && isAuthenticated
   // The ledger balance from the server (GET /usage), the same number /credits shows.
   const { balance } = usePoints(spent)
   // A monitor offer is done once a monitor on its subject was made after it.
@@ -221,8 +233,25 @@ function ChatWorkspace() {
   return (
     <main className="mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-3xl flex-col px-4 pt-6 sm:px-6 lg:min-h-dvh lg:pt-10">
       <div className="flex-1">
-        {!active && activeId && missing === activeId ? (
+        {!active && activeId && failed?.gone ? (
           <EmptyState title={t.workspace.chatNotFound} action={<Link href="/ask" className={cn(buttonStyles.secondary, "h-9")}>{t.workspace.newChat}</Link>} />
+        ) : !active && activeId && failed ? (
+          <EmptyState
+            title={t.workspace.chatUnavailable}
+            action={
+              <button
+                type="button"
+                onClick={() => {
+                  setMissing(null)
+                  setAttempt((n) => n + 1)
+                }}
+                className={cn(buttonStyles.secondary, "h-9")}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                {t.ask.retry}
+              </button>
+            }
+          />
         ) : !active && opening ? (
           <p className="flex items-center gap-2 py-10 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -270,6 +299,7 @@ function ChatWorkspace() {
             onChange={(e) => setDraft(e.target.value)}
             placeholder={ta.placeholder}
             aria-label={ta.inputLabel}
+            maxLength={MAX_QUESTION}
             disabled={!!runningMessage}
             className="h-10 min-w-0 flex-1 bg-transparent px-3 text-[15px] text-foreground outline-none placeholder:text-faint"
           />
@@ -430,6 +460,9 @@ function followsReply(messages: ChatMessage[], offer: ChatMessage) {
  * What went wrong, in the reader's words. `balance`: the whole balance the sidebar shows (GET /usage);
  * a 402 says how much of it other runs hold, so its smaller number reads right beside it.
  */
+/** The longest question the backend takes (it refuses more with a 400). */
+const MAX_QUESTION = 20_000
+
 function problemText(ta: AskCopy, error: RunError, balance: number | null) {
   // A run that waited its turn and found the points spent elsewhere (backend #156) ends with
   // INSUFFICIENT_CREDITS but without the numbers a refusal brings.
@@ -552,7 +585,7 @@ function OfferCard({ message, messages, answered, balance, cap, estimates, onSwi
             {REPORT_PLANS[kind].steps.map((step, i) => (
               <li key={i} className="flex items-baseline justify-between gap-3 text-xs">
                 <span className="text-body">{kindCopy.steps[i]}</span>
-                <span className="shrink-0 text-faint">{t.tools[step.tool]}</span>
+                <span className="shrink-0 text-faint">{t.tools[sourceKey(step.tool)]}</span>
               </li>
             ))}
           </ol>
@@ -582,7 +615,8 @@ function RunProblem({ message, onRetry, onStop, onUpgrade }: { message: RunMessa
   const { balance } = usePoints(spent)
   const searchParams = useSearchParams()
   const error = message.error ?? { code: "generic" }
-  const refused = ["INSUFFICIENT_CREDITS", "BUSY", "QUOTA_EXCEEDED"].includes(error.code)
+  // Refusals and problems the reader can act on themselves: no diagnostics to copy.
+  const refused = ["INSUFFICIENT_CREDITS", "BUSY", "QUOTA_EXCEEDED", "OFFLINE", "RATE_LIMITED", "TOO_LONG"].includes(error.code)
   const canceled = message.status === "canceled"
   // BUSY is about this very conversation since backend #156 (another tab is writing in it). A link to
   // "that chat" only makes sense if the backend ever names another one this visit has.
@@ -610,12 +644,14 @@ function RunProblem({ message, onRetry, onStop, onUpgrade }: { message: RunMessa
             {ta.stopBusy}
           </button>
         )}
-        {onRetry && !["INSUFFICIENT_CREDITS", "QUOTA_EXCEEDED"].includes(error.code) && (
+        {onRetry && !["INSUFFICIENT_CREDITS", "QUOTA_EXCEEDED", "TOO_LONG"].includes(error.code) && (
           <button onClick={onRetry} className={cn(buttonStyles.secondary, "h-8")}>
             <RotateCcw className="h-3.5 w-3.5" />
             {ta.retry}
           </button>
         )}
+        {/* What support needs, copied rather than shown (#190): never for the reader's own stop or a refusal they can act on. */}
+        {!canceled && !refused && <CopyDiagnostics text={diagnosticsOf(null, { run_id: message.runId, code: error.code })} />}
       </div>
     </div>
   )
@@ -627,19 +663,16 @@ function ReplyView({ message, cap, flat, onRetry, onStop, onUpgrade }: { message
   const running = message.status === "running"
   return (
     <AiBubble>
-      {message.steps.length > 0 && (
-        <div className="rounded-lg border border-border bg-subtle/60 px-3 py-2.5">
-          <StepList steps={message.steps} flat={flat} />
-        </div>
-      )}
+      <RunSteps steps={message.steps} status={message.status} flat={flat} writing={message.text.length > 0} className="rounded-lg border border-border bg-subtle/60 px-3 py-2.5" />
       {message.text ? (
         <div>
           <Markdown text={message.text} />
           {running && <span className="mt-1 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-primary" aria-hidden />}
         </div>
       ) : (
-        // Waiting for a slot (backend #156) or getting started: where the answer will be written.
-        running && <RunWaiting position={message.queuePosition} />
+        // Waiting for a slot (backend #156) or getting started: where the answer will be written. Once
+        // it looks things up, the step line above says what it is doing.
+        running && message.steps.length === 0 && <RunWaiting position={message.queuePosition} />
       )}
       <RunNotices codes={message.notices} cap={cap} />
       {message.sources.length > 0 && (

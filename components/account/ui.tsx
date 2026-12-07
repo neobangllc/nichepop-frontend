@@ -7,6 +7,7 @@ import { useState, type ReactNode } from "react"
 import LoginDialog from "@/components/LoginDialog"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
+import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnostics"
 import { useAccount } from "@/hooks/use-account"
 import { ApiError } from "@/lib/api"
 import { formatDate } from "@/lib/format"
@@ -74,11 +75,12 @@ export function ApiErrorNotice({ error, onRetry }: { error: unknown; onRetry?: (
     : api?.status === 503 || api?.status === 404 ? t.notReady
     : api?.status === 0 || error instanceof TypeError ? t.offline
     : t.generic
-  const requestId = api && (api.status >= 500 || api.status === 0) ? api.requestId : ""
+  // The request ID and the backend's own words are for support only (#190): copied, not shown.
+  const diagnostics = api && (api.status >= 500 || api.status === 0) ? diagnosticsOf(api) : ""
   return (
     <Notice tone="error">
       <span>{message}</span>
-      {requestId && <span className="mt-1 block text-xs">{t.requestId}: <code>{requestId}</code></span>}
+      {diagnostics && <CopyDiagnostics text={diagnostics} className="mt-1 flex" />}
       {onRetry && (
         <button type="button" onClick={onRetry} className={cn(buttonStyles.secondary, "mt-2 h-8")}>
           {t.retry}

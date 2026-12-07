@@ -13,6 +13,7 @@ import Link from "next/link"
 import { useCallback, useEffect, useRef, useState } from "react"
 import LoginDialog from "@/components/LoginDialog"
 import { Notice } from "@/components/account/ui"
+import { CopyDiagnostics } from "@/components/workspace/diagnostics"
 import { SubscriptionChangeDialog } from "@/components/account/subscription-change-dialog"
 import { useLocale, usePick, useT } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
@@ -34,7 +35,6 @@ export function usePlanCheckout() {
   const locale = useLocale()
   const pick = usePick()
   const t = useT().pricing
-  const tid = useT().account.errors.requestId
   const { session, refresh } = useAccount()
   const [isYearly, setIsYearly] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -163,7 +163,7 @@ export function usePlanCheckout() {
   const notice = feedback ? (
     <Notice tone={feedback.tone}>
       {feedback.message}
-      {feedback.requestId && <span className="mt-1 block text-xs">{tid}: <code>{feedback.requestId}</code></span>}
+      {feedback.requestId && <CopyDiagnostics text={`request_id: ${feedback.requestId}`} className="mt-1 flex" />}
       {feedback.manage && (
         <Link href="/billing" className="mt-1 block font-medium text-primary hover:text-primary-hover">{t.openBilling} →</Link>
       )}
