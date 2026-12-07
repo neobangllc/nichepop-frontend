@@ -93,6 +93,10 @@ Ask AI 的回答还是演示（frontend#10 接真实 Agent）。
 （2026-11-22 确认），例如 `https://admin.nichepop.app`，连同一个 API。升级时换成新版本的模板即可，
 这里不用改代码。部署和后端配置见后端仓库的 `docs/deploy.md`「网页」一节。
 
-- 本站设置 `NEXT_PUBLIC_ADMIN_URL`（例如 `https://admin.nichepop.app`）后，`/admin` 会跳到那里，
-  管理员的头像菜单里多一个"管理后台"。
+后台用模板的**只做后台模式**部署（`NEXT_PUBLIC_ADMIN_ONLY=true`，`NEXT_PUBLIC_WEBSITE_URL=https://nichepop.app`；
+go-modules#50，2026-12-07 定）：后台页面在那个域名的根路径（`/users`，不是 `/admin/users`），模板自带的
+公开页面不提供，整站不收录。
+
+- 本站设置 `NEXT_PUBLIC_ADMIN_URL`（例如 `https://admin.nichepop.app`）后，`/admin` 跳到后台首页，
+  `/admin/users` 跳到 `/users`；管理员的头像菜单里多一个"管理后台"，指向后台首页。
 - 管理员在后台用邮箱 + 密码登录（后端的 `APP_AUTH_ADMIN_EMAIL`、`APP_AUTH_ADMIN_PASSWORD`）。
