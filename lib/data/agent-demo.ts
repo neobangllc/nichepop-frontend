@@ -141,6 +141,8 @@ async function play(conversationId: string, options: StreamOptions, body: (run: 
   run.emit('run.created', { run_id: runId, conversation_id: conversationId })
   try {
     await run.wait(400)
+    // Demo runs never wait for a slot (backend #156): they start at once.
+    run.emit('run.started', { run_id: runId })
     await body(run)
   } catch (error) {
     if (!(error instanceof Stopped)) throw error

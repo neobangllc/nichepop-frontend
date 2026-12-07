@@ -39,7 +39,7 @@ const shape = (messages: ChatMessage[]) => messages.map((m) => (m.role === "ai" 
 
 test("demo: a question about what is new is answered, then a monitor suggested once; a request on a schedule gets the monitor offer alone", async () => {
   const recent = await ask("t-m1", "最近有人在讨论 Raycast 吗");
-  assert.deepEqual(recent.events.filter((t) => t !== "message.delta"), ["run.created", "tool.started", "tool.completed", "tool.started", "tool.completed", "message.completed", "monitor.offer", "run.completed"]);
+  assert.deepEqual(recent.events.filter((t) => t !== "message.delta"), ["run.created", "run.started", "tool.started", "tool.completed", "tool.started", "tool.completed", "message.completed", "monitor.offer", "run.completed"]);
   assert.deepEqual(shape(recent.added), ["text", "monitor_offer"]);
   const card = recent.added[1];
   assert.ok(card.role === "ai" && card.type === "monitor_offer");
@@ -53,7 +53,7 @@ test("demo: a question about what is new is answered, then a monitor suggested o
   assert.deepEqual(shape(product.added), ["text", "monitor_offer"]);
 
   const explicit = await ask("t-m3", "每天早上 9 点提醒我 Raycast 的新讨论");
-  assert.deepEqual(explicit.events, ["run.created", "monitor.offer", "run.completed"]);
+  assert.deepEqual(explicit.events, ["run.created", "run.started", "monitor.offer", "run.completed"]);
   assert.deepEqual(shape(explicit.added), ["text", "monitor_offer"]);
   assert.ok(isEmptyReply(explicit.added[0]));
   const alone = explicit.added[1];
@@ -74,7 +74,7 @@ test("demo: a question about what is new is answered, then a monitor suggested o
 
 test("demo: answer then suggest, follow-ups and repeats only answered, an explicit request only suggested", async () => {
   const product = await ask("t-1", "PagePulse 这个产品怎么样");
-  assert.deepEqual(product.events.filter((t) => t !== "message.delta"), ["run.created", "tool.started", "tool.completed", "tool.started", "tool.completed", "source.added", "source.added", "message.completed", "report.offer", "run.completed"]);
+  assert.deepEqual(product.events.filter((t) => t !== "message.delta"), ["run.created", "run.started", "tool.started", "tool.completed", "tool.started", "tool.completed", "source.added", "source.added", "message.completed", "report.offer", "run.completed"]);
   assert.deepEqual(shape(product.added), ["text", "offer:product"]);
   const reply = product.added[0];
   assert.ok(reply.role === "ai" && reply.type === "text");
@@ -103,7 +103,7 @@ test("demo: answer then suggest, follow-ups and repeats only answered, an explic
   assert.equal(shape(aboutReport.added)[0], "text");
 
   const explicit = await ask("t-3", "给我出一份 PagePulse 的报告");
-  assert.deepEqual(explicit.events, ["run.created", "report.offer", "run.completed"]);
+  assert.deepEqual(explicit.events, ["run.created", "run.started", "report.offer", "run.completed"]);
   // The reply stays, empty and done (the page does not show it), with the offer under it.
   assert.deepEqual(shape(explicit.added), ["text", "offer:product"]);
   assert.ok(isEmptyReply(explicit.added[0]));

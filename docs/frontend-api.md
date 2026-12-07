@@ -58,13 +58,23 @@
 ```
 
 - `status`：`completed`（完成）、`canceled`（用户停止）、`failed`（失败）。**没有 `status` 的是旧消息**，按以前的样子只显示文字。
-- `error`：只在停止和失败时有，`{ code, message }`。前端按 `code` 显示原因（`TIMEOUT`、`PROVIDER_ERROR`、`MODEL_UNAVAILABLE`、`INTERRUPTED` 等，和实时的一样）；停止的一律显示"已停止生成"。没有 `code` 时，失败按 `PROVIDER_ERROR`、停止按 `CANCELLED` 显示。
+- `error`：只在停止和失败时有，`{ code, message }`。前端按 `code` 显示原因（`TIMEOUT`、`PROVIDER_ERROR`、`MODEL_UNAVAILABLE`、`INTERRUPTED` 等，和实时的一样；`TIMEOUT` 而 `message` 是排队超时那句的，按排队超时显示，见下面"同时生成和排队"）；停止的一律显示"已停止生成"。没有 `code` 时，失败按 `PROVIDER_ERROR`、停止按 `CANCELLED` 显示。
 - 停止和失败的回答，`content` 是停下前写出的半截，也可能是空的：前端照样显示这一轮（步骤、半截文字），下面跟"已停止"或失败原因、退回的点数和"重试"，不当成完整回答，也不因为文字是空的就藏掉。
 - `steps[].status`：`done`、`error`、`stopped`；缺了的按这一轮怎么结束补（完成 → 完成，停止 → 已停止，失败 → 失败）。`detail` 前端再缩短显示。
 - `credits_charged`：完成的回答下面显示"本次用了 N 点"。`credits_refunded`：停止、失败时显示"已退回 N 点"。
 - `notices`：和 `run.notice` 一样显示提示。
 - 完成、没有文字也没有步骤的回答（用户明确要报告或定时，只出卡片）照旧不显示。
 - `run.canceled`、`run.failed` 事件现在带 `message_id`（存下来的那条回答）。前端暂时不用它：同一轮在页面上已经有自己的那条回答。
+
+**同时生成和排队**（后端 #156，PR #197）：
+
+- **每个对话同时只有一个回答或报告在生成，不再是每个账号一个。** 一个对话在生成时，可以去别的对话提问、生成报告，互不影响；侧栏里正在生成的对话各自有转圈标记，只在排队的显示沙漏（只认得这次访问里打开或发起过的对话，对话列表接口不带进行中的状态）。
+- **409 `BUSY` 只在同一个对话还有回答在生成时返回**（例如两个标签页开着同一个对话），带 `conversation_id`（就是这个对话）和 `run_id`。前端在回答的位置写"这个对话还有回答在生成，等它结束或停止它，再发送"，给"停止正在生成的回答"和"再试一次"；这条消息没保存、没扣点。同一页里这个对话生成时输入框本来就不能用，碰不到。
+- **全站同时运行有上限（默认 8 个，每账号 4 个），超出的排队。** 发问照常 202，`run.status` 是 `queued`。SSE 在 `run.created` 之后、`run.started` 之前发 `run.queued`：`{ "run_id": "…", "position": 3 }`，等满 2 秒才发，之后每前进一位再发（前 10 名内）。前端在回答（或报告卡片）的位置显示"排队中，前面大约还有 N 个"（N = position − 1；position 是 1 时写"排队中，马上就轮到你"），下面一行"现在用的人比较多，轮到后会自动开始。排队不扣点，可以随时停止"；位置是约数，文案不承诺精确。收到 `run.started` 后换成正常的生成过程。
+- **刷新页面后**：`GET …/conversations/:id` 的 `active_run` 排队时 `status: "queued"`，带 `queue_position`。前端立刻按它显示排队中，再从头重读事件跟上。刚建的任务是 `queued` 但还没有 `queue_position`（没等满 2 秒），按"正在准备"显示。
+- **排队中停止**：照常 `POST …/runs/:id/cancel`，什么都没扣，显示"已停止生成。没有扣点。"
+- **排队超时**（默认 10 分钟）：`run.failed`、`code: "TIMEOUT"`，而且这一轮**没有收到过 `run.started`**（也没有步骤、文字、扣点）。前端把它当成另一种情况（页面内部的 `QUEUE_TIMEOUT`），写"现在用的人太多，排了很久还没轮到，这次没有开始。可以稍后再试。没有扣点。"，给"再试一次"；不显示"用时太长"，不显示错误码。历史里的回答没有 `run.started` 可看，前端按 `payload.error.message` 是后端排队超时那句（`too many replies and reports are being written…`）来认；后端改这句话时请告诉前端。
+- **402 `INSUFFICIENT_CREDITS` 的 `balance`** 现在是扣掉这个账号其他进行中任务预留之后**可用**的点数。前端写"你现在可用 N 点（其他正在生成的任务会先占着它们需要的点数）"。
 
 **点数不够时第一句话被拒**（后端 #169）：`POST …/messages` 返回 402 `INSUFFICIENT_CREDITS` 且数据里有 `conversation_deleted: true` 时，后端已经删掉了这个空对话。前端把它从侧栏去掉（不再读它），页面回到新对话，问题放回输入框，输入框下面显示点数不够的提示和"获取点数"。没有这个标记（旧后端，或对话里已有消息）时照旧：对话留着，提示显示在回答的位置。旧的月额度模式（429 `QUOTA_EXCEEDED`）后端也会删空对话但不带标记，前端不知道，这个对话会留在侧栏、点开显示"找不到"（只影响旧模式）。
 
@@ -137,7 +147,7 @@
 ```
 
 - `kind`：`product` 或 `market`（旧报告可能是 `keyword`、`idea`）。
-- `status`：`generating`、`ready`、`failed`。取消的不列。列表里有 `generating` 的行时，前端每 10 秒悄悄重新读一次（读失败不换成错误页，下次再读），某一行做好或失败后重读余额（`GET /usage`）。
+- `status`：`generating`、`ready`、`failed`。取消的不列。排队中的报告（后端 #156）仍是 `generating`，另外带 `queue_position`（1 表示下一个开始，约数）：前端把"生成中"换成"排队中"，说明写"排队中，前面大约还有 N 个……排队不扣点"。列表里有 `generating` 的行时，前端每 10 秒悄悄重新读一次（读失败不换成错误页，下次再读），某一行做好或失败后重读余额（`GET /usage`）。
 - 监控的产出（`kind: "daily"`）后端已经不列了；前端仍会过滤掉 `kind: "daily"` 的行，兼容旧后端。
 - 筛选和搜索目前是前端在已加载的行里做的。报告多了以后需要 `kind` 和 `q` 参数，不急。
 
@@ -151,8 +161,8 @@
   "report": { /* 报告正文，和 GET /agent/platform/reports/:id 的 report 相同 */ } }
 ```
 
-- `status` 是 `generating` 时没有 `report`，前端每 10 秒悄悄重新读一次。
-- `status` 是 `failed` 时，列表和详情都不带原因。前端用 `run_id` 读一次 `GET /agent/platform/runs/:run_id/events`，取 `run.failed` 事件的 `code`（`TIMEOUT`、`INTERRUPTED`、`REPORT_INVALID`、`PROVIDER_ERROR`、`MODEL_UNAVAILABLE` 等）显示原因，并写"没有扣点"（报告送达时才扣点）。读不到就只写"没有生成成功，没有扣点"。
+- `status` 是 `generating` 时没有 `report`，前端每 10 秒悄悄重新读一次。带 `queue_position` 时显示"排队中"（同上）。
+- `status` 是 `failed` 时，列表和详情都不带原因。前端用 `run_id` 读一次 `GET /agent/platform/runs/:run_id/events`，取 `run.failed` 事件的 `code`（`TIMEOUT`、`INTERRUPTED`、`REPORT_INVALID`、`PROVIDER_ERROR`、`MODEL_UNAVAILABLE` 等）显示原因，并写"没有扣点"（报告送达时才扣点）。读不到就只写"没有生成成功，没有扣点"。`TIMEOUT` 之前没有 `run.started` 的是排队超时（后端 #156），写"当时用的人太多，排了很久还没轮到，没有开始生成。可以稍后重新生成"，不写"用时太长"。
 - 这个地址也要能读监控某次运行的六节结果（见 3.4），飞书卡片上的"看全文"链接指向的是它。
 
 ### `POST /reports`（报告页「新建报告」，前端 #55）
@@ -180,8 +190,8 @@
 | 状态 | `data.code` | 前端显示 |
 |---|---|---|
 | 400 | 无 | 对象不合法：产品提示填网址或首字母大写的产品名，赛道提示换一句话 |
-| 402 | `INSUFFICIENT_CREDITS`（带 `need`、`balance`） | 点数不够，按钮换成"获取更多点数" |
-| 409 | `BUSY`（带 `conversation_id`、`run_id`） | 还有报告或回答在生成，等它完成；给"在问 AI 里打开" |
+| 402 | `INSUFFICIENT_CREDITS`（带 `need`、`balance`） | 点数不够（`balance` 是扣掉进行中任务预留后的可用点数，后端 #156），按钮换成"获取更多点数" |
+| 409 | `BUSY`（带 `conversation_id`、`run_id`） | 还有报告或回答在生成，等它完成；给"在问 AI 里打开"。后端 #156 之后 BUSY 只限同一个对话，而这里每份报告都新建自己的对话，基本不会再出现，文案保留 |
 | 429 | `QUOTA_EXCEEDED` | 本月额度用完 |
 | 503 | `MODEL_UNAVAILABLE` | 暂时生成不了 |
 

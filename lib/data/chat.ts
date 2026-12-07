@@ -21,13 +21,17 @@ export interface RunStep {
   credits: number
 }
 
-/** Why a run did not deliver: a code of the backend (BUSY, INSUFFICIENT_CREDITS, TIMEOUT, …). */
+/**
+ * Why a run did not deliver: a code of the backend (BUSY, INSUFFICIENT_CREDITS, TIMEOUT, …), or
+ * QUEUE_TIMEOUT: the backend's TIMEOUT for a run that never started because it waited too long for a
+ * slot (backend #156). It is the site being busy, not the analyst being slow, and nothing was charged.
+ */
 export interface RunError {
   code: string
   /** INSUFFICIENT_CREDITS: what the work needs and what is left. */
   need?: number
   balance?: number
-  /** BUSY: the reply still being written, and its conversation. */
+  /** BUSY: the reply still being written in the same conversation (backend #156), and that conversation. */
   conversationId?: string
   runId?: string
   /**
@@ -48,7 +52,27 @@ export interface RunState {
   /** Points given back because it failed or was stopped. */
   refunded: number
   error?: RunError
+  /**
+   * While it waits for a slot (run.queued, or `queue_position` of a reloaded conversation's run):
+   * its place in the site's queue, 1 starts next. Roughly: shown as "about N ahead". Gone once it starts.
+   */
+  queuePosition?: number
+  /** run.started came: the run left the queue. A TIMEOUT before it is a QUEUE_TIMEOUT. */
+  started?: boolean
 }
+
+/** The page's own code for a run that waited too long for a slot and never started (backend #156). */
+export const QUEUE_TIMEOUT = 'QUEUE_TIMEOUT'
+
+/**
+ * The backend's error message for a run that waited too long in the queue (backend #156,
+ * internal/service/agent_queue.go `queueTimeoutMessage`): the only way a saved reply tells it apart
+ * from a reply that ran out of time, as the saved payload keeps no run.started.
+ */
+const QUEUE_TIMEOUT_MESSAGE = /^too many replies and reports are being written/i
+
+/** A place in the queue as the backend gives it: a whole number from 1, else nothing. */
+export const queuePlace = (value: unknown): number | undefined => (typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : undefined)
 
 export type ChatMessage =
   | { id: string; role: 'user'; text: string }
@@ -148,7 +172,9 @@ export function savedReply(value: unknown): (RunState & { sources: string[] }) |
   const run: RunState = { status, steps, notices: strings(payload.notices), points: count(payload.credits_charged), refunded: count(payload.credits_refunded) }
   if (status !== 'done') {
     const error = payload.error && typeof payload.error === 'object' ? (payload.error as Record<string, unknown>) : {}
-    run.error = { code: typeof error.code === 'string' && error.code ? error.code : status === 'failed' ? 'PROVIDER_ERROR' : 'CANCELLED' }
+    const code = typeof error.code === 'string' && error.code ? error.code : status === 'failed' ? 'PROVIDER_ERROR' : 'CANCELLED'
+    const queued = code === 'TIMEOUT' && typeof error.message === 'string' && QUEUE_TIMEOUT_MESSAGE.test(error.message)
+    run.error = { code: queued ? QUEUE_TIMEOUT : code }
   }
   return { ...run, sources: strings(payload.sources) }
 }
@@ -179,8 +205,11 @@ export function activeRunMessage(run: Run | null | undefined, saved: Message[] =
   // reply (or report, or offer) saved already, and is not shown a second time.
   if (saved.some((message) => message.run_id === run.id && message.role !== 'user')) return null
   const id = `run-${run.id}`
-  if (run.purpose === 'report' && isKind(run.report_kind)) return { id, role: 'report', kind: run.report_kind, subject: run.subject ?? '', ...newRun(), runId: run.id }
-  return { id, role: 'ai', type: 'text', text: '', sources: [], ...newRun(), runId: run.id }
+  // Waiting for a slot (backend #156): shown as queued at once, before its events are read again.
+  const queuePosition = run.status === 'queued' ? queuePlace(run.queue_position) : undefined
+  const state: RunState = { ...newRun(), runId: run.id, ...(queuePosition ? { queuePosition } : {}) }
+  if (run.purpose === 'report' && isKind(run.report_kind)) return { id, role: 'report', kind: run.report_kind, subject: run.subject ?? '', ...state }
+  return { id, role: 'ai', type: 'text', text: '', sources: [], ...state }
 }
 
 export const isRunMessage = (message: ChatMessage): message is RunMessage => 'status' in message
@@ -237,10 +266,31 @@ function foldCharge(steps: RunStep[], tool: string, credits: number): RunStep[] 
   return steps
 }
 
+/** The message out of the queue: no place left on it. */
+function leftQueue<T extends RunMessage>(message: T): T {
+  if (!('queuePosition' in message)) return message
+  const { queuePosition, ...rest } = message
+  void queuePosition
+  return rest as T
+}
+
+/** It ran: run.started came, or it already looked something up, wrote or was charged (an older stream without run.started). */
+const hasStarted = (message: RunMessage) => Boolean(message.started) || message.steps.length > 0 || message.points > 0 || (message.role === 'ai' && message.type === 'text' && message.text !== '')
+
 function foldRun(message: RunMessage, event: RunEvent): RunMessage {
   switch (event.type) {
     case 'run.created':
-      return { ...message, runId: event.data.run_id }
+      return { ...message, runId: event.data.run_id || message.runId }
+    case 'run.queued': {
+      // Its place in the queue, until it starts. One that came late (after run.started) is not shown.
+      const queuePosition = queuePlace(event.data.position)
+      if (hasStarted(message) || message.status !== 'running' || !queuePosition || queuePosition === message.queuePosition) return message
+      return { ...message, queuePosition }
+    }
+    case 'run.started': {
+      // Out of the queue: from here on it is the usual run.
+      return message.started && message.queuePosition === undefined ? message : { ...leftQueue(message), started: true }
+    }
     case 'tool.started':
     case 'tool.completed':
       return { ...message, steps: foldStep(message, event) }
@@ -252,17 +302,21 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
       return message.notices.includes(event.data.code) ? message : { ...message, notices: [...message.notices, event.data.code] }
     case 'run.completed':
       // A step the provider never reported as finished is finished with the run.
-      return { ...message, status: 'done', points: event.data.credits_charged ?? message.points, steps: message.steps.map((step) => (step.status === 'running' ? { ...step, status: 'done' } : step)) }
+      return { ...leftQueue(message), status: 'done', points: event.data.credits_charged ?? message.points, steps: message.steps.map((step) => (step.status === 'running' ? { ...step, status: 'done' } : step)) }
     case 'run.failed':
-    case 'run.canceled':
+    case 'run.canceled': {
+      const code = event.data.code || (event.type === 'run.failed' ? 'PROVIDER_ERROR' : 'CANCELLED')
+      // Ran out of time before it ever started: it waited for a slot (backend #156), it did not run slow.
+      const queued = event.type === 'run.failed' && code === 'TIMEOUT' && !hasStarted(message)
       return {
-        ...message,
+        ...leftQueue(message),
         status: event.type === 'run.failed' ? 'failed' : 'canceled',
-        error: { code: event.data.code || (event.type === 'run.failed' ? 'PROVIDER_ERROR' : 'CANCELLED') },
+        error: { code: queued ? QUEUE_TIMEOUT : code },
         refunded: message.refunded + (event.data.credits_refunded ?? 0),
         // A lookup cut short by Stop did not fail: it is shown as stopped.
         steps: message.steps.map((step) => (step.status === 'running' ? { ...step, status: event.type === 'run.failed' ? 'error' : 'stopped' } : step)),
       }
+    }
   }
   if (message.role === 'ai') {
     switch (event.type) {
@@ -341,7 +395,7 @@ export function applyRunEvent(messages: ChatMessage[], messageId: string, event:
 
 /** Ends a run that never got going: refused (not enough points, busy) or its stream was lost. */
 export function failRun(messages: ChatMessage[], messageId: string, error: RunError): ChatMessage[] {
-  return messages.map((m) => (m.id === messageId && isRunMessage(m) && m.status === 'running' ? { ...m, status: 'failed', error } : m))
+  return messages.map((m) => (m.id === messageId && isRunMessage(m) && m.status === 'running' ? { ...leftQueue(m), status: 'failed', error } : m))
 }
 
 /* ---------- Demo conversations ---------- */

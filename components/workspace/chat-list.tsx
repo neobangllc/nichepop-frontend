@@ -3,11 +3,11 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { CalendarClock, Lightbulb, Loader2, Map, MessageSquare, MoreHorizontal, Package, Pencil, Search, Trash2 } from "lucide-react"
+import { CalendarClock, Hourglass, Lightbulb, Loader2, Map, MessageSquare, MoreHorizontal, Package, Pencil, Search, Trash2 } from "lucide-react"
 import { useT } from "@/components/i18n/locale-provider"
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import type { Conversation } from "@/lib/data/chat"
+import { isRunMessage, type Conversation } from "@/lib/data/chat"
 import { deleteWaitsForServer } from "@/lib/data/chat-list"
 import { cn } from "@/lib/utils"
 import { useChatStore } from "./chat-store"
@@ -32,6 +32,25 @@ function ChatIcon({ conversation }: { conversation: Conversation }) {
   }
   if (conversation.messages.some((m) => m.role === "ai" && m.type === "monitor_offer")) return <CalendarClock className={className} />
   return <MessageSquare className={className} />
+}
+
+/**
+ * A conversation still writing something (backend #156: each conversation runs on its own, so several
+ * can at once): a spinner while a reply or report is being written, an hourglass while all it has is
+ * waiting for a slot. Only conversations this visit has opened or started are known.
+ */
+function RunMark({ conversation }: { conversation: Conversation }) {
+  const tw = useT().workspace
+  const live = conversation.messages.filter((m) => isRunMessage(m) && m.status === "running")
+  if (live.length === 0) return null
+  const queued = live.every((m) => isRunMessage(m) && Boolean(m.queuePosition))
+  const label = queued ? tw.chatQueued : tw.chatRunning
+  return (
+    <span className="flex shrink-0 items-center text-primary" title={label}>
+      {queued ? <Hourglass className="h-3.5 w-3.5" aria-hidden /> : <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
+      <span className="sr-only">{label}</span>
+    </span>
+  )
 }
 
 /** Why a rename or a delete did not go through, under the conversation it was about. */
@@ -133,6 +152,7 @@ function ChatRow({
           >
             <ChatIcon conversation={conversation} />
             <span className="min-w-0 flex-1 truncate">{title}</span>
+            <RunMark conversation={conversation} />
           </Link>
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>

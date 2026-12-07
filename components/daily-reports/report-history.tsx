@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ArrowLeft, ChevronRight, ListChecks, Loader2, MessageSquare, MoreHorizontal, Plus, RotateCcw, Search, Trash2, X } from "lucide-react"
+import { ArrowLeft, ChevronRight, Hourglass, ListChecks, Loader2, MessageSquare, MoreHorizontal, Plus, RotateCcw, Search, Trash2, X } from "lucide-react"
 import { ApiErrorNotice } from "@/components/account/ui"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { ReportView as OneOffReportView } from "@/components/radar/report-view"
@@ -15,6 +15,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/workspace/res
 import { useReport, type useReportHistory } from "@/hooks/use-daily-reports"
 import { SECTION_KEYS } from "@/lib/api/daily-reports"
 import { deleteReport, reportFailure, type OneOffReport, type ReportFailure, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
+import { queuePlace } from "@/lib/data/chat"
 import { deleteEach, isNewReportKind } from "@/lib/data/new-report"
 import { cn } from "@/lib/utils"
 import { formatMoment, formatReportDate } from "./report-frame"
@@ -44,13 +45,16 @@ export function NewReportButton({ onClick, className }: { onClick: () => void; c
   )
 }
 
-function StatusTag({ status }: { status: string }) {
+/** A `generating` report that is still waiting for a slot (backend #156): its place, else nothing. */
+const queuedAt = (report: { status: string; queue_position?: number }) => (report.status === "generating" ? queuePlace(report.queue_position) : undefined)
+
+function StatusTag({ status, queued }: { status: string; queued?: number }) {
   const t = useT().dailyReports
   if (status === "generating") {
     return (
       <span className="inline-flex items-center gap-1 rounded-md bg-primary-soft px-1.5 py-0.5 text-[11px] font-semibold text-primary">
-        <Loader2 className="h-3 w-3 animate-spin" />
-        {t.list.generating}
+        {queued ? <Hourglass className="h-3 w-3" /> : <Loader2 className="h-3 w-3 animate-spin" />}
+        {queued ? t.list.queued : t.list.generating}
       </span>
     )
   }
@@ -97,10 +101,11 @@ function HistoryRow({
   const title = daily ? (report.date ? formatReportDate(report.date, locale) : formatMoment(report.created_at, locale)) : report.subject ?? ""
   const failed = useFailureText(report)
   const generating = report.status === "generating"
+  const queued = queuedAt(report)
   const detail = daily
     ? counts.map((key) => `${t.sections[key]} ${t.history.items(report.counts?.[key] ?? 0)}`).join(" · ")
     : generating
-      ? t.list.generatingText
+      ? queued ? t.list.queuedText(queued) : t.list.generatingText
       : report.status === "failed"
         ? failed
         : report.headline
@@ -126,7 +131,7 @@ function HistoryRow({
           <div className="flex flex-wrap items-center gap-2">
             <Tag>{daily ? t.list.daily : dict.reports.kinds[report.kind as Exclude<ReportRow["kind"], "daily">]?.title ?? report.kind}</Tag>
             <span className="min-w-0 truncate text-sm font-semibold text-foreground">{title}</span>
-            <StatusTag status={report.status} />
+            <StatusTag status={report.status} queued={queued} />
             {report.demo && <Tag>{t.history.demo}</Tag>}
           </div>
           {detail && <p className={cn("mt-1 truncate text-xs", report.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{detail}</p>}
@@ -407,6 +412,7 @@ function OneOff({ report }: { report: OneOffReport }) {
   const chat = report.conversation_id && report.conversation_id !== "demo" ? `/ask?c=${encodeURIComponent(report.conversation_id)}` : "/ask"
   const router = useRouter()
   const failed = useFailureText(report)
+  const queued = queuedAt(report)
   // A failed product or market report can be made again from the Reports page, with what it was about.
   const again = isNewReportKind(report.kind) ? `/reports?new=${report.kind}&subject=${encodeURIComponent(report.subject)}` : null
   const [confirming, setConfirming] = useState(false)
@@ -465,8 +471,8 @@ function OneOff({ report }: { report: OneOffReport }) {
         </div>
       ) : report.status === "generating" ? (
         <p className={cn(cardStyles, "flex items-center gap-2 px-5 py-8 text-sm text-muted-foreground")}>
-          <Loader2 className="h-4 w-4 animate-spin" />
-          {t.list.generatingText}
+          {queued ? <Hourglass className="h-4 w-4 shrink-0 text-primary" /> : <Loader2 className="h-4 w-4 shrink-0 animate-spin" />}
+          {queued ? t.list.queuedText(queued) : t.list.generatingText}
         </p>
       ) : (
         <EmptyState

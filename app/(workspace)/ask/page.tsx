@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Sparkles, Square, type LucideIcon } from "lucide-react"
 import { Markdown } from "@/components/chat/markdown"
 import { MonitorOfferCard } from "@/components/chat/monitor-offer-card"
-import { RunCard, RunNotices, StepList, usePricing } from "@/components/chat/run-steps"
+import { RunCard, RunNotices, RunWaiting, StepList, usePricing } from "@/components/chat/run-steps"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { usePoints } from "@/components/monitors/use-plan"
 import { NewMonitorLink } from "@/components/report-monitors/monitor-limit"
@@ -544,11 +544,13 @@ function OfferCard({ message, messages, answered, balance, cap, estimates, onSwi
 function RunProblem({ message, onRetry, onStop, onUpgrade }: { message: RunMessage; onRetry?: () => void; onStop: (runId?: string) => void; onUpgrade: () => void }) {
   const ta = useT().ask
   const { conversations } = useChatStore()
+  const searchParams = useSearchParams()
   const error = message.error ?? { code: "generic" }
   const refused = ["INSUFFICIENT_CREDITS", "BUSY", "QUOTA_EXCEEDED"].includes(error.code)
   const canceled = message.status === "canceled"
-  // The busy reply's chat can be opened when this visit has it (older chats come with #11).
-  const busyChat = error.code === "BUSY" && conversations.some((c) => c.id === error.conversationId)
+  // BUSY is about this very conversation since backend #156 (another tab is writing in it). A link to
+  // "that chat" only makes sense if the backend ever names another one this visit has.
+  const busyChat = error.code === "BUSY" && error.conversationId !== searchParams.get("c") && conversations.some((c) => c.id === error.conversationId)
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border bg-subtle px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:gap-3">
       <p className="min-w-0 flex-1 text-body">
@@ -600,12 +602,8 @@ function ReplyView({ message, cap, flat, onRetry, onStop, onUpgrade }: { message
           {running && <span className="mt-1 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-primary" aria-hidden />}
         </div>
       ) : (
-        running && (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin text-primary" />
-            {ta.preparing}
-          </p>
-        )
+        // Waiting for a slot (backend #156) or getting started: where the answer will be written.
+        running && <RunWaiting position={message.queuePosition} />
       )}
       <RunNotices codes={message.notices} cap={cap} />
       {message.sources.length > 0 && (

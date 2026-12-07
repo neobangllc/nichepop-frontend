@@ -6,6 +6,7 @@
  */
 
 import { ApiError } from '../api'
+import { QUEUE_TIMEOUT } from '../data/chat'
 import { demoReport } from '../data/daily-reports'
 import type { NewReportRequest } from '../data/new-report'
 import { OFFERED_KINDS, findReport, getReports, reportFor } from '../data/reports'
@@ -37,6 +38,11 @@ export interface ReportRow {
   /** The Ask AI conversation the report was written in. */
   conversation_id?: string
   run_id?: string
+  /**
+   * A `generating` report still waiting for a slot (backend #156): its place in the site's queue, 1
+   * starts next. Roughly; absent once it has started (and for its first two seconds).
+   */
+  queue_position?: number
 }
 
 /** GET /reports/:id for a one-off report: `report` is there once the status is `ready`. */
@@ -240,13 +246,16 @@ export function reportFailure(runId: string, wait = 15_000): Promise<ReportFailu
   const read = (async () => {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), wait)
-    const result: { found: ReportFailure | null } = { found: null }
+    const result: { found: ReportFailure | null; started: boolean } = { found: null, started: false }
     try {
       await resumeRun(runId, {
         signal: controller.signal,
         onEvent: (event) => {
+          if (event.type === 'run.started') result.started = true
           if (event.type !== 'run.failed') return
-          result.found = { code: event.data?.code || 'generic', refunded: event.data?.credits_refunded }
+          const code = event.data?.code || 'generic'
+          // Out of time before it ever started: it waited too long for a slot (backend #156).
+          result.found = { code: code === 'TIMEOUT' && !result.started ? QUEUE_TIMEOUT : code, refunded: event.data?.credits_refunded }
           controller.abort()
         },
       })
