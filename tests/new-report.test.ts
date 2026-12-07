@@ -201,6 +201,23 @@ test("why a report failed is read from its run's events, once", async () => {
   assert.equal(reads, 1);
 });
 
+test("a report that timed out before it ever started waited too long in the queue (backend #156)", async () => {
+  const { list } = load();
+  globalThis.fetch = (async () => {
+    const body = `id: 1\nevent: run.created\ndata: {"run_id":"run_8"}\n\nid: 2\nevent: run.queued\ndata: {"run_id":"run_8","position":2}\n\nid: 3\nevent: run.failed\ndata: {"code":"TIMEOUT","credits_refunded":0}\n\n`;
+    return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+  }) as typeof fetch;
+  assert.deepEqual(await list.reportFailure("run_8"), { code: "QUEUE_TIMEOUT", refunded: 0 });
+});
+
+test("the list and the detail keep a queued report's place", async () => {
+  const { list } = load();
+  const calls = respond(200, { reports: [{ id: "rpt_q", kind: "market", status: "generating", queue_position: 3, created_at: "2026-12-07T00:00:00Z", subject: "AI video" }] });
+  const rows = await list.listAllReports();
+  assert.equal(calls.length, 1);
+  assert.equal(rows[0].queue_position, 3);
+});
+
 test("demo: a new report is listed as generating at once, the same request id makes it once, and it is ready after a while", async () => {
   const { list } = load({ demo: true });
   const first = await list.createReport({ kind: "product", subject: "raycast.com", request_id: "demo-req-1", locale: "zh" });

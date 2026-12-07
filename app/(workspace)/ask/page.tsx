@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Sparkles, Square, type LucideIcon } from "lucide-react"
 import { Markdown } from "@/components/chat/markdown"
 import { MonitorOfferCard } from "@/components/chat/monitor-offer-card"
-import { RunCard, RunNotices, StepList, usePricing } from "@/components/chat/run-steps"
+import { RunCard, RunNotices, RunWaiting, StepList, usePricing } from "@/components/chat/run-steps"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { usePoints } from "@/components/monitors/use-plan"
 import { NewMonitorLink } from "@/components/report-monitors/monitor-limit"
@@ -21,11 +21,11 @@ import { useAuthGate } from "@/hooks/use-auth-gate"
 import { useReportMonitors } from "@/hooks/use-report-monitors"
 import { useResource } from "@/hooks/use-resource"
 import { useChatStore } from "@/components/workspace/chat-store"
-import { cancelRun, createConversation, resumeRun, streamMessage, type StreamOptions } from "@/lib/api/agent"
+import { cancelRun, createConversation, getConversation, resumeRun, streamMessage, type StreamOptions } from "@/lib/api/agent"
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { runError } from "@/lib/data/run-error"
 import { monitorFor } from "@/lib/data/ask-intents"
-import { SCHEDULE_EXAMPLE, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
+import { SCHEDULE_EXAMPLE, applyRunEvent, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
 import { OFFERED_KINDS, REPORT_PLANS, switchableKinds } from "@/lib/data/reports"
@@ -119,6 +119,31 @@ function ChatWorkspace() {
     const runId = pending.runId
     void follow(active.id, pending.id, (options, after) => resumeRun(runId, options, after))
   }, [active, pending, follow, isFollowing])
+
+  // Far back in the queue (backend #156): the backend only tells a run its place again once it is
+  // among the first 10, so until then the open conversation reads it every 15 seconds. A place only
+  // goes down (see applyRunEvent), so a read that lands late changes nothing.
+  const farBack = !DEMO_MODE && active && runningMessage?.runId && (runningMessage.queuePosition ?? 0) > FAR_IN_QUEUE ? { conversationId: active.id, messageId: runningMessage.id, runId: runningMessage.runId } : null
+  const farConversation = farBack?.conversationId
+  const farMessage = farBack?.messageId
+  const farRun = farBack?.runId
+  useEffect(() => {
+    if (!farConversation || !farMessage || !farRun) return
+    let stale = false
+    const timer = setInterval(() => {
+      getConversation(farConversation)
+        .then((detail) => {
+          const place = detail.active_run?.id === farRun && detail.active_run.status === "queued" ? detail.active_run.queue_position : undefined
+          if (stale || !place) return
+          updateConversation(farConversation, (messages) => applyRunEvent(messages, farMessage, { id: "", type: "run.queued", data: { run_id: farRun, position: place } }))
+        })
+        .catch(() => {})
+    }, QUEUE_READ_MS)
+    return () => {
+      stale = true
+      clearInterval(timer)
+    }
+  }, [farConversation, farMessage, farRun, updateConversation])
 
   /**
    * Sends a question. Everything goes to the backend, which decides whether to answer, suggest a
@@ -380,6 +405,10 @@ type AskCopy = ReturnType<typeof useT>["ask"]
 
 const NO_MONITORS: ReportMonitor[] = []
 
+/** Past this place the backend does not tell a queued run when it moves up (backend #156, `queueToldNear`). */
+const FAR_IN_QUEUE = 10
+const QUEUE_READ_MS = 15_000
+
 /** An offer whose report was started later in the chat: the same subject, after it. */
 function offerTaken(messages: ChatMessage[], index: number) {
   const message = messages[index]
@@ -399,6 +428,9 @@ function followsReply(messages: ChatMessage[], offer: ChatMessage) {
 
 /** What went wrong, in the reader's words. */
 function problemText(ta: AskCopy, error: RunError) {
+  // A run that waited its turn and found the points spent elsewhere (backend #156) ends with
+  // INSUFFICIENT_CREDITS but without the numbers a refusal brings.
+  if (error.code === "INSUFFICIENT_CREDITS" && error.need === undefined) return ta.creditsRanOut
   const copy = ta.errors[error.code] ?? ta.errors.generic
   if (typeof copy === "function") return copy(error.need ?? 0, error.balance ?? 0)
   return copy
@@ -544,11 +576,13 @@ function OfferCard({ message, messages, answered, balance, cap, estimates, onSwi
 function RunProblem({ message, onRetry, onStop, onUpgrade }: { message: RunMessage; onRetry?: () => void; onStop: (runId?: string) => void; onUpgrade: () => void }) {
   const ta = useT().ask
   const { conversations } = useChatStore()
+  const searchParams = useSearchParams()
   const error = message.error ?? { code: "generic" }
   const refused = ["INSUFFICIENT_CREDITS", "BUSY", "QUOTA_EXCEEDED"].includes(error.code)
   const canceled = message.status === "canceled"
-  // The busy reply's chat can be opened when this visit has it (older chats come with #11).
-  const busyChat = error.code === "BUSY" && conversations.some((c) => c.id === error.conversationId)
+  // BUSY is about this very conversation since backend #156 (another tab is writing in it). A link to
+  // "that chat" only makes sense if the backend ever names another one this visit has.
+  const busyChat = error.code === "BUSY" && error.conversationId !== searchParams.get("c") && conversations.some((c) => c.id === error.conversationId)
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border bg-subtle px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:gap-3">
       <p className="min-w-0 flex-1 text-body">
@@ -600,12 +634,8 @@ function ReplyView({ message, cap, flat, onRetry, onStop, onUpgrade }: { message
           {running && <span className="mt-1 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-primary" aria-hidden />}
         </div>
       ) : (
-        running && (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin text-primary" />
-            {ta.preparing}
-          </p>
-        )
+        // Waiting for a slot (backend #156) or getting started: where the answer will be written.
+        running && <RunWaiting position={message.queuePosition} />
       )}
       <RunNotices codes={message.notices} cap={cap} />
       {message.sources.length > 0 && (

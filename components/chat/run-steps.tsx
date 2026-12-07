@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback } from "react"
-import { AlertTriangle, Check, Loader2, Square, X } from "lucide-react"
+import { AlertTriangle, Check, Hourglass, Loader2, Square, X } from "lucide-react"
 import { useT } from "@/components/i18n/locale-provider"
 import { cardStyles } from "@/components/radar/ui"
 import { useAccount } from "@/hooks/use-account"
@@ -119,6 +119,32 @@ export function RunNotices({ codes, cap }: { codes: string[]; cap: number | null
   )
 }
 
+/**
+ * A reply or a report waiting for a slot (backend #156), where its progress will show once it starts:
+ * roughly how many are ahead (the place is a guess), and that waiting costs nothing and can be stopped.
+ * Without a place it is just getting started.
+ */
+export function RunWaiting({ position }: { position?: number }) {
+  const t = useT().ask
+  if (!position) {
+    return (
+      <p className="flex items-center gap-2 text-sm text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin text-primary" />
+        {t.preparing}
+      </p>
+    )
+  }
+  return (
+    <div role="status" className="space-y-1">
+      <p className="flex items-center gap-2 text-sm font-medium text-foreground">
+        <Hourglass className="h-4 w-4 shrink-0 text-primary" />
+        {t.queued(position)}
+      </p>
+      <p className="pl-6 text-xs leading-relaxed text-muted-foreground">{t.queuedNote}</p>
+    </div>
+  )
+}
+
 export function StopButton({ onStop, disabled }: { onStop: () => void; disabled?: boolean }) {
   const t = useT().ask
   return (
@@ -150,14 +176,7 @@ export function RunCard({ message, title, cap, price, onStop }: { message: Extra
         <StopButton onStop={onStop} disabled={!message.runId} />
       </div>
       <div className="mt-4 space-y-3">
-        {message.steps.length > 0 ? (
-          <StepList steps={message.steps} flat={flat} />
-        ) : (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin text-primary" />
-            {t.preparing}
-          </p>
-        )}
+        {message.steps.length > 0 ? <StepList steps={message.steps} flat={flat} /> : <RunWaiting position={message.queuePosition} />}
         <RunNotices codes={message.notices} cap={cap} />
       </div>
       <p className="mt-4 border-t border-border pt-3 text-right text-xs font-medium tabular-nums text-foreground">

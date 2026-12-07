@@ -81,6 +81,12 @@ export interface Run {
   started_at?: string
   finished_at?: string
   created_at: string
+  /**
+   * While it waits for a slot (backend #156, status `queued`): its place in the site's queue, 1 starts
+   * next. A guess, not a promise: it can drop by more than one at a time. Absent for the moment a new
+   * run takes to start when a slot is free (it has not waited a heartbeat yet).
+   */
+  queue_position?: number
 }
 
 /** 202 of POST .../messages. */
@@ -151,6 +157,12 @@ export interface RunEndData {
 /** Data of each event of a run, in order (docs/agent-platform.md). */
 export interface RunEventData {
   'run.created': { run_id: string; conversation_id?: string; message_id?: string; purpose?: string }
+  /**
+   * The site is at its limit of replies and reports at once (backend #156): the run waits, `position` 1
+   * starts next. Sent once it has waited a heartbeat (two seconds), then as it moves up. Nothing is
+   * charged while it waits; a run that waits too long ends with run.failed `TIMEOUT` before run.started.
+   */
+  'run.queued': { run_id: string; position: number }
   'run.started': { run_id: string }
   'tool.started': ToolEventData
   'tool.completed': ToolEventData
@@ -180,14 +192,15 @@ export type RunEventType = keyof RunEventData
 export type RunEvent = { [K in RunEventType]: { id: string; type: K; data: RunEventData[K] } }[RunEventType]
 
 const RUN_EVENT_TYPES = new Set<string>([
-  'run.created', 'run.started', 'tool.started', 'tool.completed', 'run.notice', 'credits.charged', 'credits.refunded',
+  'run.created', 'run.queued', 'run.started', 'tool.started', 'tool.completed', 'run.notice', 'credits.charged', 'credits.refunded',
   'monitor_draft', 'subscription_draft', 'message.delta', 'source.added', 'message.completed', 'report.offer',
   'monitor.offer', 'report.completed', 'report.followup', 'suggestion.report', 'run.completed', 'run.failed', 'run.canceled',
 ] satisfies RunEventType[])
 
 /**
- * Why sending was refused: `BUSY` (409, another reply of the account is running), `INSUFFICIENT_CREDITS`
- * (402), `QUOTA_EXCEEDED` (429). A 402 to a conversation's first message (backend #169) deletes the
+ * Why sending was refused: `BUSY` (409, another reply of the same conversation is running, backend
+ * #156; the account's other conversations are not affected), `INSUFFICIENT_CREDITS` (402; `balance` is
+ * what is left beside what the account's other live runs hold), `QUOTA_EXCEEDED` (429). A 402 to a conversation's first message (backend #169) deletes the
  * conversation, and its data says so: `conversation_deleted: true`.
  */
 export type SendRefusal = 'BUSY' | 'INSUFFICIENT_CREDITS' | 'QUOTA_EXCEEDED'
