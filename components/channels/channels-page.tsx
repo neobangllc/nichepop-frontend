@@ -1,17 +1,38 @@
 "use client"
 /* Hallmark · genre: playful · macrostructure: workbench · design-system: design.md · designed-as-app */
 
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import Link from "next/link"
-import { ArrowUpRight, Bell, Check, Loader2, Mail, MessageSquare, MousePointerClick, RefreshCw, Send } from "lucide-react"
+import { ArrowUpRight, Bell, Check, CircleCheck, CircleHelp, CircleMinus, CircleX, Copy, ImageIcon, Loader2, Mail, MessageSquare, MousePointerClick, RefreshCw, Search, Send, SquareCheck, TriangleAlert } from "lucide-react"
 import { AccountGate, AccountPage, ApiErrorNotice } from "@/components/account/ui"
 import { useT } from "@/components/i18n/locale-provider"
-import { buttonStyles, cardStyles, inputStyles } from "@/components/radar/ui"
+import { cardStyles } from "@/components/radar/ui"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { ErrorState, LoadingState } from "@/components/workspace/resource-states"
 import { useAccount } from "@/hooks/use-account"
-import { useResource } from "@/hooks/use-resource"
-import { chooseFeishuChat, feishuErrorCode, isBoundChat, getFeishuBinding, listFeishuChats, saveFeishuApp, testFeishu, unbindFeishu, type FeishuBinding, type FeishuChat } from "@/lib/api/channels"
+import { useResource, type Resource } from "@/hooks/use-resource"
+import {
+  chooseFeishuChat,
+  feishuErrorCode,
+  getFeishuBinding,
+  getFeishuSetupGuide,
+  isBoundChat,
+  listFeishuChats,
+  recheckFeishu,
+  refusedChecks,
+  saveFeishuApp,
+  testFeishu,
+  unbindFeishu,
+  type FeishuBinding,
+  type FeishuChat,
+  type FeishuCheck,
+  type FeishuSetupGuide,
+  type FeishuSetupResult,
+} from "@/lib/api/channels"
 import { DEMO_MODE } from "@/lib/demo"
+import { FEISHU_STEP, describeCheck, feishuErrorMessage, firstProblem, stepStates, type CheckView, type StepState } from "@/lib/feishu-checks"
+import { channelsEn } from "@/lib/i18n/channels"
 import { cn } from "@/lib/utils"
 
 const FEISHU_OPEN_PLATFORM = "https://open.feishu.cn/app"
@@ -85,60 +106,361 @@ function FeishuTry() {
 }
 
 /**
- * One step of the guide. The steps are a real order (Feishu refuses step 4 before step 3), so they
- * are numbered; a finished step turns its numeral into a tick, and the rail joins them.
+ * One step of the guide. The steps are a real order (Feishu refuses step 5 before step 4), so they
+ * are numbered; a finished step turns its numeral into a tick, a step the check found not done is
+ * marked, and the rail joins them. The id lets the check's "see step n" jump here.
  */
-function Step({ n, last, done, where, title, points, children }: { n: number; last: boolean; done: boolean; where: string; title: string; points: string[]; children?: ReactNode }) {
+function Step({ n, last, state, where, title, points, important, children }: { n: number; last: boolean; state: StepState; where: string; title: string; points: string[]; important?: string; children?: ReactNode }) {
   const t = useT().channels.feishu
   return (
-    <li className="relative flex gap-4 pb-7 last:pb-0">
+    <li id={`feishu-step-${n}`} className="relative flex scroll-mt-24 gap-4 pb-7 last:pb-0">
       {!last && <span aria-hidden className="absolute bottom-0 left-[15px] top-9 w-px bg-rule" />}
-      <span className={cn("relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full font-mono text-sm font-medium tabular-nums ring-1", done ? "bg-mint-soft text-success ring-mint" : "bg-raised text-foreground ring-rule")}>
-        {done ? <Check className="h-4 w-4" aria-label={t.done} /> : n}
+      <span
+        className={cn(
+          "relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full font-mono text-sm font-medium tabular-nums ring-1",
+          state === "done" ? "bg-mint-soft text-success ring-mint" : state === "problem" ? "bg-coral-soft text-destructive ring-coral" : "bg-raised text-foreground ring-rule",
+        )}
+      >
+        {state === "done" ? <Check className="h-4 w-4" aria-label={t.done} /> : n}
       </span>
       <div className="min-w-0 flex-1 pt-1">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-base font-semibold text-foreground">{title}</h3>
           <span className={cn("rounded-md px-1.5 py-0.5 text-[11px] font-medium", where === "here" ? "bg-sky-soft text-sky-ink" : "bg-paper-2 text-ink-3 ring-1 ring-rule")}>{where === "here" ? t.here : t.inFeishu}</span>
+          {state === "problem" && <span className="rounded-md bg-coral-soft px-1.5 py-0.5 text-[11px] font-medium text-destructive">{t.stepProblem}</span>}
         </div>
-        {points.length === 1 ? (
-          <p className="mt-1.5 text-sm leading-relaxed text-body">{points[0]}</p>
-        ) : (
-          <ul className="mt-1.5 space-y-1">
-            {points.map((point) => (
-              <li key={point} className="flex gap-2 text-sm leading-relaxed text-body">
-                <span aria-hidden className="mt-[0.6em] h-1 w-1 shrink-0 rounded-full bg-ink-4" />
-                {point}
-              </li>
-            ))}
-          </ul>
-        )}
-        {children && <div className="mt-3.5">{children}</div>}
+        <ol className="mt-1.5 space-y-1">
+          {points.map((point, i) => (
+            <li key={point} className="flex gap-2 text-sm leading-relaxed text-body">
+              {points.length > 1 ? <span aria-hidden className="w-4 shrink-0 font-mono text-xs leading-6 text-ink-4">{String.fromCharCode(97 + i)}</span> : null}
+              <span className="min-w-0">{point}</span>
+            </li>
+          ))}
+        </ol>
+        {important && <p className="mt-2.5 rounded-lg bg-warning-soft px-3 py-2 text-sm font-medium leading-relaxed text-foreground">{important}</p>}
+        {children && <div className="mt-3.5 space-y-3.5">{children}</div>}
       </div>
     </li>
   )
 }
 
 /**
- * Feishu, with the reader's own app (backend docs/feishu.md): a guide of five steps in which the
- * two steps done on this page hold their own controls. Connected, it shows the group, a sentence
- * to try, and the steps folded away.
+ * The screenshots of the Feishu console, one per place to click. Until a picture is added (`src`, a
+ * file under public/feishu/), development and demo builds show where it goes, and the live site shows
+ * nothing rather than an empty frame. The list of pictures to take is in the PR for #193.
+ */
+const FIGURES: Record<number, { key: keyof (typeof channelsEn)["feishu"]["figures"]; src: string }[]> = {
+  1: [{ key: "createApp", src: "" }, { key: "addBot", src: "" }],
+  2: [{ key: "importScopes", src: "" }],
+  3: [{ key: "publish", src: "" }],
+  5: [{ key: "events", src: "" }, { key: "callbacks", src: "" }],
+  6: [{ key: "addToGroup", src: "" }],
+}
+const SHOW_FIGURE_PLACEHOLDERS = DEMO_MODE || process.env.NODE_ENV !== "production"
+
+function Figures({ step }: { step: number }) {
+  const t = useT().channels.feishu
+  const figures = (FIGURES[step] ?? []).filter((figure) => figure.src || SHOW_FIGURE_PLACEHOLDERS)
+  if (figures.length === 0) return null
+  return (
+    <div className="grid gap-2.5 sm:grid-cols-2">
+      {figures.map((figure) =>
+        figure.src ? (
+          // Plain img: the screenshots are static files, shown at their own size.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img key={figure.key} src={figure.src} alt={t.figures[figure.key]} className="w-full rounded-lg ring-1 ring-rule" />
+        ) : (
+          <div key={figure.key} className="flex min-h-20 items-center gap-2 rounded-lg border border-dashed border-rule-strong bg-paper-2 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+            <ImageIcon className="h-4 w-4 shrink-0" />
+            {t.figure(t.figures[figure.key])}
+          </div>
+        ),
+      )}
+    </div>
+  )
+}
+
+/** Copies `text`, with the old way for browsers that refuse the clipboard API (http, older Safari). */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    const area = document.createElement("textarea")
+    area.value = text
+    area.setAttribute("readonly", "")
+    area.style.position = "fixed"
+    area.style.opacity = "0"
+    document.body.appendChild(area)
+    area.select()
+    let ok = false
+    try {
+      ok = document.execCommand("copy")
+    } catch {
+      ok = false
+    }
+    area.remove()
+    return ok
+  }
+}
+
+/** Step 2: the permissions as Feishu's batch import takes them, a copy button, and what each one is for. */
+function ImportPermissions({ guide }: { guide: Resource<FeishuSetupGuide> }) {
+  const t = useT().channels.feishu
+  const [copied, setCopied] = useState<"" | "ok" | "failed">("")
+  useEffect(() => {
+    if (copied !== "ok") return
+    const timer = setTimeout(() => setCopied(""), 2500)
+    return () => clearTimeout(timer)
+  }, [copied])
+  if (guide.error && !guide.data) {
+    return (
+      <div className="flex flex-wrap items-center gap-3 rounded-lg bg-coral-soft px-4 py-3 text-sm text-destructive">
+        {t.guideFailed}
+        <Button variant="secondary" size="sm" onClick={() => void guide.reload()}>
+          {t.retry}
+        </Button>
+      </div>
+    )
+  }
+  if (!guide.data) return <LoadingState />
+  const { scopes_import: text, permissions } = guide.data
+  return (
+    <>
+      <div className="overflow-hidden rounded-lg ring-1 ring-rule">
+        <div className="flex items-center justify-between gap-3 bg-paper-2 px-3 py-1.5">
+          <span className="text-xs font-medium text-muted-foreground">{t.importTitle}</span>
+          <Button variant="secondary" size="sm" onClick={async () => setCopied((await copyText(text)) ? "ok" : "failed")} disabled={!text}>
+            {copied === "ok" ? <Check /> : <Copy />}
+            {copied === "ok" ? t.copied : t.copy}
+          </Button>
+        </div>
+        <pre className="max-h-64 overflow-auto bg-raised px-3 py-2.5 font-mono text-[12px] leading-relaxed text-foreground">{text}</pre>
+      </div>
+      <p role="status" className="text-xs text-destructive empty:hidden">
+        {copied === "failed" ? t.copyFailed : ""}
+      </p>
+      {permissions.length > 0 && (
+        <div className="overflow-x-auto rounded-lg ring-1 ring-rule">
+          <table className="w-full min-w-[520px] text-left text-xs">
+            <thead className="bg-paper-2 text-muted-foreground">
+              <tr>
+                <th className="px-3 py-2 font-medium">{t.permissionHead.name}</th>
+                <th className="px-3 py-2 font-medium">{t.permissionHead.scope}</th>
+                <th className="px-3 py-2 font-medium">{t.permissionHead.need}</th>
+                <th className="px-3 py-2 font-medium">{t.permissionHead.why}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {permissions.map((p) => (
+                <tr key={p.scope} className="align-top">
+                  <td className="px-3 py-2 text-foreground">{p.name}</td>
+                  <td className="px-3 py-2 font-mono text-[11px] text-foreground">{p.scope}</td>
+                  <td className="whitespace-nowrap px-3 py-2 text-body">{p.optional ? t.optional : t.required}</td>
+                  <td className="px-3 py-2 text-body">{t.permissionWhy[p.scope] ?? p.why}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  )
+}
+
+/** Step 5: the event and callback to add, by the names the Feishu console shows. */
+function EventsTable({ guide }: { guide: Resource<FeishuSetupGuide> }) {
+  const t = useT().channels.feishu
+  if (!guide.data) return guide.error ? null : <LoadingState />
+  const rows = [...guide.data.events.map((e) => ({ ...e, where: t.eventWhere })), ...guide.data.callbacks.map((c) => ({ ...c, where: t.callbackWhere }))]
+  if (rows.length === 0) return null
+  return (
+    <div className="overflow-x-auto rounded-lg ring-1 ring-rule">
+      <table className="w-full min-w-[440px] text-left text-xs">
+        <thead className="bg-paper-2 text-muted-foreground">
+          <tr>
+            <th className="px-3 py-2 font-medium">{t.eventHead.where}</th>
+            <th className="px-3 py-2 font-medium">{t.eventHead.add}</th>
+            <th className="px-3 py-2 font-medium">{t.eventHead.key}</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {rows.map((row) => (
+            <tr key={row.key}>
+              <td className="px-3 py-2 text-body">{row.where}</td>
+              <td className="px-3 py-2 font-semibold text-foreground">{row.name}</td>
+              <td className="px-3 py-2 font-mono text-[11px] text-foreground">{row.key}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+const CHECK_ICON: Record<string, { icon: typeof Check; tone: string }> = {
+  ok: { icon: CircleCheck, tone: "text-success" },
+  fail: { icon: CircleX, tone: "text-destructive" },
+  warn: { icon: TriangleAlert, tone: "text-warning" },
+  unknown: { icon: CircleHelp, tone: "text-warning" },
+  skipped: { icon: CircleMinus, tone: "text-ink-4" },
+  manual: { icon: SquareCheck, tone: "text-sky-ink" },
+}
+const LABEL_TONE: Record<string, string> = {
+  ok: "bg-success-soft text-success",
+  fail: "bg-coral-soft text-destructive",
+  warn: "bg-warning-soft text-warning",
+  unknown: "bg-warning-soft text-warning",
+  skipped: "bg-paper-2 text-ink-3 ring-1 ring-rule",
+  manual: "bg-sky-soft text-sky-ink",
+}
+
+/** Scrolls the guide to a step, for the check's "see step n". */
+function goToStep(n: number) {
+  document.getElementById(`feishu-step-${n}`)?.scrollIntoView({ behavior: "smooth", block: "start" })
+}
+
+/** One check: what it is about, its state in words (a manual one says "please confirm", never "passed"), and what to do. */
+function CheckRow({ view }: { view: CheckView }) {
+  const t = useT().channels.feishu.check
+  const { icon: Icon, tone } = CHECK_ICON[view.status] ?? CHECK_ICON.unknown
+  const muted = view.status === "skipped"
+  return (
+    <li className="flex gap-3 px-4 py-3">
+      <Icon aria-hidden className={cn("mt-0.5 h-[18px] w-[18px] shrink-0", tone)} />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className={cn("text-sm font-semibold", muted ? "text-muted-foreground" : "text-foreground")}>{view.title}</span>
+          <span className={cn("rounded-md px-1.5 py-0.5 text-[11px] font-medium", LABEL_TONE[view.status] ?? LABEL_TONE.unknown)}>{view.label}</span>
+        </div>
+        <p className={cn("mt-0.5 text-sm leading-relaxed", muted ? "text-muted-foreground" : "text-body")}>{view.text}</p>
+        {(view.step || view.console || view.feishuCode > 0) && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+            {view.step && (
+              <button type="button" onClick={() => goToStep(view.step!)} className="cursor-pointer font-medium text-sky-ink hover:underline">
+                {t.seeStep(view.step)}
+              </button>
+            )}
+            {view.console && (
+              <a href={FEISHU_OPEN_PLATFORM} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-sky-ink hover:underline">
+                {t.goConsole}
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </a>
+            )}
+            {view.feishuCode > 0 && <span className="font-mono text-muted-foreground">{t.feishuCode(view.feishuCode)}</span>}
+          </div>
+        )}
+      </div>
+    </li>
+  )
+}
+
+/** The checks as a list, in the backend's order (the order of the steps). */
+function CheckList({ checks, connectionError, chatCount }: { checks: FeishuCheck[]; connectionError?: string; chatCount: number }) {
+  const words = useT().channels.feishu.check.words
+  return (
+    <ul className="divide-y divide-border rounded-lg bg-raised ring-1 ring-rule">
+      {checks.map((check) => (
+        <CheckRow key={check.id} view={describeCheck(check, words, { connectionError, chatCount })} />
+      ))}
+    </ul>
+  )
+}
+
+/** The line above the list: connected, or the one thing to do first. */
+function CheckSummary({ checks, ready }: { checks: FeishuCheck[]; ready: boolean }) {
+  const t = useT().channels.feishu.check
+  if (ready) {
+    return (
+      <p role="status" className="flex items-start gap-2 rounded-lg bg-success-soft px-4 py-3 text-sm font-semibold text-success">
+        <CircleCheck className="mt-0.5 h-4 w-4 shrink-0" />
+        {t.ready}
+      </p>
+    )
+  }
+  const first = firstProblem(checks)
+  const fails = checks.filter((c) => c.status === "fail").length
+  if (!first) return null
+  if (first.status !== "fail") return <p className="rounded-lg bg-warning-soft px-4 py-3 text-sm leading-relaxed text-foreground">{t.unknownOnly}</p>
+  const view = describeCheck(first, t.words, { chatCount: 0 })
+  return (
+    <div role="status" className="rounded-lg bg-coral-soft px-4 py-3 text-sm leading-relaxed text-foreground">
+      <p className="font-semibold text-destructive">{fails > 1 ? t.notReady(fails) : t.notReadyOne}</p>
+      <p className="mt-0.5">
+        <span className="font-semibold">{view.title}</span>
+        {t.colon}
+        {view.text}
+      </p>
+    </div>
+  )
+}
+
+/** The groups the bot is in, to pick one; a long list can be searched and scrolls on its own. */
+function ChatPicker({ chats, binding, busy, chosen, onChoose }: { chats: FeishuChat[]; binding: FeishuBinding; busy: boolean; chosen: string; onChoose: (chatId: string) => void }) {
+  const t = useT().channels.feishu
+  const [filter, setFilter] = useState("")
+  const active = binding.state === "active"
+  const query = filter.trim().toLowerCase()
+  const shown = query ? chats.filter((chat) => (chat.name || "").toLowerCase().includes(query) || chat.chat_id.toLowerCase().includes(query)) : chats
+  return (
+    <div className="space-y-2.5">
+      {chats.length > 8 && (
+        <div className="relative">
+          <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t.filterChats} aria-label={t.filterChats} className="pl-9" />
+        </div>
+      )}
+      {shown.length === 0 ? (
+        <p className="rounded-lg bg-paper-2 px-4 py-3 text-sm text-muted-foreground ring-1 ring-rule">{t.noMatch}</p>
+      ) : (
+        <ul className="max-h-80 divide-y divide-border overflow-y-auto rounded-lg bg-raised ring-1 ring-rule">
+          {shown.map((chat) => (
+            <li key={chat.chat_id} className="flex items-center justify-between gap-3 px-4 py-2.5">
+              <span className="min-w-0 truncate text-sm text-foreground">{chat.name || <span className="text-muted-foreground">{t.unnamed} · {chat.chat_id}</span>}</span>
+              {/* The bound group is ticked, unless Feishu now names it differently: choosing it again saves the new name (#60). */}
+              {active && isBoundChat(binding, chat) ? (
+                <Check className="h-4 w-4 shrink-0 text-success" />
+              ) : (
+                <Button variant="secondary" size="sm" className="shrink-0" onClick={() => onChoose(chat.chat_id)} disabled={busy} loading={busy && chosen === chat.chat_id}>
+                  {t.choose}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+/** The last check of the app on this page, and the app it was for. */
+type SetupState = { appId: string; checks: FeishuCheck[]; chats: FeishuChat[]; ready: boolean }
+
+/**
+ * Feishu, with the reader's own app (backend docs/feishu.md): a guide of seven steps; the two done on
+ * this page hold their own controls. Once the app is saved, the setup check sits above the guide: each
+ * step passed or not, what to do about it, "check again", and, when all passed, the groups to pick from
+ * the same answer (#193). Connected, it shows the group, a sentence to try, and the steps folded away.
  */
 function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: (binding: FeishuBinding) => void }) {
   const tc = useT().channels
   const t = tc.feishu
   const b = binding
   const active = Boolean(b.bound && b.state === "active")
+  const loadGuide = useCallback(() => getFeishuSetupGuide(), [])
+  const guide = useResource<FeishuSetupGuide>(loadGuide)
   const [picking, setPicking] = useState(false)
   const [showSteps, setShowSteps] = useState(false)
-  // The groups the bot is in: asked for while a group has to be picked (an app without one, or changing it).
-  const wantsChats = Boolean(b.bound) && (!active || picking)
+  // Changing the group of a connected app asks for the groups the bot is in now.
+  const wantsChats = active && picking
   const loadChatList = useCallback(() => listFeishuChats(), [])
   const chatsResource = useResource<FeishuChat[]>(wantsChats ? loadChatList : null)
-  const chats = wantsChats ? chatsResource.data : null
+  const [setup, setSetup] = useState<SetupState | null>(null)
+  // The credentials check of a refused save (BAD_CREDENTIALS): nothing was saved, the form stays.
+  const [refused, setRefused] = useState<FeishuCheck[]>([])
   const [appId, setAppId] = useState("")
   const [secret, setSecret] = useState("")
-  const [busy, setBusy] = useState<"" | "save" | "chats" | "choose" | "test" | "unbind">("")
+  const [busy, setBusy] = useState<"" | "save" | "check" | "choose" | "test" | "unbind">("")
   const [chosen, setChosen] = useState("")
   const [message, setMessage] = useState("")
   const [failure, setFailure] = useState<unknown>(null)
@@ -146,29 +468,79 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
   const [confirming, setConfirming] = useState(false)
   // Bumped on a failed save, so the form scrolls to the problem and puts the cursor there.
   const [failed, setFailed] = useState(0)
+  // Bumped when a save or check answers, so the page shows the check.
+  const [checked, setChecked] = useState(0)
+  // An answer that arrives after the panel is gone (another page, another account) changes nothing.
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+  const busyRef = useRef(false)
 
-  const fail = (error: unknown) => {
-    const code = feishuErrorCode(error)
-    if (code) setMessage(t.errors[code] ?? t.errors.FEISHU_ERROR)
+  // Only the check of the app saved now counts (another app was saved in between, or the app was disconnected).
+  const shown = setup && b.bound && setup.appId === b.app_id ? setup : null
+
+  const fail = (error: unknown, when: "save" | "check" | "other") => {
+    const text = feishuErrorMessage(error, t, when)
+    if (text) setMessage(text)
     else setFailure(error)
     setFailed((n) => n + 1)
   }
-  const start = (what: typeof busy) => {
+  const act = async (what: Exclude<typeof busy, "">, action: () => Promise<void>, when: "save" | "check" | "other" = "other") => {
+    // One action at a time, also against a second click before the button turns busy.
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(what)
     setMessage("")
     setFailure(null)
     setTested(false)
-  }
-  const act = async (what: typeof busy, action: () => Promise<void>) => {
-    start(what)
     try {
       await action()
     } catch (error) {
-      fail(error)
+      if (alive.current) fail(error, when)
     } finally {
-      setBusy("")
+      busyRef.current = false
+      if (alive.current) setBusy("")
     }
   }
+
+  const applySetup = (result: FeishuSetupResult) => {
+    if (!alive.current) return
+    setSetup({ appId: result.binding.app_id ?? "", checks: result.checks, chats: result.chats, ready: result.ready })
+    onChange(result.binding)
+    setChecked((n) => n + 1)
+  }
+
+  const recheck = () =>
+    void act(
+      "check",
+      async () => {
+        try {
+          applySetup(await recheckFeishu())
+        } catch (error) {
+          // Disconnected meanwhile (another tab): back to the form.
+          if (feishuErrorCode(error) === "NOT_BOUND" && alive.current) {
+            setSetup(null)
+            onChange({ bound: false })
+          }
+          throw error
+        }
+      },
+      "check",
+    )
+
+  // A saved app without a group, opened again: check it at once, so the page tells what is left.
+  const autoChecked = useRef("")
+  useEffect(() => {
+    if (!b.bound || active || shown || !b.app_id || autoChecked.current === b.app_id) return
+    autoChecked.current = b.app_id
+    recheck()
+    // Once per app; recheck reads the latest state itself.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [b.bound, b.app_id, active, shown])
 
   useEffect(() => {
     if (failed === 0) return
@@ -178,30 +550,62 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [failed])
 
+  useEffect(() => {
+    if (checked === 0) return
+    document.getElementById("feishu-check")?.scrollIntoView({ behavior: "smooth", block: "start" })
+  }, [checked])
+
   const save = (event: FormEvent) => {
     event.preventDefault()
+    if (busyRef.current) return
+    setRefused([])
     if (!appId.trim() || !secret.trim()) {
       setMessage(t.errors.required)
       setFailure(null)
       setFailed((n) => n + 1)
       return
     }
-    void act("save", async () => {
-      onChange((await saveFeishuApp(appId.trim(), secret.trim())).binding)
-      setSecret("")
-    })
+    void act(
+      "save",
+      async () => {
+        try {
+          const result = await saveFeishuApp(appId.trim(), secret.trim())
+          if (!alive.current) return
+          setSecret("")
+          // This app was just checked: opening it again later checks it then.
+          autoChecked.current = result.binding.app_id ?? ""
+          applySetup(result)
+        } catch (error) {
+          const checks = refusedChecks(error)
+          // Wrong credentials: the check says it, in the same words as the others.
+          if (checks.length > 0 && alive.current) {
+            setRefused(checks)
+            setFailed((n) => n + 1)
+            return
+          }
+          throw error
+        }
+      },
+      "save",
+    )
   }
   const choose = (chatId: string) => {
     setChosen(chatId)
     void act("choose", async () => {
-      onChange(await chooseFeishuChat(chatId))
+      const next = await chooseFeishuChat(chatId)
+      if (!alive.current) return
+      onChange(next)
       setPicking(false)
     })
   }
   const unbind = () =>
     void act("unbind", async () => {
       await unbindFeishu()
+      if (!alive.current) return
       onChange({ bound: false })
+      setSetup(null)
+      setRefused([])
+      autoChecked.current = ""
       setPicking(false)
       setConfirming(false)
       setAppId("")
@@ -230,7 +634,7 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
               *
             </span>
           </span>
-          <input id="feishu-app-id" className={cn(inputStyles, "font-mono")} value={appId} onChange={(e) => setAppId(e.target.value)} placeholder="cli_a1b2c3d4e5f6" autoComplete="off" spellCheck={false} aria-required />
+          <Input id="feishu-app-id" className="font-mono" value={appId} onChange={(e) => setAppId(e.target.value)} placeholder="cli_a1b2c3d4e5f6" autoComplete="off" spellCheck={false} aria-required />
         </label>
         <label className="block space-y-1.5">
           <span className="block text-xs text-muted-foreground">
@@ -239,56 +643,73 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
               *
             </span>
           </span>
-          <input id="feishu-app-secret" type="password" className={cn(inputStyles, "font-mono")} value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" spellCheck={false} aria-required />
+          <Input id="feishu-app-secret" type="password" className="font-mono" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" spellCheck={false} aria-required />
         </label>
       </div>
       <p className="text-xs text-muted-foreground">{t.secretNote}</p>
+      {refused.length > 0 && busy !== "save" && <CheckList checks={refused} chatCount={0} />}
       {problem}
-      <button type="submit" disabled={busy !== ""} className={cn(buttonStyles.primary, "h-10")}>
-        {busy === "save" && <Loader2 className="h-4 w-4 animate-spin" />}
+      <Button type="submit" loading={busy === "save"}>
         {busy === "save" ? t.saving : t.save}
-      </button>
+      </Button>
+      {busy === "save" && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {t.check.checking}
+        </p>
+      )}
     </form>
   )
 
-  const chatList = !b.bound ? (
-    <p className="rounded-lg bg-paper-2 px-4 py-3 text-sm leading-relaxed text-muted-foreground ring-1 ring-rule">{t.waitingApp}</p>
-  ) : (
-    <div className="space-y-3">
+  // The setup check of a saved app without a group: above the guide, since it says which step is left.
+  const checkPanel = b.bound && !active && (
+    <section id="feishu-check" aria-labelledby="feishu-check-title" aria-busy={busy === "check"} className="scroll-mt-24 space-y-3.5 rounded-xl bg-paper-2 p-4 ring-1 ring-rule sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">{t.pickText}</p>
-        <button type="button" onClick={() => void act("chats", () => chatsResource.reload())} disabled={busy !== ""} className={cn(buttonStyles.ghost, "h-8 px-2.5")}>
-          {busy === "chats" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-          {t.refresh}
-        </button>
+        <div className="min-w-0 flex-1">
+          <h3 id="feishu-check-title" className="text-base font-semibold text-foreground">
+            {t.check.title}
+          </h3>
+          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+            {t.app} <span className="font-mono">{b.app_id}</span>
+            {shown ? null : ` · ${t.check.notChecked}`}
+          </p>
+        </div>
+        <Button variant="secondary" size="sm" onClick={recheck} loading={busy === "check"} disabled={busy !== "" && busy !== "check"}>
+          <RefreshCw />
+          {t.check.recheck}
+        </Button>
       </div>
-      {chatsResource.error ? (
-        <ErrorState error={chatsResource.error} onRetry={() => void chatsResource.reload()} />
-      ) : chats === null ? (
-        <LoadingState />
-      ) : chats.length === 0 ? (
-        <p className="rounded-lg bg-paper-2 px-4 py-3 text-sm leading-relaxed text-body ring-1 ring-rule">{t.noChats}</p>
-      ) : (
-        <ul className="divide-y divide-border rounded-lg ring-1 ring-rule">
-          {chats.map((chat) => (
-            <li key={chat.chat_id} className="flex items-center justify-between gap-3 px-4 py-2.5">
-              <span className="min-w-0 truncate text-sm text-foreground">{chat.name || chat.chat_id}</span>
-              {/* The bound group is ticked, unless Feishu now names it differently: choosing it again saves the new name (#60). */}
-              {active && isBoundChat(b, chat) ? (
-                <Check className="h-4 w-4 shrink-0 text-success" />
-              ) : (
-                <button type="button" onClick={() => choose(chat.chat_id)} disabled={busy !== ""} className={cn(buttonStyles.secondary, "h-8 shrink-0")}>
-                  {busy === "choose" && chosen === chat.chat_id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                  {t.choose}
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
+      {busy === "check" && (
+        <p role="status" className="flex items-center gap-2 text-sm text-body">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          {t.check.checking}
+        </p>
       )}
-      {b.bound && problem}
-    </div>
+      {shown && (
+        <>
+          <CheckSummary checks={shown.checks} ready={shown.ready} />
+          {shown.ready && (
+            <div className="space-y-2">
+              <p className="text-sm font-semibold text-foreground">{t.pickTitle}</p>
+              {shown.chats.length > 0 ? (
+                <ChatPicker chats={shown.chats} binding={b} busy={busy !== ""} chosen={chosen} onChoose={choose} />
+              ) : (
+                <p className="rounded-lg bg-raised px-4 py-3 text-sm leading-relaxed text-body ring-1 ring-rule">{t.check.words.texts["chats:fail:no_chats"]}</p>
+              )}
+            </div>
+          )}
+          {shown.checks.length > 0 && <CheckList checks={shown.checks} connectionError={b.connection_error} chatCount={shown.chats.length} />}
+        </>
+      )}
+      {problem}
+    </section>
   )
+
+  const states: Record<number, StepState> = shown ? stepStates(shown.checks) : {}
+  const stepState = (n: number): StepState => {
+    if (active) return "done"
+    if (n === FEISHU_STEP.credentials) return b.bound ? "done" : refused.some((c) => c.status === "fail") ? "problem" : "open"
+    return states[n] ?? "open"
+  }
 
   const steps = (
     <section aria-labelledby="feishu-steps-title">
@@ -301,31 +722,36 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
         <ArrowUpRight className="h-4 w-4" />
       </a>
       <ol className="mt-6">
-        {t.steps.map((step, i) => (
-          <Step key={step.title} n={i + 1} last={i === t.steps.length - 1} done={i < 3 ? Boolean(b.bound) : active} where={step.where} title={step.title} points={step.points}>
-            {i === 1 && (
-              <ul className="flex flex-wrap gap-1.5">
-                {t.permissions.map((permission) => (
-                  <li key={permission} className="rounded-md bg-paper-2 px-1.5 py-0.5 font-mono text-[11px] text-foreground ring-1 ring-rule">
-                    {permission}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {i === 2 && credentials}
-            {i === 4 && !active && chatList}
-          </Step>
-        ))}
+        {t.steps.map((step, i) => {
+          const n = i + 1
+          return (
+            <Step key={step.title} n={n} last={n === t.steps.length} state={stepState(n)} where={step.where} title={step.title} points={step.points} important={"important" in step ? step.important : undefined}>
+              {n === FEISHU_STEP.scopes && <ImportPermissions guide={guide} />}
+              {n === FEISHU_STEP.credentials && credentials}
+              {n === FEISHU_STEP.events && <EventsTable guide={guide} />}
+              <Figures step={n} />
+              {n === FEISHU_STEP.pick && !active && !b.bound && <p className="rounded-lg bg-paper-2 px-4 py-3 text-sm leading-relaxed text-muted-foreground ring-1 ring-rule">{t.waitingApp}</p>}
+            </Step>
+          )
+        })}
       </ol>
     </section>
   )
 
-  const status = active ? <Status tone="on">{tc.connected}</Status> : b.bound ? <Status tone="half">{tc.needsGroup}</Status> : <Status tone="off">{tc.notConnected}</Status>
+  const status = active ? (
+    <Status tone="on">{tc.connected}</Status>
+  ) : shown?.ready ? (
+    <Status tone="on">{tc.connectedPickGroup}</Status>
+  ) : b.bound ? (
+    <Status tone="half">{tc.setupUnfinished}</Status>
+  ) : (
+    <Status tone="off">{tc.notConnected}</Status>
+  )
 
   return (
     <div className="space-y-6">
       <PanelHead title={t.title} text={t.text} status={status} />
-      {b.connected === false && <p className="rounded-lg bg-warning-soft px-4 py-3 text-sm leading-relaxed text-body">{b.connection_error || t.offline}</p>}
+      {active && b.connected === false && <p className="rounded-lg bg-warning-soft px-4 py-3 text-sm leading-relaxed text-body">{b.connection_error || t.offline}</p>}
 
       {active ? (
         <>
@@ -342,36 +768,62 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
           <p className="-mt-3 text-xs leading-relaxed text-muted-foreground">{t.groupNote}</p>
           {picking && (
             <div className="space-y-2">
-              <p className="text-sm font-semibold text-foreground">{t.pickTitle}</p>
-              {chatList}
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <p className="text-sm font-semibold text-foreground">{t.pickTitle}</p>
+                <Button variant="quiet" size="sm" onClick={() => void chatsResource.reload()} disabled={busy !== "" || chatsResource.loading}>
+                  <RefreshCw />
+                  {t.refresh}
+                </Button>
+              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">{t.pickText}</p>
+              {chatsResource.error ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {feishuErrorMessage(chatsResource.error, t, "other") ?? <ApiErrorNotice error={chatsResource.error} onRetry={() => void chatsResource.reload()} />}
+                </p>
+              ) : !chatsResource.data ? (
+                <LoadingState />
+              ) : chatsResource.data.length === 0 ? (
+                <p className="rounded-lg bg-paper-2 px-4 py-3 text-sm leading-relaxed text-body ring-1 ring-rule">{t.noChats}</p>
+              ) : (
+                <ChatPicker chats={chatsResource.data} binding={b} busy={busy !== ""} chosen={chosen} onChoose={choose} />
+              )}
             </div>
           )}
-          {!picking && problem}
+          {problem}
           {confirming ? (
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm text-body">{t.unbindConfirm}</span>
-              <button type="button" onClick={unbind} disabled={busy !== ""} className={cn(buttonStyles.secondary, "h-8 text-destructive")}>
-                {busy === "unbind" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <Button variant="secondary" size="sm" className="text-destructive" onClick={unbind} loading={busy === "unbind"} disabled={busy !== ""}>
                 {t.unbind}
-              </button>
-              <button type="button" onClick={() => setConfirming(false)} disabled={busy !== ""} className={cn(buttonStyles.ghost, "h-8")}>
+              </Button>
+              <Button variant="quiet" size="sm" onClick={() => setConfirming(false)} disabled={busy !== ""}>
                 {t.cancel}
-              </button>
+              </Button>
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={() => void act("test", async () => { await testFeishu(); setTested(true) })} disabled={busy !== ""} className={cn(buttonStyles.secondary, "h-9")}>
-                {busy === "test" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  void act("test", async () => {
+                    await testFeishu()
+                    if (alive.current) setTested(true)
+                  })
+                }
+                loading={busy === "test"}
+                disabled={busy !== ""}
+              >
+                <Send />
                 {t.test}
-              </button>
+              </Button>
               {!picking && (
-                <button type="button" onClick={() => setPicking(true)} disabled={busy !== ""} className={cn(buttonStyles.secondary, "h-9")}>
+                <Button variant="secondary" onClick={() => setPicking(true)} disabled={busy !== ""}>
                   {t.changeGroup}
-                </button>
+                </Button>
               )}
-              <button type="button" onClick={() => setConfirming(true)} disabled={busy !== ""} className={cn(buttonStyles.ghost, "h-9")}>
+              <Button variant="quiet" onClick={() => setConfirming(true)} disabled={busy !== ""}>
                 {t.unbind}
-              </button>
+              </Button>
               {tested && (
                 <p role="status" className="inline-flex items-center gap-1 text-sm text-success">
                   <Check className="h-4 w-4" />
@@ -391,25 +843,25 @@ function FeishuPanel({ binding, onChange }: { binding: FeishuBinding; onChange: 
         </>
       ) : (
         <>
-          <FeishuAbilities />
+          {checkPanel}
+          {!b.bound && <FeishuAbilities />}
           <div className="border-t border-border pt-6">{steps}</div>
           {b.bound && (
             <div className="border-t border-border pt-5">
               {confirming ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm text-body">{t.unbindConfirm}</span>
-                  <button type="button" onClick={unbind} disabled={busy !== ""} className={cn(buttonStyles.secondary, "h-8 text-destructive")}>
-                    {busy === "unbind" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <Button variant="secondary" size="sm" className="text-destructive" onClick={unbind} loading={busy === "unbind"} disabled={busy !== ""}>
                     {t.unbind}
-                  </button>
-                  <button type="button" onClick={() => setConfirming(false)} disabled={busy !== ""} className={cn(buttonStyles.ghost, "h-8")}>
+                  </Button>
+                  <Button variant="quiet" size="sm" onClick={() => setConfirming(false)} disabled={busy !== ""}>
                     {t.cancel}
-                  </button>
+                  </Button>
                 </div>
               ) : (
-                <button type="button" onClick={() => setConfirming(true)} disabled={busy !== ""} className={cn(buttonStyles.ghost, "-ml-3 h-9")}>
+                <Button variant="quiet" className="-ml-3" onClick={() => setConfirming(true)} disabled={busy !== ""}>
                   {t.unbind}
-                </button>
+                </Button>
               )}
             </div>
           )}
@@ -440,8 +892,12 @@ function Channels() {
   const t = useT().channels
   const load = useCallback(() => getFeishuBinding(), [])
   const loaded = useResource(load)
-  const [changed, setChanged] = useState<FeishuBinding | null>(null)
-  const feishu = changed ?? loaded.data
+  // A change made on this page belongs to the account that made it: another account starts from its own binding.
+  const { session } = useAccount()
+  const owner = session?.token ?? ""
+  const [changed, setChanged] = useState<{ owner: string; binding: FeishuBinding } | null>(null)
+  const feishu = (changed?.owner === owner ? changed.binding : null) ?? loaded.data
+  const setFeishu = useCallback((binding: FeishuBinding) => setChanged({ owner, binding }), [owner])
   const [tab, setTab] = useState<ChannelId>("feishu")
   const feishuTone: Tone = feishu?.bound ? (feishu.state === "active" ? "on" : "half") : "off"
   const tabs: { id: ChannelId; label: string; icon: typeof Mail; tone: Tone }[] = [
@@ -484,7 +940,7 @@ function Channels() {
         ) : !feishu ? (
           <LoadingState />
         ) : (
-          <FeishuPanel binding={feishu} onChange={setChanged} />
+          <FeishuPanel key={owner} binding={feishu} onChange={setFeishu} />
         )}
       </section>
 

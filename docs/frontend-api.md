@@ -346,14 +346,27 @@
 
 | 方法 | 地址 | 用途 | 状态 |
 |---|---|---|---|
+| GET | `/feishu/setup` | 引导页内容：权限批量导入 JSON（`scopes_import`）、权限表、事件、回调 | 新增（后端 #193，PR #199） |
 | GET | `/feishu/binding` | 飞书连接状态 | 已有 |
-| PUT | `/feishu/binding` | 保存应用，入参 `{ app_id, app_secret }` | 已有 |
-| GET | `/feishu/chats` | 机器人所在的群 | 已有 |
+| PUT | `/feishu/binding` | 保存应用，入参 `{ app_id, app_secret }`；返回 `{ binding, chats, checks, ready }` | 返回改了（#193） |
+| POST | `/feishu/binding/check` | 重新检查（不用 Secret），返回同上 | 新增（#193） |
+| GET | `/feishu/chats` | 机器人所在的群（只在「换一个群」时用） | 已有 |
 | PUT | `/feishu/binding/chat` | 选群，入参 `{ chat_id }` | 已有 |
 | POST | `/feishu/binding/test` | 发一张测试卡片 | 已有 |
 | DELETE | `/feishu/binding` | 断开 | 已有 |
 
-前端读的字段：`bound`、`app_id`、`state`（`pending` / `active`）、`chat_id`、`chat_name`、`connected`、`connection_error`。错误码 `BAD_CREDENTIALS`、`APP_TAKEN`、`CHAT_NOT_FOUND`、`NOT_BOUND`、`INVALID`、`FEISHU_ERROR` 前端各有提示。这部分按 `docs/feishu.md` 写的，没有新要求。
+前端读的字段：`bound`、`app_id`、`state`（`pending` / `active`）、`chat_id`、`chat_name`、`connected`、`connection_error`。按后端 `docs/feishu.md` 写，接口调用和字段名都集中在 `lib/api/channels.ts`，字段改名只改那里。
+
+**接入检查（#193）**：保存和重新检查都返回 `checks`（每项 `{id, status, reason?, missing_scopes?, feishu_code?}`，顺序 credentials → bot → scopes → published → connection → events → callbacks → chats）和 `ready`。
+
+- 保存成功后直接用返回里的 `binding` 和 `chats`，不再调 `GET /feishu/chats`。`ready: true` 时马上显示「已连接」并列出 `chats` 让用户选群。
+- 每项的文字由前端按 `id` + `status` + `reason` 定（`lib/feishu-checks.ts`，文字在 `lib/i18n/channels.ts` 的 `feishu.check.words`）；不认识的 reason 或 status 按 status 显示通用文字，不报错。`manual`（事件、回调）显示「请自己确认」，不算通过。
+- 页面打开时，已保存但还没选群的应用会自动重新检查一次。
+- 凭证不对：400 `BAD_CREDENTIALS`，`data.checks` 里只有 credentials 一项，前端显示在表单下面，不保存。
+
+错误码 `BAD_CREDENTIALS`、`APP_TAKEN`、`CHAT_NOT_FOUND`、`NOT_BOUND`、`INVALID`、`SECRET_UNREADABLE`、`FEISHU_ERROR`（502，带 `feishu_code`，可能带 `reason`：`not_published` / `app_disabled` / `not_enabled` / `missing`，前端按 reason 说是哪步没做）、`FEISHU_UNAVAILABLE`（502，连不上飞书）前端各有提示。网关超时（504）显示「飞书太久没有回应」。
+
+示例模式（`NEXT_PUBLIC_DEMO_MODE=true`）下由 App ID 决定飞书怎么回答，见 `lib/data/feishu-setup.ts`：含 `unpub` 没发布、`scope` 缺权限、`nochat` 没进群、`timeout` 连不上飞书、`many` 在 40 个群里；不以 `cli_` 开头或 Secret 少于 8 位算凭证错。「重新检查」会往下走一步。
 
 邮件发到登录邮箱，前端没有调用任何接口。
 
