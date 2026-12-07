@@ -10,6 +10,7 @@ import { localizedHref } from "@/lib/i18n"
 import { ActionList } from "./action-list"
 import { MentionCard } from "./mention-card"
 import { VerdictBadge } from "./word-row"
+import { trendKeywordOf, trendView } from "@/lib/data/trend-line"
 
 const TONE: Record<ReportScore["tone"], string> = {
   good: "bg-success",
@@ -144,21 +145,39 @@ function MetricGrid({ metrics }: { metrics: { label: string; value: string; note
   )
 }
 
-/** Missing points (null) are skipped; the line joins the ones around them. */
-function Sparkline({ data }: { data: (number | null)[] }) {
-  const known = data.filter((v): v is number => v !== null)
-  if (known.length < 2) return null
-  const max = Math.max(...known)
-  const min = Math.min(...known)
-  const points = data
-    .map((v, i) => (v === null ? null : `${(i / (data.length - 1)) * 100},${38 - ((v - min) / Math.max(1, max - min)) * 34}`))
-    .filter((point) => point !== null)
-    .join(" ")
+/**
+ * The market's trend line (backend #189): a day with no data (null) breaks the line there, instead of
+ * being bridged or drawn as 0. Too few days with data: a sentence instead of a misleading line.
+ */
+function TrendChart({ data, keyword, className }: { data: (number | null)[]; keyword: string | null; className?: string }) {
+  const t = useT().report
+  const view = trendView(data)
+  if (view.kind === "none") return null
+  const title = keyword ? t.trend30For(keyword) : t.trend30
   return (
-    <svg viewBox="0 0 100 40" preserveAspectRatio="none" className="h-20 w-full" aria-hidden>
-      <polygon points={`0,40 ${points} 100,40`} className="fill-primary/10" />
-      <polyline points={points} fill="none" strokeWidth="2" className="stroke-primary" vectorEffect="non-scaling-stroke" />
-    </svg>
+    <div className={cn("rounded-xl border border-border bg-card px-4 pb-2 pt-3", className)}>
+      <p className="text-xs text-muted-foreground">{title}</p>
+      {view.kind === "sparse" ? (
+        <p className="py-4 text-sm leading-relaxed text-muted-foreground">{view.known === 0 ? t.trendEmpty : t.trendSparse(view.known, view.total)}</p>
+      ) : (
+        <>
+          <svg viewBox="0 0 100 40" preserveAspectRatio="none" className="h-20 w-full" aria-hidden>
+            {view.segments.map((run, i) =>
+              run.length === 1 ? (
+                // One day alone between gaps: a dot (a zero-length round-capped stroke).
+                <path key={i} d={`M${run[0]} h0.01`} fill="none" strokeWidth="4" strokeLinecap="round" className="stroke-primary" vectorEffect="non-scaling-stroke" />
+              ) : (
+                <g key={i}>
+                  <polygon points={`${run[0].split(",")[0]},40 ${run.join(" ")} ${run[run.length - 1].split(",")[0]},40`} className="fill-primary/10" />
+                  <polyline points={run.join(" ")} fill="none" strokeWidth="2" strokeLinejoin="round" className="stroke-primary" vectorEffect="non-scaling-stroke" />
+                </g>
+              ),
+            )}
+          </svg>
+          {view.gaps && <p className="pb-1 text-[11px] text-faint">{t.trendGaps}</p>}
+        </>
+      )}
+    </div>
   )
 }
 
@@ -392,7 +411,8 @@ function ProductReportBody({ report, shared }: { report: ProductReport; shared: 
 function MarketReportBody({ report, shared }: { report: MarketReport; shared: boolean }) {
   const t = useT().report
   const metrics = report.metrics.filter((metric) => !isMissing(metric.value))
-  const hasTrend = report.trend.filter((point) => point !== null).length >= 2
+  // The chart says itself when the days came back empty; only a report with no trend at all lists it as not found.
+  const hasTrend = trendView(report.trend).kind !== "none"
   const players = shared ? report.players.slice(0, 2) : report.players
   const complaints = report.complaints ?? []
   const rising = report.rising.filter((row) => !isMissing(row.growth) || row.volume !== null || row.kd !== null)
@@ -407,12 +427,7 @@ function MarketReportBody({ report, shared }: { report: MarketReport; shared: bo
       {(metrics.length > 0 || hasTrend) && (
         <Section title={t.metrics}>
           <MetricGrid metrics={metrics} />
-          {hasTrend && (
-            <div className={cn("rounded-xl border border-border bg-card px-4 pb-2 pt-3", metrics.length > 0 && "mt-3")}>
-              <p className="text-xs text-muted-foreground">{t.trend30}</p>
-              <Sparkline data={report.trend} />
-            </div>
-          )}
+          {hasTrend && <TrendChart data={report.trend} keyword={trendKeywordOf(report.trendKeyword)} className={cn(metrics.length > 0 && "mt-3")} />}
         </Section>
       )}
       {players.length > 0 && (

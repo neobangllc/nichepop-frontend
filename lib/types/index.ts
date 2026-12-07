@@ -529,8 +529,10 @@ export interface MarketReport {
   createdAt: string
   headline: string
   metrics: { label: string; value: string; note: string }[]
-  /** Interest over time, oldest first; null for a missing point. */
+  /** Interest over time, one point a day, oldest first; null for a day with no data (backend #189). */
   trend: (number | null)[]
+  /** The search word the trend line is for (backend #200); absent on older reports. */
+  trendKeyword?: string
   players: CompetitorRow[]
   rising: { keyword: string; growth: string; volume: number | null; kd: number | null }[]
   /** What people say about the current solutions, close to their words. Not in the backend's market schema yet: absent until it is. */
