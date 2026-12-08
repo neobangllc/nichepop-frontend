@@ -143,7 +143,7 @@ export function BillingHistory({ token, revision = 0, invoicesEnabled = true, un
       {hasUnpaid && (
         <div className="px-5 pb-3">
           <Notice>
-            <p>{t.unpaidNote}</p>
+            <p>{unpaidAction ? t.unpaidNote : t.unpaidNoteNoAction}</p>
             {unpaidAction && <div className="mt-1.5">{unpaidAction}</div>}
           </Notice>
         </div>

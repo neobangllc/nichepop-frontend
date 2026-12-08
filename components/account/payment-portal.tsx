@@ -54,9 +54,19 @@ export function PaymentPortalButton({
     setFailure(null)
     try {
       const { url } = await createBillingPortalSession(token, `${appEnv.appUrl}/billing`)
-      if (current !== attempt.current || readSession()?.token !== token) return
-      const target = new URL(url)
-      if (target.protocol !== "https:") throw new Error("billing portal returned a non-https URL")
+      if (current !== attempt.current) return
+      if (readSession()?.token !== token) {
+        setBusy(false)
+        return
+      }
+      // A missing or malformed URL is the backend's fault, not the connection's (URL throws a TypeError).
+      let target: URL | null = null
+      try {
+        target = new URL(url)
+      } catch {
+        target = null
+      }
+      if (target?.protocol !== "https:") throw new Error("billing portal returned no https URL")
       window.location.href = target.href
     } catch (error) {
       if (current !== attempt.current) return
@@ -70,8 +80,8 @@ export function PaymentPortalButton({
   return (
     <div className={cn("space-y-2", className)}>
       {tone === "link" ? (
-        <button type="button" className="font-medium text-primary hover:text-primary-hover disabled:opacity-60" disabled={busy} onClick={() => void open()}>
-          {text} →
+        <button type="button" className="font-medium text-primary hover:text-primary-hover disabled:opacity-60" disabled={busy} aria-busy={busy} onClick={() => void open()}>
+          {text} <span aria-hidden="true">→</span>
         </button>
       ) : (
         <button type="button" className={tone === "primary" ? buttonStyles.primary : buttonStyles.secondary} disabled={busy} aria-busy={busy} onClick={() => void open()}>

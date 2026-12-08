@@ -167,6 +167,14 @@ export default function BillingPage() {
     }
   }, [revalidateMembership, revalidateCredits, revalidateGrants, sessionToken, billingReady, loadBillingState])
   usePageReturn(updateOnReturn)
+  // Back from Stripe's portal may restore this page from the browser's cache: read billing again (the card may have changed).
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) updateOnReturn()
+    }
+    window.addEventListener("pageshow", restored)
+    return () => window.removeEventListener("pageshow", restored)
+  }, [updateOnReturn])
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -392,8 +400,10 @@ export default function BillingPage() {
     if (subscriptionState.status === "error" || billingDisabled) return <button type="button" className={buttonStyles.secondary} disabled>{t.planUnavailable}</button>
     if (upgradeLoading) return <button type="button" className={buttonStyles.primary} disabled>{pick(billingText.loading)}</button>
     const label = pick(billingPrimaryText(upgradeAction))
-    if (baseActionDisabled) return <button type="button" className={buttonStyles.primary} disabled>{label}</button>
-    return <Link className={buttonStyles.primary} href={pricingHref}>{label}</Link>
+    // While a payment is due, paying is the main action, not changing plans.
+    const style = attention ? buttonStyles.secondary : buttonStyles.primary
+    if (baseActionDisabled) return <button type="button" className={style} disabled>{label}</button>
+    return <Link className={style} href={pricingHref}>{label}</Link>
   }
 
   // /usage's trialing (backend #205) stays true for a trial set to cancel, whose status reads canceling.
@@ -426,9 +436,13 @@ export default function BillingPage() {
   const portalAvailable = billingReady && !billingDisabled && subscriptionState.status === "ready" && hasBillingCustomer(subscription)
   const attention = subscriptionState.status === "ready" ? paymentAttention(subscription) : null
   // While a renewal is overdue, membership reads free: name the plan subscribed to, not "Free".
-  const duePlan = attention === "overdue" ? paymentDuePlan(subscription) : ""
+  // An administrator-granted plan still applies while the subscription is overdue: then the account is not on the free plan.
+  const membershipPlan = membership.data?.active ? membership.data.plan.trim().toLowerCase() : "free"
+  const overdueOnFree = attention === "overdue" && (!membershipPlan || membershipPlan === "free")
+  const duePlan = overdueOnFree ? paymentDuePlan(subscription) : ""
   const shownPlan = duePlan || membership.data?.plan || subscription?.plan
-  const pendingInvoiceURL = attention === "pending" ? stripeInvoiceURL(subscription?.pending_payment?.invoice_url) : null
+  // Stripe's hosted invoice page, when the API gives one: the open invoice can be paid there directly.
+  const dueInvoiceURL = attention ? stripeInvoiceURL(subscription?.pending_payment?.invoice_url) : null
   const card = subscription?.payment_method?.last4 ? subscription.payment_method : null
 
   return (
@@ -457,18 +471,24 @@ export default function BillingPage() {
 
       <AccountGate>
         {attention && (
-          <div id="payment-attention" role="alert" className="rounded-xl border border-destructive/30 bg-danger-soft px-4 py-4 text-sm">
-            <h2 className="text-base font-semibold text-foreground">{attention === "overdue" ? tp.overdueTitle : tp.pendingTitle}</h2>
+          <section
+            id="payment-attention"
+            aria-labelledby="payment-attention-title"
+            className={cn("rounded-xl border px-4 py-4 text-sm", attention === "overdue" ? "border-destructive/30 bg-danger-soft" : "border-rule bg-paper-2")}
+          >
+            <h2 id="payment-attention-title" className="text-base font-semibold text-foreground">{attention === "overdue" ? tp.overdueTitle : tp.pendingTitle}</h2>
             <p className="mt-1 text-body">
-              {attention === "pending" ? tp.pendingText : duePlan ? tp.overdueText(planName(duePlan)) : tp.overdueTextNoPlan}
+              {attention === "pending" ? tp.pendingText : !overdueOnFree ? tp.overdueTextKept : duePlan ? tp.overdueText(planName(duePlan)) : tp.overdueTextNoPlan}
             </p>
             <div className="mt-3 flex flex-wrap items-start gap-2">
-              {pendingInvoiceURL && (
-                <a className={buttonStyles.primary} href={pendingInvoiceURL} target="_blank" rel="noopener noreferrer">{tp.payInvoice}</a>
+              {portalAvailable && <PaymentPortalButton key={sessionToken} token={sessionToken} label={tp.update} tone="primary" />}
+              {dueInvoiceURL && (
+                <a className={buttonStyles.secondary} href={dueInvoiceURL} target="_blank" rel="noopener noreferrer">
+                  {tp.payInvoice} <span aria-hidden="true">↗</span><span className="sr-only"> {tp.newTab}</span>
+                </a>
               )}
-              {portalAvailable && <PaymentPortalButton key={sessionToken} token={sessionToken} label={tp.update} tone={pendingInvoiceURL ? "secondary" : "primary"} />}
             </div>
-          </div>
+          </section>
         )}
         <section id="subscription-state" className={cn(cardStyles, "space-y-4 p-5")}>
           <h2 className="text-sm font-semibold text-foreground">{t.planAndPoints}</h2>
@@ -486,7 +506,7 @@ export default function BillingPage() {
                   <span className="rounded-full bg-paper-3 px-2 py-0.5 text-xs font-medium text-body">{t.trialBadge}</span>
                 )}
               </div>
-              {attention === "overdue" && <p className="mt-1 text-sm font-medium text-destructive">{tp.overdueStatus}</p>}
+              {overdueOnFree && <p className="mt-1 text-sm font-medium text-destructive">{tp.overdueStatus}</p>}
               {subscription && ongoingRecurringSubscription && (
                 <p className="mt-1 text-sm text-muted-foreground">
                   {intervalName(subscription.billing_cycle)} · {periodLabel} {formatDate(subscription.effective_cancel_at || subscription.current_period_end)}
@@ -581,7 +601,7 @@ export default function BillingPage() {
               <div className="min-w-0 text-sm">
                 {card ? (
                   <p className="font-medium text-foreground">
-                    {tp.card(card.brand ? card.brand.charAt(0).toUpperCase() + card.brand.slice(1) : "Card", card.last4)}
+                    {tp.card(card.brand && card.brand.toLowerCase() !== "unknown" ? card.brand.charAt(0).toUpperCase() + card.brand.slice(1) : tp.cardFallback, card.last4)}
                     {card.exp_month > 0 && card.exp_year > 0 && <span className="ml-2 font-normal text-muted-foreground">{tp.expires(card.exp_month, card.exp_year)}</span>}
                     {cardExpired(card) && <span className="ml-2 rounded-full bg-danger-soft px-2 py-0.5 text-xs font-medium text-destructive">{tp.expired}</span>}
                   </p>

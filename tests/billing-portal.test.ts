@@ -54,8 +54,8 @@ test("portal failures are classified without passing the backend's words on", ()
 test("unpaid invoices never show the paid amount of $0.00", () => {
   assert.equal(invoiceAmountState({ status: "paid" }), "amount");
   assert.equal(invoiceAmountState({ status: "no_payment_required" }), "amount");
-  for (const status of ["open", "unpaid", "failed", "uncollectible", "draft", "past_due", ""]) assert.equal(invoiceAmountState({ status }), "unpaid", status);
-  for (const status of ["void", "canceled"]) assert.equal(invoiceAmountState({ status }), "none", status);
+  for (const status of ["open", "unpaid", "failed", "uncollectible", "past_due", ""]) assert.equal(invoiceAmountState({ status }), "unpaid", status);
+  for (const status of ["void", "canceled", "draft"]) assert.equal(invoiceAmountState({ status }), "none", status);
   assert.equal(billingEn.history.unpaidAmount, "Unpaid");
   assert.equal(billingZh.history.unpaidAmount, "未付");
 });

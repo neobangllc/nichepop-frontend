@@ -60,11 +60,11 @@ export function portalFailureKind(error: unknown): PortalFailureKind {
 /**
  * Whether an invoice's amount can be shown. `amount_usd` is the amount paid
  * (go-modules#46), so an invoice that was not paid reads $0.00: show "unpaid"
- * for one that still asks for money and nothing for one that never will.
+ * for one that still asks for money and nothing for a draft or one that never will.
  */
 export function invoiceAmountState(invoice: Pick<InvoiceItem, "status">): "amount" | "unpaid" | "none" {
   const status = invoice.status.trim().toLowerCase();
   if (status === "paid" || status === "no_payment_required") return "amount";
-  if (["void", "canceled", "cancelled", "deleted"].includes(status)) return "none";
+  if (["void", "canceled", "cancelled", "deleted", "draft"].includes(status)) return "none";
   return "unpaid";
 }
