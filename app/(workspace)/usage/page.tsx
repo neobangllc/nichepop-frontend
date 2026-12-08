@@ -10,7 +10,8 @@ import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { usePageReturn } from "@/components/use-page-return"
 import { useAccount } from "@/hooks/use-account"
 import { useAccountResource } from "@/hooks/use-account-resource"
-import { creditNote, creditSource, hasPlanPeriod, isTopPlan, usedThisPeriod } from "@/lib/account"
+import { creditNote, creditSource, getRecentGrants, hasPlanPeriod, isTopPlan, planPointsStatus, usedThisPeriod } from "@/lib/account"
+import { getSubscription, type SubscriptionView } from "@/lib/api"
 import { signedCredits } from "@/lib/customer-records"
 import { DEMO_MODE } from "@/lib/demo"
 import { DEMO_POINTS_USED, demoPointHistory } from "@/lib/data/plans"
@@ -36,7 +37,7 @@ const loadRecent = (token: string) => listCreditTransactions(token, 1)
  * This period's points (backend #210: the billing period, a trial, or without a plan the calendar
  * month), monitors and this month's X posts from GET /usage, and the latest point transactions.
  */
-function AccountUsage() {
+function AccountUsage({ subscription }: { subscription: { data: SubscriptionView | null; settled: boolean } }) {
   const locale = useLocale()
   const t = useT()
   const tu = t.usage
@@ -44,8 +45,11 @@ function AccountUsage() {
   const formatDate = useAccountDate()
   const { session, usage, usageError, refresh } = useAccount()
   const recent = useAccountResource(session?.token || "", loadRecent)
+  // Plan and trial points still valid, told apart (/usage's granted_this_period adds them together, backend #210).
+  const grants = useAccountResource(session?.token || "", getRecentGrants)
   const { revalidate } = recent
-  usePageReturn(useCallback(() => void Promise.all([refresh(), revalidate()]), [refresh, revalidate]))
+  const { revalidate: revalidateGrants } = grants
+  usePageReturn(useCallback(() => void Promise.all([refresh(), revalidate(), revalidateGrants()]), [refresh, revalidate, revalidateGrants]))
 
   if (!usage && usageError) return <ApiErrorNotice error={usageError} onRetry={() => void refresh()} />
   if (!usage) return <p role="status" className="text-sm text-muted-foreground">{t.account.gate.loading}</p>
@@ -57,16 +61,29 @@ function AccountUsage() {
   // A trial's bar is the trial's points (granted_this_period then holds the trial grant); a plan's is a whole period's.
   const scale = trialing ? Math.max(credits.balance, credits.granted_this_period ?? 0) : Math.max(credits.balance, credits.monthly)
   const periodEnd = usage.period_end ? formatDate(usage.period_end) : ""
-  // A plan whose period has no plan points yet (backend #210: e.g. the first charge after a trial has not gone through): say they come with the payment.
-  const unpaid = !trialing && credits.monthly > 0 && credits.granted_this_period === 0
-  const leftHint = trialing ? tu.leftHintTrial(credits.monthly)
-    : unpaid ? tu.leftHintUnpaid(credits.monthly)
-      : credits.monthly > 0 ? tu.leftHint(credits.monthly, periodEnd || "—") : tu.leftHintFree
+  // Said once the subscription and the grants are read (a failure reads as unknown, never as "none").
+  const settled = subscription.settled && Boolean(grants.data || grants.error)
+  const status = settled ? planPointsStatus(usage, subscription.data, grants.data) : null
+  const leftHint = !status ? undefined
+    : status.kind === "trial" ? tu.leftHintTrial(status.monthly)
+      : status.kind === "payment_due" ? tu.leftHintPaymentDue
+        : status.kind === "awaiting" ? (status.sure ? tu.leftHintUnpaid(status.monthly) : tu.leftHintUnpaidUnsure)
+          // No subscription read: an administrator's or lifetime plan, unless reading it failed.
+          : status.kind === "granted" ? (subscription.data ? tu.leftHintGranted(status.monthly, formatDate(status.end)) : tu.leftHint(status.monthly, formatDate(status.end)))
+            : status.kind === "period" ? tu.leftHint(status.monthly, formatDate(status.end))
+              : status.kind === "kept" ? tu.leftHintKept(status.points, status.plan, status.expiry ? formatDate(status.expiry) : "")
+                : tu.leftHintFree
   // Without a plan the period is the calendar month, which "this month" already says.
   const range = periodic && usage.period_start && usage.period_end ? tu.periodRange(formatDate(usage.period_start), periodEnd) : undefined
 
   return (
     <>
+      {status?.kind === "payment_due" && (
+        <div role="status" className="mb-4 flex flex-col gap-2 rounded-xl bg-paper-2 px-4 py-3 text-sm ring-1 ring-rule sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-body">{tu.paymentDue}</p>
+          <Link href="/billing" className={cn(buttonStyles.primary, "h-9 shrink-0")}>{tu.payNow}</Link>
+        </div>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         <Meter label={tu.left} value={credits.balance.toLocaleString("en-US")} used={credits.balance} max={scale} hint={leftHint} />
         {/* With a plan (or a trial) points are counted by billing period; without one /usage's period is the calendar month. */}
@@ -160,9 +177,13 @@ function DemoUsage() {
 export default function UsagePage() {
   const t = useT()
   const tu = t.usage
-  const { ready, isAuthenticated } = useAccount()
+  const { ready, isAuthenticated, session } = useAccount()
   const { name: plan } = usePlan()
   const [showPricing, setShowPricing] = useState(false)
+  // The subscription says what /usage cannot: a payment due (/usage then says free) or none at all (an administrator's plan).
+  const subscription = useAccountResource(session?.token || "", getSubscription)
+  const subscriptionView = { data: subscription.data, settled: Boolean(subscription.data || subscription.error) }
+  const paymentDue = ["past_due", "unpaid", "incomplete", "payment_failed"].includes((subscription.data?.status || "").toLowerCase())
 
   return (
     <div className="radar-theme min-h-screen bg-radar-bg text-radar-text">
@@ -177,7 +198,10 @@ export default function UsagePage() {
             <span className="text-sm text-body">
               {tu.plan}: <strong className="text-foreground">{tu.planNames[plan]}</strong>
             </span>
-            {!isTopPlan(plan) && (
+            {/* A payment due is settled in Plan & billing, not by buying a plan again. */}
+            {paymentDue ? (
+              <Link href="/billing" className={cn(buttonStyles.primary, "h-9")}>{tu.payNow}</Link>
+            ) : !isTopPlan(plan) && (
               <button onClick={() => setShowPricing(true)} className={cn(buttonStyles.primary, "h-9")}>
                 {t.common.upgrade}
               </button>
@@ -186,7 +210,7 @@ export default function UsagePage() {
         </header>
 
         <div className="mt-6">
-          {ready && !isAuthenticated && DEMO_MODE ? <DemoUsage /> : <AccountGate><AccountUsage /></AccountGate>}
+          {ready && !isAuthenticated && DEMO_MODE ? <DemoUsage /> : <AccountGate><AccountUsage subscription={subscriptionView} /></AccountGate>}
         </div>
       </main>
 

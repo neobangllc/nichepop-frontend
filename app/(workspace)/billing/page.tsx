@@ -34,7 +34,7 @@ import { readBillingIntent, type BillingIntent } from "@/lib/billing-intent"
 import { isBillingIntentAvailable } from "@/lib/billing-selection"
 import { appEnv } from "@/lib/env"
 import { localizedHref } from "@/lib/i18n"
-import { periodPointsNote } from "@/lib/account"
+import { getRecentGrants, planPointsStatus } from "@/lib/account"
 import { getCreditBalance } from "@/lib/operations-api"
 import { pricingPurchaseHref } from "@/lib/pricing-checkout"
 import {
@@ -116,10 +116,13 @@ export default function BillingPage() {
   const sessionToken = session?.token || ""
   const membership = useAccountResource(sessionToken, getMembership)
   const credits = useAccountResource(sessionToken, getCreditBalance)
+  // Plan and trial points still valid: /usage adds them together, so they are told apart from the grants (backend #210).
+  const grants = useAccountResource(sessionToken, getRecentGrants)
   const refreshMembership = membership.refresh
   const refreshCredits = credits.refresh
   const revalidateMembership = membership.revalidate
   const revalidateCredits = credits.revalidate
+  const revalidateGrants = grants.revalidate
   const upgradeAction = billingPrimaryAction(membership.data?.plan, subscription)
   const hasLifetime = upgradeAction === "lifetime"
   const upgradeLoading = membership.loading || upgradeAction === "loading" || (!subscription && subscriptionState.status !== "error")
@@ -142,22 +145,24 @@ export default function BillingPage() {
       loadSubscriptionState(token, background),
       background ? revalidateMembership() : refreshMembership(),
       background ? revalidateCredits() : refreshCredits(),
+      revalidateGrants(),
     ])
     if (readSession()?.token === token) {
       setHistoryRevision((value) => value + 1)
       // NICHEPOP: the sidebar's plan and credits follow billing changes.
       void refreshAccount()
     }
-  }, [loadSubscriptionState, refreshMembership, refreshCredits, revalidateMembership, revalidateCredits, refreshAccount])
+  }, [loadSubscriptionState, refreshMembership, refreshCredits, revalidateMembership, revalidateCredits, revalidateGrants, refreshAccount])
 
   const updateOnReturn = useCallback(() => {
     if (sessionToken && billingReady) void loadBillingState(sessionToken, true)
     else {
       void revalidateMembership()
       void revalidateCredits()
+      void revalidateGrants()
       setHistoryRevision((value) => value + 1)
     }
-  }, [revalidateMembership, revalidateCredits, sessionToken, billingReady, loadBillingState])
+  }, [revalidateMembership, revalidateCredits, revalidateGrants, sessionToken, billingReady, loadBillingState])
   usePageReturn(updateOnReturn)
 
   useEffect(() => {
@@ -398,15 +403,20 @@ export default function BillingPage() {
   // Not while the subscription is still loading: without it the line would read as a plan with no subscription.
   // Nor when it failed to load: a null subscription must mean "none" (an administrator's or lifetime plan), not "unknown".
   const subscriptionSettled = subscriptionState.status === "ready" || billingDisabled
-  const points = subscriptionSettled ? periodPointsNote(usage, subscription) : null
+  // Nor while the grants are loading; when they fail, the line says only what is certain.
+  const grantsSettled = Boolean(grants.data || grants.error)
+  const points = subscriptionSettled && grantsSettled && !membership.loading ? planPointsStatus(usage, subscription, grants.data, hasLifetime) : null
   const pointsText = !points ? ""
     : points.kind === "trial" ? (points.canceling ? t.points.trialCanceling : t.points.trial(points.monthly))
       : points.kind === "payment_due" ? t.points.paymentDue
-        : points.renewal === "yearly" ? t.points.yearly(points.monthly, formatDate(points.end))
-          : points.renewal === "canceling" ? t.points.canceling(formatDate(points.end))
-            : points.renewal === "none" ? t.points.none(points.monthly, formatDate(points.end))
-              : points.renewal === "changing" ? t.points.changing(formatDate(points.end))
-              : t.points.monthly(points.monthly, formatDate(points.end))
+        : points.kind === "awaiting" ? (points.sure ? t.points.awaiting(points.monthly) : t.points.awaitingUnsure)
+          : points.kind === "granted" ? t.points.granted(points.monthly, formatDate(points.end))
+            : points.kind === "kept" ? t.points.kept(points.points, points.plan, points.expiry ? formatDate(points.expiry) : "")
+              : points.kind === "free" ? ""
+                : points.renewal === "yearly" ? t.points.yearly(points.monthly, formatDate(points.end))
+                  : points.renewal === "canceling" ? t.points.canceling(formatDate(points.end))
+                    : points.renewal === "changing" ? t.points.changing(formatDate(points.end))
+                      : t.points.monthly(points.monthly, formatDate(points.end))
 
   return (
     <AccountPage title={t.title} intro={t.intro}>

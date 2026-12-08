@@ -85,38 +85,117 @@ export function hasPlanPeriod(usage: Pick<Usage, "trialing" | "credits">): boole
 /** Subscription states whose payment has not gone through: no plan points until it does (backend #205, #210). */
 const PAYMENT_DUE = ["past_due", "unpaid", "incomplete", "payment_failed"]
 
-/** What /billing says about when plan points come and go (backend #205, #210). */
-export type PeriodPointsNote =
-  | { kind: "trial"; monthly: number; canceling: boolean }
-  | { kind: "payment_due" }
-  | { kind: "period"; monthly: number; end: string; renewal: "monthly" | "yearly" | "canceling" | "none" | "changing" }
+/**
+ * States in which GET /stripe/subscription describes no subscription. The template answers a user
+ * without one (an administrator's plan, a partner on a granted plan) with `status: "inactive"`, not null.
+ */
+const NO_SUBSCRIPTION = ["", "inactive", "canceled", "cancelled", "incomplete_expired", "expired", "ended", "none"]
+
+/** The subscription as /stripe/subscription gives it, or null when that is none at all (inactive, ended, lifetime). */
+export function ongoingSubscription<T extends { status?: string; plan?: string }>(subscription: T | null | undefined): T | null {
+  if (!subscription) return null
+  if (NO_SUBSCRIPTION.includes((subscription.status || "").trim().toLowerCase())) return null
+  if ((subscription.plan || "").trim().toLowerCase() === "lifetime") return null
+  return subscription
+}
+
+/** Sources of plan points: by paid invoice (#210), an administrator's or lifetime plan, and the monthly grants before #210. */
+const PLAN_SOURCES = ["plan_credits", "manual_plan_credits", "monthly_credits"]
 
 /**
- * The plan points line of /billing from GET /usage and the subscription: a trial has only its trial
- * points; a payment due brings the period's points once paid; otherwise this period's points expire
- * at `period_end` and the next payment (a yearly plan: the next month) brings the plan's again.
- * null without a plan.
+ * Plan and trial points granted and not yet expired, from the newest credit transactions. GET /usage's
+ * granted_this_period adds both together, so it cannot say whether the plan's points of this period came
+ * (backend #210). `known` is false when the rows may not reach back far enough to hold every grant still
+ * valid (a plan grant lasts about a month, a trial's to the end of the month after): then nothing is concluded.
  */
-export function periodPointsNote(
+export type HeldGrants = { plan: number; trial: number; known: boolean }
+
+const GRANT_LOOKBACK_MS = 62 * 86_400_000
+
+export function heldGrants(
+  rows: Pick<CreditTransaction, "kind" | "source" | "amount" | "expires_at" | "created_at">[],
+  total: number,
+  now = Date.now(),
+): HeldGrants {
+  let plan = 0
+  let trial = 0
+  for (const row of rows) {
+    if (row.kind !== "grant" || !(row.amount > 0)) continue
+    const expires = Date.parse(row.expires_at || "")
+    if (Number.isNaN(expires) || expires <= now) continue
+    if (PLAN_SOURCES.includes(row.source)) plan += row.amount
+    else if (row.source === "trial_credits") trial += row.amount
+  }
+  const oldest = rows.length > 0 ? Date.parse(rows[rows.length - 1].created_at) : NaN
+  const known = rows.length >= total || (!Number.isNaN(oldest) && oldest <= now - GRANT_LOOKBACK_MS)
+  return { plan, trial, known }
+}
+
+/** Where the reader's plan points stand (backend #205, #210), for /usage and /billing to word. */
+export type PlanPointsStatus =
+  /** A free trial: trial points only; the plan's come with the first payment. */
+  | { kind: "trial"; monthly: number; canceling: boolean }
+  /** The subscription's payment has not gone through: the period's plan points come once it is paid. */
+  | { kind: "payment_due" }
+  /** A plan whose points for now have not come yet: its charge is still being made (e.g. the hour after a trial ends). `sure` is false when the grants could not be read. */
+  | { kind: "awaiting"; monthly: number; sure: boolean }
+  /** A plan we granted (an administrator's or lifetime plan): no charge; a month at a time. */
+  | { kind: "granted"; monthly: number; end: string }
+  /** A subscription's period: its points expire at `end`; what follows depends on the renewal. */
+  | { kind: "period"; monthly: number; end: string; renewal: "monthly" | "yearly" | "canceling" | "changing" }
+  /** No plan now, but plan or trial points still valid (e.g. a paid yearly plan whose subscription was canceled). */
+  | { kind: "kept"; points: number; plan: boolean; expiry?: string }
+  /** No plan and no plan points. */
+  | { kind: "free" }
+
+type SubscriptionLike = { status: string; plan?: string; billing_cycle?: string; current_period_end?: string; cancel_at_period_end?: boolean; effective_cancel_at?: string; scheduled_change?: unknown }
+
+/**
+ * The plan points status from GET /usage, the subscription (as /stripe/subscription gives it: an inactive
+ * one counts as none) and, when read, the grants still valid. `lifetime` marks a lifetime membership.
+ */
+export function planPointsStatus(
   usage: Pick<Usage, "trialing" | "period_end" | "credits"> | null | undefined,
-  subscription: { status: string; billing_cycle?: string; current_period_end?: string; cancel_at_period_end?: boolean; effective_cancel_at?: string; scheduled_change?: unknown } | null | undefined,
-): PeriodPointsNote | null {
+  rawSubscription: SubscriptionLike | null | undefined,
+  held?: HeldGrants | null,
+  lifetime = false,
+): PlanPointsStatus | null {
   if (!usage) return null
+  const subscription = lifetime ? null : ongoingSubscription(rawSubscription)
   const status = (subscription?.status || "").trim().toLowerCase()
   const canceling = Boolean(subscription && (subscription.cancel_at_period_end || subscription.effective_cancel_at || status === "canceling"))
-  if (usage.trialing) return { kind: "trial", monthly: usage.credits.monthly, canceling }
+  const { monthly } = usage.credits
+  if (usage.trialing) return { kind: "trial", monthly, canceling }
   if (PAYMENT_DUE.includes(status)) return { kind: "payment_due" }
-  if (usage.credits.monthly <= 0 || !usage.period_end) return null
-  const yearly = subscription?.billing_cycle === "yearly"
+  if (monthly <= 0) {
+    // No plan (or its payment failed and /usage calls it free): say what is still held, not "none".
+    const plan = held?.known ? held.plan : 0
+    const points = held?.known ? held.plan + held.trial : Math.max(0, usage.credits.granted_this_period ?? 0)
+    if (points > 0) return { kind: "kept", points, plan: plan > 0, expiry: usage.credits.next_expiry_at }
+    return { kind: "free" }
+  }
+  if (!usage.period_end) return null
+  // A plan without plan points valid now: the charge for this period has not gone through yet.
+  // Trial points are left out (granted_this_period counts them, backend #210).
+  if (held?.known && held.plan <= 0) return { kind: "awaiting", monthly, sure: true }
+  if (!held?.known && (usage.credits.granted_this_period ?? monthly) <= 0) return { kind: "awaiting", monthly, sure: false }
+  if (!subscription) return { kind: "granted", monthly, end: usage.period_end }
+  const yearly = subscription.billing_cycle === "yearly"
   // A yearly plan set to cancel keeps getting its months until the year ends; in its last month nothing follows.
-  const endsAt = Date.parse(subscription?.effective_cancel_at || subscription?.current_period_end || "")
+  const endsAt = Date.parse(subscription.effective_cancel_at || subscription.current_period_end || "")
   const lastMonth = !Number.isNaN(endsAt) && Date.parse(usage.period_end) >= endsAt - 86_400_000
-  const renewal = !subscription || status === "canceled" ? "none"
-    : canceling && (!yearly || lastMonth) ? "canceling"
-      : yearly ? "yearly"
-        // A scheduled change (e.g. a downgrade at period end): the next payment brings the new plan's points, not these.
-        : subscription.scheduled_change ? "changing" : "monthly"
-  return { kind: "period", monthly: usage.credits.monthly, end: usage.period_end, renewal }
+  const renewal = canceling && (!yearly || lastMonth) ? "canceling"
+    : yearly ? "yearly"
+      // A scheduled change (e.g. a downgrade at period end): the next payment brings the new plan's points, not these.
+      : subscription.scheduled_change ? "changing" : "monthly"
+  return { kind: "period", monthly, end: usage.period_end, renewal }
+}
+
+/** The newest 100 credit transactions (the most one page gives), for heldGrants. */
+export async function getRecentGrants(token: string): Promise<HeldGrants> {
+  const page = await apiRequest<{ list?: CreditTransaction[]; items?: CreditTransaction[]; total?: number }>("/credits/transactions?page=1&limit=100", { authToken: token })
+  const rows = page.list ?? page.items ?? []
+  return heldGrants(rows, typeof page.total === "number" ? page.total : Number.POSITIVE_INFINITY)
 }
 
 export function getUsage(token: string, signal?: AbortSignal): Promise<Usage> {
