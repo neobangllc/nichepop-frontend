@@ -536,6 +536,7 @@ export const zh: Dictionary = {
     unknown: '未知',
     notFound: '这次没查到：',
     missing: { traffic: '流量', pricing: '定价' },
+    trendOf: { up: '流量上升', down: '流量下降', flat: '流量持平', unknown: '走势未知' },
     competitorMoves: '竞品动态',
     moreLocked: '报告的其余部分注册后可见。',
   },

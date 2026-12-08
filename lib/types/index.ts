@@ -464,10 +464,14 @@ export interface KeywordReport {
   sources?: ReportSource[]
 }
 
+/** By monthly organic traffic; `unknown` when there was no monthly data (backend #189). */
+export type CompetitorTrend = 'up' | 'down' | 'flat' | 'unknown'
+
 export interface CompetitorRow {
   domain: string
   traffic: string
-  trend: 'up' | 'down' | 'flat'
+  /** Older reports may lack it; read through `competitorTrend()`. */
+  trend?: CompetitorTrend | null
   pricing: string
   overlap: string
   note: string

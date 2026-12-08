@@ -547,6 +547,7 @@ export const en = {
     unknown: 'unknown',
     notFound: 'Not found this time:',
     missing: { traffic: 'traffic', pricing: 'pricing' },
+    trendOf: { up: 'Traffic rising', down: 'Traffic falling', flat: 'Traffic flat', unknown: 'Trend unknown' },
     competitorMoves: 'Competitor moves',
     moreLocked: 'The rest of this report is visible after sign-up.',
   },
