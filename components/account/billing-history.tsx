@@ -4,15 +4,16 @@
 // NichePop's style: purchases and Stripe invoices joined by invoice ID, the
 // loaded pages reloaded in the background when billing changes.
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
-import { ApiErrorNotice, useAccountDate } from "@/components/account/ui"
+import { ApiErrorNotice, Notice, useAccountDate } from "@/components/account/ui"
 import { listInvoices, listPurchases, type InvoiceItem, type PurchaseItem } from "@/lib/api"
 import { readSession } from "@/lib/auth"
 import { formatBillingAmount } from "@/lib/billing-money"
 import { formatCurrencyUSD } from "@/lib/format"
 import { invoiceDownloadURL, paymentRecords, reloadLoadedPaymentPages } from "@/lib/payment-history"
+import { invoiceAmountState } from "@/lib/billing-portal"
 import { retainEqualData } from "@/lib/resource-data"
 import { describeRequestFailure } from "@/lib/request-state"
 import { cn } from "@/lib/utils"
@@ -39,7 +40,8 @@ const STATUS_TONES = {
   warning: "bg-pear-soft text-ink",
 }
 
-export function BillingHistory({ token, revision = 0, invoicesEnabled = true }: { token: string; revision?: number; invoicesEnabled?: boolean }) {
+/** unpaidAction: shown under the note about unpaid invoices, to pay or change the card (the customer portal). */
+export function BillingHistory({ token, revision = 0, invoicesEnabled = true, unpaidAction }: { token: string; revision?: number; invoicesEnabled?: boolean; unpaidAction?: ReactNode }) {
   const t = useT().billing.history
   const locale = useLocale()
   const formatDate = useAccountDate()
@@ -108,6 +110,15 @@ export function BillingHistory({ token, revision = 0, invoicesEnabled = true }: 
   const rows = paymentRecords(history.purchases, history.invoices)
   const loadMore = () => void load(token, generation.current, history.nextPurchasePage, history.nextInvoicePage)
   const moneyLocale = locale === "zh" ? "zh-CN" : "en-US"
+  // The invoice API reports what was paid (go-modules#46): an unpaid invoice would read $0.00.
+  const hasUnpaid = rows.some((row) => row.invoice && invoiceAmountState(row.invoice) === "unpaid")
+
+  function amount(row: (typeof rows)[number]) {
+    if (row.purchase) return formatBillingAmount(row.purchase.amount, row.purchase.currency, moneyLocale)
+    if (!row.invoice) return "—"
+    const state = invoiceAmountState(row.invoice)
+    return state === "amount" ? formatCurrencyUSD(row.invoice.amount_usd) : state === "unpaid" ? t.unpaidAmount : "—"
+  }
 
   function status(value: string): { label: string; tone: keyof typeof STATUS_TONES } {
     if (value === "paid") return { label: t.statuses.paid, tone: "success" }
@@ -127,6 +138,14 @@ export function BillingHistory({ token, revision = 0, invoicesEnabled = true }: 
           {history.errors.map((error, index) => (
             <ApiErrorNotice key={index} error={error} onRetry={loadMore} />
           ))}
+        </div>
+      )}
+      {hasUnpaid && (
+        <div className="px-5 pb-3">
+          <Notice>
+            <p>{unpaidAction ? t.unpaidNote : t.unpaidNoteNoAction}</p>
+            {unpaidAction && <div className="mt-1.5">{unpaidAction}</div>}
+          </Notice>
         </div>
       )}
       <div className="overflow-x-auto">
@@ -160,7 +179,7 @@ export function BillingHistory({ token, revision = 0, invoicesEnabled = true }: 
                       <span className="block max-w-[16rem] truncate text-xs text-muted-foreground">{row.invoice?.id || row.id}</span>
                     </td>
                     <td className="px-2 py-2.5 tabular-nums text-foreground">
-                      {row.purchase ? formatBillingAmount(row.purchase.amount, row.purchase.currency, moneyLocale) : row.invoice ? formatCurrencyUSD(row.invoice.amount_usd) : "—"}
+                      {amount(row)}
                     </td>
                     <td className="px-2 py-2.5">
                       <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", STATUS_TONES[value.tone])}>{value.label}</span>
