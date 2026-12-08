@@ -433,9 +433,10 @@ function productReport(locale: Locale): ProductReport {
   const p = productCopy[locale]
   const rows = [
     { domain: 'pingward.com', trend: 'down' as const },
-    { domain: 'uptimely.io', trend: 'up' as const },
+    { domain: 'uptimely.io', trend: 'flat' as const },
     { domain: 'statuskit.dev', trend: 'up' as const },
-    { domain: 'sitecanary.io', trend: 'flat' as const },
+    // Too small for monthly traffic data: the backend says unknown (#189).
+    { domain: 'sitecanary.io', trend: 'unknown' as const },
   ]
   const gaps = [
     { keyword: 'status page for side projects', volume: 480, kd: 8 },

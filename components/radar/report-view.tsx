@@ -11,6 +11,7 @@ import { ActionList } from "./action-list"
 import { MentionCard } from "./mention-card"
 import { VerdictBadge } from "./word-row"
 import { trendKeywordOf, trendView } from "@/lib/data/trend-line"
+import { competitorTrend } from "@/lib/data/competitor-trend"
 
 const TONE: Record<ReportScore["tone"], string> = {
   good: "bg-success",
@@ -18,6 +19,7 @@ const TONE: Record<ReportScore["tone"], string> = {
   bad: "bg-destructive",
 }
 
+/** No entry for `unknown`: it shows as words, never as an arrow (backend #189). */
 const TREND_ICON = { up: ArrowUpRight, down: ArrowDownRight, flat: ArrowRight }
 const TREND_TONE = { up: "text-warning", down: "text-success", flat: "text-muted-foreground" }
 const KIND_ICON = { keyword: Search, idea: Lightbulb, product: Package, market: Map }
@@ -69,10 +71,12 @@ function ScoreGrid({ scores, sources }: { scores: ReportScore[]; sources?: AskTo
 }
 
 function CompetitorList({ rows }: { rows: CompetitorRow[] }) {
+  const t = useT().report
   return (
     <ul className="divide-y divide-border rounded-xl border border-border">
       {rows.map((row) => {
-        const Trend = TREND_ICON[row.trend]
+        const trend = competitorTrend(row.trend)
+        const Trend = trend === "unknown" ? null : TREND_ICON[trend]
         return (
           <li key={row.domain} className="px-4 py-3.5">
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -80,10 +84,15 @@ function CompetitorList({ rows }: { rows: CompetitorRow[] }) {
               <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                 {!isMissing(row.traffic) && (
                   <span className="inline-flex items-center gap-0.5 tabular-nums">
-                    <Trend className={cn("h-3.5 w-3.5", TREND_TONE[row.trend])} />
+                    {Trend && trend !== "unknown" && (
+                      <Trend role="img" aria-label={t.trendOf[trend]} className={cn("h-3.5 w-3.5", TREND_TONE[trend])}>
+                        <title>{t.trendOf[trend]}</title>
+                      </Trend>
+                    )}
                     {row.traffic}
                   </span>
                 )}
+                {trend === "unknown" && <span className="rounded bg-subtle px-1.5 py-0.5 text-[11px] text-faint">{t.trendOf.unknown}</span>}
                 {!isMissing(row.pricing) && <span>{row.pricing}</span>}
                 {!isMissing(row.overlap) && <span>{row.overlap}</span>}
               </p>
