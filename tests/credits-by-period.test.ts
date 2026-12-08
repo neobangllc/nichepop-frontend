@@ -33,6 +33,9 @@ test("a plan grant's note is the dates it covers, without the backend's English,
   }
   // An administrator's own grant keeps its note (it says why).
   assert.equal(creditNote({ source: "plan_credits", kind: "grant", actor_id: "admin-1", reason: "goodwill" }, "zh"), "goodwill");
+  // …but a plan grant the backend wrote, even with an administrator as actor, still shows only its dates.
+  assert.equal(creditNote({ source: "manual_plan_credits", kind: "grant", actor_id: "admin-1", reason: "Plan credits · growth · 2026-12-08 to 2027-01-08 · 2000 less 0 held" }, "zh"), "12月8日–1月8日");
+  assert.equal(creditNote({ source: "plan_credits", kind: "grant", actor_id: "admin-1", reason: "Plan credits · 2026-12-08 to 2027-01-08" }, "en"), "Dec 8 – Jan 8");
 });
 
 test("points used this period: the new field, else the old name, else 0", () => {
@@ -63,6 +66,12 @@ test("/billing's points line follows the subscription", () => {
   assert.equal((periodPointsNote(usage(), { status: "active", billing_cycle: "monthly", cancel_at_period_end: true }) as { renewal: string }).renewal, "canceling");
   // Yearly months keep coming after a cancel at period end (the year was paid).
   assert.equal((periodPointsNote(usage(), { status: "canceling", billing_cycle: "yearly" }) as { renewal: string }).renewal, "yearly");
+  // A yearly plan set to cancel: months keep coming, except in its last month.
+  const yearlyCanceling = (end: string) => (periodPointsNote(usage(), { status: "canceling", billing_cycle: "yearly", effective_cancel_at: end }) as { renewal: string }).renewal;
+  assert.equal(yearlyCanceling("2027-08-15T08:00:00Z"), "yearly");
+  assert.equal(yearlyCanceling("2027-01-15T08:00:00Z"), "canceling");
+  // A change scheduled for the period end: the next payment brings the new plan's points, so no number is named.
+  assert.equal((periodPointsNote(usage(), { ...active, scheduled_change: { plan: "starter", billing_cycle: "monthly" } }) as { renewal: string }).renewal, "changing");
   // An administrator's plan has no subscription.
   assert.equal((periodPointsNote(usage(), null) as { renewal: string }).renewal, "none");
   // A trial (also one set to cancel, which /usage still calls trialing) has only its trial points.

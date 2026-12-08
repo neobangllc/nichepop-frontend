@@ -23,7 +23,7 @@ function Meter({ label, value, used, max, hint }: { label: string; value: string
       <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</p>
       <p className="mt-1.5 text-lg font-semibold tabular-nums text-foreground">{value}</p>
       <div className="mt-2 h-1.5 rounded-full bg-border">
-        {max > 0 && <div className="h-1.5 rounded-full bg-primary" style={{ width: `${Math.min(100, (used / max) * 100)}%` }} />}
+        {max > 0 && <div className="h-1.5 rounded-full bg-primary" style={{ width: `${Math.min(100, Math.max(0, (used / max) * 100) || 0)}%` }} />}
       </div>
       {hint && <p className="mt-2 text-xs text-muted-foreground">{hint}</p>}
     </div>
@@ -57,8 +57,13 @@ function AccountUsage() {
   // A trial's bar is the trial's points (granted_this_period then holds the trial grant); a plan's is a whole period's.
   const scale = trialing ? Math.max(credits.balance, credits.granted_this_period ?? 0) : Math.max(credits.balance, credits.monthly)
   const periodEnd = usage.period_end ? formatDate(usage.period_end) : ""
-  const leftHint = trialing ? tu.leftHintTrial(credits.monthly) : credits.monthly > 0 ? tu.leftHint(credits.monthly, periodEnd || "—") : tu.leftHintFree
-  const range = usage.period_start && usage.period_end ? tu.periodRange(formatDate(usage.period_start), periodEnd) : undefined
+  // A plan whose period has no plan points yet (backend #210: e.g. the first charge after a trial has not gone through): say they come with the payment.
+  const unpaid = !trialing && credits.monthly > 0 && credits.granted_this_period === 0
+  const leftHint = trialing ? tu.leftHintTrial(credits.monthly)
+    : unpaid ? tu.leftHintUnpaid(credits.monthly)
+      : credits.monthly > 0 ? tu.leftHint(credits.monthly, periodEnd || "—") : tu.leftHintFree
+  // Without a plan the period is the calendar month, which "this month" already says.
+  const range = periodic && usage.period_start && usage.period_end ? tu.periodRange(formatDate(usage.period_start), periodEnd) : undefined
 
   return (
     <>

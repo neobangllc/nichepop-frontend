@@ -696,11 +696,11 @@ export const zh: Dictionary = {
       {
         question: '试用怎么扣款、怎么取消？',
         answer:
-          '第一次订阅时，选好套餐、绑卡后开始试用。试用期间的监控和功能和所选套餐一样，点数只有少量试用点数（数量见套餐上方的说明），不是这一档的整期点数；试用结束、第一笔扣款成功后才发这一档的点数。每个账号只能试用一次，之前订阅过的再订阅会直接扣款。试用结束前取消不扣费；不取消的话，试用结束时自动按所选套餐扣款。随时可以在订阅与账单里取消。',
+          '第一次订阅时，选好套餐、绑卡后开始试用。试用期间的监控和功能和所选套餐一样，点数只有一小份试用点数，不是这一档的整期点数；试用结束、第一笔扣款成功后才发这一档的点数。每个账号只能试用一次，之前订阅过的再订阅会直接扣款。试用结束前取消不扣费；不取消的话，试用结束时自动按所选套餐扣款。随时可以在订阅与账单里取消。',
       },
       {
         question: '点数用完会怎样？',
-        answer: '问 AI、生成报告和监控运行都要扣点数。点数用完后，监控会暂停，等下次扣款后发放新点数或升级套餐后再继续。',
+        answer: '问 AI、生成报告和监控运行都要扣点数。点数用完后，监控会暂停，等下一批套餐点数发放（下次扣款后；按年付是下个月的扣款日）或升级套餐后再继续。',
       },
       {
         question: '试用期间能换套餐吗？',
@@ -844,7 +844,7 @@ export const zh: Dictionary = {
   usage: {
     metaTitle: '用量',
     title: '用量',
-    intro: 'AI 点数和 X 帖子都花在了哪里。套餐点数每次扣款后发放、到下次扣款日到期；X 帖子按自然月计。',
+    intro: 'AI 点数和 X 帖子都花在了哪里。套餐点数每次扣款后发放、到这一期结束时到期（按年付每月扣款日发一批）；X 帖子按自然月计。',
     plan: '套餐',
     planNames: { free: '免费版', starter: 'Starter', growth: 'Growth', team: 'Team', pro: 'Growth', premium: 'Team' } as Record<string, string>,
     points: 'AI 点数',
@@ -860,9 +860,10 @@ export const zh: Dictionary = {
     byMonitor: '各监控的 X 帖子',
     posts: (n: number) => `${n.toLocaleString('en-US')} 条`,
     left: '剩余点数',
-    leftHint: (monthly: number, end: string) => `每个付费周期发 ${monthly.toLocaleString('en-US')} 点 · 本周期的点数 ${end} 到期`,
+    leftHint: (monthly: number, end: string) => `套餐每期发 ${monthly.toLocaleString('en-US')} 点 · 本期的点数 ${end} 到期`,
+    leftHintUnpaid: (monthly: number) => `这一期的 ${monthly.toLocaleString('en-US')} 点要等扣款成功后才发`,
     leftHintTrial: (monthly: number) => (monthly > 0 ? `试用中：只有试用点数，第一笔扣款成功后发 ${monthly.toLocaleString('en-US')} 点` : '试用中：只有试用点数'),
-    leftHintFree: '免费版没有套餐点数，注册和邀请送的点数用完为止',
+    leftHintFree: '现在没有套餐点数，注册和邀请送的点数用完为止',
     usedThisPeriod: '本周期已用点数',
     usedThisMonth: '本月已用点数',
     periodRange: (start: string, end: string) => `${start} – ${end}`,

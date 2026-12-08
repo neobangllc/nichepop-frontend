@@ -395,13 +395,17 @@ export default function BillingPage() {
     : trialing ? t.trialEnds
       : subscription.pending_payment || PAYMENT_DUE_STATUSES.includes(subscription.status) ? t.periodEnds : t.nextRenewal)
   // When plan points come and go (backend #210): by paid invoice, until the end of the period it paid for.
-  const points = periodPointsNote(usage, subscription)
+  // Not while the subscription is still loading: without it the line would read as a plan with no subscription.
+  // Nor when it failed to load: a null subscription must mean "none" (an administrator's or lifetime plan), not "unknown".
+  const subscriptionSettled = subscriptionState.status === "ready" || billingDisabled
+  const points = subscriptionSettled ? periodPointsNote(usage, subscription) : null
   const pointsText = !points ? ""
     : points.kind === "trial" ? (points.canceling ? t.points.trialCanceling : t.points.trial(points.monthly))
       : points.kind === "payment_due" ? t.points.paymentDue
         : points.renewal === "yearly" ? t.points.yearly(points.monthly, formatDate(points.end))
           : points.renewal === "canceling" ? t.points.canceling(formatDate(points.end))
             : points.renewal === "none" ? t.points.none(points.monthly, formatDate(points.end))
+              : points.renewal === "changing" ? t.points.changing(formatDate(points.end))
               : t.points.monthly(points.monthly, formatDate(points.end))
 
   return (

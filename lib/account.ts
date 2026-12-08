@@ -89,7 +89,7 @@ const PAYMENT_DUE = ["past_due", "unpaid", "incomplete", "payment_failed"]
 export type PeriodPointsNote =
   | { kind: "trial"; monthly: number; canceling: boolean }
   | { kind: "payment_due" }
-  | { kind: "period"; monthly: number; end: string; renewal: "monthly" | "yearly" | "canceling" | "none" }
+  | { kind: "period"; monthly: number; end: string; renewal: "monthly" | "yearly" | "canceling" | "none" | "changing" }
 
 /**
  * The plan points line of /billing from GET /usage and the subscription: a trial has only its trial
@@ -99,7 +99,7 @@ export type PeriodPointsNote =
  */
 export function periodPointsNote(
   usage: Pick<Usage, "trialing" | "period_end" | "credits"> | null | undefined,
-  subscription: { status: string; billing_cycle?: string; cancel_at_period_end?: boolean; effective_cancel_at?: string } | null | undefined,
+  subscription: { status: string; billing_cycle?: string; current_period_end?: string; cancel_at_period_end?: boolean; effective_cancel_at?: string; scheduled_change?: unknown } | null | undefined,
 ): PeriodPointsNote | null {
   if (!usage) return null
   const status = (subscription?.status || "").trim().toLowerCase()
@@ -108,7 +108,14 @@ export function periodPointsNote(
   if (PAYMENT_DUE.includes(status)) return { kind: "payment_due" }
   if (usage.credits.monthly <= 0 || !usage.period_end) return null
   const yearly = subscription?.billing_cycle === "yearly"
-  const renewal = !subscription || status === "canceled" ? "none" : yearly ? "yearly" : canceling ? "canceling" : "monthly"
+  // A yearly plan set to cancel keeps getting its months until the year ends; in its last month nothing follows.
+  const endsAt = Date.parse(subscription?.effective_cancel_at || subscription?.current_period_end || "")
+  const lastMonth = !Number.isNaN(endsAt) && Date.parse(usage.period_end) >= endsAt - 86_400_000
+  const renewal = !subscription || status === "canceled" ? "none"
+    : canceling && (!yearly || lastMonth) ? "canceling"
+      : yearly ? "yearly"
+        // A scheduled change (e.g. a downgrade at period end): the next payment brings the new plan's points, not these.
+        : subscription.scheduled_change ? "changing" : "monthly"
   return { kind: "period", monthly: usage.credits.monthly, end: usage.period_end, renewal }
 }
 
@@ -200,7 +207,8 @@ function planGrantNote(row: Pick<CreditTransaction, "source" | "kind" | "reason"
 /** The transaction's note in the page's language, without the API's English labels for plan points and replies. */
 export function creditNote(row: Pick<CreditTransaction, "source" | "kind" | "actor_id" | "reason">, locale: "en" | "zh" = "en"): string {
   if (row.source === "agent_reply") return ""
-  if (PLAN_GRANTS.includes(row.source) && !row.actor_id && row.kind !== "refund") return planGrantNote(row, locale)
+  // An administrator's plan grant may carry the administrator as actor; the backend's own wording still never shows.
+  if (PLAN_GRANTS.includes(row.source) && row.kind !== "refund" && (!row.actor_id || row.source === "manual_plan_credits" || /^(Plan|Trial|Monthly) credits\b/.test(row.reason.trim()))) return planGrantNote(row, locale)
   // Charges for a report or a monitor run read "Monitor run · <name>" in English: the source already says what, so the name is the note.
   if (row.kind === "consume" && PLAN_CHARGES.includes(row.source)) {
     const at = row.reason.indexOf(" · ")

@@ -707,11 +707,11 @@ export const en = {
       {
         question: 'How does the trial charge and cancel?',
         answer:
-          'On your first subscription, choose a plan and add a card to start the trial. The trial has the monitors and features of the plan you chose, but only a small number of trial points (shown above the plans), not the plan’s full points: those arrive once the first payment goes through when the trial ends. Each account gets one trial: if you have subscribed before, a new subscription is charged right away. Cancel before it ends and you won’t be charged; otherwise the plan is billed automatically when the trial ends. You can cancel anytime in Plan & billing.',
+          'On your first subscription, choose a plan and add a card to start the trial. The trial has the monitors and features of the plan you chose, but only a small number of trial points, not the plan’s full points: those arrive once the first payment goes through when the trial ends. Each account gets one trial: if you have subscribed before, a new subscription is charged right away. Cancel before it ends and you won’t be charged; otherwise the plan is billed automatically when the trial ends. You can cancel anytime in Plan & billing.',
       },
       {
         question: 'What happens when I run out of points?',
-        answer: 'Asking the AI, making reports and monitor runs all spend points. When they run out, monitors pause until your next payment brings the plan’s points again, or until you upgrade.',
+        answer: 'Asking the AI, making reports and monitor runs all spend points. When they run out, monitors pause until the plan’s next points arrive (with the next payment; yearly plans on the next monthly billing day), or until you upgrade.',
       },
       {
         question: 'Can I change plans during the trial?',
@@ -855,7 +855,7 @@ export const en = {
   usage: {
     metaTitle: 'Usage',
     title: 'Usage',
-    intro: 'Where your AI points and X posts went. Plan points come with each payment and last until the next billing date; X posts are counted by calendar month.',
+    intro: 'Where your AI points and X posts went. Plan points come with each payment and last until the period it paid for ends (yearly plans: a batch each month on the billing day); X posts are counted by calendar month.',
     plan: 'Plan',
     planNames: { free: 'Free', starter: 'Starter', growth: 'Growth', team: 'Team', pro: 'Growth', premium: 'Team' } as Record<string, string>,
     points: 'AI points',
@@ -871,9 +871,10 @@ export const en = {
     byMonitor: 'X posts by monitor',
     posts: (n: number) => `${n.toLocaleString('en-US')} posts`,
     left: 'Points left',
-    leftHint: (monthly: number, end: string) => `${monthly.toLocaleString('en-US')} points each billing period · this period’s expire ${end}`,
+    leftHint: (monthly: number, end: string) => `${monthly.toLocaleString('en-US')} plan points a period · this period’s expire ${end}`,
+    leftHintUnpaid: (monthly: number) => `This period’s ${monthly.toLocaleString('en-US')} plan points arrive once its payment goes through`,
     leftHintTrial: (monthly: number) => (monthly > 0 ? `Free trial: trial points only. ${monthly.toLocaleString('en-US')} points arrive once the first payment goes through` : 'Free trial: trial points only'),
-    leftHintFree: 'Free has no plan points: your sign-up and invitation points last until they run out',
+    leftHintFree: 'No plan points right now: sign-up and invitation points last until they run out',
     usedThisPeriod: 'Points used this period',
     usedThisMonth: 'Points used this month',
     periodRange: (start: string, end: string) => `${start} – ${end}`,

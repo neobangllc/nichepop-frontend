@@ -53,7 +53,7 @@
 | `/credits` | 剩余点数、即将到期、每一笔收支 | `/credits`、`/credits/transactions` |
 | `/referrals` | 邀请链接、邀请统计和记录 | `/referral/*` |
 | `/invite?ref=` | 被邀请的人注册前记住邀请码 | — |
-| `/usage` | 本月点数、监控、X 帖子用量和最近的点数记录 | `/usage`、`/credits/transactions` |
+| `/usage` | 本周期的点数（按付费周期，后端 #210）、监控、本月 X 帖子用量和最近的点数记录 | `/usage`、`/credits/transactions` |
 
 工作台侧栏的点数、头像菜单里的点数和 `/credits` 是同一个数字（`GET /usage` 的 `credits.balance`）。
 Ask AI 的回答还是演示（frontend#10 接真实 Agent）。

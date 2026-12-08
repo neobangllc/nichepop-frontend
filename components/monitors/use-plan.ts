@@ -37,7 +37,7 @@ export function usePoints(spent = 0) {
     const trialing = Boolean(usage.trialing)
     const balance = usage.credits.balance
     // granted_this_period during a trial is the trial's grant (#210); a backend without it: the balance fills the bar.
-    const scale = trialing ? Math.max(balance, usage.credits.granted_this_period ?? 0) : usage.credits.monthly
+    const scale = Math.max(balance, trialing ? usage.credits.granted_this_period ?? 0 : usage.credits.monthly)
     return { balance, monthly: usage.credits.monthly, scale, trialing }
   }
   if (isAuthenticated) return { balance: null, monthly: limits.points, scale: limits.points, trialing: false }
