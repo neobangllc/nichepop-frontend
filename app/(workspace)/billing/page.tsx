@@ -12,6 +12,7 @@ import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { AccountGate, AccountPage, ApiErrorNotice, Notice, useAccountDate, usePlanName } from "@/components/account/ui"
 import { BillingFailure } from "@/components/account/billing-failure"
 import { BillingHistory } from "@/components/account/billing-history"
+import { PaymentPortalButton } from "@/components/account/payment-portal"
 import { SubscriptionChangeDialog } from "@/components/account/subscription-change-dialog"
 import { usePageReturn } from "@/components/use-page-return"
 import { useAccount } from "@/hooks/use-account"
@@ -29,7 +30,8 @@ import {
 } from "@/lib/api"
 import { readSession } from "@/lib/auth"
 import { billingPrimaryAction, billingPrimaryText, billingText, subscriptionStatusText, type BillingRequestFailure } from "@/lib/billing-presentation"
-import { CHECKOUT_REFRESH_DELAYS_MS, checkoutReturnStatus, hasOngoingRecurringSubscription } from "@/lib/billing-state"
+import { CHECKOUT_REFRESH_DELAYS_MS, checkoutReturnStatus, hasOngoingRecurringSubscription, stripeInvoiceURL } from "@/lib/billing-state"
+import { cardExpired, hasBillingCustomer, paymentAttention, paymentDuePlan } from "@/lib/billing-portal"
 import { readBillingIntent, type BillingIntent } from "@/lib/billing-intent"
 import { isBillingIntentAvailable } from "@/lib/billing-selection"
 import { appEnv } from "@/lib/env"
@@ -66,6 +68,7 @@ const PAYMENT_DUE_STATUSES = ["past_due", "incomplete", "unpaid", "payment_faile
 
 export default function BillingPage() {
   const t = useT().billing
+  const tp = t.portal
   const pick = usePick()
   const locale = useLocale()
   const formatDate = useAccountDate()
@@ -419,6 +422,15 @@ export default function BillingPage() {
                     : points.renewal === "changing" ? t.points.changing(formatDate(points.end))
                       : t.points.monthly(points.monthly, formatDate(points.end))
 
+  // Stripe's customer portal: only for accounts Stripe knows (not free or administrator-granted plans).
+  const portalAvailable = billingReady && !billingDisabled && subscriptionState.status === "ready" && hasBillingCustomer(subscription)
+  const attention = subscriptionState.status === "ready" ? paymentAttention(subscription) : null
+  // While a renewal is overdue, membership reads free: name the plan subscribed to, not "Free".
+  const duePlan = attention === "overdue" ? paymentDuePlan(subscription) : ""
+  const shownPlan = duePlan || membership.data?.plan || subscription?.plan
+  const pendingInvoiceURL = attention === "pending" ? stripeInvoiceURL(subscription?.pending_payment?.invoice_url) : null
+  const card = subscription?.payment_method?.last4 ? subscription.payment_method : null
+
   return (
     <AccountPage title={t.title} intro={t.intro}>
       {billingCapabilityFailure && (
@@ -444,6 +456,20 @@ export default function BillingPage() {
       ) : null}
 
       <AccountGate>
+        {attention && (
+          <div id="payment-attention" role="alert" className="rounded-xl border border-destructive/30 bg-danger-soft px-4 py-4 text-sm">
+            <h2 className="text-base font-semibold text-foreground">{attention === "overdue" ? tp.overdueTitle : tp.pendingTitle}</h2>
+            <p className="mt-1 text-body">
+              {attention === "pending" ? tp.pendingText : duePlan ? tp.overdueText(planName(duePlan)) : tp.overdueTextNoPlan}
+            </p>
+            <div className="mt-3 flex flex-wrap items-start gap-2">
+              {pendingInvoiceURL && (
+                <a className={buttonStyles.primary} href={pendingInvoiceURL} target="_blank" rel="noopener noreferrer">{tp.payInvoice}</a>
+              )}
+              {portalAvailable && <PaymentPortalButton key={sessionToken} token={sessionToken} label={tp.update} tone={pendingInvoiceURL ? "secondary" : "primary"} />}
+            </div>
+          </div>
+        )}
         <section id="subscription-state" className={cn(cardStyles, "space-y-4 p-5")}>
           <h2 className="text-sm font-semibold text-foreground">{t.planAndPoints}</h2>
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -451,7 +477,7 @@ export default function BillingPage() {
               <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t.currentPlan}</p>
               <div className="mt-1.5 flex flex-wrap items-center gap-2">
                 <strong className="text-2xl font-semibold tracking-tight text-foreground">
-                  {membership.data || subscription ? planName(membership.data?.plan || subscription?.plan) : "—"}
+                  {membership.data || subscription ? planName(shownPlan) : "—"}
                 </strong>
                 {subscription && ongoingRecurringSubscription && (
                   <span className="rounded-full bg-paper-3 px-2 py-0.5 text-xs font-medium text-body">{pick(subscriptionStatusText(subscription.status))}</span>
@@ -460,6 +486,7 @@ export default function BillingPage() {
                   <span className="rounded-full bg-paper-3 px-2 py-0.5 text-xs font-medium text-body">{t.trialBadge}</span>
                 )}
               </div>
+              {attention === "overdue" && <p className="mt-1 text-sm font-medium text-destructive">{tp.overdueStatus}</p>}
               {subscription && ongoingRecurringSubscription && (
                 <p className="mt-1 text-sm text-muted-foreground">
                   {intervalName(subscription.billing_cycle)} · {periodLabel} {formatDate(subscription.effective_cancel_at || subscription.current_period_end)}
@@ -476,12 +503,6 @@ export default function BillingPage() {
           {pointsText && <p className="text-sm text-body" data-points-note={points?.kind}>{pointsText}</p>}
           <ApiErrorNotice error={membership.error} />
           <ApiErrorNotice error={credits.error} />
-          {subscription?.pending_payment && (
-            <div className="rounded-xl bg-paper-2 px-4 py-3 text-sm ring-1 ring-rule" role="status">
-              <strong className="font-semibold text-foreground">{t.pendingPaymentTitle}</strong>
-              <p className="mt-1 text-body">{t.pendingPaymentText}</p>
-            </div>
-          )}
           {subscription?.scheduled_change && (
             <div className="rounded-xl bg-paper-2 px-4 py-3 text-sm ring-1 ring-rule">
               <strong className="font-semibold text-foreground">{t.scheduledTitle}</strong>
@@ -553,7 +574,36 @@ export default function BillingPage() {
           />
         )}
 
-        {session && <BillingHistory key={session.token} token={session.token} revision={historyRevision} invoicesEnabled={billingReady} />}
+        {portalAvailable && subscription && (
+          <section id="payment-method" className={cn(cardStyles, "space-y-3 p-5")}>
+            <h2 className="text-sm font-semibold text-foreground">{tp.title}</h2>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0 text-sm">
+                {card ? (
+                  <p className="font-medium text-foreground">
+                    {tp.card(card.brand ? card.brand.charAt(0).toUpperCase() + card.brand.slice(1) : "Card", card.last4)}
+                    {card.exp_month > 0 && card.exp_year > 0 && <span className="ml-2 font-normal text-muted-foreground">{tp.expires(card.exp_month, card.exp_year)}</span>}
+                    {cardExpired(card) && <span className="ml-2 rounded-full bg-danger-soft px-2 py-0.5 text-xs font-medium text-destructive">{tp.expired}</span>}
+                  </p>
+                ) : (
+                  <p className="text-body">{tp.noCard}</p>
+                )}
+                <p className="mt-1 text-muted-foreground">{tp.text}</p>
+              </div>
+              <PaymentPortalButton key={sessionToken} token={sessionToken} className="shrink-0" />
+            </div>
+          </section>
+        )}
+
+        {session && (
+          <BillingHistory
+            key={session.token}
+            token={session.token}
+            revision={historyRevision}
+            invoicesEnabled={billingReady}
+            unpaidAction={portalAvailable ? <PaymentPortalButton key={session.token} token={session.token} tone="link" /> : null}
+          />
+        )}
       </AccountGate>
     </AccountPage>
   )

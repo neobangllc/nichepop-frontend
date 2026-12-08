@@ -466,6 +466,20 @@
 
 **套餐名**：`/usage`、`/reports/monitors` 的 `plan` 是 `free` / `starter` / `growth` / `team`；订阅和会员接口（`/stripe/*`、`/account/membership`）里是模板的 `starter` / `pro` / `premium` / `lifetime`。前端统一显示成免费版 / Starter / Growth / Team（`pro` 显示 Growth，`premium` 显示 Team，`lifetime` 显示终身版）。
 
+**付款方式和换卡**（订阅与账单页，`lib/billing-portal.ts`、`components/account/payment-portal.tsx`；前端 #25 的遗留，后端 #142）：
+
+| 方法 | 地址 | 用途 | 状态 |
+|---|---|---|---|
+| POST | `/stripe/portal/session` | 入参 `{ return_url }`（固定 `${NEXT_PUBLIC_APP_URL}/billing`），返回 `{ url }`，跳 Stripe 客户门户：换卡、改账单信息、看和下载发票 | 已有（模板） |
+| GET | `/stripe/subscription` | 读 `status`、`plan`、`pending_payment`、`payment_method`（`Brand` / `Last4` / `ExpMonth` / `ExpYear`） | 已有（模板） |
+
+- **谁能看到「管理付款方式」**：后端没有直接说有没有 Stripe 客户。前端按 `/stripe/subscription` 判断：`payment_method` 不为空，或 `status` 不是 `inactive`（有订阅、有过订阅、买过终身版）就显示「付款方式」卡片和按钮。免费用户、管理员手动开通的用户返回 `{ plan: "free", status: "inactive" }`、没有卡，**不显示**。订阅读不到、或账单功能没开时也不显示。
+- 卡片上写「Visa 尾号 4242 · 有效期至 04/28」；没有卡的信息时写「银行卡和账单信息由付款服务商 Stripe 保管」。
+- **付款逾期**（`past_due` / `unpaid` / `payment_failed`）：页面顶部红色提示「上次扣款没有成功」，说明「{套餐} 的续费没能从你的卡里扣款，请更新付款方式。付款成功后恢复；在那之前账号按免费版使用」，主按钮「更新付款方式」打开门户。「当前套餐」写订阅的套餐（比如 Growth，不写这时 `/account/membership` 说的免费版），旁边是「付款逾期」，下面一行红字「扣款没有成功 · 付款前按免费版使用」。
+- **有待付款**（`status: incomplete`，或有 `pending_payment`，比如升级要补的钱还没付）：顶部提示「有一笔付款还没完成」。`pending_payment.invoice_url` 是 `https://invoice.stripe.com/…` 时主按钮「付这笔账单」直接去付，旁边「更新付款方式」；没有时主按钮就是「更新付款方式」。
+- **打不开门户**：不显示后端原话。登录失效 → 「登录已失效」+ 登录按钮；400 `billing: no billing customer` → 「这个账号还没有绑过卡或付过款」，不给重试；断网 → 「网络连接中断」+ 重试；其他 → 「请稍后再试」+ 重试 + 复制诊断信息。
+- **付款记录里未付的账单**：`GET /stripe/invoices` 的 `AmountUSD` 现在是**已付金额**（go-modules `amount_paid`，neobangllc/go-modules#46 还没修），未付的账单会是 0。所以只有 `paid` / `no_payment_required` 显示金额；`void` / `canceled` 显示「—」；其他状态（`open`、`uncollectible`、`draft` 等）金额栏写「未付」，表格上方提示「有账单还没付。未付账单的金额请在 Stripe 页面查看」，并带「管理付款方式」链接。go-modules#46 修好、返回应付金额以后，可以改回显示金额。
+
 ---
 
 ## 6. 新结构下前端不再调用的接口
