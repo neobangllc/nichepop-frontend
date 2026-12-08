@@ -5,6 +5,45 @@ import { ApiError, type InvoiceItem, type SubscriptionView } from "./api";
 
 const OVERDUE_STATUSES = new Set(["past_due", "unpaid", "payment_failed"]);
 
+/** Where Stripe's portal sends people back: /billing, marked so the page knows they were just there. */
+export const PORTAL_RETURN_PARAM = "portal";
+const PORTAL_OPENED_KEY = "nichepop.billing.portal-opened";
+
+export function portalReturnURL(appURL: string): string {
+  return `${appURL.replace(/\/+$/, "")}/billing?${PORTAL_RETURN_PARAM}=return`;
+}
+
+export function isPortalReturn(search: string): boolean {
+  return new URLSearchParams(search).get(PORTAL_RETURN_PARAM) === "return";
+}
+
+/**
+ * Remember that the portal was opened from this tab, for a return through the
+ * browser's Back button (no return URL then). Storage may be unavailable.
+ */
+export function markPortalOpened(storage: Pick<Storage, "setItem"> | null | undefined): void {
+  try { storage?.setItem(PORTAL_OPENED_KEY, String(Date.now())); } catch { /* private mode */ }
+}
+
+export function takePortalOpened(storage: Pick<Storage, "getItem" | "removeItem"> | null | undefined): boolean {
+  try {
+    const value = storage?.getItem(PORTAL_OPENED_KEY);
+    storage?.removeItem(PORTAL_OPENED_KEY);
+    return Boolean(value);
+  } catch { return false; }
+}
+
+/**
+ * What the overdue notice asks for. Changing the card in the portal does not
+ * pay the missed invoice (it stays open until "Pay now" or Stripe's next
+ * retry, days later), so first both steps, then — still overdue after a visit
+ * to the portal — only the payment that is left.
+ */
+export function overdueStep(attention: PaymentAttention, returnedFromPortal: boolean): "steps" | "pay_remaining" | null {
+  if (attention !== "overdue") return null;
+  return returnedFromPortal ? "pay_remaining" : "steps";
+}
+
 /**
  * Whether the account has a Stripe customer, so the customer portal can open.
  * The API does not say so directly: `/stripe/subscription` returns
@@ -44,17 +83,18 @@ export function paymentDuePlan(subscription: SubscriptionView | null | undefined
 }
 
 /** Why the portal did not open; the page words it (lib/i18n/billing.ts portal.failures). */
-export type PortalFailureKind = "auth" | "no_customer" | "network" | "other";
+/** "unreachable": no answer at all, which is as likely our service being down as the reader's connection. */
+export type PortalFailureKind = "auth" | "no_customer" | "unreachable" | "other";
 
 /** The backend's own words never reach the page, only the kind. */
 export function portalFailureKind(error: unknown): PortalFailureKind {
   if (error instanceof ApiError) {
     if (error.status === 401 || error.code === 401) return "auth";
     if (error.status === 400 && /no billing customer/i.test(error.message)) return "no_customer";
-    if (error.status === 0) return "network";
+    if (error.status === 0) return "unreachable";
     return "other";
   }
-  return error instanceof TypeError ? "network" : "other";
+  return error instanceof TypeError ? "unreachable" : "other";
 }
 
 /**

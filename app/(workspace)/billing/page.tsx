@@ -31,7 +31,7 @@ import {
 import { readSession } from "@/lib/auth"
 import { billingPrimaryAction, billingPrimaryText, billingText, subscriptionStatusText, type BillingRequestFailure } from "@/lib/billing-presentation"
 import { CHECKOUT_REFRESH_DELAYS_MS, checkoutReturnStatus, hasOngoingRecurringSubscription, stripeInvoiceURL } from "@/lib/billing-state"
-import { cardExpired, hasBillingCustomer, paymentAttention, paymentDuePlan } from "@/lib/billing-portal"
+import { PORTAL_RETURN_PARAM, cardExpired, hasBillingCustomer, isPortalReturn, overdueStep, paymentAttention, paymentDuePlan, takePortalOpened } from "@/lib/billing-portal"
 import { readBillingIntent, type BillingIntent } from "@/lib/billing-intent"
 import { isBillingIntentAvailable } from "@/lib/billing-selection"
 import { appEnv } from "@/lib/env"
@@ -89,6 +89,9 @@ export default function BillingPage() {
   const [checkoutReturn, setCheckoutReturn] = useState<"success" | "cancelled" | null>(null)
   const [checkoutRefreshActive, setCheckoutRefreshActive] = useState(false)
   const [checkoutRefreshComplete, setCheckoutRefreshComplete] = useState(false)
+  // Back from Stripe's customer portal (its return URL, or the browser's Back button).
+  const [portalReturned, setPortalReturned] = useState(false)
+  const [rechecking, setRechecking] = useState(false)
   const capabilitiesGenerationRef = useRef(0)
   const capabilitiesMountedRef = useRef(false)
   const subscriptionGenerationRef = useRef(0)
@@ -170,7 +173,9 @@ export default function BillingPage() {
   // Back from Stripe's portal may restore this page from the browser's cache: read billing again (the card may have changed).
   useEffect(() => {
     const restored = (event: PageTransitionEvent) => {
-      if (event.persisted) updateOnReturn()
+      if (!event.persisted) return
+      if (takePortalOpened(window.sessionStorage)) setPortalReturned(true)
+      updateOnReturn()
     }
     window.addEventListener("pageshow", restored)
     return () => window.removeEventListener("pageshow", restored)
@@ -188,6 +193,13 @@ export default function BillingPage() {
       } else if (intent?.product === "lifetime") {
         setPlan("lifetime")
       }
+    }
+    if (isPortalReturn(window.location.search)) {
+      takePortalOpened(window.sessionStorage)
+      setPortalReturned(true)
+      const url = new URL(window.location.href)
+      url.searchParams.delete(PORTAL_RETURN_PARAM)
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`)
     }
     const returnStatus = checkoutReturnStatus(window.location.search)
     setCheckoutReturn(returnStatus)
@@ -442,6 +454,16 @@ export default function BillingPage() {
   const duePlan = overdueOnFree ? paymentDuePlan(subscription) : ""
   const shownPlan = duePlan || membership.data?.plan || subscription?.plan
   // Stripe's hosted invoice page, when the API gives one: the open invoice can be paid there directly.
+  const step = overdueStep(attention, portalReturned)
+  async function recheck() {
+    if (!sessionToken || rechecking) return
+    setRechecking(true)
+    try {
+      await loadBillingState(sessionToken, true)
+    } finally {
+      setRechecking(false)
+    }
+  }
   const dueInvoiceURL = attention ? stripeInvoiceURL(subscription?.pending_payment?.invoice_url) : null
   const card = subscription?.payment_method?.last4 ? subscription.payment_method : null
 
@@ -476,12 +498,35 @@ export default function BillingPage() {
             aria-labelledby="payment-attention-title"
             className={cn("rounded-xl border px-4 py-4 text-sm", attention === "overdue" ? "border-destructive/30 bg-danger-soft" : "border-rule bg-paper-2")}
           >
-            <h2 id="payment-attention-title" className="text-base font-semibold text-foreground">{attention === "overdue" ? tp.overdueTitle : tp.pendingTitle}</h2>
-            <p className="mt-1 text-body">
-              {attention === "pending" ? tp.pendingText : !overdueOnFree ? tp.overdueTextKept : duePlan ? tp.overdueText(planName(duePlan)) : tp.overdueTextNoPlan}
-            </p>
+            <h2 id="payment-attention-title" className="text-base font-semibold text-foreground">
+              {step === "pay_remaining" ? tp.remainingTitle : attention === "overdue" ? tp.overdueTitle : tp.pendingTitle}
+            </h2>
+            {step === "pay_remaining" ? (
+              <p className="mt-1 text-body">{tp.remainingText}</p>
+            ) : (
+              <p className="mt-1 text-body">
+                {attention === "pending" ? tp.pendingText : !overdueOnFree ? tp.overdueTextKept : duePlan ? tp.overdueText(planName(duePlan)) : tp.overdueTextNoPlan}
+              </p>
+            )}
+            {step === "steps" && (
+              <ol className="mt-2 list-decimal space-y-1 pl-5 text-body">
+                {tp.overdueSteps.map((text) => <li key={text}>{text}</li>)}
+              </ol>
+            )}
             <div className="mt-3 flex flex-wrap items-start gap-2">
-              {portalAvailable && <PaymentPortalButton key={sessionToken} token={sessionToken} label={tp.update} tone="primary" />}
+              {portalAvailable && (
+                <PaymentPortalButton
+                  key={sessionToken}
+                  token={sessionToken}
+                  label={step === "pay_remaining" ? tp.payRemaining : step === "steps" ? tp.updateAndPay : tp.update}
+                  tone="primary"
+                />
+              )}
+              {step === "pay_remaining" && (
+                <button type="button" className={buttonStyles.ghost} disabled={rechecking} aria-busy={rechecking} onClick={() => void recheck()}>
+                  {rechecking ? tp.rechecking : tp.recheck}
+                </button>
+              )}
               {dueInvoiceURL && (
                 <a className={buttonStyles.secondary} href={dueInvoiceURL} target="_blank" rel="noopener noreferrer">
                   {tp.payInvoice} <span aria-hidden="true">↗</span><span className="sr-only"> {tp.newTab}</span>

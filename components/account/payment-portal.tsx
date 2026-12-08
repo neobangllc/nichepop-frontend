@@ -1,7 +1,7 @@
 "use client"
 
 // The "Manage payment method" button: opens Stripe's customer portal
-// (POST /stripe/portal/session), which comes back to /billing. When it does
+// (POST /stripe/portal/session), which comes back to /billing?portal=return. When it does
 // not open, the reason is said in the reader's words with a retry, never the
 // backend's message.
 
@@ -13,7 +13,7 @@ import { Notice } from "@/components/account/ui"
 import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnostics"
 import { createBillingPortalSession } from "@/lib/api"
 import { readSession } from "@/lib/auth"
-import { portalFailureKind, type PortalFailureKind } from "@/lib/billing-portal"
+import { markPortalOpened, portalFailureKind, portalReturnURL, type PortalFailureKind } from "@/lib/billing-portal"
 import { appEnv } from "@/lib/env"
 import { cn } from "@/lib/utils"
 
@@ -53,7 +53,7 @@ export function PaymentPortalButton({
     setBusy(true)
     setFailure(null)
     try {
-      const { url } = await createBillingPortalSession(token, `${appEnv.appUrl}/billing`)
+      const { url } = await createBillingPortalSession(token, portalReturnURL(appEnv.appUrl))
       if (current !== attempt.current) return
       if (readSession()?.token !== token) {
         setBusy(false)
@@ -67,6 +67,7 @@ export function PaymentPortalButton({
         target = null
       }
       if (target?.protocol !== "https:") throw new Error("billing portal returned no https URL")
+      markPortalOpened(typeof window === "undefined" ? null : window.sessionStorage)
       window.location.href = target.href
     } catch (error) {
       if (current !== attempt.current) return

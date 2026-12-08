@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError, type SubscriptionView } from "../lib/api";
-import { cardExpired, hasBillingCustomer, invoiceAmountState, paymentAttention, paymentDuePlan, portalFailureKind } from "../lib/billing-portal";
+import { cardExpired, hasBillingCustomer, isPortalReturn, markPortalOpened, overdueStep, portalReturnURL, takePortalOpened, invoiceAmountState, paymentAttention, paymentDuePlan, portalFailureKind } from "../lib/billing-portal";
 import { billingEn, billingZh } from "../lib/i18n/billing";
 
 const card = { brand: "visa", last4: "4242", exp_month: 4, exp_year: 2028 };
@@ -40,11 +40,11 @@ test("portal failures are classified without passing the backend's words on", ()
   assert.equal(portalFailureKind(new ApiError("billing: no billing customer", 400, 400)), "no_customer");
   assert.equal(portalFailureKind(new ApiError("bad return url", 400, 400)), "other");
   assert.equal(portalFailureKind(new ApiError("stripe: boom", 500, 500)), "other");
-  assert.equal(portalFailureKind(new ApiError("", 0, 0)), "network");
-  assert.equal(portalFailureKind(new TypeError("Failed to fetch")), "network");
+  assert.equal(portalFailureKind(new ApiError("", 0, 0)), "unreachable");
+  assert.equal(portalFailureKind(new TypeError("Failed to fetch")), "unreachable");
   assert.equal(portalFailureKind(new Error("x")), "other");
   for (const words of [billingEn, billingZh]) {
-    for (const kind of ["auth", "no_customer", "network", "other"] as const) {
+    for (const kind of ["auth", "no_customer", "unreachable", "other"] as const) {
       assert.ok(words.portal.failures[kind]);
       assert.ok(!/stripe: boom|no billing customer/.test(words.portal.failures[kind]));
     }
@@ -72,5 +72,60 @@ test("a card is expired only after its expiry month", () => {
 test("card copy in both languages", () => {
   assert.equal(billingEn.portal.expires(4, 2028), "Expires 04/28");
   assert.equal(billingZh.portal.card("Visa", "4242"), "Visa 尾号 4242");
-  assert.match(billingZh.portal.overdueText("Growth"), /更新付款方式/);
+  assert.match(billingZh.portal.overdueText("Growth"), /付清没付的那一期后恢复 Growth/);
+});
+
+test("the portal comes back to /billing marked as a return", () => {
+  assert.equal(portalReturnURL("https://nichepop.app"), "https://nichepop.app/billing?portal=return");
+  assert.equal(portalReturnURL("http://localhost:3000/"), "http://localhost:3000/billing?portal=return");
+  assert.equal(isPortalReturn("?portal=return"), true);
+  assert.equal(isPortalReturn("?checkout=success&portal=return"), true);
+  assert.equal(isPortalReturn("?portal=1"), false);
+  assert.equal(isPortalReturn(""), false);
+});
+
+test("a Back-button return is recognised once, and storage failures are harmless", () => {
+  const map = new Map<string, string>();
+  const storage = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => void map.set(k, v), removeItem: (k: string) => void map.delete(k) };
+  assert.equal(takePortalOpened(storage), false);
+  markPortalOpened(storage);
+  assert.equal(takePortalOpened(storage), true);
+  assert.equal(takePortalOpened(storage), false);
+  const broken = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); }, removeItem: () => { throw new Error("blocked"); } };
+  assert.doesNotThrow(() => markPortalOpened(broken));
+  assert.equal(takePortalOpened(broken), false);
+  assert.equal(takePortalOpened(null), false);
+});
+
+test("overdue asks for both steps first, then only the payment still missing after a portal visit", () => {
+  assert.equal(overdueStep("overdue", false), "steps");
+  assert.equal(overdueStep("overdue", true), "pay_remaining");
+  assert.equal(overdueStep("pending", true), null);
+  assert.equal(overdueStep(null, true), null);
+});
+
+test("overdue copy names both steps with the portal's own buttons, and the return copy does not repeat it", () => {
+  const [zhCard, zhPay] = billingZh.portal.overdueSteps;
+  assert.match(zhCard, /钱包/);
+  assert.match(zhPay, /未结账单/);
+  assert.match(zhPay, /立即支付/);
+  assert.match(zhPay, /只换卡不会自动付清/);
+  const [enCard, enPay] = billingEn.portal.overdueSteps;
+  assert.match(enCard, /new card/);
+  assert.match(enPay, /Pay button/);
+  assert.match(enPay, /Changing the card alone doesn’t pay it/);
+  for (const words of [billingEn, billingZh]) {
+    assert.equal(words.portal.overdueSteps.length, 2);
+    assert.notEqual(words.portal.remainingText, words.portal.overdueTextNoPlan);
+    assert.notEqual(words.portal.payRemaining, words.portal.updateAndPay);
+    assert.doesNotMatch(words.portal.overdueText("Growth"), /update your payment method\.|请更新付款方式。/);
+  }
+  assert.match(billingZh.portal.remainingText, /^卡已更新的话，还需要付清没付的那一期/);
+  assert.match(billingEn.portal.remainingText, /^If you’ve updated your card, you still need to pay the missed period/);
+});
+
+test("no answer from the service is not blamed on the reader's network", () => {
+  assert.doesNotMatch(billingZh.portal.failures.unreachable, /网络/);
+  assert.doesNotMatch(billingEn.portal.failures.unreachable, /connection/);
+  assert.match(billingZh.portal.failures.unreachable, /服务暂时不可用，请稍后重试/);
 });
