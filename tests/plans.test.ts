@@ -17,6 +17,8 @@ const LIVE = {
     { plan: "team", billing_plan: "premium", monthly_usd: 399, yearly_usd: 319, monthly_credits: 6000, monitors: 30, monitor_every_seconds: 3600, x_posts: 4000, mentions: true, realtime: true, api_keys: 10, agent_units: 6000 },
   ],
   trial_days: 3,
+  // Backend #205 (docs/plans.md on origin/main, 2026-12-08): the trial's points, whatever the plan.
+  trial_credits: 100,
 };
 
 test("GET /plans is read as the backend gives it, and the demo copy matches it", () => {
@@ -27,6 +29,7 @@ test("GET /plans is read as the backend gives it, and the demo copy matches it",
     ["Team", "premium", 399, 319, 6000, 30, "hour"],
   ]);
   assert.equal(view.trial_days, 3);
+  assert.equal(view.trial_credits, 100);
   assert.deepEqual(view.costs, { ask: 1, monitor_run: 5, report: 20 });
   assert.deepEqual(DEMO_PLANS, view);
 });
@@ -38,6 +41,9 @@ test("a plan without a checkout code or any price is dropped, and no plans at al
   assert.throws(() => readPlans(null));
   assert.throws(() => readPlans({ plans: [{ plan: "starter" }] }));
   assert.equal(readPlans({ plans: LIVE.plans }).trial_days, 0, "no trial named: none is promised");
+  assert.equal(readPlans({ plans: LIVE.plans }).trial_credits, 0, "a backend without trial_credits: no number is named");
+  assert.equal(readPlans({ ...LIVE, trial_credits: -5 }).trial_credits, 0);
+  assert.equal(readPlans({ ...LIVE, trial_credits: "100" }).trial_credits, 0);
 });
 
 test("the yearly discount is the backend's, the smallest across plans", () => {

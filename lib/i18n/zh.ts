@@ -391,6 +391,7 @@ export const zh: Dictionary = {
     balanceLabel: 'AI 点数',
     balance: (n: number) => `剩余 ${n} 点`,
     usageLink: '明细',
+    trialPoints: (monthly: number) => (monthly > 0 ? `试用点数 · 付款后发 ${monthly.toLocaleString('en-US')} 点` : '试用点数'),
     notEnough: '剩余点数不够生成这份报告。',
     getPoints: '获取更多点数',
     showChats: '对话列表',
@@ -607,7 +608,10 @@ export const zh: Dictionary = {
     billedMonthlyNote: '按月付费',
     processing: '处理中...',
     trialCta: (days: number) => (days > 0 ? `免费试用 ${days} 天` : '订阅'),
-    trialNote: (days: number) => (days > 0 ? `首次订阅可免费试用 ${days} 天 · 试用结束前取消不扣费 · 需要绑卡` : ''),
+    trialNote: (days: number, points: number) =>
+      days <= 0
+        ? ''
+        : `首次订阅可免费试用 ${days} 天${points > 0 ? `，试用期送 ${points.toLocaleString('en-US')} 点` : ''} · 第一笔扣款成功后发这一档的点数 · 试用结束前取消不扣费 · 需要绑卡`,
     noTrialNote: '你之前订阅过，这次订阅没有免费试用，付款后立即生效。',
     subscriberNote: {
       change: '你已有订阅：选别的套餐会更改当前订阅，不会新开一份。确认前会显示应付金额和生效时间。',
@@ -643,7 +647,7 @@ export const zh: Dictionary = {
     monitorsUpTo: (n: number) => `最多 ${n} 个监控`,
     fastest: (every: string) => `监控最快${every}跑一次`,
     pointCosts: (c: { report: number; monitor_run: number; ask: number }) =>
-      `一份报告 ${c.report} 点，监控每运行一次 ${c.monitor_run} 点，AI 提问每次 ${c.ask} 点。点数每月发放，当月有效。`,
+      `一份报告 ${c.report} 点，监控每运行一次 ${c.monitor_run} 点，AI 提问每次 ${c.ask} 点。套餐点数每次扣款后发放，到下次扣款日到期（按年付每月发一次）；升级时按本期剩余时间补发差额。`,
     enterprise: {
       name: 'Enterprise',
       text: '需要比 Team 更多的监控或点数？告诉我们你的需求。',
@@ -666,7 +670,7 @@ export const zh: Dictionary = {
       monitors: '监控个数',
       frequency: '监控最快频率',
       trial: '首次订阅免费试用',
-      trialDays: (days: number) => `${days} 天`,
+      trialDays: (days: number, points: number) => (points > 0 ? `${days} 天 · 试用期 ${points.toLocaleString('en-US')} 点` : `${days} 天`),
       included: [
         '问 AI：找客户、盯舆情、查竞品、给增长建议',
         '产品报告和赛道报告',
@@ -692,11 +696,11 @@ export const zh: Dictionary = {
       {
         question: '试用怎么扣款、怎么取消？',
         answer:
-          '第一次订阅时，选好套餐、绑卡后开始试用，试用期间的点数和监控和所选套餐一样；每个账号只能试用一次，之前订阅过的再订阅会直接扣款。试用结束前取消不扣费；不取消的话，试用结束时自动按所选套餐扣款。随时可以在订阅与账单里取消。',
+          '第一次订阅时，选好套餐、绑卡后开始试用。试用期间的监控和功能和所选套餐一样，点数只有少量试用点数（数量见套餐上方的说明），不是这一档的整期点数；试用结束、第一笔扣款成功后才发这一档的点数。每个账号只能试用一次，之前订阅过的再订阅会直接扣款。试用结束前取消不扣费；不取消的话，试用结束时自动按所选套餐扣款。随时可以在订阅与账单里取消。',
       },
       {
         question: '点数用完会怎样？',
-        answer: '问 AI、生成报告和监控运行都要扣点数。点数用完后，监控会暂停，等下个月发放新点数或升级套餐后再继续。',
+        answer: '问 AI、生成报告和监控运行都要扣点数。点数用完后，监控会暂停，等下次扣款后发放新点数或升级套餐后再继续。',
       },
       {
         question: '试用期间能换套餐吗？',
@@ -840,12 +844,12 @@ export const zh: Dictionary = {
   usage: {
     metaTitle: '用量',
     title: '用量',
-    intro: '这个月的 AI 点数和 X 帖子都花在了哪里。额度每月 1 日重置。',
+    intro: 'AI 点数和 X 帖子都花在了哪里。套餐点数每次扣款后发放、到下次扣款日到期；X 帖子按自然月计。',
     plan: '套餐',
     planNames: { free: '免费版', starter: 'Starter', growth: 'Growth', team: 'Team', pro: 'Growth', premium: 'Team' } as Record<string, string>,
     points: 'AI 点数',
     used: (used: number, max: number) => `已用 ${used.toLocaleString('en-US')} / ${max.toLocaleString('en-US')}`,
-    xPosts: 'X 帖子读取',
+    xPosts: '本月 X 帖子读取',
     xLocked: '当前套餐不含 X 帖子读取。',
     history: '点数记录',
     date: '日期',
@@ -856,9 +860,13 @@ export const zh: Dictionary = {
     byMonitor: '各监控的 X 帖子',
     posts: (n: number) => `${n.toLocaleString('en-US')} 条`,
     left: '剩余点数',
-    leftHint: (monthly: number) => `每月 1 日发放 ${monthly.toLocaleString('en-US')} 点`,
-    leftHintFree: '免费版不按月发放点数，注册送的点数用完为止',
+    leftHint: (monthly: number, end: string) => `每个付费周期发 ${monthly.toLocaleString('en-US')} 点 · 本周期的点数 ${end} 到期`,
+    leftHintTrial: (monthly: number) => (monthly > 0 ? `试用中：只有试用点数，第一笔扣款成功后发 ${monthly.toLocaleString('en-US')} 点` : '试用中：只有试用点数'),
+    leftHintFree: '免费版没有套餐点数，注册和邀请送的点数用完为止',
+    usedThisPeriod: '本周期已用点数',
     usedThisMonth: '本月已用点数',
+    periodRange: (start: string, end: string) => `${start} – ${end}`,
+    xPostsHint: '按自然月计，每月 1 日重置',
     monitors: '运行中的监控',
     apiKeys: 'API key',
     recent: '最近记录',

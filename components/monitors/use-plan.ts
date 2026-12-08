@@ -24,15 +24,25 @@ export function usePlan() {
 /**
  * AI points left. Signed in: the ledger balance (the same number /credits shows).
  * Signed out: in demo builds the demo balance less what this visit's demo answers spent,
- * otherwise the plan's monthly points. null while a signed-in reader's balance is loading.
+ * otherwise the plan's points a period. null while a signed-in reader's balance is loading.
+ *
+ * `monthly` is what the plan gives a whole billing period; `scale` is what a bar of the balance is
+ * measured against: the plan's points, or during a trial (backend #205) the trial's points, since
+ * the plan's arrive only with the first payment. `trialing` says which.
  */
 export function usePoints(spent = 0) {
   const { isAuthenticated, usage } = useAccount()
   const { plan, limits } = usePlan()
-  if (usage) return { balance: usage.credits.balance, monthly: usage.credits.monthly }
-  if (isAuthenticated) return { balance: null, monthly: limits.points }
-  if (!DEMO_MODE) return { balance: limits.points, monthly: limits.points }
+  if (usage) {
+    const trialing = Boolean(usage.trialing)
+    const balance = usage.credits.balance
+    // granted_this_period during a trial is the trial's grant (#210); a backend without it: the balance fills the bar.
+    const scale = trialing ? Math.max(balance, usage.credits.granted_this_period ?? 0) : usage.credits.monthly
+    return { balance, monthly: usage.credits.monthly, scale, trialing }
+  }
+  if (isAuthenticated) return { balance: null, monthly: limits.points, scale: limits.points, trialing: false }
+  if (!DEMO_MODE) return { balance: limits.points, monthly: limits.points, scale: limits.points, trialing: false }
   // Demo without a plan: the signup bonus, so a report (a flat 20 points) can be tried.
   const start = plan === "free" ? Math.max(limits.points, DEMO_SIGNUP_POINTS) : limits.points
-  return { balance: start - DEMO_POINTS_USED[plan] - spent, monthly: start }
+  return { balance: start - DEMO_POINTS_USED[plan] - spent, monthly: start, scale: start, trialing: false }
 }

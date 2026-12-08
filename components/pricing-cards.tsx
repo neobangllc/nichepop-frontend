@@ -134,7 +134,7 @@ function PlanCards({ view }: { view: PlansView }) {
   const interval = isYearly ? "yearly" : "monthly"
   // With an ongoing subscription the buttons change it (no new checkout, no trial): say that instead.
   const subscriber = subscriberNote(subscription)
-  const trialNote = subscriber ? t.subscriberNote[subscriber] : noTrial && view.trial_days > 0 ? t.noTrialNote : t.trialNote(view.trial_days)
+  const trialNote = subscriber ? t.subscriberNote[subscriber] : noTrial && view.trial_days > 0 ? t.noTrialNote : t.trialNote(view.trial_days, view.trial_credits)
 
   return (
     <>
@@ -266,7 +266,7 @@ export function PricingTable() {
     { label: tt.points, values: plans.map((p) => p.monthly_credits.toLocaleString("en-US")) },
     { label: tt.monitors, values: plans.map((p) => String(p.monitors)) },
     { label: tt.frequency, values: plans.map((p) => t.every(everyLabel(p.monitor_every_seconds))) },
-    ...(view.trial_days > 0 ? [{ label: tt.trial, values: plans.map(() => tt.trialDays(view.trial_days)) }] : []),
+    ...(view.trial_days > 0 ? [{ label: tt.trial, values: plans.map(() => tt.trialDays(view.trial_days, view.trial_credits)) }] : []),
   ]
 
   return (

@@ -29,8 +29,12 @@ export type SoldPlan = {
 /** What a report, a monitor run and an AI question cost in points. */
 export type PlanCosts = { ask: number; monitor_run: number; report: number };
 
-/** GET /plans: the plans on sale, cheapest first, what things cost and the free trial in days. */
-export type PlansView = { plans: SoldPlan[]; costs: PlanCosts; trial_days: number };
+/**
+ * GET /plans: the plans on sale, cheapest first, what things cost, the free trial in days and the
+ * points a trial gets (`trial_credits`, backend #205: whatever the plan; the plan's own points come
+ * with the first payment). A backend without `trial_credits` reads as 0, and the pages then name no number.
+ */
+export type PlansView = { plans: SoldPlan[]; costs: PlanCosts; trial_days: number; trial_credits: number };
 
 const isCount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 
@@ -51,7 +55,7 @@ export function planPrice(plan: Pick<SoldPlan, "monthly_usd" | "yearly_usd">, in
  * error, never a guess.
  */
 export function readPlans(data: unknown): PlansView {
-  const raw = (data ?? {}) as { plans?: unknown; costs?: unknown; trial_days?: unknown };
+  const raw = (data ?? {}) as { plans?: unknown; costs?: unknown; trial_days?: unknown; trial_credits?: unknown };
   const plans = (Array.isArray(raw.plans) ? raw.plans : []).filter((p): p is SoldPlan => {
     const plan = p as Partial<SoldPlan> | null;
     return Boolean(plan && typeof plan.plan === "string" && plan.plan && typeof plan.billing_plan === "string" && plan.billing_plan
@@ -67,6 +71,7 @@ export function readPlans(data: unknown): PlansView {
     plans,
     costs: { ask: isCount(costs.ask) ? costs.ask : 0, monitor_run: isCount(costs.monitor_run) ? costs.monitor_run : 0, report: isCount(costs.report) ? costs.report : 0 },
     trial_days: isCount(raw.trial_days) ? Math.floor(raw.trial_days) : 0,
+    trial_credits: isCount(raw.trial_credits) ? Math.floor(raw.trial_credits) : 0,
   };
 }
 

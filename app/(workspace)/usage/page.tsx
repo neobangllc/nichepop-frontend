@@ -10,7 +10,7 @@ import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { usePageReturn } from "@/components/use-page-return"
 import { useAccount } from "@/hooks/use-account"
 import { useAccountResource } from "@/hooks/use-account-resource"
-import { creditNote, creditSource, isTopPlan } from "@/lib/account"
+import { creditNote, creditSource, hasPlanPeriod, isTopPlan, usedThisPeriod } from "@/lib/account"
 import { signedCredits } from "@/lib/customer-records"
 import { DEMO_MODE } from "@/lib/demo"
 import { DEMO_POINTS_USED, demoPointHistory } from "@/lib/data/plans"
@@ -32,7 +32,10 @@ function Meter({ label, value, used, max, hint }: { label: string; value: string
 
 const loadRecent = (token: string) => listCreditTransactions(token, 1)
 
-/** This month's points, monitors and X posts from GET /usage, and the latest point transactions. */
+/**
+ * This period's points (backend #210: the billing period, a trial, or without a plan the calendar
+ * month), monitors and this month's X posts from GET /usage, and the latest point transactions.
+ */
 function AccountUsage() {
   const locale = useLocale()
   const t = useT()
@@ -47,14 +50,24 @@ function AccountUsage() {
   if (!usage && usageError) return <ApiErrorNotice error={usageError} onRetry={() => void refresh()} />
   if (!usage) return <p role="status" className="text-sm text-muted-foreground">{t.account.gate.loading}</p>
   const rows = (recent.data?.items ?? []).slice(0, 10)
+  const { credits } = usage
+  const trialing = Boolean(usage.trialing)
+  const periodic = hasPlanPeriod(usage)
+  const used = usedThisPeriod(credits)
+  // A trial's bar is the trial's points (granted_this_period then holds the trial grant); a plan's is a whole period's.
+  const scale = trialing ? Math.max(credits.balance, credits.granted_this_period ?? 0) : Math.max(credits.balance, credits.monthly)
+  const periodEnd = usage.period_end ? formatDate(usage.period_end) : ""
+  const leftHint = trialing ? tu.leftHintTrial(credits.monthly) : credits.monthly > 0 ? tu.leftHint(credits.monthly, periodEnd || "—") : tu.leftHintFree
+  const range = usage.period_start && usage.period_end ? tu.periodRange(formatDate(usage.period_start), periodEnd) : undefined
 
   return (
     <>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Meter label={tu.left} value={usage.credits.balance.toLocaleString("en-US")} used={usage.credits.balance} max={Math.max(usage.credits.balance, usage.credits.monthly)} hint={usage.credits.monthly > 0 ? tu.leftHint(usage.credits.monthly) : tu.leftHintFree} />
-        <Meter label={tu.usedThisMonth} value={usage.credits.used_this_month.toLocaleString("en-US")} used={usage.credits.used_this_month} max={usage.credits.monthly} />
+        <Meter label={tu.left} value={credits.balance.toLocaleString("en-US")} used={credits.balance} max={scale} hint={leftHint} />
+        {/* With a plan (or a trial) points are counted by billing period; without one /usage's period is the calendar month. */}
+        <Meter label={periodic ? tu.usedThisPeriod : tu.usedThisMonth} value={used.toLocaleString("en-US")} used={used} max={trialing ? scale : credits.monthly} hint={range} />
         <Meter label={tu.monitors} value={tu.used(usage.monitors.used, usage.monitors.limit)} used={usage.monitors.used} max={usage.monitors.limit} />
-        <Meter label={tu.xPosts} value={usage.x_posts.limit > 0 ? tu.used(usage.x_posts.used, usage.x_posts.limit) : tu.xLocked} used={usage.x_posts.used} max={usage.x_posts.limit} />
+        <Meter label={tu.xPosts} value={usage.x_posts.limit > 0 ? tu.used(usage.x_posts.used, usage.x_posts.limit) : tu.xLocked} used={usage.x_posts.used} max={usage.x_posts.limit} hint={usage.x_posts.limit > 0 ? tu.xPostsHint : undefined} />
         {usage.api_keys.limit > 0 && (
           <Meter label={tu.apiKeys} value={tu.used(usage.api_keys.used, usage.api_keys.limit)} used={usage.api_keys.used} max={usage.api_keys.limit} />
         )}
@@ -138,7 +151,7 @@ function DemoUsage() {
   )
 }
 
-/** Where this month's AI points and X posts went, so the point system stays trustworthy. */
+/** Where the AI points and X posts went, so the point system stays trustworthy. */
 export default function UsagePage() {
   const t = useT()
   const tu = t.usage

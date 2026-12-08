@@ -400,6 +400,7 @@ export const en = {
     balanceLabel: 'AI points',
     balance: (n: number) => `${n} points left`,
     usageLink: 'Details',
+    trialPoints: (monthly: number) => (monthly > 0 ? `Trial points · ${monthly.toLocaleString('en-US')} come with your first payment` : 'Trial points'),
     notEnough: 'Not enough points left for this report.',
     getPoints: 'Get more points',
     showChats: 'Chats',
@@ -618,7 +619,10 @@ export const en = {
     billedMonthlyNote: 'Billed monthly',
     processing: 'Processing...',
     trialCta: (days: number) => (days > 0 ? `Start ${days}-day free trial` : 'Subscribe'),
-    trialNote: (days: number) => (days > 0 ? `${days} days free on your first subscription · cancel before the trial ends and you won’t be charged · card required` : ''),
+    trialNote: (days: number, points: number) =>
+      days <= 0
+        ? ''
+        : `${days} days free on your first subscription${points > 0 ? `, with ${points.toLocaleString('en-US')} trial points` : ''} · the plan’s points arrive once the first payment goes through · cancel before the trial ends and you won’t be charged · card required`,
     noTrialNote: 'You have subscribed before, so this subscription has no free trial and is charged right away.',
     subscriberNote: {
       change: 'You already have a subscription: choosing another plan changes it rather than starting a new one. You’ll see what is due and when it takes effect before you confirm.',
@@ -654,7 +658,7 @@ export const en = {
     monitorsUpTo: (n: number) => `Up to ${n} monitors`,
     fastest: (every: string) => `Monitors run up to ${every}`,
     pointCosts: (c: { report: number; monitor_run: number; ask: number }) =>
-      `A report costs ${c.report} points, each monitor run ${c.monitor_run} points and each AI question ${c.ask} point${c.ask === 1 ? '' : 's'}. Points are granted monthly and last the month.`,
+      `A report costs ${c.report} points, each monitor run ${c.monitor_run} points and each AI question ${c.ask} point${c.ask === 1 ? '' : 's'}. A plan’s points arrive with each payment and last until the next billing date (yearly plans get them once a month). Upgrading adds the difference for the time left in the period.`,
     enterprise: {
       name: 'Enterprise',
       text: 'Need more monitors or points than Team? Tell us what you need.',
@@ -677,7 +681,7 @@ export const en = {
       monitors: 'Monitors',
       frequency: 'Fastest monitor run',
       trial: 'Free trial on your first subscription',
-      trialDays: (days: number) => `${days} days`,
+      trialDays: (days: number, points: number) => (points > 0 ? `${days} days · ${points.toLocaleString('en-US')} trial points` : `${days} days`),
       included: [
         'Ask the AI: find customers, track mentions, research competitors, get growth advice',
         'Product and market reports',
@@ -703,11 +707,11 @@ export const en = {
       {
         question: 'How does the trial charge and cancel?',
         answer:
-          'On your first subscription, choose a plan and add a card to start the trial, which gets the same points and monitors as the plan you chose. Each account gets one trial: if you have subscribed before, a new subscription is charged right away. Cancel before it ends and you won’t be charged; otherwise the plan is billed automatically when the trial ends. You can cancel anytime in Plan & billing.',
+          'On your first subscription, choose a plan and add a card to start the trial. The trial has the monitors and features of the plan you chose, but only a small number of trial points (shown above the plans), not the plan’s full points: those arrive once the first payment goes through when the trial ends. Each account gets one trial: if you have subscribed before, a new subscription is charged right away. Cancel before it ends and you won’t be charged; otherwise the plan is billed automatically when the trial ends. You can cancel anytime in Plan & billing.',
       },
       {
         question: 'What happens when I run out of points?',
-        answer: 'Asking the AI, making reports and monitor runs all spend points. When they run out, monitors pause until next month’s points arrive or you upgrade.',
+        answer: 'Asking the AI, making reports and monitor runs all spend points. When they run out, monitors pause until your next payment brings the plan’s points again, or until you upgrade.',
       },
       {
         question: 'Can I change plans during the trial?',
@@ -851,12 +855,12 @@ export const en = {
   usage: {
     metaTitle: 'Usage',
     title: 'Usage',
-    intro: 'Where your AI points and X posts went this month. Quotas reset on the 1st.',
+    intro: 'Where your AI points and X posts went. Plan points come with each payment and last until the next billing date; X posts are counted by calendar month.',
     plan: 'Plan',
     planNames: { free: 'Free', starter: 'Starter', growth: 'Growth', team: 'Team', pro: 'Growth', premium: 'Team' } as Record<string, string>,
     points: 'AI points',
     used: (used: number, max: number) => `${used.toLocaleString('en-US')} of ${max.toLocaleString('en-US')} used`,
-    xPosts: 'X posts read',
+    xPosts: 'X posts read this month',
     xLocked: 'Your plan doesn’t include reading X posts.',
     history: 'Point history',
     date: 'Date',
@@ -867,9 +871,13 @@ export const en = {
     byMonitor: 'X posts by monitor',
     posts: (n: number) => `${n.toLocaleString('en-US')} posts`,
     left: 'Points left',
-    leftHint: (monthly: number) => `${monthly.toLocaleString('en-US')} new points on the 1st of each month`,
-    leftHintFree: 'Free gets no monthly points: your sign-up points last until they run out',
+    leftHint: (monthly: number, end: string) => `${monthly.toLocaleString('en-US')} points each billing period · this period’s expire ${end}`,
+    leftHintTrial: (monthly: number) => (monthly > 0 ? `Free trial: trial points only. ${monthly.toLocaleString('en-US')} points arrive once the first payment goes through` : 'Free trial: trial points only'),
+    leftHintFree: 'Free has no plan points: your sign-up and invitation points last until they run out',
+    usedThisPeriod: 'Points used this period',
     usedThisMonth: 'Points used this month',
+    periodRange: (start: string, end: string) => `${start} – ${end}`,
+    xPostsHint: 'Counted by calendar month, resets on the 1st',
     monitors: 'Active monitors',
     apiKeys: 'API keys',
     recent: 'Recent activity',
