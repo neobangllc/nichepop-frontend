@@ -68,10 +68,11 @@ function AccountUsage({ subscription }: { subscription: { data: SubscriptionView
     : status.kind === "trial" ? tu.leftHintTrial(status.monthly)
       : status.kind === "payment_due" ? tu.leftHintPaymentDue
         : status.kind === "awaiting" ? (status.sure ? tu.leftHintUnpaid(status.monthly) : tu.leftHintUnpaidUnsure)
-          // No subscription read: an administrator's or lifetime plan, unless reading it failed.
+          : status.kind === "lifetime" ? tu.leftHintLifetime(status.monthly, formatDate(status.end))
+          // No subscription read: an administrator's plan, unless reading it failed.
           : status.kind === "granted" ? (subscription.data ? tu.leftHintGranted(status.monthly, formatDate(status.end)) : tu.leftHint(status.monthly, formatDate(status.end)))
             : status.kind === "period" ? tu.leftHint(status.monthly, formatDate(status.end))
-              : status.kind === "kept" ? tu.leftHintKept(status.points, status.plan, status.expiry ? formatDate(status.expiry) : "")
+              : status.kind === "kept" ? tu.leftHintKept(status.source, status.expiry ? formatDate(status.expiry) : "")
                 : tu.leftHintFree
   // Without a plan the period is the calendar month, which "this month" already says.
   const range = periodic && usage.period_start && usage.period_end ? tu.periodRange(formatDate(usage.period_start), periodEnd) : undefined

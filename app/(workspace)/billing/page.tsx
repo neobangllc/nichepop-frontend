@@ -411,7 +411,8 @@ export default function BillingPage() {
       : points.kind === "payment_due" ? t.points.paymentDue
         : points.kind === "awaiting" ? (points.sure ? t.points.awaiting(points.monthly) : t.points.awaitingUnsure)
           : points.kind === "granted" ? t.points.granted(points.monthly, formatDate(points.end))
-            : points.kind === "kept" ? t.points.kept(points.points, points.plan, points.expiry ? formatDate(points.expiry) : "")
+            : points.kind === "lifetime" ? t.points.lifetime(points.monthly, formatDate(points.end))
+            : points.kind === "kept" ? t.points.kept(points.source, points.expiry ? formatDate(points.expiry) : "")
               : points.kind === "free" ? ""
                 : points.renewal === "yearly" ? t.points.yearly(points.monthly, formatDate(points.end))
                   : points.renewal === "canceling" ? t.points.canceling(formatDate(points.end))

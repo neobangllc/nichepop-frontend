@@ -139,12 +139,18 @@ export type PlanPointsStatus =
   | { kind: "payment_due" }
   /** A plan whose points for now have not come yet: its charge is still being made (e.g. the hour after a trial ends). `sure` is false when the grants could not be read. */
   | { kind: "awaiting"; monthly: number; sure: boolean }
-  /** A plan we granted (an administrator's or lifetime plan): no charge; a month at a time. */
+  /** A plan we granted (an administrator's): no charge; a month at a time. */
   | { kind: "granted"; monthly: number; end: string }
+  /** A lifetime plan (paid once): no further charge; a month at a time, like a granted plan. */
+  | { kind: "lifetime"; monthly: number; end: string }
   /** A subscription's period: its points expire at `end`; what follows depends on the renewal. */
   | { kind: "period"; monthly: number; end: string; renewal: "monthly" | "yearly" | "canceling" | "changing" }
-  /** No plan now, but plan or trial points still valid (e.g. a paid yearly plan whose subscription was canceled). */
-  | { kind: "kept"; points: number; plan: boolean; expiry?: string }
+  /**
+   * No plan now, but plan or trial grants still valid (e.g. a canceled paid yearly plan, a trial canceled before
+   * its first charge). No amount: the grants are not netted against what was used, so only the expiry is said.
+   * `source` is "unknown" when the grants could not all be read.
+   */
+  | { kind: "kept"; source: "plan" | "trial" | "unknown"; expiry?: string }
   /** No plan and no plan points. */
   | { kind: "free" }
 
@@ -161,7 +167,8 @@ export function planPointsStatus(
   lifetime = false,
 ): PlanPointsStatus | null {
   if (!usage) return null
-  const subscription = lifetime ? null : ongoingSubscription(rawSubscription)
+  const isLifetime = lifetime || (rawSubscription?.plan || "").trim().toLowerCase() === "lifetime"
+  const subscription = isLifetime ? null : ongoingSubscription(rawSubscription)
   const status = (subscription?.status || "").trim().toLowerCase()
   const canceling = Boolean(subscription && (subscription.cancel_at_period_end || subscription.effective_cancel_at || status === "canceling"))
   const { monthly } = usage.credits
@@ -169,9 +176,14 @@ export function planPointsStatus(
   if (PAYMENT_DUE.includes(status)) return { kind: "payment_due" }
   if (monthly <= 0) {
     // No plan (or its payment failed and /usage calls it free): say what is still held, not "none".
-    const plan = held?.known ? held.plan : 0
-    const points = held?.known ? held.plan + held.trial : Math.max(0, usage.credits.granted_this_period ?? 0)
-    if (points > 0) return { kind: "kept", points, plan: plan > 0, expiry: usage.credits.next_expiry_at }
+    // Nothing left to use: whatever was granted is spent.
+    if (!(usage.credits.balance > 0)) return { kind: "free" }
+    if (held?.known) {
+      if (held.plan > 0) return { kind: "kept", source: "plan", expiry: usage.credits.next_expiry_at }
+      if (held.trial > 0) return { kind: "kept", source: "trial", expiry: usage.credits.next_expiry_at }
+      return { kind: "free" }
+    }
+    if ((usage.credits.granted_this_period ?? 0) > 0) return { kind: "kept", source: "unknown", expiry: usage.credits.next_expiry_at }
     return { kind: "free" }
   }
   if (!usage.period_end) return null
@@ -179,6 +191,7 @@ export function planPointsStatus(
   // Trial points are left out (granted_this_period counts them, backend #210).
   if (held?.known && held.plan <= 0) return { kind: "awaiting", monthly, sure: true }
   if (!held?.known && (usage.credits.granted_this_period ?? monthly) <= 0) return { kind: "awaiting", monthly, sure: false }
+  if (isLifetime) return { kind: "lifetime", monthly, end: usage.period_end }
   if (!subscription) return { kind: "granted", monthly, end: usage.period_end }
   const yearly = subscription.billing_cycle === "yearly"
   // A yearly plan set to cancel keeps getting its months until the year ends; in its last month nothing follows.
