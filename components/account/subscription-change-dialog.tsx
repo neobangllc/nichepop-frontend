@@ -339,6 +339,10 @@ export function SubscriptionChangeDialog({ token, subscription, offers, selectio
             ...(!validPreview.effective_at_period_end ? [{ label: td.nextBilling, value: formatDate(validPreview.next_billing_at) }] : []),
           ]} />
           <p className={note}>{pick(timing.detail)}</p>
+          {/* Plan points follow paid invoices (backend #210): a paid upgrade brings the difference for the time left; a scheduled change the new plan's with its first payment. */}
+          {choice === "upgrade" && validPreview.change_mode === "immediate_prorated" && validPreview.amount_due_now > 0 && <p className={note}>{td.pointsUpgrade}</p>}
+          {validPreview.change_mode === "immediate_reset_cycle" && validPreview.amount_due_now > 0 && <p className={note}>{td.pointsNewCycle}</p>}
+          {validPreview.effective_at_period_end && <p className={note}>{td.pointsLater}</p>}
           {blocker === "scheduled" && <p className={note}>{td.replacesScheduled}</p>}
           {paymentCopy && <p className={note}>{pick(paymentCopy)}</p>}
         </div>

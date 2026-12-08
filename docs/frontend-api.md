@@ -409,7 +409,7 @@
 | GET | `/capabilities` | `billing.offers.subscriptions`：哪些套餐、按月按年现在能买 | 已有（模板） |
 | GET | `/stripe/subscription` | 已有订阅的用户点别的套餐时，改走"更改套餐"，不再付一次钱 | 已有（模板） |
 | POST | `/stripe/checkout/session` | 创建付款，跳 Stripe | 已有（模板） |
-| GET | `/usage` | 当前套餐 `plan`（`free` / `starter` / `growth` / `team`）、`check_every`、点数 | 已有 |
+| GET | `/usage` | 当前套餐 `plan`（`free` / `starter` / `growth` / `team`）、`trialing`、这一期的起止、`check_every`、点数 | 已有（`trialing` 后端 #205，这一期和新字段 #210） |
 
 **`GET /plans` 前端读的字段**（`lib/plans.ts`）：
 
@@ -420,6 +420,8 @@
   - `monthly_credits`、`monitors`、`monitor_every_seconds`（换成"每天 / 每 6 小时 / 每小时"）。
 - `costs`：`report`、`monitor_run`、`ask`，用来写"一份报告多少点"和每张卡片上的"每月大约能做"。
 - `trial_days`：按钮"免费试用 N 天"，说明写"首次订阅可免费试用 N 天"；是 0 时按钮写"订阅"，不提试用。
+- `trial_credits`（后端 #205）：试用期发的点数，和档位无关；档位的 `monthly_credits` 在第一笔扣款成功后才发。定价页和套餐弹窗的试用说明写"试用期送 N 点 · 第一笔扣款成功后发这一档的点数"，对比表的试用行写"3 天 · 试用期 N 点"；常见问题写明试用只有少量试用点数、不是整期点数。缺这个字段或是 0 时按 0 处理，不写数字（"第一笔扣款成功后发这一档的点数"照写）。
+- 卡片上的"每月 N 点"保留（年付也是每月发一次）。说明写"套餐点数每次扣款后发放，到下次扣款日到期（按年付每月发一次）；升级时按本期剩余时间补发差额"（后端 #210）。
 - 按年"省 N%"按两种价格都有的套餐 `yearly_usd / monthly_usd` 算，取最小的那个。
 - **能不能买**再看 `GET /capabilities` 的 `billing.offers.subscriptions`：某档的某种计费方式不在里面（或 `billing.enabled` 为 false），按钮不能点，写"暂时不能购买"。读不到 `/capabilities` 时不拦，点击时结账流程会再查一次。
 - **试用**：后端对订阅过的用户不再给试用（go-modules `HasUsedTrial`，看用户有没有过 trialing / active / canceling / canceled / past_due 的订阅）。前端只能从 `GET /stripe/subscription` 的 `status` 看到当前这一份订阅：是上面这几种时，按钮写"订阅"、说明写"你之前订阅过，这次订阅没有免费试用"；其他情况看不出来，所以文案一律写"首次订阅可免费试用"。**需要后端加一个字段**（比如 `/stripe/subscription` 或 `/usage` 里的 `trial_available`），前端才能对每个人说准。
@@ -429,6 +431,36 @@
 **已有订阅的用户**（`/stripe/subscription` 是试用中、生效中、已设为到期取消、付款逾期等还在进行的订阅）：卡片按钮和点击后的实际流程一致（`lib/plans.ts` 的 `planAction`，规则同 `lib/pricing-checkout.ts`）：当前档写"当前套餐"且不能点，其他档写"更改为此套餐"，同档换计费方式写"改为按年/按月付费"，点了打开更改套餐弹窗（预览里有应付金额和生效时间），不新建付款，也不提试用。已经安排了更改（比如到期降到 Starter）时，那个目标档写"已安排更改到此套餐"，点开看生效时间；当前档写"保留当前套餐"。付款逾期或有待付款时，其他档都写"先处理待付款"，点开引导去订阅与账单付款。终身版用户的说明和按钮都是"在订阅与账单里管理"。
 
 **结账**：入参 `{ product_type: "subscription", plan: <billing_plan>, interval: "monthly" | "yearly", success_url, cancel_url, metadata? }`。付完回 `/billing?checkout=success`，取消回定价页（带 `checkout=cancelled`）。没登录先弹登录，登录后接着买。
+
+**`GET /usage` 前端读的字段**（`lib/account.ts`，后端 #205、#210）：
+
+- `trialing`：试用中（试用中选了"周期末取消"也是 true）。这时只有试用点数，`credits.monthly` 是付款后才发的数：用量页写"试用中：只有试用点数，第一笔扣款成功后发 M 点"，侧栏点数条下写"试用点数 · 付款后发 M 点"，进度条按试用点数（`max(balance, granted_this_period)`）画，不按 `monthly`；订阅与账单页的状态写"试用中"、日期写"试用结束"。
+- `period_start` / `period_end`：**这一期**（订阅的计费周期；年付是其中这一个月；试用是试用期；没有套餐时是本自然月）。套餐点数在 `period_end` 到期。用量页"本周期已用点数"下写这一期的起止，"剩余点数"下写"每个付费周期发 M 点 · 本周期的 {period_end} 到期"；没有套餐（`monthly` 为 0 且不在试用）时标题写"本月已用点数"。
+- `credits.balance`、`credits.monthly`（这一档整期给多少）；`credits.used_this_period`（这一期已用），没有时退回旧名 `used_this_month`（同一个数）；`credits.granted_this_period` 只在试用中拿来当试用点数条的上限，**不拿它画套餐的进度条**（升级补差、晚付、重订时会比 `monthly` 大）。
+- X 帖子（`x_posts`）和监控仍按自然月，和点数分开写："本月 X 帖子读取"，下面写"按自然月计，每月 1 日重置"。
+- 用量页和订阅与账单页按同一套判断（`lib/account.ts` 的 `planPointsStatus`）写点数的那句话。它要读三样东西：`/usage`；`GET /stripe/subscription`；最近 100 条 `GET /credits/transactions`（接口不能按来源筛，一页最多 100 条）。
+  - **没有订阅**：`/stripe/subscription` 对没有订阅的人返回 `status: "inactive"` 的对象，不是 null。`inactive`、空、`canceled`、`incomplete_expired`、`expired`，以及终身版（`plan: "lifetime"`，或会员是终身版），都按没有订阅处理。
+  - **试用点数和套餐点数分开算**：`granted_this_period` 把还没过期的试用点数和套餐点数加在一起，分不出这一期的套餐点数发了没有，所以从点数明细里分别加：还没过期的 `plan_credits` / `manual_plan_credits` / `monthly_credits` 发放算套餐点数，`trial_credits` 算试用点数。这 100 条可能没覆盖到最近 62 天（套餐点数最长约一个月有效，试用点数到试用结束那个月的月底）时，算「不确定」，不下结论。
+  - 分这几种情况：
+    - 试用中：「试用中：只有试用点数，第一笔扣款成功后发 M 点」。已取消续费的试用写「不会扣款，试用结束后也不会发套餐点数」。
+    - 扣款没成功（`past_due` / `unpaid` / `incomplete` / `payment_failed`；这时 `/usage` 说是 `free`）：用量页顶上提示「订阅的扣款没成功……请到订阅与账单付款」，按钮「去付款」到 `/billing`，标题旁的「升级」也换成「去付款」。订阅与账单页写「付款完成后发这一期的套餐点数」。
+    - 有套餐、但现在没有有效的套餐点数（试用结束后第一笔还在扣，约 1 小时；或者续费还没扣）：「这一期的扣款还没完成，扣款成功后发 M 点」。读不到明细时，只有 `granted_this_period` 为 0 才这么说，而且不写数字。
+    - 没有订阅的套餐（管理员手动开通、合作方）：「套餐由我们开通，不扣款：每月发 M 点 · 当前这批 {period_end} 到期」。按后端 `docs/plans.md`：从第一次发放起一个月一期，发「这一档的点数 − 还有效的套餐点数」。订阅与账单页同样意思，写得长一些。
+    - 终身版（`plan: "lifetime"`，或会员是终身版；用户自己一次性付过钱，不说「由我们开通」）：「终身版：每月发 M 点 · 当前这批 {period_end} 到期」，发放规则同上。
+    - 有订阅、这一期的套餐点数已经发了：
+      - 月付：「本周期的套餐点数 {period_end} 到期；下次扣款成功后发 M 点」。
+      - 已安排下期变更：「下次扣款成功后按变更后的套餐发点数」，不写数字。
+      - 年付：「每月的订阅日发 M 点，当前这批 {period_end} 到期」；已取消续费的年付，只在最后一个月改写成「之后不再发新的点数」。
+      - 月付已取消续费：「之后不再发新的点数」。
+    - 没有套餐（`monthly` 为 0），余额大于 0，还有没过期的套餐或试用发放（年付付了钱、订阅被取消，后端仍按月发；或者试用中取消、试用点数还没过期）：「现在没有生效的套餐，没用完的套餐点数仍可使用 · 最近一批 {next_expiry_at} 到期」。**不写点数**：明细和 `granted_this_period` 都是发放总数，没有扣掉用掉的；余额又含注册和邀请送的点数，哪个数都可能说错。明细读全了、只有试用发放时写「试用点数」；没读全或读失败（用 `granted_this_period` 判断有没有）时写「套餐或试用点数」。余额为 0 时按没有点数处理，写下面那句。不再写「现在没有套餐点数」。
+    - 什么都没有：「现在没有套餐点数，注册和邀请送的点数用完为止」。
+  - 订阅、明细还在读的时候不写这句话。订阅读失败时：订阅与账单页不写；用量页对有套餐的人写通用的「套餐每期发 M 点 · 本期的点数 {period_end} 到期」。
+- 更改套餐的弹窗里：
+  - 按比例立即生效（`immediate_prorated`）、要付钱的升级：「按本期剩余时间补发两档点数的差额（按实际扣款折算）」；
+  - 开新周期的（`immediate_reset_cycle`）：「付款成功后发新套餐的点数，扣掉原套餐本期没用完的部分」；
+  - 下期生效的：「变更后的第一次扣款起发新套餐的点数」。
+
+**点数明细**（`GET /credits/transactions`，`lib/account.ts` 的 `creditSource`、`creditNote`）：来源 `plan_credits`、`manual_plan_credits` 显示"套餐点数"，`trial_credits` 显示"试用点数"，以前的 `monthly_credits` 仍显示"每月套餐点数"。套餐点数的说明只显示它覆盖的日期（"12月8日–1月8日"），账单只付了一部分（`reason` 里有 `paid X of Y`）时加"按实付比例"；不显示后端的英文 `reason`、档位、金额，也从不显示 `source_id`（里面是账单编号）。到期时间读每一行的 `expires_at`（现在是下次扣款日，不是月底）。
 
 **免费版**：`/plans` 里没有免费档，定价页按创始人 11-28 的决定不放免费档（没有价格为 0 的卡片，也没有"免费开始"）。没付费的用户 `GET /usage` 的 `plan` 是 `free`，工作台里显示"免费版"。
 

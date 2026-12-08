@@ -8,7 +8,7 @@ import type { PlansView } from '../plans'
 export type PlanId = 'free' | 'starter' | 'growth' | 'team'
 
 export interface PlanLimits {
-  /** Points granted each month. */
+  /** Points a plan gives each billing period (a yearly plan: each month; backend #210). */
   points: number
   monitors: number
   /** X posts read per month across all monitors. */
@@ -29,6 +29,7 @@ export const DEMO_PLANS: PlansView = {
   ],
   costs: { ask: 1, monitor_run: 5, report: 20 },
   trial_days: 3,
+  trial_credits: 100,
 }
 
 // Free: no monthly points (the signup bonus is all there is) and one daily monitor (host.reports.free_monitors).

@@ -39,7 +39,7 @@ function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () =
   const { user, isAuthenticated, ready } = useAccount()
   const { name: plan } = usePlan()
   const { spent } = useChatStore()
-  const { balance, monthly } = usePoints(spent)
+  const { balance, monthly, scale, trialing } = usePoints(spent)
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`)
 
   return (
@@ -101,8 +101,10 @@ function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () =
             </div>
             <p className="mt-1 text-sm font-semibold tabular-nums text-foreground">{balance === null ? "…" : t.ask.balance(balance)}</p>
             <div className="mt-1.5 h-1.5 rounded-full bg-paper-3">
-              <div className="h-1.5 rounded-full bg-sky" style={{ width: `${balance === null || monthly <= 0 ? 0 : Math.min(100, Math.max(0, (balance / monthly) * 100))}%` }} />
+              <div className="h-1.5 rounded-full bg-sky" style={{ width: `${balance === null || scale <= 0 ? 0 : Math.min(100, Math.max(0, (balance / scale) * 100))}%` }} />
             </div>
+            {/* During a trial the bar is the trial's points: the plan's come with the first payment (backend #205). */}
+            {trialing && <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">{t.ask.trialPoints(monthly)}</p>}
             {!isTopPlan(plan) && (
               <button onClick={onUpgrade} className="mt-2.5 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:text-primary-hover cursor-pointer">
                 <Sparkles className="h-3.5 w-3.5" />

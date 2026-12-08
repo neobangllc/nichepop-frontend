@@ -17,7 +17,7 @@ type AccountContextValue = {
   session: AuthSession | null
   user: SessionUser | null
   isAuthenticated: boolean
-  /** The plan and this month's use; null when signed out or not loaded yet. */
+  /** The plan and this billing period's use (backend #210); null when signed out or not loaded yet. */
   usage: Usage | null
   /** Why usage could not be loaded, until the next successful load. */
   usageError: unknown

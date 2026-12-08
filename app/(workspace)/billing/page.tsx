@@ -34,6 +34,7 @@ import { readBillingIntent, type BillingIntent } from "@/lib/billing-intent"
 import { isBillingIntentAvailable } from "@/lib/billing-selection"
 import { appEnv } from "@/lib/env"
 import { localizedHref } from "@/lib/i18n"
+import { getRecentGrants, planPointsStatus } from "@/lib/account"
 import { getCreditBalance } from "@/lib/operations-api"
 import { pricingPurchaseHref } from "@/lib/pricing-checkout"
 import {
@@ -69,7 +70,7 @@ export default function BillingPage() {
   const locale = useLocale()
   const formatDate = useAccountDate()
   const planName = usePlanName()
-  const { session, refresh: refreshAccount } = useAccount()
+  const { session, usage, refresh: refreshAccount } = useAccount()
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false)
   const [feedbackTarget, setFeedbackTarget] = useState<FeedbackTarget>("current")
   const [intentRequest, setIntentRequest] = useState<{ intent: BillingIntent | null } | null>(null)
@@ -115,10 +116,13 @@ export default function BillingPage() {
   const sessionToken = session?.token || ""
   const membership = useAccountResource(sessionToken, getMembership)
   const credits = useAccountResource(sessionToken, getCreditBalance)
+  // Plan and trial points still valid: /usage adds them together, so they are told apart from the grants (backend #210).
+  const grants = useAccountResource(sessionToken, getRecentGrants)
   const refreshMembership = membership.refresh
   const refreshCredits = credits.refresh
   const revalidateMembership = membership.revalidate
   const revalidateCredits = credits.revalidate
+  const revalidateGrants = grants.revalidate
   const upgradeAction = billingPrimaryAction(membership.data?.plan, subscription)
   const hasLifetime = upgradeAction === "lifetime"
   const upgradeLoading = membership.loading || upgradeAction === "loading" || (!subscription && subscriptionState.status !== "error")
@@ -141,22 +145,24 @@ export default function BillingPage() {
       loadSubscriptionState(token, background),
       background ? revalidateMembership() : refreshMembership(),
       background ? revalidateCredits() : refreshCredits(),
+      revalidateGrants(),
     ])
     if (readSession()?.token === token) {
       setHistoryRevision((value) => value + 1)
       // NICHEPOP: the sidebar's plan and credits follow billing changes.
       void refreshAccount()
     }
-  }, [loadSubscriptionState, refreshMembership, refreshCredits, revalidateMembership, revalidateCredits, refreshAccount])
+  }, [loadSubscriptionState, refreshMembership, refreshCredits, revalidateMembership, revalidateCredits, revalidateGrants, refreshAccount])
 
   const updateOnReturn = useCallback(() => {
     if (sessionToken && billingReady) void loadBillingState(sessionToken, true)
     else {
       void revalidateMembership()
       void revalidateCredits()
+      void revalidateGrants()
       setHistoryRevision((value) => value + 1)
     }
-  }, [revalidateMembership, revalidateCredits, sessionToken, billingReady, loadBillingState])
+  }, [revalidateMembership, revalidateCredits, revalidateGrants, sessionToken, billingReady, loadBillingState])
   usePageReturn(updateOnReturn)
 
   useEffect(() => {
@@ -387,9 +393,31 @@ export default function BillingPage() {
     return <Link className={buttonStyles.primary} href={pricingHref}>{label}</Link>
   }
 
+  // /usage's trialing (backend #205) stays true for a trial set to cancel, whose status reads canceling.
+  const trialing = Boolean(usage?.trialing) || subscription?.status === "trialing"
   const periodLabel = subscription && (cancellationPending
     ? t.accessUntil
-    : subscription.pending_payment || PAYMENT_DUE_STATUSES.includes(subscription.status) ? t.periodEnds : t.nextRenewal)
+    : trialing ? t.trialEnds
+      : subscription.pending_payment || PAYMENT_DUE_STATUSES.includes(subscription.status) ? t.periodEnds : t.nextRenewal)
+  // When plan points come and go (backend #210): by paid invoice, until the end of the period it paid for.
+  // Not while the subscription is still loading: without it the line would read as a plan with no subscription.
+  // Nor when it failed to load: a null subscription must mean "none" (an administrator's or lifetime plan), not "unknown".
+  const subscriptionSettled = subscriptionState.status === "ready" || billingDisabled
+  // Nor while the grants are loading; when they fail, the line says only what is certain.
+  const grantsSettled = Boolean(grants.data || grants.error)
+  const points = subscriptionSettled && grantsSettled && !membership.loading ? planPointsStatus(usage, subscription, grants.data, hasLifetime) : null
+  const pointsText = !points ? ""
+    : points.kind === "trial" ? (points.canceling ? t.points.trialCanceling : t.points.trial(points.monthly))
+      : points.kind === "payment_due" ? t.points.paymentDue
+        : points.kind === "awaiting" ? (points.sure ? t.points.awaiting(points.monthly) : t.points.awaitingUnsure)
+          : points.kind === "granted" ? t.points.granted(points.monthly, formatDate(points.end))
+            : points.kind === "lifetime" ? t.points.lifetime(points.monthly, formatDate(points.end))
+            : points.kind === "kept" ? t.points.kept(points.source, points.expiry ? formatDate(points.expiry) : "")
+              : points.kind === "free" ? ""
+                : points.renewal === "yearly" ? t.points.yearly(points.monthly, formatDate(points.end))
+                  : points.renewal === "canceling" ? t.points.canceling(formatDate(points.end))
+                    : points.renewal === "changing" ? t.points.changing(formatDate(points.end))
+                      : t.points.monthly(points.monthly, formatDate(points.end))
 
   return (
     <AccountPage title={t.title} intro={t.intro}>
@@ -428,6 +456,9 @@ export default function BillingPage() {
                 {subscription && ongoingRecurringSubscription && (
                   <span className="rounded-full bg-paper-3 px-2 py-0.5 text-xs font-medium text-body">{pick(subscriptionStatusText(subscription.status))}</span>
                 )}
+                {subscription && ongoingRecurringSubscription && trialing && subscription.status !== "trialing" && (
+                  <span className="rounded-full bg-paper-3 px-2 py-0.5 text-xs font-medium text-body">{t.trialBadge}</span>
+                )}
               </div>
               {subscription && ongoingRecurringSubscription && (
                 <p className="mt-1 text-sm text-muted-foreground">
@@ -442,6 +473,7 @@ export default function BillingPage() {
               <Link href="/credits" className="text-sm font-medium text-primary hover:text-primary-hover">{t.pointHistory} →</Link>
             </div>
           </div>
+          {pointsText && <p className="text-sm text-body" data-points-note={points?.kind}>{pointsText}</p>}
           <ApiErrorNotice error={membership.error} />
           <ApiErrorNotice error={credits.error} />
           {subscription?.pending_payment && (
