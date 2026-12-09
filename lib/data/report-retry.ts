@@ -8,7 +8,8 @@ import { browserStorage, deleteAccountLruEntriesWhere, workspaceKeys, type Cache
  * shows as such at once wherever this visit holds it: its row in every cached Reports list (polled
  * while it is being written), its detail (the same entry its card in Ask AI reads), and not the copy
  * this browser kept of its detail. Then the list is read again from the server. The row keeps its
- * place (its `created_at`) until then: "load more" pages after it by that time. A report that is not
+ * place (its `created_at`): the backend keeps it too when it generates a report again, so a row on a
+ * later page stays there (and is read by id while it is written: hooks/use-daily-reports.ts). A report that is not
  * ready shows no old report body or verdict.
  */
 export function showRetried(client: QueryClient, owner: string, retried: OneOffReport, store: CacheStore | undefined = browserStorage()) {

@@ -1,4 +1,4 @@
-import type { ReportRow } from '../api/report-list'
+import type { OneOffReport, ReportRow } from '../api/report-list'
 
 /**
  * The Reports list a page at a time: the first page is read again often (while a report is being
@@ -26,7 +26,10 @@ export function mergePages(...pages: readonly (readonly ReportRow[] | null | und
  * The later pages once the first page has been read again (`previousFirst` → `nextFirst`): the rows
  * loaded after the first page stay, and so do rows the new first page has pushed off (new reports came
  * in on top), so nothing loaded goes missing between the pages. A row the new first page holds is
- * shown there (it may have moved up: a retried report is dated by its new run). A row that would sort
+ * shown there (new reports came in above it, or it was on both). A report generated again keeps its
+ * `created_at` (in place, same id: the backend dates the report, not the run), so it does not move up
+ * onto the first page; its row stays where it was and is read by id while it is being written
+ * (`withReads`). A row that would sort
  * inside the new first page but is not on it is gone from the server (deleted). Nothing loaded with
  * "load more" yet: nothing to keep.
  */
@@ -39,4 +42,22 @@ export function laterPagesAfter(previousFirst: readonly ReportRow[] | null | und
   return mergePages(previousFirst, later)
     .filter((r) => !onFirst.has(r.id) && r.created_at <= boundary)
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
+}
+
+/**
+ * Rows of later pages as just read by id (`GET /reports/:id`), for the ones being written there: the
+ * first page is all the list's poll reads, and a report generated again keeps its place (its
+ * `created_at`), so these never come back to it. Each read row takes the report's state as read, with
+ * no body, and stays where it is. Rows not read (the read failed) are unchanged.
+ */
+export function withReads(rows: readonly ReportRow[], reads: ReadonlyMap<string, OneOffReport>): ReportRow[] {
+  if (reads.size === 0) return rows as ReportRow[]
+  return rows.map((row) => {
+    const read = reads.get(row.id)
+    if (!read) return row
+    const { report: _body, ...state } = read
+    void _body
+    // What the read leaves out is gone, not unchanged: no place in the queue, no failure, no actions.
+    return { ...row, ...state, created_at: row.created_at, queue_position: read.queue_position, failure_code: read.failure_code, actions: read.actions ?? [] }
+  })
 }
