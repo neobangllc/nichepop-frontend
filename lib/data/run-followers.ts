@@ -16,8 +16,12 @@ export interface FollowHandlers {
   onEnd: (last: string) => void
 }
 
+/** Whether a followed run is a chat reply (stopped when its chat is deleted) or a report (continues on its own). */
+export type RunKind = 'reply' | 'report'
+
 interface Reading {
   conversationId: string
+  kind: RunKind
   controller: AbortController
 }
 
@@ -41,10 +45,10 @@ export class RunFollowers {
   }
 
   /** Reads a message's run unless it is already being read. Resolves when the reading ends or is closed. */
-  async follow(conversationId: string, messageId: string, start: (options: FollowStart) => Promise<void>, handlers: FollowHandlers): Promise<void> {
+  async follow(conversationId: string, messageId: string, start: (options: FollowStart) => Promise<void>, handlers: FollowHandlers, kind: RunKind = 'reply'): Promise<void> {
     if (this.readings.has(messageId)) return
     const controller = new AbortController()
-    this.readings.set(messageId, { conversationId, controller })
+    this.readings.set(messageId, { conversationId, kind, controller })
     let last = ''
     try {
       await start({
@@ -82,14 +86,16 @@ export class RunFollowers {
   }
 
   /**
-   * Closes every reading of a deleted conversation, the ones with no event yet too, and forgets where
-   * they were: nothing of it is picked up again, and no late error or end of its runs is reported.
-   * True when one was being read.
+   * Closes readings of a deleted conversation, the ones with no event yet too, and forgets where
+   * they were: nothing of it is picked up again, and no late error or end of those runs is reported.
+   * Pass `kind: 'reply'` when deleting a conversation so only its reply streams are closed while
+   * independent report runs keep going. True when at least one reading was closed.
    */
-  drop(conversationId: string): boolean {
+  drop(conversationId: string, kind?: RunKind): boolean {
     let dropped = false
     for (const [messageId, reading] of this.readings) {
       if (reading.conversationId !== conversationId) continue
+      if (kind && reading.kind !== kind) continue
       reading.controller.abort()
       this.readings.delete(messageId)
       this.lastEvent.delete(messageId)

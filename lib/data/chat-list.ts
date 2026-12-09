@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
+import { refusedWhileGenerating } from '../api/client'
 import { CHAT_LIST_KEY } from '../storageKeys'
 import { isRunMessage, type Conversation } from './chat'
 
@@ -165,6 +166,9 @@ export async function removeAfterServer(client: QueryClient, owner: string, id: 
   if (changesOf(client, owner).pending === 0) void client.invalidateQueries({ queryKey: key })
 }
 
-/** Deleting the chat being read, or one still answering, waits for the server; any other leaves the list at once. */
+/** Deleting the chat being read, or one with a running message, waits for the server; any other leaves the list at once. */
 export const deleteWaitsForServer = (conversation: Pick<Conversation, 'id' | 'messages'>, activeId: string | null | undefined) =>
   conversation.id === activeId || conversation.messages.some((m) => isRunMessage(m) && m.status === 'running')
+
+/** Inline notice kind for a failed conversation delete: `deleteBusy` when an older backend refused with 409. */
+export const deleteFailureKind = (error: unknown): 'deleteBusy' | 'delete' => (refusedWhileGenerating(error) ? 'deleteBusy' : 'delete')

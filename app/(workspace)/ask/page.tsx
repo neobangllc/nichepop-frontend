@@ -29,6 +29,7 @@ import { shareReport, streamReport } from "@/lib/api/reports"
 import { heldPoints, runError } from "@/lib/data/run-error"
 import { monitorFor } from "@/lib/data/ask-intents"
 import { SCHEDULE_EXAMPLE, applyRunEvent, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
+import type { RunKind } from "@/lib/data/run-followers"
 import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
 import { OFFERED_KINDS, REPORT_PLANS, switchableKinds } from "@/lib/data/reports"
@@ -117,8 +118,8 @@ function ChatWorkspace() {
 
   /** Follows a run into the message it writes: once for the whole workspace (components/workspace/chat-store.tsx). */
   const follow = useCallback(
-    (conversationId: string, messageId: string, start: (options: StreamOptions, after?: string) => Promise<void>, onDeleted?: (error: RunError) => void) =>
-      followRun(conversationId, messageId, start, runError, onDeleted),
+    (conversationId: string, messageId: string, start: (options: StreamOptions, after?: string) => Promise<void>, onDeleted?: (error: RunError) => void, kind?: RunKind) =>
+      followRun(conversationId, messageId, start, runError, onDeleted, kind),
     [followRun],
   )
 
@@ -129,7 +130,7 @@ function ChatWorkspace() {
   useEffect(() => {
     if (!active || !pending?.runId || isFollowing(pending.id)) return
     const runId = pending.runId
-    void follow(active.id, pending.id, (options, after) => resumeRun(runId, options, after))
+    void follow(active.id, pending.id, (options, after) => resumeRun(runId, options, after), undefined, pending.role === "report" ? "report" : "reply")
   }, [active, pending, follow, isFollowing])
 
   // Far back in the queue (backend #156): the backend only tells a run its place again once it is
@@ -215,7 +216,7 @@ function ChatWorkspace() {
     gate("ask", () => {
       const reportId = newMessageId()
       updateConversation(conversationId, (messages) => [...messages, { id: reportId, role: "report", kind, subject, ...newRun() }])
-      void follow(conversationId, reportId, (options) => streamReport(conversationId, kind, subject, requestId(), options))
+      void follow(conversationId, reportId, (options) => streamReport(conversationId, kind, subject, requestId(), options), undefined, "report")
     })
 
   const switchKind = (conversationId: string, messageId: string, kind: ReportKind) =>

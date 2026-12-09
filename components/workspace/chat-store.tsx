@@ -10,7 +10,7 @@ import { getReport } from "@/lib/api/reports"
 import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversations, markReportsDeleted, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
 import { changeListFirst, CHAT_LIST_ROOT, chatListKey, chatListQueryOptions, forgetChatLists, removeAfterServer, removeFromList, renameInList, summariesFromPage, withoutDeleted, writeChatListCache, type ChatSummary } from "@/lib/data/chat-list"
 import { loadSavedConversation, sameAccountAs } from "@/lib/data/open-conversation"
-import { RunFollowers } from "@/lib/data/run-followers"
+import { RunFollowers, type RunKind } from "@/lib/data/run-followers"
 import { DEMO_MODE } from "@/lib/demo"
 import { CHAT_KEY, CHAT_REMOVED_KEY } from "@/lib/storageKeys"
 
@@ -32,11 +32,12 @@ interface ChatStore {
   updateConversation: (id: string, update: (messages: ChatMessage[]) => ChatMessage[]) => void
   /**
    * Deletes a conversation: on the account for a real build, in this browser for a demo. One still
-   * answering or waiting for a slot is deleted too: the backend stops the run first (backend #156/#190;
-   * an older one refuses with 409 BUSY). It leaves the list at once and comes back when the account
-   * refuses (this rejects then); with `waitForServer` (the one being read, or one still answering) it
-   * stays until the account has deleted it. Once deleted, its streams are closed and nothing they or a
-   * list read late bring writes it back.
+   * answering or waiting for a slot is deleted too: the backend stops its reply run first (backend
+   * #156/#190; an older one refuses with 409 BUSY), while any generating/queued reports started from
+   * it continue independently and remain in the Reports list. It leaves the list at once and comes
+   * back when the account refuses (this rejects then); with `waitForServer` (the one being read, or
+   * one still running) it stays until the account has deleted it. Once deleted, its reply streams are
+   * closed and nothing they or a list read late bring writes it back.
    */
   removeConversation: (id: string, options?: { waitForServer?: boolean }) => Promise<void>
   /** Gives a conversation a name; an empty one goes back to its first question. Shown at once; when the account refuses, the old name comes back and this rejects. */
@@ -65,6 +66,7 @@ interface ChatStore {
     toError: (error: unknown) => RunError,
     /** The backend deleted the conversation with the refusal (`conversationDeleted`): it has left the list already. */
     onDeleted?: (error: RunError) => void,
+    kind?: RunKind,
   ) => Promise<void>
   /** The message's run is being read. */
   isFollowing: (messageId: string) => boolean
@@ -226,10 +228,12 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
           setRemoving((prev) => prev.filter((c) => c !== id))
         }
       }
-      // Deleted: its runs are not read any more (the backend stopped them), and nothing brings it back.
+      // Deleted: the backend stops only this conversation's reply runs (reports keep running on their
+      // own and stay in the Reports list), so only reply readings are closed here and nothing brings the
+      // deleted conversation back.
       deleted.current.add(id)
-      // A run it stopped may have held points: the balance is read again.
-      if (runs.current.drop(id) && !DEMO_MODE) void refresh()
+      // A reply run it stopped may have held points: the balance is read again.
+      if (runs.current.drop(id, "reply") && !DEMO_MODE) void refresh()
       if (!DEMO_MODE) setGone((prev) => (prev.includes(id) ? prev : [...prev, id]))
       setCustom((prev) => {
         const list = prev.filter((c) => c.id !== id)
@@ -322,26 +326,33 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
       start: (options: StreamOptions, after?: string) => Promise<void>,
       toError: (error: unknown) => RunError,
       onDeleted?: (error: RunError) => void,
+      kind: RunKind = "reply",
     ) =>
-      runs.current.follow(conversationId, messageId, ({ signal, onEvent, after }) => start({ signal, onEvent, locale }, after), {
-        onEvent: (event) => {
-          updateConversation(conversationId, (messages) => applyRunEvent(messages, messageId, event))
-          if (event.type === "run.completed" && event.data.credits_charged) spend(event.data.credits_charged)
+      runs.current.follow(
+        conversationId,
+        messageId,
+        ({ signal, onEvent, after }) => start({ signal, onEvent, locale }, after),
+        {
+          onEvent: (event) => {
+            updateConversation(conversationId, (messages) => applyRunEvent(messages, messageId, event))
+            if (event.type === "run.completed" && event.data.credits_charged) spend(event.data.credits_charged)
+          },
+          onError: (error) => {
+            const problem = toError(error)
+            if (!problem.conversationDeleted) return updateConversation(conversationId, (messages) => failRun(messages, messageId, problem))
+            forgetConversation(conversationId)
+            onDeleted?.(problem)
+          },
+          onEnd: (last) => {
+            void refresh()
+            // The list again: a new conversation is on it now, with the name the backend gave it.
+            void client.invalidateQueries({ queryKey: CHAT_LIST_ROOT })
+            // A lookup still running when a run stops is charged and refunded after its last event; read the balance again.
+            if (last === "run.canceled" || last === "run.failed") setTimeout(() => void refresh(), 15_000)
+          },
         },
-        onError: (error) => {
-          const problem = toError(error)
-          if (!problem.conversationDeleted) return updateConversation(conversationId, (messages) => failRun(messages, messageId, problem))
-          forgetConversation(conversationId)
-          onDeleted?.(problem)
-        },
-        onEnd: (last) => {
-          void refresh()
-          // The list again: a new conversation is on it now, with the name the backend gave it.
-          void client.invalidateQueries({ queryKey: CHAT_LIST_ROOT })
-          // A lookup still running when a run stops is charged and refunded after its last event; read the balance again.
-          if (last === "run.canceled" || last === "run.failed") setTimeout(() => void refresh(), 15_000)
-        },
-      }),
+        kind,
+      ),
     [client, forgetConversation, locale, refresh, spend, updateConversation],
   )
   const isFollowing = useCallback((messageId: string) => runs.current.isFollowing(messageId), [])
