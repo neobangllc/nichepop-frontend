@@ -52,7 +52,7 @@ function ScoreGrid({ scores, sources }: { scores: ReportScore[]; sources?: AskTo
   return (
     <div className="grid gap-3 sm:grid-cols-2">
       {scores.map((score, index) => (
-        <div key={score.label} className="rounded-xl border border-border bg-card p-4">
+        <div key={`${score.label}-${index}`} className="rounded-xl border border-border bg-card p-4">
           <p className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
             <span className={cn("h-2 w-2 rounded-full", TONE[score.tone])} />
             {score.label}
@@ -74,11 +74,11 @@ function CompetitorList({ rows }: { rows: CompetitorRow[] }) {
   const t = useT().report
   return (
     <ul className="divide-y divide-border rounded-xl border border-border">
-      {rows.map((row) => {
+      {rows.map((row, index) => {
         const trend = competitorTrend(row.trend)
         const Trend = trend === "unknown" ? null : TREND_ICON[trend]
         return (
-          <li key={row.domain} className="px-4 py-3.5">
+          <li key={`${row.domain}-${index}`} className="px-4 py-3.5">
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <p className="text-sm font-semibold text-foreground">{row.domain}</p>
               <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -109,8 +109,8 @@ function CompetitorList({ rows }: { rows: CompetitorRow[] }) {
 function ComplaintList({ items }: { items: { text: string; source: string; count: string }[] }) {
   return (
     <ul className="space-y-2">
-      {items.map((complaint) => (
-        <li key={complaint.text} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 rounded-lg bg-subtle px-3 py-2.5 text-sm">
+      {items.map((complaint, index) => (
+        <li key={`${complaint.text}-${index}`} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 rounded-lg bg-subtle px-3 py-2.5 text-sm">
           <span className="text-foreground">“{complaint.text}”</span>
           <span className="text-xs text-muted-foreground">{[complaint.source, complaint.count].filter((part) => !isMissing(part)).join(" · ")}</span>
         </li>
@@ -123,7 +123,7 @@ function NumberedList({ items }: { items: string[] }) {
   return (
     <ol className="space-y-2">
       {items.map((item, index) => (
-        <li key={item} className="flex gap-3 text-sm text-body">
+        <li key={`${item}-${index}`} className="flex gap-3 text-sm text-body">
           <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-subtle text-[11px] font-semibold text-muted-foreground ring-1 ring-border">
             {index + 1}
           </span>
@@ -140,8 +140,8 @@ function MetricGrid({ metrics }: { metrics: { label: string; value: string; note
   if (known.length === 0) return null
   return (
     <dl className="grid gap-3 sm:grid-cols-3">
-      {known.map((metric) => (
-        <div key={metric.label} className="rounded-xl border border-border bg-card p-4">
+      {known.map((metric, index) => (
+        <div key={`${metric.label}-${index}`} className="rounded-xl border border-border bg-card p-4">
           <dt className="text-xs text-muted-foreground">{metric.label}</dt>
           <dd className="mt-1 text-lg font-semibold tabular-nums text-foreground">
             {metric.value}
@@ -241,8 +241,8 @@ function KeywordReportBody({ report, shared }: { report: KeywordReport; shared: 
       {report.traps.length > 0 && (
         <Section title={t.traps}>
           <ul className="space-y-2">
-            {report.traps.map((trap) => (
-              <li key={trap} className="flex gap-2 text-sm text-body">
+            {report.traps.map((trap, index) => (
+              <li key={`${trap}-${index}`} className="flex gap-2 text-sm text-body">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
                 {trap}
               </li>
@@ -255,8 +255,8 @@ function KeywordReportBody({ report, shared }: { report: KeywordReport; shared: 
         <div className="overflow-x-auto rounded-xl border border-border">
           <table className="w-full min-w-[480px] text-sm">
             <tbody className="divide-y divide-border">
-              {serpRows.map((row) => (
-                <tr key={row.rank}>
+              {serpRows.map((row, index) => (
+                <tr key={`${row.rank}-${row.domain}-${index}`}>
                   <td className="w-10 px-4 py-2.5 tabular-nums text-muted-foreground">{row.rank}</td>
                   <td className="px-2 py-2.5 font-medium text-foreground">{row.domain}</td>
                   <td className="px-2 py-2.5 text-muted-foreground">{row.pageType}</td>
@@ -279,7 +279,7 @@ function KeywordReportBody({ report, shared }: { report: KeywordReport; shared: 
         ) : (
           <ol className="space-y-2">
             {report.nextSteps.map((step, index) => (
-              <li key={step} className="flex gap-3 text-sm text-body">
+              <li key={`${step}-${index}`} className="flex gap-3 text-sm text-body">
                 <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-subtle text-[11px] font-semibold text-muted-foreground ring-1 ring-border">
                   {index + 1}
                 </span>
@@ -356,8 +356,8 @@ function ProductReportBody({ report, shared }: { report: ProductReport; shared: 
           )}
           {report.mentions.length > 0 && (
             <ul className="divide-y divide-border rounded-xl border border-border">
-              {report.mentions.map((mention) => (
-                <MentionCard key={mention.id} mention={mention} />
+              {report.mentions.map((mention, index) => (
+                <MentionCard key={`${mention.id}-${index}`} mention={mention} />
               ))}
             </ul>
           )}
@@ -384,8 +384,8 @@ function ProductReportBody({ report, shared }: { report: ProductReport; shared: 
               <div className="overflow-x-auto rounded-xl border border-border">
                 <table className="w-full min-w-[560px] text-sm">
                   <tbody className="divide-y divide-border">
-                    {report.gaps.map((gap) => (
-                      <tr key={gap.keyword}>
+                    {report.gaps.map((gap, index) => (
+                      <tr key={`${gap.keyword}-${index}`}>
                         <td className="px-4 py-2.5 font-medium text-foreground">{gap.keyword}</td>
                         <td className="px-2 py-2.5 tabular-nums text-muted-foreground">
                           <VolumeKd volume={gap.volume} kd={gap.kd} />
@@ -453,8 +453,8 @@ function MarketReportBody({ report, shared }: { report: MarketReport; shared: bo
               <div className="overflow-x-auto rounded-xl border border-border">
                 <table className="w-full min-w-[480px] text-sm">
                   <tbody className="divide-y divide-border">
-                    {rising.map((row) => (
-                      <tr key={row.keyword}>
+                    {rising.map((row, index) => (
+                      <tr key={`${row.keyword}-${index}`}>
                         <td className="px-4 py-2.5 font-medium text-foreground">{row.keyword}</td>
                         <td className="px-2 py-2.5 font-medium text-success">{isMissing(row.growth) ? "" : row.growth}</td>
                         <td className="px-4 py-2.5 text-right tabular-nums text-muted-foreground">
