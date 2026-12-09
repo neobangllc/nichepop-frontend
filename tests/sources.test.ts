@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SOURCES, sourceKey } from "../lib/data/sources";
+import { SOURCES, reportSources, sourceKey } from "../lib/data/sources";
+import { getReports } from "../lib/data/reports";
 import { getDictionary } from "../lib/i18n";
 
 // One table of the sources the page names (#190): backend #189 steps (`<server>.<data type>`), the
@@ -55,4 +56,40 @@ test("the reader's own point ceiling is said without 上限 / limit / cap (#190,
   assert.equal(en.cap(20), "at most 20 points");
   for (const line of [zh.cap(20), zh.notices.CREDIT_CAP(20), zh.queuedNote]) assert.doesNotMatch(line, /上限/);
   for (const line of [en.cap(20), en.notices.CREDIT_CAP(20), en.queuedNote]) assert.doesNotMatch(line, /\b(limit|cap|capped)\b/i);
+});
+
+test("reportSources filters out ai while summing other sources and handles empty / ai-only lists", () => {
+  assert.deepEqual(
+    reportSources([
+      { tool: "dfs_labs", calls: 3 },
+      { tool: "ai", calls: 1 },
+      { tool: "AI", calls: 1 },
+      { tool: "x", calls: 2 },
+      { tool: "dataforseo.dfs_labs", calls: 1 },
+      { tool: " ai ", calls: 1 },
+      { tool: "platform.ai", calls: 2 },
+      { tool: "platform.AI", calls: 2 },
+      { tool: "unknown_provider", calls: 2 },
+      { tool: "reddit", calls: 0 },
+      { tool: "github", calls: -1 },
+      { tool: "youtube", calls: Number.NaN },
+    ]),
+    [
+      ["dfs_labs", 4],
+      ["x", 2],
+      ["lookup", 2],
+    ],
+  );
+  // Old report with only ai source yields an empty list (section hidden).
+  assert.deepEqual(reportSources([{ tool: "ai", calls: 1 }]), []);
+  assert.deepEqual(reportSources([]), []);
+  assert.deepEqual(reportSources(null), []);
+  assert.deepEqual(reportSources(undefined), []);
+  // Demo reports that still carry { tool: "ai", calls: 1 } never show "ai".
+  for (const locale of ["en", "zh"] as const) {
+    for (const report of getReports(locale)) {
+      const shown = reportSources(report.sources);
+      assert.equal(shown.some(([key]) => key === "ai"), false, `${locale}:${report.id}`);
+    }
+  }
 });

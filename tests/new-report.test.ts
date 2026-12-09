@@ -307,3 +307,143 @@ test("the report a request made is found in the list by kind and subject, made s
   // An older report on the same subject is not this one.
   assert.equal(helpers.listedSince(rows, { kind: "market", subject: "AI video" }, sentAt), false);
 });
+
+test("only product and market reports with a valid subject can be retried directly", () => {
+  const { helpers } = load();
+  assert.equal(helpers.canRetryReport({ kind: "product", subject: "raycast.com" }), true);
+  assert.equal(helpers.canRetryReport({ kind: "market", subject: "AI video" }), true);
+  assert.equal(helpers.canRetryReport({ kind: "keyword", subject: "ai notes" }), false);
+  assert.equal(helpers.canRetryReport({ kind: "idea", subject: "receipt scanner" }), false);
+  assert.equal(helpers.canRetryReport({ kind: "daily", subject: "2026-12-01" }), false);
+  assert.equal(helpers.canRetryReport({ kind: "product", subject: "   " }), false);
+  assert.equal(helpers.canRetryReport({ kind: "product", subject: "a".repeat(201) }), false);
+  assert.equal(helpers.canRetryReport({ kind: "product" }), false);
+});
+
+test("retrying a failed report creates the new one, then silently deletes the old one without blocking", async () => {
+  const { helpers } = load();
+  const order: string[] = [];
+  const created = await helpers.retryFailedReport(
+    "rpt_old",
+    { kind: "product", subject: "raycast.com", request_id: "req-retry-1", locale: "zh" },
+    {
+      create: async (req) => {
+        order.push(`create:${req.kind}:${req.subject}:${req.request_id}:${req.locale}`);
+        return { id: "rpt_new", status: "generating" };
+      },
+      remove: async (id) => {
+        order.push(`delete:${id}`);
+      },
+    },
+  );
+  assert.deepEqual(created, { id: "rpt_new", status: "generating" });
+  assert.deepEqual(order, ["create:product:raycast.com:req-retry-1:zh", "delete:rpt_old"]);
+});
+
+test("silent delete failure or hang never blocks returning the new report", async () => {
+  const { helpers } = load();
+  // Async rejection on delete.
+  const first = await helpers.retryFailedReport(
+    "rpt_old_1",
+    { kind: "market", subject: "AI video", request_id: "req-1" },
+    {
+      create: async () => ({ id: "rpt_new_1" }),
+      remove: async () => {
+        throw new Error("delete failed");
+      },
+    },
+  );
+  assert.equal(first.id, "rpt_new_1");
+
+  // Synchronous throw on delete.
+  const second = await helpers.retryFailedReport(
+    "rpt_old_2",
+    { kind: "market", subject: "AI video", request_id: "req-2" },
+    {
+      create: async () => ({ id: "rpt_new_2" }),
+      remove: () => {
+        throw new Error("sync delete error");
+      },
+    },
+  );
+  assert.equal(second.id, "rpt_new_2");
+
+  // Hanging delete never delays resolving.
+  const third = await helpers.retryFailedReport(
+    "rpt_old_3",
+    { kind: "market", subject: "AI video", request_id: "req-3" },
+    {
+      create: async () => ({ id: "rpt_new_3" }),
+      remove: () => new Promise<void>(() => undefined),
+    },
+  );
+  assert.equal(third.id, "rpt_new_3");
+});
+
+test("when retrying fails (credits, quota, network, timeout), the old failed report is NOT deleted", async () => {
+  const { helpers, api } = load();
+  const deleted: string[] = [];
+  const remove = async (id: string) => {
+    deleted.push(id);
+  };
+  const errors = [
+    new api.ApiError("credits", 402, 402, { code: "INSUFFICIENT_CREDITS", need: 20, balance: 5 }),
+    new api.ApiError("quota", 429, 429, { code: "QUOTA_EXCEEDED" }),
+    new api.ApiError("busy", 409, 409, { code: "BUSY", conversation_id: "conv_1" }),
+    new Error("network down"),
+  ];
+  for (const err of errors) {
+    await assert.rejects(
+      helpers.retryFailedReport(
+        "rpt_old",
+        { kind: "product", subject: "raycast.com", request_id: "req-fail" },
+        { create: async () => { throw err; }, remove },
+      ),
+    );
+  }
+  await assert.rejects(
+    helpers.retryFailedReport(
+      "rpt_old",
+      { kind: "product", subject: "raycast.com", request_id: "req-timeout" },
+      { create: () => new Promise<never>(() => undefined), remove, timeoutMs: 15 },
+    ),
+    (error) => error instanceof helpers.NewReportTimeout,
+  );
+  assert.deepEqual(deleted, []);
+});
+
+test("retrying never deletes if the returned report has the same id as the old one", async () => {
+  const { helpers } = load();
+  const deleted: string[] = [];
+  const created = await helpers.retryFailedReport(
+    "rpt_same",
+    { kind: "product", subject: "raycast.com", request_id: "req-same" },
+    {
+      create: async () => ({ id: "rpt_same" }),
+      remove: async (id) => {
+        deleted.push(id);
+      },
+    },
+  );
+  assert.equal(created.id, "rpt_same");
+  assert.deepEqual(deleted, []);
+});
+
+test("demo: retrying the failed report creates a generating report and silently removes the old failed one", async () => {
+  const { list, helpers } = load({ demo: true });
+  const failed = (await list.listAllReports({}, "zh")).find((r) => r.status === "failed");
+  assert.ok(failed && helpers.canRetryReport(failed));
+  const created = await helpers.retryFailedReport(
+    failed.id,
+    { kind: failed.kind, subject: failed.subject.trim(), request_id: "demo-retry-1", locale: "zh" },
+    { create: list.createReport, remove: list.deleteReport },
+  );
+  assert.notEqual(created.id, failed.id);
+  assert.equal(created.status, "generating");
+  // Let microtask settle for demo deleteReport.
+  await Promise.resolve();
+  assert.equal(await list.getAnyReport(failed.id, "zh"), null);
+  const rows = await list.listAllReports({}, "zh");
+  assert.equal(rows.some((r) => r.id === failed.id), false);
+  assert.equal(rows.some((r) => r.id === created.id), true);
+});

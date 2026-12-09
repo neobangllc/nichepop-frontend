@@ -1,11 +1,14 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ArrowLeft, ChevronRight, Hourglass, ListChecks, Loader2, MessageSquare, MoreHorizontal, Plus, RotateCcw, Search, Trash2, X } from "lucide-react"
 import { ApiErrorNotice } from "@/components/account/ui"
+import { usePricing } from "@/components/chat/run-steps"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
+import { usePoints } from "@/components/monitors/use-plan"
+import { PricingModal } from "@/components/pricing-modal"
 import { ReportView as OneOffReportView } from "@/components/radar/report-view"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
@@ -19,9 +22,10 @@ import { forgetReportsFromCache, useReport, type useReportHistory } from "@/hook
 import { ApiError } from "@/lib/api"
 import { refusedWhileGenerating } from "@/lib/api/client"
 import { SECTION_KEYS } from "@/lib/api/daily-reports"
-import { deleteReport, reportFailure, type OneOffReport, type ReportFailure, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
+import { createReport, deleteReport, reportFailure, type OneOffReport, type ReportFailure, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
 import { queuePlace } from "@/lib/data/chat"
-import { deleteEach, isNewReportKind } from "@/lib/data/new-report"
+import { canAfford, canRetryReport, deleteEach, newReportError, newRequestId, reportPrice, retryFailedReport, type NewReportError, type NewReportKind } from "@/lib/data/new-report"
+import { heldPoints } from "@/lib/data/run-error"
 import { cn } from "@/lib/utils"
 import { formatMoment, formatReportDate } from "./report-frame"
 import { Tag } from "./report-item"
@@ -89,13 +93,19 @@ function HistoryRow({
   report,
   selecting,
   selected,
+  retrying,
+  retryDisabled,
   onSelect,
+  onRetry,
   onDelete,
 }: {
   report: ReportRow
   selecting: boolean
   selected: boolean
+  retrying?: boolean
+  retryDisabled?: boolean
   onSelect: (on: boolean) => void
+  onRetry?: () => void
   onDelete: () => void
 }) {
   const dict = useT()
@@ -149,13 +159,20 @@ function HistoryRow({
           <DropdownMenuTrigger asChild>
             <button
               type="button"
+              disabled={retrying}
               aria-label={t.list.rowOptions(title)}
-              className="mr-2 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-paper-3 hover:text-foreground data-[state=open]:bg-paper-3 sm:mr-3"
+              className="mr-2 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-paper-3 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60 data-[state=open]:bg-paper-3 sm:mr-3"
             >
-              <MoreHorizontal className="h-4 w-4" />
+              {retrying ? <Loader2 className="h-4 w-4 animate-spin" /> : <MoreHorizontal className="h-4 w-4" />}
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" side="bottom" className="radar-theme min-w-44">
+            {onRetry && (
+              <DropdownMenuItem disabled={retryDisabled} className="cursor-pointer" onSelect={onRetry}>
+                {retrying ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
+                {t.list.retry}
+              </DropdownMenuItem>
+            )}
             {report.conversation_id && report.conversation_id !== "demo" && (
               <DropdownMenuItem asChild className="cursor-pointer">
                 <Link href={`/ask?c=${encodeURIComponent(report.conversation_id)}`}>
@@ -164,7 +181,7 @@ function HistoryRow({
                 </Link>
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem className="cursor-pointer text-destructive focus:text-destructive" onSelect={onDelete}>
+            <DropdownMenuItem disabled={retrying} className="cursor-pointer text-destructive focus:text-destructive" onSelect={onDelete}>
               <Trash2 className="h-4 w-4 text-destructive" />
               {t.list.delete}
             </DropdownMenuItem>
@@ -219,6 +236,9 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
   const dict = useT()
   const locale = useLocale()
   const t = dict.dailyReports
+  const router = useRouter()
+  const pricing = usePricing()
+  const { balance, freshBalance } = usePoints()
   const [kind, setKind] = useState<ReportRowKind | "all">("all")
   const [query, setQuery] = useState("")
   const [selecting, setSelecting] = useState(false)
@@ -226,12 +246,62 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
   const [confirm, setConfirm] = useState<string[] | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [notice, setNotice] = useState<{ tone: "good" | "bad"; text: string } | null>(null)
-
+  const [retryingId, setRetryingId] = useState<string | null>(null)
+  const [retryError, setRetryError] = useState<{ error: NewReportError; kind: NewReportKind } | null>(null)
+  const [pricingOpen, setPricingOpen] = useState(false)
+  const retryingRef = useRef(false)
+  const requestIdsRef = useRef<Map<string, string>>(new Map())
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const { forgetReports } = useChatStore()
+
+  const retryRow = async (report: ReportRow) => {
+    if (report.status !== "failed" || !canRetryReport(report) || retryingRef.current || deleting) return
+    setNotice(null)
+    setRetryError(null)
+    const price = reportPrice(pricing, report.kind)
+    // Never gate retry on browser-cached balance; wait for live /usage (backend checks on submit either way).
+    if (!canAfford(freshBalance, price)) {
+      setRetryError({ error: { code: "INSUFFICIENT_CREDITS", need: price ?? undefined, balance: freshBalance ?? undefined }, kind: report.kind })
+      return
+    }
+    retryingRef.current = true
+    setRetryingId(report.id)
+    let requestId = requestIdsRef.current.get(report.id)
+    if (!requestId) {
+      requestId = newRequestId()
+      requestIdsRef.current.set(report.id, requestId)
+    }
+    try {
+      const created = await retryFailedReport(
+        report.id,
+        { kind: report.kind, subject: report.subject.trim(), request_id: requestId, locale },
+        { create: createReport, remove: deleteReport },
+      )
+      requestIdsRef.current.delete(report.id)
+      if (created.id !== report.id) {
+        forgetReports([{ id: report.id, runId: report.run_id }])
+        history.forget([report.id])
+      }
+      if (!mountedRef.current) return
+      router.push(`/reports/${encodeURIComponent(created.id)}`)
+    } catch (error) {
+      retryingRef.current = false
+      if (!mountedRef.current) return
+      setRetryError({ error: newReportError(error), kind: report.kind })
+      setRetryingId(null)
+    }
+  }
+
   const titleOf = (id: string) => history.reports.find((r) => r.id === id)?.subject ?? id
   const isGenerating = (id: string) => history.reports.some((r) => r.id === id && r.status === "generating")
   const remove = async () => {
-    if (!confirm) return
+    if (!confirm || retryingRef.current) return
     setDeleting(true)
     const outcome = await deleteEach(confirm, deleteReport)
     setDeleting(false)
@@ -322,6 +392,7 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
         {!selecting && (
           <button
             type="button"
+            disabled={retryingId !== null || deleting}
             onClick={() => {
               setSelecting(true)
               setSelected(new Set())
@@ -365,6 +436,16 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
         </div>
       )}
       {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
+      {retryError && (
+        <RetryErrorNotice
+          error={retryError.error}
+          kind={retryError.kind}
+          price={reportPrice(pricing, retryError.kind)}
+          balance={balance}
+          onGetPoints={() => setPricingOpen(true)}
+          onClose={() => setRetryError(null)}
+        />
+      )}
       {shown.length === 0 ? (
         <p className={cn(cardStyles, "px-5 py-8 text-center text-sm text-muted-foreground")}>{q ? (history.exhausted ? t.list.noneFound : t.list.noneFoundYet) : history.exhausted ? t.list.noneOfKind : t.list.noneOfKindYet}</p>
       ) : (
@@ -375,6 +456,8 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
               report={report}
               selecting={selecting}
               selected={selected.has(report.id)}
+              retrying={retryingId === report.id}
+              retryDisabled={retryingId !== null || deleting}
               onSelect={(on) =>
                 setSelected((previous) => {
                   const next = new Set(previous)
@@ -383,8 +466,10 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
                   return next
                 })
               }
+              onRetry={report.status === "failed" && canRetryReport(report) ? () => void retryRow(report) : undefined}
               onDelete={() => {
                 setNotice(null)
+                setRetryError(null)
                 setConfirm([report.id])
               }}
             />
@@ -399,6 +484,51 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
         </button>
       )}
       <DeleteDialog ids={confirm} titles={(confirm ?? []).map(titleOf)} generating={(confirm ?? []).filter(isGenerating).length} busy={deleting} onCancel={() => setConfirm(null)} onConfirm={() => void remove()} />
+      <PricingModal open={pricingOpen} onOpenChange={setPricingOpen} feature={t.create.title} />
+    </div>
+  )
+}
+
+function RetryErrorNotice({
+  error,
+  kind,
+  price,
+  balance,
+  onGetPoints,
+  onClose,
+}: {
+  error: NewReportError
+  kind: NewReportKind
+  price: number | null
+  balance: number | null
+  onGetPoints: () => void
+  onClose?: () => void
+}) {
+  const t = useT().dailyReports
+  const text =
+    error.code === "INVALID"
+      ? t.create.errors.INVALID[kind]
+      : error.code === "INSUFFICIENT_CREDITS"
+        ? t.create.errors.INSUFFICIENT_CREDITS(error.need ?? price ?? 0, error.balance ?? balance ?? 0, heldPoints(error.balance, balance))
+        : t.create.errors[error.code]
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-danger-soft px-3 py-2.5 text-sm text-destructive">
+      <span className="min-w-0 flex-1">{text}</span>
+      {error.code === "INSUFFICIENT_CREDITS" && (
+        <button type="button" onClick={onGetPoints} className={cn(buttonStyles.primary, "h-8")}>
+          {t.create.getPoints}
+        </button>
+      )}
+      {error.code === "BUSY" && error.conversationId && (
+        <Link href={`/ask?c=${encodeURIComponent(error.conversationId)}`} className="text-xs font-medium text-primary hover:text-primary-hover">
+          {t.create.openBusy}
+        </Link>
+      )}
+      {onClose && (
+        <button type="button" onClick={onClose} aria-label={t.list.cancel} className="cursor-pointer opacity-70 hover:opacity-100">
+          <X className="h-4 w-4" />
+        </button>
+      )}
     </div>
   )
 }
@@ -424,18 +554,35 @@ function OneOff({ report }: { report: OneOffReport }) {
   const router = useRouter()
   const client = useQueryClient()
   const { owner, userId } = useWorkspaceOwner()
+  const pricing = usePricing()
+  const { balance, freshBalance } = usePoints()
   const failed = useFailureText(report)
   const queued = queuedAt(report)
-  // A failed product or market report can be made again from the Reports page, with what it was about.
-  const again = isNewReportKind(report.kind) ? `/reports?new=${report.kind}&subject=${encodeURIComponent(report.subject)}` : null
+  // A failed product or market report can be retried directly in place; older kinds degrade to Ask AI.
+  const retryable = report.status === "failed" && canRetryReport(report)
+  const price = retryable ? reportPrice(pricing, report.kind) : null
   const [confirming, setConfirming] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [failure, setFailure] = useState<unknown>(null)
   const { forgetReports } = useChatStore()
   const generating = report.status === "generating"
+  const [retrying, setRetrying] = useState(false)
+  const [retryError, setRetryError] = useState<NewReportError | null>(null)
+  const [pricingOpen, setPricingOpen] = useState(false)
+  const retryingRef = useRef(false)
+  const requestIdRef = useRef<string | null>(null)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const remove = async () => {
+    if (retryingRef.current) return
     setDeleting(true)
     setFailure(null)
+    setRetryError(null)
     try {
       try {
         await deleteReport(report.id)
@@ -453,6 +600,43 @@ function OneOff({ report }: { report: OneOffReport }) {
       if (refusedWhileGenerating(error)) setConfirming(false)
     }
   }
+  const retry = async () => {
+    if (!retryable || retryingRef.current || deleting) return
+    setConfirming(false)
+    setFailure(null)
+    setRetryError(null)
+    // Never gate retry on browser-cached balance; wait for live /usage (backend checks on submit either way).
+    if (!canAfford(freshBalance, price)) {
+      setRetryError({ code: "INSUFFICIENT_CREDITS", need: price ?? undefined, balance: freshBalance ?? undefined })
+      return
+    }
+    retryingRef.current = true
+    setRetrying(true)
+    if (!requestIdRef.current) requestIdRef.current = newRequestId()
+    try {
+      const created = await retryFailedReport(
+        report.id,
+        { kind: report.kind, subject: report.subject.trim(), request_id: requestIdRef.current, locale },
+        { create: createReport, remove: deleteReport },
+      )
+      requestIdRef.current = null
+      if (created.id !== report.id) {
+        forgetReports([{ id: report.id, runId: report.run_id }])
+        forgetReportsFromCache(client, owner, userId, [report.id], report.run_id ? [report.run_id] : [])
+      }
+      if (!mountedRef.current) return
+      if (created.id === report.id) {
+        retryingRef.current = false
+        setRetrying(false)
+      }
+      router.replace(`/reports/${encodeURIComponent(created.id)}`)
+    } catch (error) {
+      retryingRef.current = false
+      if (!mountedRef.current) return
+      setRetryError(newReportError(error))
+      setRetrying(false)
+    }
+  }
 
   return (
     <div className="space-y-5">
@@ -466,7 +650,7 @@ function OneOff({ report }: { report: OneOffReport }) {
         {confirming ? (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm text-body">{generating ? t.list.deleteConfirmGenerating : t.list.deleteConfirm}</span>
-            <button type="button" onClick={() => void remove()} disabled={deleting} className={cn(buttonStyles.secondary, "h-9 text-destructive")}>
+            <button type="button" onClick={() => void remove()} disabled={deleting || retrying} className={cn(buttonStyles.secondary, "h-9 text-destructive")}>
               {deleting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {t.list.delete}
             </button>
@@ -480,7 +664,7 @@ function OneOff({ report }: { report: OneOffReport }) {
               <MessageSquare className="h-4 w-4" />
               {t.list.openChat}
             </Link>
-            <button type="button" onClick={() => setConfirming(true)} aria-label={t.list.delete} title={t.list.delete} className={cn(buttonStyles.ghost, "h-9 px-2.5")}>
+            <button type="button" onClick={() => setConfirming(true)} disabled={retrying} aria-label={t.list.delete} title={t.list.delete} className={cn(buttonStyles.ghost, "h-9 px-2.5")}>
               <Trash2 className="h-4 w-4" />
             </button>
           </div>
@@ -494,6 +678,16 @@ function OneOff({ report }: { report: OneOffReport }) {
         ) : (
           <ApiErrorNotice error={failure} />
         ))}
+      {retryError && retryable && (
+        <RetryErrorNotice
+          error={retryError}
+          kind={report.kind}
+          price={price}
+          balance={balance}
+          onGetPoints={() => setPricingOpen(true)}
+          onClose={() => setRetryError(null)}
+        />
+      )}
       {report.status === "ready" && report.report ? (
         <div className={cn(cardStyles, "p-5 sm:p-6")}>
           <OneOffReportView report={report.report} />
@@ -508,17 +702,18 @@ function OneOff({ report }: { report: OneOffReport }) {
           title={t.history.failed}
           text={failed}
           action={
-            again ? (
-              <Link href={again} className={cn(buttonStyles.primary, "h-9")}>
-                <RotateCcw className="h-4 w-4" />
+            retryable ? (
+              <button type="button" onClick={() => void retry()} disabled={retrying || deleting} className={cn(buttonStyles.primary, "h-9")}>
+                {retrying ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
                 {t.list.retry}
-              </Link>
+              </button>
             ) : (
               <AskLink primary />
             )
           }
         />
       )}
+      <PricingModal open={pricingOpen} onOpenChange={setPricingOpen} feature={t.create.title} />
     </div>
   )
 }
@@ -550,7 +745,7 @@ export function SingleReport({ id }: { id: string }) {
     return (
       <div className="space-y-5">
         {back}
-        <OneOff report={report.data.oneOff} />
+        <OneOff key={report.data.oneOff.id} report={report.data.oneOff} />
       </div>
     )
   }
