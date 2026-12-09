@@ -198,6 +198,8 @@ test("the Reports page wires it up: Ask AI asks the backend and reads the chat l
   assert.match(history, /onAsk=\{\(\) => \{/);
   assert.match(history, /onClick=\{\(\) => void asker\.ask\(report, forgetGone\)\}/);
   assert.equal(history.match(/showsAskAI\(report\)/g)?.length, 2);
+  // The detail page in demo builds keeps its button as before (to /ask when it has no real conversation): the demo check comes first.
+  assert.match(history, /\{DEMO_MODE \? \(\s*<Link href=\{demoChatOf\(report\)\}[\s\S]*?\) : !showsAskAI\(report\) \? null : \(/);
   assert.match(history, /t\.list\.openChatNotReady/);
   // The list is read (and waited for) before going, every time, not only for a new conversation.
   const ask = history.slice(history.indexOf("function useAskAboutReport"), history.indexOf("const CHAT_LIST_WAIT_MS"));

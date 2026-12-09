@@ -814,12 +814,13 @@ function OneOff({ report }: { report: OneOffReport }) {
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            {!showsAskAI(report) ? null : DEMO_MODE ? (
+            {/* Demo builds as before: always there, to the report's conversation or to Ask AI. */}
+            {DEMO_MODE ? (
               <Link href={demoChatOf(report)} className={cn(buttonStyles.secondary, "h-9")}>
                 <MessageSquare className="h-4 w-4" />
                 {t.list.openChat}
               </Link>
-            ) : (
+            ) : !showsAskAI(report) ? null : (
               <button type="button" onClick={() => void asker.ask(report, forgetGone)} disabled={asker.asking !== null || deleting || retrying} className={cn(buttonStyles.secondary, "h-9")}>
                 {asker.asking ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquare className="h-4 w-4" />}
                 {t.list.openChat}

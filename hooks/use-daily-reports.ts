@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { useQueryClient, type QueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { useAccount } from "@/hooks/use-account"
 import { useCachedQuery, useWorkspaceOwner, type PersistAdapter } from "@/hooks/use-cached-query"
 import { usePoll } from "@/hooks/use-report-monitors"
@@ -11,6 +11,7 @@ import {
   type ItemState,
 } from "@/lib/api/daily-reports"
 import { getAnyReport, listAllReports, type AnyReport, type ReportRow } from "@/lib/api/report-list"
+import { laterPagesAfter, mergePages } from "@/lib/data/report-pages"
 import { readSession } from "@/lib/auth"
 import {
   browserStorage,
@@ -33,6 +34,7 @@ import { REPORT_DETAILS_CACHE_KEY, REPORTS_LIST_CACHE_KEY } from "@/lib/storageK
 const GENERATING_POLL_MS = 10_000
 const HISTORY_PAGE = 30
 const NO_MARKS: Record<string, ItemState | ""> = {}
+const NO_ROWS: ReportRow[] = []
 
 /**
  * Removes deleted reports from TanStack Query and browser caches for `owner` / `userId`,
@@ -213,42 +215,53 @@ export function useReportHistory() {
 
   // Deleted on this page: gone from every loaded page at once, without reading the list again.
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
-  // One deleted while it was being written is not waited for any more.
-  const generatingIds = (first.data ?? []).filter((r) => r.status === "generating" && !removed.has(r.id)).map((r) => r.id)
+
+  // The pages loaded with "load more", kept in the query cache under the list's key so a change to a
+  // row (retried, its conversation deleted, deleted) reaches them as it reaches the first page. They
+  // stay when the first page is read again (lib/data/report-pages.ts).
+  const moreKey = useMemo(() => workspaceKeys.reportsMore(owner, locale), [owner, locale])
+  const { data: later = NO_ROWS } = useQuery<ReportRow[]>({ queryKey: moreKey, queryFn: () => client.getQueryData<ReportRow[]>(moreKey) ?? NO_ROWS, enabled: false, initialData: NO_ROWS, staleTime: Infinity })
+  const [doneFor, setDoneFor] = useState("")
+  const keyText = moreKey.join("\u0000")
+  const firstSeen = useRef<{ key: string; data: ReportRow[] | null }>({ key: keyText, data: first.data })
+  useEffect(() => {
+    const previous = firstSeen.current
+    firstSeen.current = { key: keyText, data: first.data }
+    if (previous.key !== keyText || previous.data === first.data) return
+    client.setQueryData<ReportRow[]>(moreKey, (rows) => laterPagesAfter(previous.data, rows ?? NO_ROWS, first.data, HISTORY_PAGE))
+  }, [client, moreKey, keyText, first.data])
+
+  // Pages are counted on every row the API lists; the page shows the reports made in Ask AI. What a monitor
+  // found on its schedule (kind `daily`) is in that monitor's own history.
+  const all = useMemo(() => mergePages(first.data, later), [first.data, later])
+  const reports = useMemo(() => all.filter((r) => r.kind !== "daily" && !removed.has(r.id)), [all, removed])
+  const exhausted = doneFor === keyText || (first.data !== null && first.data.length < HISTORY_PAGE)
+  // One deleted while it was being written is not waited for any more. A later page's row being written
+  // (retried there) is polled too: the first page is read again, and it moves up onto it.
+  const generatingIds = reports.filter((r) => r.status === "generating").map((r) => r.id)
   // Asked again quietly while one is being written: a failed read keeps the list shown.
   usePoll(generatingIds.length > 0, first.refresh, GENERATING_POLL_MS)
   useBalanceAfter(generatingIds)
-  // Later pages belong to the first page they continue; a fresh first page starts again.
-  const [more, setMore] = useState<{ after: ReportRow[] | null; reports: ReportRow[]; done: boolean }>({ after: null, reports: [], done: false })
   const [loadingMore, setLoadingMore] = useState(false)
   const [moreError, setMoreError] = useState<unknown>(null)
-
-  const later = more.after === first.data ? more : { reports: [], done: false }
-  // Pages are counted on every row the API lists; the page shows the reports made in Ask AI. What a monitor
-  // found on its schedule (kind `daily`) is in that monitor's own history.
-  const all = useMemo(() => [...(first.data ?? []), ...later.reports], [first.data, later.reports])
-  const reports = useMemo(() => all.filter((r) => r.kind !== "daily" && !removed.has(r.id)), [all, removed])
-  const exhausted = later.done || (first.data !== null && first.data.length < HISTORY_PAGE)
 
   const loadMore = useCallback(async () => {
     const last = all[all.length - 1]
     if (!last || loadingMore) return
-    const base = first.data
+    const key = moreKey
+    const done = keyText
     setLoadingMore(true)
     setMoreError(null)
     try {
-      const page = await listAllReports({ limit: HISTORY_PAGE, before: last.created_at }, locale)
-      setMore((previous) => ({
-        after: base,
-        reports: [...(previous.after === base ? previous.reports : []), ...page],
-        done: page.length < HISTORY_PAGE,
-      }))
+      const page = filterDeletedReports(owner, await listAllReports({ limit: HISTORY_PAGE, before: last.created_at }, locale))
+      client.setQueryData<ReportRow[]>(key, (rows) => mergePages(rows, page))
+      if (page.length < HISTORY_PAGE) setDoneFor(done)
     } catch (error) {
       setMoreError(error)
     } finally {
       setLoadingMore(false)
     }
-  }, [all, loadingMore, first.data, locale])
+  }, [all, loadingMore, client, owner, locale, moreKey, keyText])
 
   const forget = useCallback(
     (ids: string[]) => {
