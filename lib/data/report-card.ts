@@ -25,6 +25,8 @@ export type CardView =
   | { kind: 'lost' }
   /** The backend says a status this page does not know (old data): shown as is, with a link to it; it blocks nothing. */
   | { kind: 'unknown' }
+  /** A saved card the conversation sent without the report's state: being read (blocks nothing). */
+  | { kind: 'loading' }
   /** The report could not be read (and nothing read before says what it is): read it again. */
   | { kind: 'unreadable' }
   | {
@@ -61,7 +63,7 @@ export function cardView(message: ReportMessage, live: LiveReport = { data: unde
     // Stopped before the backend named it (demo builds, whose cards stop their run).
     if (message.status === 'canceled') return { kind: 'refused', error: { code: 'canceled' } }
     if (message.status === 'done' && message.report) return { kind: 'report', status: 'ready', actions: [], body: message.report }
-    if (message.status === 'failed' && !startMayHaveHappened(message.error)) return { kind: 'refused', error: message.error! }
+    if (message.status === 'failed' && !startMayHaveHappened(message.error, message.runId)) return { kind: 'refused', error: message.error! }
     return { kind: 'lost' }
   }
   const read = live.data && live.data.kind !== 'daily' ? live.data.oneOff : undefined
@@ -73,7 +75,7 @@ export function cardView(message: ReportMessage, live: LiveReport = { data: unde
     if (message.status === 'running') return { kind: 'report', status: 'generating', actions: [], ...(message.queuePosition ? { queuePosition: message.queuePosition } : {}) }
     if (live.error) return { kind: 'unreadable' }
     if (message.report) return { kind: 'report', status: 'ready', actions: [], body: message.report }
-    return { kind: 'starting' }
+    return { kind: 'loading' }
   }
   const status = snapshot.status as Status // checked above
   const actions = reportActions(snapshot)

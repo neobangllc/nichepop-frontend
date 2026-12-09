@@ -349,7 +349,7 @@ export const en = {
     regenerate: 'Generate again',
     reportUnreadable: 'Could not load this report. The report itself is fine.',
     readAgain: 'Load again',
-    reportStartLost: 'The connection dropped before we heard back, so this report may have started. Reload the chat to see where it stands.',
+    reportStartLost: 'We didn’t hear how this report went, so it may have started. Reload the chat to see where it stands.',
     readChatAgain: 'Reload chat',
     reportUnknownState: 'This report is in a state this page can’t show. Open it to see it.',
     loadingReport: 'Loading the report…',

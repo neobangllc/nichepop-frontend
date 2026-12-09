@@ -790,8 +790,11 @@ function hostOf(url: string) {
  * backend has it (`view`), the same as its row on the Reports page, with the same actions: Stop while it
  * is written or queued, Generate again once it failed or was stopped, View report once it is ready.
  */
-function ReportMessageView({ message, view = { kind: "starting" }, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade, readOnly, blocked, acts, onReread, onReloadChat }: MessageViewProps & { message: ReportMessage }) {
+function ReportMessageView({ message, messages, view = { kind: "starting" }, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade, readOnly, blocked, acts, onReread, onReloadChat }: MessageViewProps & { message: ReportMessage }) {
   const t = useT()
+  // The offer this card came from was used again since (another card made its report): this one is not started again.
+  const offer = message.offerId ? messages.find((m) => m.id === message.offerId) : undefined
+  const offerUsed = Boolean(offer && offer.role === "ai" && offer.type === "offer" && (offer.reportId || offer.starting))
   const ta = t.ask
   const title = t.reports.kinds[message.kind].title
   const heading = (
@@ -843,6 +846,7 @@ function ReportMessageView({ message, view = { kind: "starting" }, latestReport,
     )
   }
   if (view.kind === "unknown") return line(null, ta.reportUnknownState, viewLink)
+  if (view.kind === "loading") return line(<Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />, ta.loadingReport, viewLink)
   if (view.kind === "lost") {
     // The answer to "Generate" was lost before the backend named the report: it may have been made.
     // The conversation is read again (its offer then says whether), never started a second time from here.
@@ -850,7 +854,8 @@ function ReportMessageView({ message, view = { kind: "starting" }, latestReport,
       null,
       ta.reportStartLost,
       !readOnly && (
-        <button type="button" onClick={onReloadChat} className={cn(buttonStyles.secondary, "h-8")}>
+        // Not while something else here is being written (the conversation is read again once it ends).
+        <button type="button" onClick={onReloadChat} disabled={blocked} className={cn(buttonStyles.secondary, "h-8")}>
           <RotateCcw className="h-3.5 w-3.5" />
           {ta.readChatAgain}
         </button>
@@ -864,7 +869,7 @@ function ReportMessageView({ message, view = { kind: "starting" }, latestReport,
         {heading}
         <RunProblem
           message={{ ...message, status: view.error.code === "canceled" ? "canceled" : "failed", error: view.error }}
-          onRetry={readOnly || blocked ? undefined : () => onGenerate(message.kind, message.subject, { cardId: message.id, offerId: message.offerId })}
+          onRetry={readOnly || blocked || offerUsed ? undefined : () => onGenerate(message.kind, message.subject, { cardId: message.id, offerId: message.offerId })}
           onStop={onStop}
           onUpgrade={onUpgrade}
         />
@@ -886,7 +891,8 @@ function ReportMessageView({ message, view = { kind: "starting" }, latestReport,
   }
   if (view.kind !== "report") return null
   const regenerate =
-    view.actions.includes("retry") && acted && !readOnly ? (
+    // Waits, like the offers, while another report or a reply in this conversation is being written (step one).
+    view.actions.includes("retry") && acted && !readOnly && !blocked ? (
       <button type="button" onClick={() => void acts.retry(acted)} disabled={busy} className={cn(buttonStyles.secondary, "h-8")}>
         {acts.busy?.id === reportId && acts.busy?.action === "retry" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
         {ta.regenerate}

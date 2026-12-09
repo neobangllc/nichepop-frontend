@@ -341,7 +341,7 @@ export const zh: Dictionary = {
     regenerate: '重新生成',
     reportUnreadable: '没能读取这份报告，报告本身没有受影响。',
     readAgain: '重新读取',
-    reportStartLost: '连接断了，没收到回音，这份报告可能已经开始生成。重新读取对话，看看它现在的情况。',
+    reportStartLost: '没收到这份报告的结果，它可能已经开始生成。重新读取对话，看看它现在的情况。',
     readChatAgain: '重新读取对话',
     reportUnknownState: '这份报告的状态这里显示不了，打开报告看看。',
     loadingReport: '正在读取报告…',

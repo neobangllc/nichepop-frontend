@@ -539,18 +539,20 @@ export function applyRunEvent(messages: ChatMessage[], messageId: string, event:
 }
 
 /**
- * The offer a report card was started from in this visit (`offerId`), kept in step with it: it names
- * the report once the run does, and can be taken again when the start was refused before any report
- * was made (no points, busy).
- */
-/**
  * A report start that ended without a report id for a reason that is not a refusal (the stream was
  * lost, the network or the service failed): the backend may have made the report all the same. The
  * card says so and reads the conversation again; it never starts a second one on its own.
  */
 export const LOST_START_CODES: readonly string[] = ['STREAM_LOST', 'OFFLINE', 'generic']
-export const startMayHaveHappened = (error: RunError | undefined) => !error || LOST_START_CODES.includes(error.code)
+export const startMayHaveHappened = (error: RunError | undefined, runId?: string) =>
+  // The backend made the run (run.created came): the report exists even if no event named it yet.
+  Boolean(runId) || !error || LOST_START_CODES.includes(error.code)
 
+/**
+ * The offer a report card was started from in this visit (`offerId`), kept in step with it: it names
+ * the report once the run does, and can be taken again when the start was refused before any report
+ * was made (no points, busy).
+ */
 function withOffer(messages: ChatMessage[], card: ChatMessage): ChatMessage[] {
   if (card.role !== 'report' || !card.offerId) return messages
   return messages.map((m) => {
@@ -558,7 +560,7 @@ function withOffer(messages: ChatMessage[], card: ChatMessage): ChatMessage[] {
     if (card.reportId) return m.reportId === card.reportId && !m.starting ? m : { ...m, reportId: card.reportId, starting: false }
     // Refused: the offer can be taken again. Lost: it waits until the conversation is read again (its
     // report_id then says whether the report was made).
-    if (card.status !== 'running' && m.starting && !(card.status === 'failed' && startMayHaveHappened(card.error))) return { ...m, starting: false }
+    if (card.status !== 'running' && m.starting && !(card.status === 'failed' && startMayHaveHappened(card.error, card.runId))) return { ...m, starting: false }
     return m
   })
 }
