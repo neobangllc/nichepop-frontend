@@ -6,7 +6,7 @@ import { useLocale } from "@/components/i18n/locale-provider"
 import { useWorkspaceOwner } from "@/hooks/use-cached-query"
 import { getAnyReport, type AnyReport } from "@/lib/api/report-list"
 import type { ChatMessage } from "@/lib/data/chat"
-import { cardView, type CardView, type LiveReport } from "@/lib/data/report-card"
+import { cardView, missingBody, ReportBodyMissing, type CardView, type LiveReport } from "@/lib/data/report-card"
 import { isReportDeleted, workspaceKeys } from "@/lib/data/workspace-cache"
 import { DEMO_MODE } from "@/lib/demo"
 
@@ -14,6 +14,7 @@ import { DEMO_MODE } from "@/lib/demo"
 export const CARD_POLL_MS = 5_000
 
 type ReportMessage = Extract<ChatMessage, { role: "report" }>
+
 
 const NO_MESSAGES: ChatMessage[] = []
 
@@ -43,7 +44,11 @@ export function useReportCards(messages: ChatMessage[] | undefined) {
       queryFn: async (): Promise<AnyReport | null> => {
         if (isReportDeleted(owner, id)) return null
         const read = await getAnyReport(id, locale)
-        return isReportDeleted(owner, id) ? null : read
+        if (isReportDeleted(owner, id)) return null
+        // Ready but without its body: a failed read (retried as any read is, then "Could not load" with
+        // "Load again"), not a spinner that never ends.
+        if (missingBody(read)) throw new ReportBodyMissing(id)
+        return read
       },
       enabled,
       refetchInterval: (query: { state: { data: AnyReport | null | undefined } }) => {

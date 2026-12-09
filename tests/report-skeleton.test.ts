@@ -6,7 +6,7 @@ import { QueryClient } from "@tanstack/react-query";
 import type { Message, Run, RunEvent } from "../lib/api/agent";
 import type { AnyReport, OneOffReport, ReportRow } from "../lib/api/report-list";
 import { activeRunMessage, applyRunEvent, failRun, markReportsDeleted, messagesFromServer, newRun, type ChatMessage } from "../lib/data/chat";
-import { askBlockedBy, cardView, currentRunId, isGenerating, offerOpen, type CardView } from "../lib/data/report-card";
+import { askBlockedBy, cardView, currentRunId, isGenerating, missingBody, offerOpen, type CardView } from "../lib/data/report-card";
 import { showReport } from "../lib/data/report-retry";
 import { workspaceKeys } from "../lib/data/workspace-cache";
 import { getDictionary } from "../lib/i18n";
@@ -347,7 +347,13 @@ test("the chat card's buttons follow the backend's actions: Stop, Generate again
   assert.doesNotMatch(view, /onRetry=\{readOnly \? undefined : \(\) => onGenerate\(message\.kind, message\.subject\)\}/);
   assert.doesNotMatch(view, /cancelRun/);
   // Generate again waits, like the offers, while something else in the conversation is being written.
-  assert.match(view, /view\.actions\.includes\("retry"\) && acted && !readOnly && !blocked \?/);
+  // Shown but disabled, with why (the same as under the input), not hidden: the Reports page offers it too.
+  assert.match(view, /const canRegenerate = view\.actions\.includes\("retry"\) && acted && !readOnly\n/);
+  assert.match(view, /disabled=\{busy \|\| blocked\} title=\{waiting\}/);
+  assert.match(view, /const waiting = blocked && blockedBy \? \(blockedBy === "reply" \? ta\.regenerateWaitReply : ta\.regenerateWaitReport\) : undefined/);
+  assert.match(view, /ta\.reportStopped, regenerate, regenerateNote\)/);
+  assert.match(view, /list\.failedText, regenerate, regenerateNote\)/);
+  assert.match(page, /blockedBy=\{blockedBy\}/);
   // A demo build has no report to stop until it is delivered: only there does the card stop its run.
   assert.match(view, /const demoStop = DEMO_MODE && !canStop && following && message\.runId && !readOnly \? \(\) => onStop\(message\.runId\) : undefined/);
   assert.equal(view.match(/onStop\(message\.runId\)/g)?.length, 1);
@@ -380,4 +386,42 @@ test("the delete dialog does not trust a card's saved snapshot (it may have been
   const list = read("components/workspace/chat-list.tsx");
   assert.match(list, /const streaming = conversation\.messages\.some\(\(m\) => m\.role === "report" && !m\.deleted && m\.status === "running"\)/);
   assert.doesNotMatch(list, /liveReportsOf\(conversation\.id, conversation\.messages, \[\]\)/);
+});
+
+test("a card waiting to generate again says why, in both languages; the Reports page's BUSY names the report's own conversation and links to it", () => {
+  for (const lang of ["zh", "en"] as const) {
+    const d = getDictionary(lang);
+    assert.ok(d.ask.regenerateWaitReport && d.ask.regenerateWaitReply, lang);
+    assert.ok(d.dailyReports.list.retryBusy, lang);
+  }
+  assert.equal(getDictionary("zh").ask.regenerateWaitReport, "这个对话里还有报告在生成，完成或停止后可以重新生成。");
+  assert.equal(getDictionary("zh").dailyReports.list.retryBusy, "这份报告所在的对话里还有报告或回答在生成，等它完成或在那个对话里停止后，再重新生成。");
+  const history = read("components/daily-reports/report-history.tsx");
+  assert.match(history, /error\.code === "BUSY"\s*\? t\.list\.retryBusy/);
+  assert.match(history, /const busyChat = error\.code === "BUSY" \? error\.conversationId \|\| conversationId : undefined/);
+  assert.match(history, /href=\{`\/ask\?c=\$\{encodeURIComponent\(busyChat\)\}`\}/);
+  assert.match(history, /conversationId=\{report\.conversation_id\}/);
+  assert.match(history, /conversationId=\{history\.reports\.find\(\(r\) => r\.id === failedAct\?\.id\)\?\.conversation_id\}/);
+});
+
+test("a card whose report is ready but read without its body does not spin forever: a failed read, then Could not load and Load again", () => {
+  assert.equal(missingBody(oneOff({ status: "ready" })), true);
+  assert.equal(missingBody(oneOff({ status: "ready", report: body })), false);
+  assert.equal(missingBody(oneOff({ status: "generating" })), false);
+  assert.equal(missingBody(null), false);
+  // The read fails (retried as any read), so the card shows the read problem, never a spinner, never generates.
+  const m = card({ snapshot: { id: "rpt_1", kind: "product", subject: "x", status: "ready", actions: ["delete"] } });
+  assert.deepEqual(cardView(m, { data: undefined, error: true }), { kind: "report", status: "ready", actions: ["delete"], bodyError: true });
+  assert.match(read("hooks/use-report-cards.ts"), /if \(missingBody\(read\)\) throw new ReportBodyMissing\(id\)/);
+});
+
+test("the contract the docs pin down: snapshot only top-level on report messages, offer report_id only top-level (empty string when none), active_run always names its report", () => {
+  const docs = read("docs/frontend-api.md");
+  assert.match(docs, /\*\*只在\*\* `…\/messages` 每条 `report` 消息的\*\*顶层\*\* `report` 字段/);
+  assert.match(docs, /`report_id` \*\*只放消息顶层\*\*（不放进 `payload`）[^\n]*空字符串 `""`/);
+  assert.match(docs, /`active_run` 是报告运行时\*\*必带\*\* `report_id`/);
+  assert.doesNotMatch(docs, /也认 `payload\.report/);
+  // The frontend still reads the payload leniently (older data).
+  const offer = messagesFromServer([msg(1, { type: "report_offer", payload: { kind: "product", subject: "x", report_id: "" }, report_id: "" } as never)])[0];
+  assert.equal((offer as Extract<ChatMessage, { type: "offer" }>).reportId || undefined, undefined);
 });

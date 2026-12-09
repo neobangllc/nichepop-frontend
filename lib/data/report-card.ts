@@ -121,3 +121,14 @@ export function currentRunId(_message: ReportMessage, live: LiveReport): string 
   const read = live.data && live.data.kind !== 'daily' ? live.data.oneOff : undefined
   return read?.run_id || undefined
 }
+
+/** GET /reports/:id said the report is ready but brought no body: the card counts it as a failed read. */
+export class ReportBodyMissing extends Error {
+  constructor(id: string) {
+    super(`report ${id} is ready but came without its body`)
+    this.name = 'ReportBodyMissing'
+  }
+}
+
+/** A report read that says ready but carries no body to show. */
+export const missingBody = (read: AnyReport | null) => Boolean(read && read.kind !== 'daily' && read.oneOff.status === 'ready' && !read.oneOff.report)

@@ -342,6 +342,7 @@ function ChatWorkspace() {
                 latestReport={message.id === [...active.messages].reverse().find((m) => m.role === "report")?.id}
                 view={cards.views.get(message.id)}
                 blocked={blockedBy !== null}
+                blockedBy={blockedBy}
                 acts={acts}
                 onReread={cards.reread}
                 onReloadChat={() => reloadConversation(active.id)}
@@ -554,6 +555,8 @@ interface MessageViewProps {
   view?: CardView
   /** The conversation takes no question now (a reply or a report is being written): follow-ups and offers wait. */
   blocked: boolean
+  /** What is being written in it (a reply or a report), to say why a card's button waits. */
+  blockedBy?: "reply" | "report" | null
   acts: ReturnType<typeof useReportActions>
   /** Reads a card's report again (its body could not be read). */
   onReread: (reportId: string) => void
@@ -790,7 +793,7 @@ function hostOf(url: string) {
  * backend has it (`view`), the same as its row on the Reports page, with the same actions: Stop while it
  * is written or queued, Generate again once it failed or was stopped, View report once it is ready.
  */
-function ReportMessageView({ message, messages, view = { kind: "starting" }, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade, readOnly, blocked, acts, onReread, onReloadChat }: MessageViewProps & { message: ReportMessage }) {
+function ReportMessageView({ message, messages, view = { kind: "starting" }, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade, readOnly, blocked, blockedBy, acts, onReread, onReloadChat }: MessageViewProps & { message: ReportMessage }) {
   const t = useT()
   // The offer this card came from was used again since (another card made its report): this one is not started again.
   const offer = message.offerId ? messages.find((m) => m.id === message.offerId) : undefined
@@ -813,7 +816,7 @@ function ReportMessageView({ message, messages, view = { kind: "starting" }, lat
       {ta.viewReport}
     </Link>
   ) : null
-  const line = (icon: React.ReactNode, text: string, action?: React.ReactNode) => (
+  const line = (icon: React.ReactNode, text: string, action?: React.ReactNode, note?: string) => (
     <div className="space-y-2">
       {heading}
       <div className="flex flex-col gap-2 rounded-lg border border-border bg-subtle px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:gap-3">
@@ -823,6 +826,7 @@ function ReportMessageView({ message, messages, view = { kind: "starting" }, lat
         </p>
         {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
       </div>
+      {note && <p className="px-1 text-xs text-muted-foreground">{note}</p>}
       {error && <CardActionError error={error} onUpgrade={onUpgrade} />}
     </div>
   )
@@ -890,19 +894,23 @@ function ReportMessageView({ message, messages, view = { kind: "starting" }, lat
     )
   }
   if (view.kind !== "report") return null
+  // Waits, like the offers, while another report or a reply in this conversation is being written (step
+  // one): shown but disabled, with why (the Reports page offers it too; the backend would refuse with BUSY).
+  const waiting = blocked && blockedBy ? (blockedBy === "reply" ? ta.regenerateWaitReply : ta.regenerateWaitReport) : undefined
+  const canRegenerate = view.actions.includes("retry") && acted && !readOnly
   const regenerate =
-    // Waits, like the offers, while another report or a reply in this conversation is being written (step one).
-    view.actions.includes("retry") && acted && !readOnly && !blocked ? (
-      <button type="button" onClick={() => void acts.retry(acted)} disabled={busy} className={cn(buttonStyles.secondary, "h-8")}>
+    canRegenerate ? (
+      <button type="button" onClick={() => void acts.retry(acted)} disabled={busy || blocked} title={waiting} className={cn(buttonStyles.secondary, "h-8")}>
         {acts.busy?.id === reportId && acts.busy?.action === "retry" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
         {ta.regenerate}
       </button>
     ) : null
-  if (view.status === "canceled") return line(<Square className="h-3 w-3 shrink-0 fill-current text-muted-foreground" />, ta.reportStopped, regenerate)
+  const regenerateNote = canRegenerate ? waiting : undefined
+  if (view.status === "canceled") return line(<Square className="h-3 w-3 shrink-0 fill-current text-muted-foreground" />, ta.reportStopped, regenerate, regenerateNote)
   if (view.status === "failed") {
     const list = t.dailyReports.list
     const code = failureCode({ status: "failed", failure_code: view.failureCode })
-    return line(null, code !== "generic" && list.failure[code] ? list.failedWith(list.failure[code]) : list.failedText, regenerate)
+    return line(null, code !== "generic" && list.failure[code] ? list.failedWith(list.failure[code]) : list.failedText, regenerate, regenerateNote)
   }
   if (!view.body) {
     return (

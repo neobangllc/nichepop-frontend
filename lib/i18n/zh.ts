@@ -343,6 +343,8 @@ export const zh: Dictionary = {
     readAgain: '重新读取',
     reportStartLost: '没收到这份报告的结果，它可能已经开始生成。重新读取对话，看看它现在的情况。',
     readChatAgain: '重新读取对话',
+    regenerateWaitReport: '这个对话里还有报告在生成，完成或停止后可以重新生成。',
+    regenerateWaitReply: '这个对话里的回答还在生成，完成或停止后可以重新生成。',
     reportUnknownState: '这份报告的状态这里显示不了，打开报告看看。',
     loadingReport: '正在读取报告…',
     waitReply: '回答还在生成，完成或停止后可以继续提问。',

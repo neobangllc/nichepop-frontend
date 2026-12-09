@@ -508,6 +508,7 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
         <RetryErrorNotice
           error={retryError.error}
           kind={retryError.kind}
+          conversationId={history.reports.find((r) => r.id === failedAct?.id)?.conversation_id}
           price={reportPrice(pricing, retryError.kind)}
           balance={balance}
           onGetPoints={() => setPricingOpen(true)}
@@ -573,6 +574,7 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
 function RetryErrorNotice({
   error,
   kind,
+  conversationId,
   price,
   balance,
   onGetPoints,
@@ -580,6 +582,8 @@ function RetryErrorNotice({
 }: {
   error: NewReportError
   kind: NewReportKind
+  /** The conversation the report is in: generating it again waits while that one writes something (step one). */
+  conversationId?: string
   price: number | null
   balance: number | null
   onGetPoints: () => void
@@ -591,7 +595,10 @@ function RetryErrorNotice({
       ? t.create.errors.INVALID[kind]
       : error.code === "INSUFFICIENT_CREDITS"
         ? t.create.errors.INSUFFICIENT_CREDITS(error.need ?? price ?? 0, error.balance ?? balance ?? 0, heldPoints(error.balance, balance))
-        : t.create.errors[error.code]
+        : error.code === "BUSY"
+          ? t.list.retryBusy
+          : t.create.errors[error.code]
+  const busyChat = error.code === "BUSY" ? error.conversationId || conversationId : undefined
   return (
     <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-danger-soft px-3 py-2.5 text-sm text-destructive">
       <span className="min-w-0 flex-1">{text}</span>
@@ -600,8 +607,8 @@ function RetryErrorNotice({
           {t.create.getPoints}
         </button>
       )}
-      {error.code === "BUSY" && error.conversationId && (
-        <Link href={`/ask?c=${encodeURIComponent(error.conversationId)}`} className="text-xs font-medium text-primary hover:text-primary-hover">
+      {busyChat && (
+        <Link href={`/ask?c=${encodeURIComponent(busyChat)}`} className="text-xs font-medium text-primary hover:text-primary-hover">
           {t.create.openBusy}
         </Link>
       )}
@@ -762,6 +769,7 @@ function OneOff({ report }: { report: OneOffReport }) {
         <RetryErrorNotice
           error={acts.error.error}
           kind={kind}
+          conversationId={report.conversation_id}
           price={reportPrice(pricing, kind)}
           balance={balance}
           onGetPoints={() => setPricingOpen(true)}
