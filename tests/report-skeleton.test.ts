@@ -130,7 +130,7 @@ test("a start whose answer was lost (stream lost, offline, an unreadable failure
   }
   const page = read("app/(workspace)/ask/page.tsx");
   assert.match(page, /view\.kind === "lost"[\s\S]*?onClick=\{onReloadChat\}[\s\S]*?ta\.readChatAgain/);
-  assert.match(page, /onReloadChat=\{\(\) => reloadConversation\(active\.id\)\}/);
+  assert.match(page, /onReloadChat=\{\(\) => \{[\s\S]{0,300}?reloadConversation\(active\.id\)\s*\}\}/);
   const zh = getDictionary("zh").ask;
   assert.equal(zh.reportStartLost, "没收到这份报告的结果，它可能已经开始生成。重新读取对话，看看它现在的情况。");
   assert.ok(getDictionary("en").ask.readChatAgain);
@@ -254,7 +254,7 @@ test("following a card's run: only on the conversation as the backend has it, ne
   assert.match(page, /const activeConversation = liveActive\?\.id/);
   // A card still reading an earlier run is let finish; the new run is read after (not marked read and lost).
   assert.match(page, /isFollowing\(m\.id\) \? \(m\.runId \?\? ""\) : "-"/);
-  assert.match(page, /if \(reading !== "-"\) \{\s*if \(reading === runId\) followed\.current\.add\(runId\)\s*continue/);
+  assert.match(page, /if \(reading !== "-"\) \{\s*if \(reading === runId\) followed\.current\.set\(runId, activeConversation\)\s*continue/);
 });
 
 /* ---------- The conversation's input ---------- */
@@ -414,7 +414,11 @@ test("step two: the Reports page's Generate again is not held back by the report
   const notice = history.slice(history.indexOf("function RetryErrorNotice("), history.indexOf("function RetryErrorNotice(") + 2500);
   assert.doesNotMatch(notice, /\/ask\?c=|<Link|conversationId/);
   assert.match(history, /\{error\.code === "BUSY" && onOpenChat && \(\s*<button type="button" onClick=\{onOpenChat\}/);
-  assert.match(history, /onOpenChat=\{\(\) => failedAct && void asker\.ask\(\{ id: failedAct\.id \}/);
+  // The list asks with the row as listed (its conversation_id only for a backend without the POST).
+  assert.match(history, /const row = failedAct && history\.reports\.find\(\(r\) => r\.id === failedAct\.id\)\s*if \(row\) void asker\.ask\(row, \(\) => forgetGone\(row\)\)/);
+  // New report: an older backend's BUSY names no report, so no way to a conversation by its id.
+  const dialog = read("components/daily-reports/new-report-dialog.tsx");
+  assert.doesNotMatch(dialog, /\/ask\?c=|failure\.conversationId/);
   assert.match(history, /onOpenChat=\{\(\) => void asker\.ask\(report, forgetGone\)\}/);
   // BUSY copy names only an answer (a report never holds its conversation now).
   const copy = read("lib/i18n/daily-reports.ts");
@@ -444,4 +448,37 @@ test("the contract the docs pin down: snapshot only top-level on report messages
   // The frontend still reads the payload leniently (older data).
   const offer = messagesFromServer([msg(1, { type: "report_offer", payload: { kind: "product", subject: "x", report_id: "" }, report_id: "" } as never)])[0];
   assert.equal((offer as Extract<ChatMessage, { type: "offer" }>).reportId || undefined, undefined);
+});
+
+test("step two: reloading a conversation reads its report cards being written again (their runs are forgotten as followed)", () => {
+  const page = read("app/(workspace)/ask/page.tsx");
+  assert.match(page, /const followed = useRef\(new globalThis\.Map<string, string>\(\)\)/);
+  assert.match(page, /onReloadChat=\{\(\) => \{\s*\/\/[^\n]*\n\s*for \(const \[runId, conversationId\] of followed\.current\) if \(conversationId === active\.id\) followed\.current\.delete\(runId\)\s*reloadConversation\(active\.id\)/);
+  assert.match(page, /followed\.current\.set\(runId, activeConversation\)/);
+  assert.doesNotMatch(page, /followed\.current\.add\(/);
+});
+
+test("step two: an older backend's BUSY naming a report's run offers no reply stop; a card's refused Generate again does not say send", () => {
+  const page = read("app/(workspace)/ask/page.tsx");
+  assert.match(page, /const reportRun = error\.code === "BUSY" && Boolean\(error\.runId\) && Boolean\(conversations\.find\(\(c\) => c\.id === searchParams\.get\("c"\)\)\?\.messages\.some\(\(m\) => m\.role === "report" && m\.runId === error\.runId\)\)/);
+  assert.match(page, /\{error\.code === "BUSY" && error\.runId && !reportRun && \(/);
+  assert.match(page, /problem\.code === "BUSY"\s*\? t\.dailyReports\.create\.errors\.BUSY/);
+});
+
+test("step two: generating a subject already being written here hands back that report: no second card, the offer names it", () => {
+  const before: ChatMessage[] = [
+    { id: "card_1", role: "report", kind: "product", subject: "linear.app", reportId: "rpt_1", ...newRun(), runId: "run_1" },
+    { id: "offer_2", role: "ai", type: "offer", offer: { kind: "product", subject: "linear.app", kinds: [] } as never, kind: "product", starting: true },
+    { id: "card_2", role: "report", kind: "product", subject: "linear.app", offerId: "offer_2", ...newRun() },
+  ];
+  const after = applyRunEvent(before, "card_2", { id: "1", type: "run.created", data: { run_id: "run_1", conversation_id: "conv_1", report_id: "rpt_1" } } as RunEvent);
+  assert.deepEqual(after.map((m) => m.id), ["card_1", "offer_2"]);
+  const offer = after[1] as Extract<ChatMessage, { type: "offer" }>;
+  assert.equal(offer.reportId, "rpt_1");
+  assert.equal(offer.starting, false);
+  // Later events of that stream land nowhere.
+  assert.equal(applyRunEvent(after, "card_2", { id: "2", type: "run.started", data: { run_id: "run_1" } } as RunEvent), after);
+  // A new report (another id) keeps its card.
+  const fresh = applyRunEvent(before, "card_2", { id: "1", type: "run.created", data: { run_id: "run_2", conversation_id: "conv_1", report_id: "rpt_2" } } as RunEvent);
+  assert.deepEqual(fresh.map((m) => [m.id, m.role === "report" ? m.reportId : undefined]), [["card_1", "rpt_1"], ["offer_2", undefined], ["card_2", "rpt_2"]]);
 });

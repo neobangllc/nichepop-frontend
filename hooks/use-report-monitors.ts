@@ -368,10 +368,14 @@ export function useMonitorCacheActions() {
   return { onMonitorCreated, onMonitorUpdated, onMonitorDeleted, onMonitorRan }
 }
 
+/** How many intervals a tick that has not settled holds the next one back (usePoll). */
+export const POLL_HOLD_TICKS = 3
+
 /**
  * Calls `tick` every RUN_POLL_MS while `active`, e.g. to read a running run again until it is done.
  * Stops when `active` turns false and when the page goes away; skips a tick while the tab is hidden
- * and while the last one is still going (ticks never overlap).
+ * and while the last one is still going (ticks do not overlap; one that never settles holds the next
+ * back for POLL_HOLD_TICKS intervals only).
  */
 export function usePoll(active: boolean, tick: () => unknown, every = RUN_POLL_MS) {
   const latest = useRef(tick)
@@ -380,16 +384,21 @@ export function usePoll(active: boolean, tick: () => unknown, every = RUN_POLL_M
   })
   useEffect(() => {
     if (!active) return
-    // One tick at a time: a slow one is not overlapped by the next (that one is skipped).
-    let busy = false
+    // One tick at a time: a slow one is not overlapped by the next (that one is skipped). One that
+    // never settles (a request hung on a dropped connection) holds the poll for POLL_HOLD_TICKS ticks
+    // at most; the next one is sent then.
+    let busySince = 0
+    let tickNo = 0
     const timer = setInterval(() => {
-      if (busy || (typeof document !== "undefined" && document.hidden)) return
-      busy = true
+      if (typeof document !== "undefined" && document.hidden) return
+      if (busySince && Date.now() - busySince < every * POLL_HOLD_TICKS) return
+      const mine = ++tickNo
+      busySince = Date.now()
       void Promise.resolve()
         .then(() => latest.current())
         .catch(() => undefined)
         .finally(() => {
-          busy = false
+          if (tickNo === mine) busySince = 0
         })
     }, every)
     return () => clearInterval(timer)

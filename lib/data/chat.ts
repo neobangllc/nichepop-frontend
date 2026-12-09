@@ -535,7 +535,14 @@ export function applyRunEvent(messages: ChatMessage[], messageId: string, event:
     return [...messages.slice(0, index + 1), followUp, ...messages.slice(index + 1)]
   }
   const next = foldRun(message, event)
-  return next === message ? messages : withOffer(messages.map((m, i) => (i === index ? next : m)), next)
+  if (next === message) return messages
+  // Started again on a subject whose report is already being written here: the backend hands back
+  // that report (the same report_id and run, nothing new, no charge). Its card already shows it, so
+  // this one goes; the offer it came from names the report.
+  if (next.role === 'report' && next.reportId && !(message.role === 'report' && message.reportId) && messages.some((m) => m.id !== next.id && m.role === 'report' && !m.deleted && m.reportId === next.reportId)) {
+    return withOffer(messages.filter((m) => m.id !== next.id), next)
+  }
+  return withOffer(messages.map((m, i) => (i === index ? next : m)), next)
 }
 
 /**

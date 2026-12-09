@@ -100,10 +100,12 @@ test("a later page's read that lands after the row changed (stopped or generated
   assert.equal(withReads(sent, ready, readFrom)[1].status, "ready");
 });
 
-test("polls never overlap: a tick still going makes the next one skip; the later-page read keeps each row as it was sent", () => {
+test("polls do not overlap: a tick still going makes the next one skip (a hung one only for a few intervals); the later-page read keeps each row as it was sent", () => {
   const monitors = readFileSync(path.join(process.cwd(), "hooks/use-report-monitors.ts"), "utf8");
-  assert.match(monitors, /if \(busy \|\| \(typeof document !== "undefined" && document\.hidden\)\) return\s*busy = true/);
-  assert.match(monitors, /\.finally\(\(\) => \{\s*busy = false/);
+  assert.match(monitors, /if \(busySince && Date\.now\(\) - busySince < every \* POLL_HOLD_TICKS\) return/);
+  assert.match(monitors, /\.finally\(\(\) => \{\s*if \(tickNo === mine\) busySince = 0/);
+  // A tick that never settles (a hung request) does not stop the poll for good.
+  assert.match(monitors, /export const POLL_HOLD_TICKS = 3/);
   const hook = readFileSync(path.join(process.cwd(), "hooks/use-daily-reports.ts"), "utf8");
   assert.ok(hook.indexOf("const readFrom = new Map(") < hook.indexOf("await Promise.all(ids.map((id) => getAnyReport(id, locale)"));
 });

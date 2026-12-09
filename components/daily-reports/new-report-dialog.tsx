@@ -1,7 +1,6 @@
 "use client"
 
 import { useRef, useState } from "react"
-import Link from "next/link"
 import { Loader2, Map, Package, RotateCcw, Sparkles, type LucideIcon } from "lucide-react"
 import { usePricing } from "@/components/chat/run-steps"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
@@ -218,11 +217,8 @@ export function NewReportDialog({
           {serverError && (
             <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-subtle px-3 py-2.5 text-sm text-body">
               <span className="min-w-0 flex-1">{serverError}</span>
-              {failure?.code === "BUSY" && failure.conversationId && (
-                <Link href={`/ask?c=${encodeURIComponent(failure.conversationId)}`} className="text-xs font-medium text-primary hover:text-primary-hover">
-                  {t.openBusy}
-                </Link>
-              )}
+              {/* An older backend's BUSY names no report, and a conversation is only opened from here
+                  through POST /reports/:id/conversation (it may be hidden): no link. */}
             </div>
           )}
 

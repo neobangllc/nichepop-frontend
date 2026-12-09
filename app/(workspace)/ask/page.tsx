@@ -166,7 +166,9 @@ function ChatWorkspace() {
   // A card's report being written that this page does not follow yet (opened again, generated again
   // here or elsewhere): its run is read from the start, so its lookups show and the card hears at once
   // when it ends. Each run once; when it ends the report is read again (chat-store), which settles it.
-  const followed = useRef(new Set<string>())
+  // Run id → its conversation: reloading a conversation (its readings closed) forgets that conversation's
+  // runs, so the cards the backend sends are followed again.
+  const followed = useRef(new globalThis.Map<string, string>())
   // Cards whose report is being written, with its run: "message:run" each, in order.
   // Only on the conversation as the backend has it (not this browser's copy shown while it loads), and
   // only the run a fresh read of the report names (the card's own may be an earlier one).
@@ -188,10 +190,10 @@ function ChatWorkspace() {
       // The card is being read already: this very run (started here) is not read twice; an earlier
       // one is let finish, and this run is read once it has (the key changes then).
       if (reading !== "-") {
-        if (reading === runId) followed.current.add(runId)
+        if (reading === runId) followed.current.set(runId, activeConversation)
         continue
       }
-      followed.current.add(runId)
+      followed.current.set(runId, activeConversation)
       updateConversation(activeConversation, (messages) => messages.map((m) => (m.id === messageId && m.role === "report" ? { ...m, ...newRun(), runId } : m)))
       void follow(activeConversation, messageId, (options, after) => resumeRun(runId, options, after), undefined, "report")
     }
@@ -346,7 +348,11 @@ function ChatWorkspace() {
                 blocked={blockedBy !== null}
                 acts={acts}
                 onReread={cards.reread}
-                onReloadChat={() => reloadConversation(active.id)}
+                onReloadChat={() => {
+                  // Its report readings are closed with the copy: read again under the cards the backend sends.
+                  for (const [runId, conversationId] of followed.current) if (conversationId === active.id) followed.current.delete(runId)
+                  reloadConversation(active.id)
+                }}
                 balance={freshBalance}
                 cap={cap}
                 flat={Boolean(pricing?.flat)}
@@ -708,6 +714,9 @@ function RunProblem({ message, onRetry, onStop, onUpgrade }: { message: RunMessa
   // BUSY is about this very conversation since backend #156 (another tab is writing in it). A link to
   // "that chat" only makes sense if the backend ever names another one this visit has.
   const busyChat = error.code === "BUSY" && error.conversationId !== searchParams.get("c") && conversations.some((c) => c.id === error.conversationId)
+  // An older backend still answers BUSY while a report is written here, naming the report's run: the
+  // reply's stop never stops a report (the card's stop does).
+  const reportRun = error.code === "BUSY" && Boolean(error.runId) && Boolean(conversations.find((c) => c.id === searchParams.get("c"))?.messages.some((m) => m.role === "report" && m.runId === error.runId))
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border bg-subtle px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:gap-3">
       <p className="min-w-0 flex-1 text-body">
@@ -725,7 +734,7 @@ function RunProblem({ message, onRetry, onStop, onUpgrade }: { message: RunMessa
             {ta.openBusy}
           </Link>
         )}
-        {error.code === "BUSY" && error.runId && (
+        {error.code === "BUSY" && error.runId && !reportRun && (
           <button onClick={() => onStop(error.runId)} className={cn(buttonStyles.secondary, "h-8")}>
             <Square className="h-3 w-3 fill-current" />
             {ta.stopBusy}
@@ -943,7 +952,9 @@ function CardActionError({ error, onUpgrade }: { error: ReportActionError; onUpg
   const text =
     problem.code === "INSUFFICIENT_CREDITS"
       ? problemText(ta, { code: problem.code, need: problem.need ?? 0, balance: problem.balance ?? 0 }, balance)
-      : problem.code === "BUSY" || problem.code === "MODEL_UNAVAILABLE" || problem.code === "QUOTA_EXCEEDED"
+      : problem.code === "BUSY"
+        ? t.dailyReports.create.errors.BUSY // an older backend's; about generating again, not sending
+        : problem.code === "MODEL_UNAVAILABLE" || problem.code === "QUOTA_EXCEEDED"
         ? problemText(ta, { code: problem.code }, balance)
         : (ta.errors.generic as string)
   return (

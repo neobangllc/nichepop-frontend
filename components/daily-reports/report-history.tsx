@@ -508,7 +508,11 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
         <RetryErrorNotice
           error={retryError.error}
           kind={retryError.kind}
-          onOpenChat={() => failedAct && void asker.ask({ id: failedAct.id }, () => forgetGone({ id: failedAct.id }))}
+          onOpenChat={() => {
+            // The row as listed: its conversation_id is used only when the backend has no POST /reports/:id/conversation.
+            const row = failedAct && history.reports.find((r) => r.id === failedAct.id)
+            if (row) void asker.ask(row, () => forgetGone(row))
+          }}
           price={reportPrice(pricing, retryError.kind)}
           balance={balance}
           onGetPoints={() => setPricingOpen(true)}
