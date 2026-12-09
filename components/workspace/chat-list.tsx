@@ -71,8 +71,8 @@ type Notice = { id: string; kind: "rename" | "delete" | "deleteBusy" }
  * One conversation, the way chat apps do it: the row is a link, a "more" button appears on hover
  * (always there on the open one and on touch) and opens a menu with Rename and Delete. Renaming
  * edits the name in the row: Enter or clicking away saves, Escape leaves it. Deleting asks in a
- * dialog (stopping any running/queued reply, and any report of it still being written or queued,
- * which is deleted with it and not charged). When the account
+ * dialog (stopping any running/queued reply, not charged; its reports being written go on and stay
+ * on the Reports page, as the dialog says). When the account
  * refuses (including an older backend's 409 BUSY), the dialog or inline `onFailed` says so.
  */
 function ChatRow({

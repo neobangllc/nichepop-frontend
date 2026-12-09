@@ -102,7 +102,6 @@ export const dailyReportsEn = {
     stoppedText: 'Generation was stopped. Nothing was charged. You can generate it again or delete it.',
     stop: 'Stop',
     stopFailed: 'Could not stop it. Please try again.',
-    retryBusy: 'The chat this report is in still has a report or reply being written. Generate it again once that is done, or stop it in that chat.',
     openChat: 'Ask AI',
     openChatNotReady: 'This report did not come out, so there is nothing to ask about. You can generate it again.',
     openChatGenerating: 'This report is still being generated. Ask AI about it once it is done.',
@@ -170,8 +169,9 @@ export const dailyReportsEn = {
         held > 0
           ? `Not enough points: this report takes ${need}. ${held} of your balance ${held === 1 ? 'is' : 'are'} held for replies and reports still being written or waiting, so ${balance} ${balance === 1 ? 'is' : 'are'} available now.`
           : `Not enough points: this report takes ${need}, and ${balance} ${balance === 1 ? 'is' : 'are'} available now.`,
-      BUSY: 'Another report or answer is still being written. Wait for it to finish, then try again.',
+      BUSY: 'Its conversation is still writing an answer. Wait for it to finish, then try again.',
       REPORT_NOT_FAILED: 'This report is no longer failed (it is being generated again, or is done). It has been refreshed.',
+      REPORT_SUBJECT_GENERATING: 'A report on this subject is being generated. Generate this one again once it is done.',
       QUOTA_EXCEEDED: 'This month’s AI quota is used up.',
       MODEL_UNAVAILABLE: 'Reports are unavailable right now. Try again later.',
       TIMEOUT: 'No answer after 30 seconds. Try again: it will not be made twice.',
@@ -183,7 +183,7 @@ export const dailyReportsEn = {
     resendRefused: (subject: string, reason: string) => `The report you started before leaving the page (${subject}) was not made: ${reason} Nothing was charged.`,
     resendReasons: {
       INSUFFICIENT_CREDITS: 'there were not enough points.',
-      BUSY: 'another report or answer was still being written. Make it again once that one is done.',
+      BUSY: 'its conversation was still writing an answer. Make it again once that is done.',
       INVALID: 'what it was about could not be used.',
       QUOTA_EXCEEDED: 'this month’s AI quota is used up.',
       MODEL_UNAVAILABLE: 'reports were unavailable.',
@@ -357,7 +357,6 @@ export const dailyReportsZh: DailyReportsDictionary = {
     stoppedText: '已停止生成，没有扣点。可以重新生成或删除。',
     stop: '停止',
     stopFailed: '没能停止，请再试一次。',
-    retryBusy: '这份报告所在的对话里还有报告或回答在生成，等它完成或在那个对话里停止后，再重新生成。',
     openChat: '问 AI',
     openChatNotReady: '这份报告没有生成成功，可以重新生成。',
     openChatGenerating: '报告还在生成，完成后再问 AI。',
@@ -425,8 +424,9 @@ export const dailyReportsZh: DailyReportsDictionary = {
         held > 0
           ? `点数不够：这份报告需要 ${need} 点。你的余额里有 ${held} 点留给了正在生成或排队的任务，现在可用 ${balance} 点。`
           : `点数不够：这份报告需要 ${need} 点，你现在可用 ${balance} 点。`,
-      BUSY: '还有一份报告或一个回答正在生成。等它完成后再试。',
+      BUSY: '它所在的对话里还有回答在生成。等回答完成后再试。',
       REPORT_NOT_FAILED: '这份报告已经不是失败状态（正在重新生成或已经生成好），已刷新。',
+      REPORT_SUBJECT_GENERATING: '这个主题的报告正在生成，等它完成后再重新生成。',
       QUOTA_EXCEEDED: '本月的 AI 额度已经用完。',
       MODEL_UNAVAILABLE: '报告暂时生成不了，请稍后再试。',
       TIMEOUT: '等了 30 秒没有回应。可以再试一次，不会重复生成。',
@@ -437,7 +437,7 @@ export const dailyReportsZh: DailyReportsDictionary = {
     resendUnsure: (subject: string) => `离开页面前发出的报告（${subject}）还没确认。请稍后看列表：它可能已经在生成，出现了就不用再建。`,
     resendRefused: (subject: string, reason: string) => `离开页面前发出的报告（${subject}）没有生成：${reason}没有扣点。`,
     resendReasons: {
-      BUSY: '当时还有一份报告或回答在生成，等它完成后可以再新建。',
+      BUSY: '当时它所在的对话里还有回答在生成，回答完成后可以再新建。',
       INVALID: '填的对象没法用。',
       QUOTA_EXCEEDED: '本月的 AI 额度已经用完。',
       MODEL_UNAVAILABLE: '报告暂时生成不了。',

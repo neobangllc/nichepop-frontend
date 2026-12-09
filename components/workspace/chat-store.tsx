@@ -5,13 +5,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useLocale } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
 import { readSession } from "@/lib/auth"
-import { deleteConversation, getConversation, listConversations, listMessages, renameConversation as renameOnAccount, type StreamOptions } from "@/lib/api/agent"
+import { deleteConversation, getConversation, listConversations, listMessages, renameConversation as renameOnAccount, resumeRun, type StreamOptions } from "@/lib/api/agent"
 import type { AnyReport } from "@/lib/api/report-list"
-import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversations, isRunMessage, markReportsDeleted, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
+import { activeRunMessage, failRun, isRunMessage, runEventUpdate, fromStored, getSeedConversations, isReplyRunMessage, markReportsDeleted, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
 import { changeListFirst, CHAT_LIST_ROOT, chatListKey, chatListQueryOptions, forgetChatLists, removeAfterServer, removeFromList, renameInList, summariesFromPage, withoutDeleted, writeChatListCache, type ChatSummary } from "@/lib/data/chat-list"
 import { cachedReportRows, liveReportsOf, type LiveReport } from "@/lib/data/ask-about-report"
 import { loadSavedConversation, sameAccountAs } from "@/lib/data/open-conversation"
-import { RunFollowers, type RunKind } from "@/lib/data/run-followers"
+import { runError } from "@/lib/data/run-error"
+import { HIDDEN_RELEASE_MS, RunFollowers, type RunKind } from "@/lib/data/run-followers"
 import {
   deleteConversationCache,
   readConversationCache,
@@ -66,7 +67,8 @@ interface ChatStore {
   /**
    * A conversation changed elsewhere (a failed report retried in it from the Reports page): what this
    * visit holds of it is read again the next time it is opened, so its report card shows being written
-   * again. One still writing something is left alone (its own stream keeps it current).
+   * again. One still writing a reply is left alone (its own stream keeps it current); report cards being
+   * written are read again with it.
    */
   reloadConversation: (id: string) => void
   /** Fetches a saved conversation's messages the first time it is opened. Rejects when it cannot be read. */
@@ -324,9 +326,16 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
   const reloadConversation = useCallback(
     (id: string) => {
       if (DEMO_MODE) return
+      // A reply being written is left alone (its words would be read over). Report cards being written
+      // are not (step two: they run beside the conversation): their readings are closed, and the cards
+      // the backend sends are followed again under their own ids.
+      const replying = (messages: ChatMessage[]) => messages.some((m) => isReplyRunMessage(m) && m.status === "running")
+      const known = customRef.current.find((c) => c.id === id)
+      if (!known || known.remote || replying(known.messages)) return
+      runs.current.drop(id, "report")
       setCustom((prev) => {
-        const known = prev.find((c) => c.id === id)
-        if (!known || known.remote || known.messages.some((m) => isRunMessage(m) && m.status === "running")) return prev
+        const now = prev.find((c) => c.id === id)
+        if (!now || now.remote || replying(now.messages)) return prev
         return prev.map((c) => (c.id === id ? { ...c, remote: true } : c))
       })
       // The copy this browser kept shows the failed card: not shown first any more.
@@ -405,7 +414,10 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
         ({ signal, onEvent, after }) => start({ signal, onEvent, locale }, after),
         {
           onEvent: (event) => {
-            updateConversation(conversationId, (messages) => applyRunEvent(messages, messageId, event))
+            // The backend handed back a report already shown on another card here (the same subject
+            // started again): the event drops this card, and its reading is closed with it (once the
+            // update has run on the latest messages; closing twice is harmless).
+            updateConversation(conversationId, runEventUpdate(messageId, event, () => queueMicrotask(() => runs.current.stop(messageId))))
             if (event.type === "run.completed" && event.data.credits_charged) spend(event.data.credits_charged)
           },
           onError: (error) => {
@@ -440,6 +452,37 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
     [client, forgetConversation, locale, owner, refresh, spend, updateConversation],
   )
   const isFollowing = useCallback((messageId: string) => runs.current.isFollowing(messageId), [])
+
+  // A tab left in the background gives its streams back after HIDDEN_RELEASE_MS (each run's stream is a
+  // connection held open; over HTTP/1.1 a browser keeps at most 6 per host, across tabs, and a tab full
+  // of streams would hold every other request back). The runs go on; once the tab is shown again each
+  // run still being written here is read again from the last event shown.
+  useEffect(() => {
+    if (DEMO_MODE || typeof document === "undefined") return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const onChange = () => {
+      clearTimeout(timer)
+      if (document.hidden) {
+        timer = setTimeout(() => {
+          if (document.hidden) runs.current.closeShown()
+        }, HIDDEN_RELEASE_MS)
+        return
+      }
+      for (const conversation of customRef.current) {
+        if (conversation.remote || deleted.current.has(conversation.id)) continue
+        for (const m of conversation.messages) {
+          if (!isRunMessage(m) || m.status !== "running" || !m.runId || runs.current.isFollowing(m.id)) continue
+          const runId = m.runId
+          void followRun(conversation.id, m.id, (options, after) => resumeRun(runId, options, after), runError, undefined, m.role === "report" ? "report" : "reply")
+        }
+      }
+    }
+    document.addEventListener("visibilitychange", onChange)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener("visibilitychange", onChange)
+    }
+  }, [followRun])
 
   const conversations = useMemo(() => {
     const summaries = new Map((listed ?? []).map((c) => [c.id, c]))

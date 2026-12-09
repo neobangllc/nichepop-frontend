@@ -87,6 +87,29 @@ test("a later page's row being written is read by id and changed where it is: be
   assert.equal(withReads(later, new Map()), later);
 });
 
+test("a later page's read that lands after the row changed (stopped or generated again meanwhile) does not put the older state back", () => {
+  const sent = [row(4), row(5, { status: "generating", run_id: "run_1", actions: ["stop", "delete"] }), row(6)];
+  const readFrom = new Map(sent.map((r) => [r.id, r]));
+  // Stopped while the read was on its way: the row is a new one.
+  const stopped = sent.map((r) => (r.id === "r5" ? { ...r, status: "failed" as const, failure_code: "STOPPED", actions: ["retry", "delete"] } : r));
+  const late = new Map<string, OneOffReport>([["r5", { ...row(5), subject: "s5", kind: "product", status: "generating", run_id: "run_1", actions: ["stop", "delete"] }]]);
+  const after = withReads(stopped, late, readFrom);
+  assert.deepEqual([after[1].status, after[1].failure_code], ["failed", "STOPPED"]);
+  // Unchanged since the read was sent: the read is taken.
+  const ready = new Map<string, OneOffReport>([["r5", { ...row(5), subject: "s5", kind: "product", status: "ready", actions: ["delete", "ask_ai"] }]]);
+  assert.equal(withReads(sent, ready, readFrom)[1].status, "ready");
+});
+
+test("polls do not overlap: a tick still going makes the next one skip (a hung one only for a few intervals); the later-page read keeps each row as it was sent", () => {
+  const monitors = readFileSync(path.join(process.cwd(), "hooks/use-report-monitors.ts"), "utf8");
+  assert.match(monitors, /if \(busySince && Date\.now\(\) - busySince < every \* POLL_HOLD_TICKS\) return/);
+  assert.match(monitors, /\.finally\(\(\) => \{\s*if \(tickNo === mine\) busySince = 0/);
+  // A tick that never settles (a hung request) does not stop the poll for good.
+  assert.match(monitors, /export const POLL_HOLD_TICKS = 3/);
+  const hook = readFileSync(path.join(process.cwd(), "hooks/use-daily-reports.ts"), "utf8");
+  assert.ok(hook.indexOf("const readFrom = new Map(") < hook.indexOf("await Promise.all(ids.map((id) => getAnyReport(id, locale)"));
+});
+
 test("generated again on a later page, the answer dated by any time: the row keeps its created_at and its place", () => {
   const client = new QueryClient();
   const owner = "user_1";
@@ -105,7 +128,7 @@ test("the list polls the first page only while one of its rows is being written,
   assert.match(hook, /usePoll\(firstGenerating, first\.refresh, GENERATING_POLL_MS\)/);
   assert.match(hook, /usePoll\(laterGenerating\.length > 0, readLater, GENERATING_POLL_MS\)/);
   assert.match(hook, /getAnyReport\(id, locale\)/);
-  assert.match(hook, /client\.setQueryData<ReportRow\[\]>\(key, \(rows\) => withReads\(rows \?\? NO_ROWS, reads\)\)/);
+  assert.match(hook, /client\.setQueryData<ReportRow\[\]>\(key, \(rows\) => withReads\(rows \?\? NO_ROWS, reads, readFrom\)\)/);
   assert.match(hook, /if \(gone\.length > 0\) forget\(gone\)/);
   assert.doesNotMatch(hook, /usePoll\(generatingIds\.length > 0, first\.refresh/);
   const docs = readFileSync(path.join(process.cwd(), "docs/frontend-api.md"), "utf8");

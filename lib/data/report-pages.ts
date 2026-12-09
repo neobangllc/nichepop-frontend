@@ -48,13 +48,18 @@ export function laterPagesAfter(previousFirst: readonly ReportRow[] | null | und
  * Rows of later pages as just read by id (`GET /reports/:id`), for the ones being written there: the
  * first page is all the list's poll reads, and a report generated again keeps its place (its
  * `created_at`), so these never come back to it. Each read row takes the report's state as read, with
- * no body, and stays where it is. Rows not read (the read failed) are unchanged.
+ * no body, and stays where it is. Rows not read (the read failed) are unchanged, and so are rows changed
+ * since the read was sent (`readFrom`: each row as it was then): a read that lands late never puts an
+ * older state back.
  */
-export function withReads(rows: readonly ReportRow[], reads: ReadonlyMap<string, OneOffReport>): ReportRow[] {
+export function withReads(rows: readonly ReportRow[], reads: ReadonlyMap<string, OneOffReport>, readFrom?: ReadonlyMap<string, ReportRow>): ReportRow[] {
   if (reads.size === 0) return rows as ReportRow[]
   return rows.map((row) => {
     const read = reads.get(row.id)
     if (!read) return row
+    // Changed while the read was on its way (stopped or generated again here, read again with the
+    // first page): the read is older than what is shown, and the next one brings it.
+    if (readFrom && readFrom.get(row.id) !== row) return row
     const { report: _body, ...state } = read
     void _body
     // What the read leaves out is gone, not unchanged: no place in the queue, no failure, no actions.

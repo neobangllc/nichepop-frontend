@@ -31,6 +31,9 @@ interface Reading {
  * conversation and comes back. Leaving closes the streams of that conversation; coming back picks
  * each run up after the last event already shown, so nothing is applied twice.
  */
+/** How long a tab stays in the background before it gives its run streams back (chat-store). */
+export const HIDDEN_RELEASE_MS = 15_000
+
 export class RunFollowers {
   private readings = new Map<string, Reading>()
   private lastEvent = new Map<string, string>()
@@ -88,8 +91,8 @@ export class RunFollowers {
   /**
    * Closes readings of a deleted conversation, the ones with no event yet too, and forgets where
    * they were: nothing of it is picked up again, and no late error or end of those runs is reported.
-   * Deleting a conversation closes every kind: its reports not done yet are stopped and deleted with
-   * it. `kind` closes only readings of that kind. True when at least one reading was closed.
+   * Deleting a conversation closes every kind (its replies are stopped; its reports go on, read on the
+   * Reports page). `kind` closes only readings of that kind (reloading a conversation: its reports). True when at least one reading was closed.
    */
   drop(conversationId: string, kind?: RunKind): boolean {
     let dropped = false
@@ -102,6 +105,25 @@ export class RunFollowers {
       dropped = true
     }
     return dropped
+  }
+
+  /**
+   * Closes every reading that has shown an event (a tab left in the background), keeping where each
+   * was so it continues from there. One with no event yet is left open, as in close().
+   */
+  closeShown(): void {
+    for (const [messageId, reading] of this.readings) {
+      if (!this.lastEvent.has(messageId)) continue
+      reading.controller.abort()
+      this.readings.delete(messageId)
+    }
+  }
+
+  /** Closes one message's reading and forgets where it was (its card is gone); nothing more of it is reported. */
+  stop(messageId: string): void {
+    this.readings.get(messageId)?.controller.abort()
+    this.readings.delete(messageId)
+    this.lastEvent.delete(messageId)
   }
 
   /** Closes every reading and forgets where they were (signing out, another account). */

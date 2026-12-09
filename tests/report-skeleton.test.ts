@@ -5,9 +5,11 @@ import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 import type { Message, Run, RunEvent } from "../lib/api/agent";
 import type { AnyReport, OneOffReport, ReportRow } from "../lib/api/report-list";
-import { activeRunMessage, applyRunEvent, failRun, markReportsDeleted, messagesFromServer, newRun, type ChatMessage } from "../lib/data/chat";
+import { activeRunMessage, applyRunEvent, failRun, markReportsDeleted, messagesFromServer, newRun, runEventUpdate, type ChatMessage } from "../lib/data/chat";
 import { askBlockedBy, cardView, currentRunId, isGenerating, missingBody, offerOpen, type CardView } from "../lib/data/report-card";
 import { showReport } from "../lib/data/report-retry";
+import { newReportError } from "../lib/data/new-report";
+import { ApiError } from "../lib/api";
 import { workspaceKeys } from "../lib/data/workspace-cache";
 import { getDictionary } from "../lib/i18n";
 
@@ -108,7 +110,7 @@ test("a start refused before any report was made (no points, busy) opens the off
   assert.equal(offerOpen(offer), true);
   assert.deepEqual(cardView(report), { kind: "refused", error: { code: "INSUFFICIENT_CREDITS", need: 20, balance: 3 } });
   // Starting again reuses the same card (no second card), takes the offer with it, and waits while the conversation is busy.
-  assert.match(read("app/(workspace)/ask/page.tsx"), /onRetry=\{readOnly \|\| blocked \|\| offerUsed \? undefined : \(\) => onGenerate\(message\.kind, message\.subject, \{ cardId: message\.id, offerId: message\.offerId \}\)\}/);
+  assert.match(read("app/(workspace)/ask/page.tsx"), /onRetry=\{readOnly \|\| offerUsed \? undefined : \(\) => onGenerate\(message\.kind, message\.subject, \{ cardId: message\.id, offerId: message\.offerId \}\)\}/);
 });
 
 test("a start whose answer was lost (stream lost, offline, an unreadable failure) may have made a report: the card never starts again on its own, the offer waits, and the conversation is read again", () => {
@@ -121,7 +123,7 @@ test("a start whose answer was lost (stream lost, offline, an unreadable failure
     const [offer, report] = lost as [Extract<ChatMessage, { type: "offer" }>, ReportMessage];
     assert.equal(offerOpen(offer), false, code);
     assert.deepEqual(cardView(report), { kind: "lost" }, code);
-    assert.equal(askBlockedBy(lost, new Map()), null, code);
+    assert.equal(askBlockedBy(lost), null, code);
   }
   for (const code of ["BUSY", "RATE_LIMITED", "MODEL_UNAVAILABLE"]) {
     const [offer, report] = failRun(start, "card", { code }) as [Extract<ChatMessage, { type: "offer" }>, ReportMessage];
@@ -130,7 +132,7 @@ test("a start whose answer was lost (stream lost, offline, an unreadable failure
   }
   const page = read("app/(workspace)/ask/page.tsx");
   assert.match(page, /view\.kind === "lost"[\s\S]*?onClick=\{onReloadChat\}[\s\S]*?ta\.readChatAgain/);
-  assert.match(page, /onReloadChat=\{\(\) => reloadConversation\(active\.id\)\}/);
+  assert.match(page, /onReloadChat=\{\(\) => \{[\s\S]{0,300}?reloadConversation\(active\.id\)\s*\}\}/);
   const zh = getDictionary("zh").ask;
   assert.equal(zh.reportStartLost, "没收到这份报告的结果，它可能已经开始生成。重新读取对话，看看它现在的情况。");
   assert.ok(getDictionary("en").ask.readChatAgain);
@@ -150,22 +152,22 @@ test("a start whose run was made (run.created came) but no event named the repor
 test("a saved card sent without the report's state is being read: it blocks nothing and offers View report", () => {
   const m = card({ status: "done", snapshot: undefined, report: undefined });
   assert.deepEqual(cardView(m), { kind: "loading" });
-  assert.equal(askBlockedBy([m], new Map([["card", cardView(m)]])), null);
+  assert.equal(askBlockedBy([m]), null);
   assert.match(read("app/(workspace)/ask/page.tsx"), /view\.kind === "loading"\) return line\([^\n]*ta\.loadingReport, viewLink\)/);
 });
 
 test("a refused card is not started again once its offer was used since; reloading the conversation waits while something is being written", () => {
   const page = read("app/(workspace)/ask/page.tsx");
   assert.match(page, /const offerUsed = Boolean\(offer && offer\.role === "ai" && offer\.type === "offer" && \(offer\.reportId \|\| offer\.starting\)\)/);
-  assert.match(page, /onRetry=\{readOnly \|\| blocked \|\| offerUsed \? undefined/);
-  assert.match(page, /onClick=\{onReloadChat\} disabled=\{blocked\}/);
+  assert.match(page, /onRetry=\{readOnly \|\| offerUsed \? undefined/);
+  assert.match(page, /onClick=\{onReloadChat\} disabled=\{blocked \|\| /);
 });
 
 test("a status this page does not know (old data) shows as is with its link and blocks nothing", () => {
   const m = card({ snapshot: { id: "rpt_1", kind: "product", subject: "x", status: "archived" as never, actions: ["delete"] } });
   assert.deepEqual(cardView(m), { kind: "unknown" });
   assert.deepEqual(cardView(card(), { data: oneOff({ status: "paused" as never }) }), { kind: "unknown" });
-  assert.equal(askBlockedBy([m], new Map([["card", cardView(m)]])), null);
+  assert.equal(askBlockedBy([m]), null);
   assert.match(read("app/(workspace)/ask/page.tsx"), /view\.kind === "unknown"\) return line\(null, ta\.reportUnknownState, viewLink\)/);
 });
 
@@ -254,35 +256,56 @@ test("following a card's run: only on the conversation as the backend has it, ne
   assert.match(page, /const activeConversation = liveActive\?\.id/);
   // A card still reading an earlier run is let finish; the new run is read after (not marked read and lost).
   assert.match(page, /isFollowing\(m\.id\) \? \(m\.runId \?\? ""\) : "-"/);
-  assert.match(page, /if \(reading !== "-"\) \{\s*if \(reading === runId\) followed\.current\.add\(runId\)\s*continue/);
+  assert.match(page, /if \(reading !== "-"\) \{\s*if \(reading === runId\) followed\.current\.set\(runId, activeConversation\)\s*continue/);
 });
 
 /* ---------- The conversation's input ---------- */
 
-test("while a reply or a report is being written the conversation takes no question, and says which", () => {
+test("step two: a report being written takes nothing from its conversation; only a reply being written holds the box, Send and the follow-ups", () => {
   const reply: ChatMessage = { id: "r", role: "ai", type: "text", text: "", sources: [], ...newRun() };
   const generating = card({ snapshot: { id: "rpt_1", status: "generating", actions: ["stop"] } });
+  const following = card({ id: "c3", reportId: "rpt_3", ...newRun() });
+  const starting = card({ id: "c4", reportId: undefined, ...newRun() });
   const ready = card({ id: "c2", reportId: "rpt_2", snapshot: { id: "rpt_2", status: "ready", actions: [] } });
-  assert.equal(askBlockedBy([reply, ready], new Map()), "reply");
-  assert.equal(askBlockedBy([generating, ready], new Map()), "report");
-  assert.equal(askBlockedBy([ready], new Map()), null);
-  // What the card shows decides it: stopped on the Reports page, the box opens again.
-  assert.equal(askBlockedBy([generating], new Map([["card", { kind: "report", status: "canceled", actions: [] } as CardView]])), null);
-  // Just clicked, not named yet: blocked too.
-  assert.equal(askBlockedBy([card({ reportId: undefined, ...newRun() })], new Map()), "report");
+  assert.equal(askBlockedBy([reply, ready]), "reply");
+  // Reports queued, being written, followed live or just clicked: the conversation goes on.
+  assert.equal(askBlockedBy([generating, following, starting, ready]), null);
+  // A reply and a report at once: only the reply holds it.
+  assert.equal(askBlockedBy([generating, reply]), "reply");
 
   const page = read("app/(workspace)/ask/page.tsx");
-  // Box, send, follow-ups and "Generate report" are blocked together, with the hint.
+  assert.match(page, /const blockedBy = active \? askBlockedBy\(active\.messages\) : null/);
   assert.match(page, /disabled=\{blockedBy !== null \|\| showingCached\}/);
   assert.match(page, /disabled=\{!draft\.trim\(\) \|\| showingCached \|\| blockedBy !== null\}/);
   assert.match(page, /readOnly=\{props\.readOnly \|\| props\.blocked\}/);
-  assert.match(page, /const readOnly = cached \|\| blocked/);
-  assert.match(page, /blockedBy === "report" \? ta\.waitReport : ta\.waitReply/);
+  assert.match(page, /\{ta\.waitReply\}/);
+  // "Generate report" is not held back by a reply or a report being written; only by the browser's copy shown while loading.
+  const offer = page.slice(page.indexOf("function OfferCard"), page.indexOf("function OfferCard") + 3000);
+  assert.doesNotMatch(offer, /blocked/);
+  // The card's own buttons neither: generate again, try again, stop.
+  const view = page.slice(page.indexOf("function ReportMessageView"), page.indexOf("function CardActionError"));
+  assert.match(view, /view\.actions\.includes\("retry"\) && acted && !readOnly \? \(/);
+  assert.match(view, /disabled=\{busy\} className/);
+  assert.match(view, /onRetry=\{readOnly \|\| offerUsed \? undefined/);
+  assert.doesNotMatch(page, /waitReport|regenerateWait/);
+  // The two Stops each stop their own: the one by the box the reply's run, the card's the report.
+  assert.match(page, /onClick=\{\(\) => void stop\(runningReply\.runId\)\}/);
+  assert.match(view, /acts\.stop\(acted\)/);
   for (const locale of ["zh", "en"] as const) {
-    const ask = getDictionary(locale).ask;
-    assert.match(ask.waitReport, locale === "zh" ? /报告/ : /report/);
-    assert.match(ask.waitReply, locale === "zh" ? /回答/ : /reply/);
+    const ask = getDictionary(locale).ask as Record<string, unknown>;
+    assert.match(String(ask.waitReply), locale === "zh" ? /回答/ : /reply/);
+    assert.equal(ask.waitReport, undefined);
+    assert.equal(ask.regenerateWaitReport, undefined);
   }
+  assert.equal((getDictionary("zh").dailyReports.list as Record<string, unknown>).retryBusy, undefined);
+});
+
+test("step two: reloading a conversation waits only for a reply being written; report cards being written are read again with it", () => {
+  const store = read("components/workspace/chat-store.tsx");
+  assert.match(store, /const replying = \(messages: ChatMessage\[\]\) => messages\.some\(\(m\) => isReplyRunMessage\(m\) && m\.status === "running"\)/);
+  assert.match(store, /runs\.current\.drop\(id, "report"\)/);
+  // The queue line polled for a run far back is the reply's (a report's place comes with the report).
+  assert.match(read("app/(workspace)/ask/page.tsx"), /runningReply\?\.runId && \(runningReply\.queuePosition \?\? 0\) > FAR_IN_QUEUE/);
 });
 
 /* ---------- One report, shown the same everywhere ---------- */
@@ -346,14 +369,9 @@ test("the chat card's buttons follow the backend's actions: Stop, Generate again
   // Never the old way of starting a new report from a failed card, nor stopping a run instead of the report.
   assert.doesNotMatch(view, /onRetry=\{readOnly \? undefined : \(\) => onGenerate\(message\.kind, message\.subject\)\}/);
   assert.doesNotMatch(view, /cancelRun/);
-  // Generate again waits, like the offers, while something else in the conversation is being written.
-  // Shown but disabled, with why (the same as under the input), not hidden: the Reports page offers it too.
-  assert.match(view, /const canRegenerate = view\.actions\.includes\("retry"\) && acted && !readOnly\n/);
-  assert.match(view, /disabled=\{busy \|\| blocked\} title=\{waiting\}/);
-  assert.match(view, /const waiting = blocked && blockedBy \? \(blockedBy === "reply" \? ta\.regenerateWaitReply : ta\.regenerateWaitReport\) : undefined/);
-  assert.match(view, /ta\.reportStopped, regenerate, regenerateNote\)/);
-  assert.match(view, /list\.failedText, regenerate, regenerateNote\)/);
-  assert.match(page, /blockedBy=\{blockedBy\}/);
+  // Generate again in place whenever the backend allows it (step two: nothing in the conversation holds it).
+  assert.match(view, /view\.actions\.includes\("retry"\) && acted && !readOnly \? \(/);
+  assert.doesNotMatch(view, /regenerateNote|blockedBy/);
   // A demo build has no report to stop until it is delivered: only there does the card stop its run.
   assert.match(view, /const demoStop = DEMO_MODE && !canStop && following && message\.runId && !readOnly \? \(\) => onStop\(message\.runId\) : undefined/);
   assert.equal(view.match(/onStop\(message\.runId\)/g)?.length, 1);
@@ -388,20 +406,26 @@ test("the delete dialog does not trust a card's saved snapshot (it may have been
   assert.doesNotMatch(list, /liveReportsOf\(conversation\.id, conversation\.messages, \[\]\)/);
 });
 
-test("a card waiting to generate again says why, in both languages; the Reports page's BUSY names the report's own conversation and links to it", () => {
-  for (const lang of ["zh", "en"] as const) {
-    const d = getDictionary(lang);
-    assert.ok(d.ask.regenerateWaitReport && d.ask.regenerateWaitReply, lang);
-    assert.ok(d.dailyReports.list.retryBusy, lang);
-  }
-  assert.equal(getDictionary("zh").ask.regenerateWaitReport, "这个对话里还有报告在生成，完成或停止后可以重新生成。");
-  assert.equal(getDictionary("zh").dailyReports.list.retryBusy, "这份报告所在的对话里还有报告或回答在生成，等它完成或在那个对话里停止后，再重新生成。");
+test("step two: the Reports page's Generate again is not held back by the report's conversation; an older backend's BUSY reads plainly and opens the conversation only through the backend", () => {
   const history = read("components/daily-reports/report-history.tsx");
-  assert.match(history, /error\.code === "BUSY"\s*\? t\.list\.retryBusy/);
-  assert.match(history, /const busyChat = error\.code === "BUSY" \? error\.conversationId \|\| conversationId : undefined/);
-  assert.match(history, /href=\{`\/ask\?c=\$\{encodeURIComponent\(busyChat\)\}`\}/);
-  assert.match(history, /conversationId=\{report\.conversation_id\}/);
-  assert.match(history, /conversationId=\{history\.reports\.find\(\(r\) => r\.id === failedAct\?\.id\)\?\.conversation_id\}/);
+  assert.doesNotMatch(history, /retryBusy/);
+  assert.match(history, /: t\.create\.errors\[error\.code\]\s*\/\/ Generating again is not held back by its conversation any more \(step two\)/);
+  // Any way to its conversation goes through POST /reports/:id/conversation (a hidden one is shown
+  // that way), never by the row's or the error's conversation id.
+  assert.doesNotMatch(history, /busyChat/);
+  const notice = history.slice(history.indexOf("function RetryErrorNotice("), history.indexOf("function RetryErrorNotice(") + 2500);
+  assert.doesNotMatch(notice, /\/ask\?c=|<Link|conversationId/);
+  assert.match(history, /\{error\.code === "BUSY" && onOpenChat && \(\s*<button type="button" onClick=\{onOpenChat\}/);
+  // The list asks with the row as listed (its conversation_id only for a backend without the POST).
+  assert.match(history, /const row = failedAct && history\.reports\.find\(\(r\) => r\.id === failedAct\.id\)\s*if \(row\) void asker\.ask\(row, \(\) => forgetGone\(row\)\)/);
+  // New report: an older backend's BUSY names no report, so no way to a conversation by its id.
+  const dialog = read("components/daily-reports/new-report-dialog.tsx");
+  assert.doesNotMatch(dialog, /\/ask\?c=|failure\.conversationId/);
+  assert.match(history, /onOpenChat=\{\(\) => void asker\.ask\(report, forgetGone\)\}/);
+  // BUSY copy names only an answer (a report never holds its conversation now).
+  const copy = read("lib/i18n/daily-reports.ts");
+  assert.doesNotMatch(copy, /报告或|another report or answer/);
+  assert.match(copy, /BUSY: '它所在的对话里还有回答在生成。等回答完成后再试。'/);
 });
 
 test("a card whose report is ready but read without its body does not spin forever: a failed read, then Could not load and Load again", () => {
@@ -415,13 +439,100 @@ test("a card whose report is ready but read without its body does not spin forev
   assert.match(read("hooks/use-report-cards.ts"), /if \(missingBody\(read\)\) throw new ReportBodyMissing\(id\)/);
 });
 
-test("the contract the docs pin down: snapshot only top-level on report messages, offer report_id only top-level (empty string when none), active_run always names its report", () => {
+test("the contract the docs pin down: snapshot only top-level on report messages, offer report_id only top-level (empty string when none), active_run is a reply only (an older backend's report run there names its report)", () => {
   const docs = read("docs/frontend-api.md");
   assert.match(docs, /\*\*只在\*\* `…\/messages` 每条 `report` 消息的\*\*顶层\*\* `report` 字段/);
   assert.match(docs, /`report_id` \*\*只放消息顶层\*\*（不放进 `payload`）[^\n]*空字符串 `""`/);
-  assert.match(docs, /`active_run` 是报告运行时\*\*必带\*\* `report_id`/);
+  // Step two: active_run is a reply only; an older backend's report run there still names its report.
+  assert.match(docs, /`active_run` \*\*只表示回答\*\*（第二步）/);
+  assert.match(docs, /旧后端仍可能把报告运行放进 `active_run`：带 `report_id` 时/);
   assert.doesNotMatch(docs, /也认 `payload\.report/);
   // The frontend still reads the payload leniently (older data).
   const offer = messagesFromServer([msg(1, { type: "report_offer", payload: { kind: "product", subject: "x", report_id: "" }, report_id: "" } as never)])[0];
   assert.equal((offer as Extract<ChatMessage, { type: "offer" }>).reportId || undefined, undefined);
+});
+
+test("step two: reloading a conversation reads its report cards being written again (their runs are forgotten as followed)", () => {
+  const page = read("app/(workspace)/ask/page.tsx");
+  assert.match(page, /const followed = useRef\(new globalThis\.Map<string, string>\(\)\)/);
+  assert.match(page, /onReloadChat=\{\(\) => \{\s*\/\/[^\n]*\n\s*for \(const \[runId, conversationId\] of followed\.current\) if \(conversationId === active\.id\) followed\.current\.delete\(runId\)\s*reloadConversation\(active\.id\)/);
+  assert.match(page, /followed\.current\.set\(runId, activeConversation\)/);
+  assert.doesNotMatch(page, /followed\.current\.add\(/);
+});
+
+test("step two: an older backend's BUSY naming a report's run offers no reply stop; a card's refused Generate again does not say send", () => {
+  const page = read("app/(workspace)/ask/page.tsx");
+  assert.match(page, /const reportRun = error\.code === "BUSY" && Boolean\(error\.runId\) && Boolean\(conversations\.find\(\(c\) => c\.id === searchParams\.get\("c"\)\)\?\.messages\.some\(\(m\) => m\.role === "report" && m\.runId === error\.runId\)\)/);
+  assert.match(page, /\{error\.code === "BUSY" && error\.runId && !reportRun && \(/);
+  assert.match(page, /problem\.code === "BUSY" \|\| problem\.code === "REPORT_SUBJECT_GENERATING"\s*\? t\.dailyReports\.create\.errors\[problem\.code\]/);
+});
+
+test("step two: generating a subject already being written here hands back that report: no second card, the offer names it", () => {
+  const before: ChatMessage[] = [
+    { id: "card_1", role: "report", kind: "product", subject: "linear.app", reportId: "rpt_1", ...newRun(), runId: "run_1" },
+    { id: "offer_2", role: "ai", type: "offer", offer: { kind: "product", subject: "linear.app", kinds: [] } as never, kind: "product", starting: true },
+    { id: "card_2", role: "report", kind: "product", subject: "linear.app", offerId: "offer_2", ...newRun() },
+  ];
+  const after = applyRunEvent(before, "card_2", { id: "1", type: "run.created", data: { run_id: "run_1", conversation_id: "conv_1", report_id: "rpt_1" } } as RunEvent);
+  assert.deepEqual(after.map((m) => m.id), ["card_1", "offer_2"]);
+  const offer = after[1] as Extract<ChatMessage, { type: "offer" }>;
+  assert.equal(offer.reportId, "rpt_1");
+  assert.equal(offer.starting, false);
+  // Later events of that stream land nowhere.
+  assert.equal(applyRunEvent(after, "card_2", { id: "2", type: "run.started", data: { run_id: "run_1" } } as RunEvent), after);
+  // A new report (another id) keeps its card.
+  const fresh = applyRunEvent(before, "card_2", { id: "1", type: "run.created", data: { run_id: "run_2", conversation_id: "conv_1", report_id: "rpt_2" } } as RunEvent);
+  assert.deepEqual(fresh.map((m) => [m.id, m.role === "report" ? m.reportId : undefined]), [["card_1", "rpt_1"], ["offer_2", undefined], ["card_2", "rpt_2"]]);
+});
+
+test("step two: a handed-back report's dropped card stops reading its run, decided on the latest messages (two starts answered in one go)", () => {
+  const store = read("components/workspace/chat-store.tsx");
+  assert.match(store, /updateConversation\(conversationId, runEventUpdate\(messageId, event, \(\) => queueMicrotask\(\(\) => runs\.current\.stop\(messageId\)\)\)\)/);
+  assert.doesNotMatch(store, /handedBack|customRef\.current\.find\(\(c\) => c\.id === conversationId\)\?\.messages/);
+  // Two offers of one subject generated at once: both run.created land before any render. The updates
+  // run one after the other on the latest messages (as React applies queued updaters).
+  const offer = (id: string): ChatMessage => ({ id, role: "ai", type: "offer", offer: { kind: "product", subject: "linear.app", kinds: [] } as never, kind: "product", starting: true });
+  const card = (id: string, offerId: string): ChatMessage => ({ id, role: "report", kind: "product", subject: "linear.app", offerId, ...newRun() });
+  const shown: ChatMessage[] = [offer("o1"), card("c1", "o1"), offer("o2"), card("c2", "o2")];
+  const created = { id: "1", type: "run.created", data: { run_id: "run_1", conversation_id: "conv_1", report_id: "rpt_1" } } as RunEvent;
+  const gone: string[] = [];
+  const queued = [runEventUpdate("c1", created, () => gone.push("c1")), runEventUpdate("c2", created, () => gone.push("c2"))];
+  const latest = queued.reduce((messages, update) => update(messages), shown);
+  assert.deepEqual(gone, ["c2"]);
+  assert.deepEqual(latest.map((m) => m.id), ["o1", "c1", "o2"]);
+  assert.equal((latest[2] as Extract<ChatMessage, { type: "offer" }>).reportId, "rpt_1");
+  // An event that keeps its card (or lands on no card) closes nothing.
+  assert.equal(runEventUpdate("c1", { id: "2", type: "run.started", data: { run_id: "run_1" } } as RunEvent, () => gone.push("again"))(latest).length, 3);
+  runEventUpdate("c2", { id: "2", type: "run.started", data: { run_id: "run_1" } } as RunEvent, () => gone.push("again"))(latest);
+  assert.deepEqual(gone, ["c2"]);
+});
+
+test("a tab left in the background gives its run streams back after a while and reads them again from the last event once shown; a hidden tab opens none", () => {
+  const store = read("components/workspace/chat-store.tsx");
+  assert.match(store, /if \(document\.hidden\) runs\.current\.closeShown\(\)\s*\}, HIDDEN_RELEASE_MS\)/);
+  assert.match(store, /if \(!isRunMessage\(m\) \|\| m\.status !== "running" \|\| !m\.runId \|\| runs\.current\.isFollowing\(m\.id\)\) continue/);
+  assert.match(store, /void followRun\(conversation\.id, m\.id, \(options, after\) => resumeRun\(runId, options, after\), runError, undefined, m\.role === "report" \? "report" : "reply"\)/);
+  assert.match(store, /document\.addEventListener\("visibilitychange", onChange\)/);
+  assert.match(store, /if \(DEMO_MODE \|\| typeof document === "undefined"\) return/);
+  const page = read("app/(workspace)/ask/page.tsx");
+  assert.match(page, /if \(!active \|\| !pending\?\.runId \|\| isFollowing\(pending\.id\)\) return\s*\/\/[^\n]*\n\s*if \(document\.hidden\) return/);
+});
+
+test("step two: a retry refused because a report on the same subject is being written (409 REPORT_SUBJECT_GENERATING) says so on the card and the Reports page; the report is left as it was", () => {
+  const refused = newReportError(new ApiError("subject generating", 409, 409, { code: "REPORT_SUBJECT_GENERATING", report_id: "rpt_live" }));
+  assert.deepEqual(refused, { code: "REPORT_SUBJECT_GENERATING", reportId: "rpt_live" });
+  assert.equal(getDictionary("zh").dailyReports.create.errors.REPORT_SUBJECT_GENERATING, "这个主题的报告正在生成，等它完成后再重新生成。");
+  assert.match(getDictionary("en").dailyReports.create.errors.REPORT_SUBJECT_GENERATING, /being generated/);
+  // The card shows it (not the general problem); the Reports page shows the code's copy.
+  const page = read("app/(workspace)/ask/page.tsx");
+  assert.match(page, /problem\.code === "BUSY" \|\| problem\.code === "REPORT_SUBJECT_GENERATING"\s*\? t\.dailyReports\.create\.errors\[problem\.code\]/);
+  assert.match(read("components/daily-reports/report-history.tsx"), /: t\.create\.errors\[error\.code\]/);
+  // A refusal (4xx): the request id is dropped and the report is not read as if it may have started.
+  const actions = read("hooks/use-report-actions.ts");
+  assert.match(actions, /const isRefusal = \(failure: unknown\) => failure instanceof ApiError && failure\.status >= 400 && failure\.status < 500/);
+});
+
+test("step two: Read the chat again waits for a reply being written and for another report's start not answered yet", () => {
+  const page = read("app/(workspace)/ask/page.tsx");
+  assert.match(page, /onClick=\{onReloadChat\} disabled=\{blocked \|\| messages\.some\(\(m\) => m\.id !== message\.id && m\.role === "report" && m\.status === "running" && !m\.runId\)\}/);
 });

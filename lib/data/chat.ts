@@ -535,7 +535,29 @@ export function applyRunEvent(messages: ChatMessage[], messageId: string, event:
     return [...messages.slice(0, index + 1), followUp, ...messages.slice(index + 1)]
   }
   const next = foldRun(message, event)
-  return next === message ? messages : withOffer(messages.map((m, i) => (i === index ? next : m)), next)
+  if (next === message) return messages
+  // Started again on a subject whose report is already being written here: the backend hands back
+  // that report (the same report_id and run, nothing new, no charge). Its card already shows it, so
+  // this one goes; the offer it came from names the report.
+  if (next.role === 'report' && next.reportId && !(message.role === 'report' && message.reportId) && messages.some((m) => m.id !== next.id && m.role === 'report' && !m.deleted && m.reportId === next.reportId)) {
+    return withOffer(messages.filter((m) => m.id !== next.id), next)
+  }
+  return withOffer(messages.map((m, i) => (i === index ? next : m)), next)
+}
+
+/**
+ * The update a run's event makes to its conversation, for the latest messages (a state updater).
+ * `onCardGone` is called when the event took the card away: the backend handed back a report another
+ * card here already shows (the same subject started again), so this card's stream is not needed.
+ * Decided on the messages as they are, not as last shown: two starts of a subject answered in one go
+ * still close the second card's stream.
+ */
+export function runEventUpdate(messageId: string, event: RunEvent, onCardGone: () => void): (messages: ChatMessage[]) => ChatMessage[] {
+  return (messages) => {
+    const next = applyRunEvent(messages, messageId, event)
+    if (next !== messages && messages.some((m) => m.id === messageId && m.role === 'report') && !next.some((m) => m.id === messageId)) onCardGone()
+    return next
+  }
 }
 
 /**

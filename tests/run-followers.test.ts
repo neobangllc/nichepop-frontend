@@ -287,3 +287,54 @@ test("deleting a conversation drops only its reply streams; an independent repor
   assert.deepEqual(reportEnds, ["run.completed"]);
   assert.ok(reportEvents >= 2);
 });
+
+test("stopping one message's reading closes its stream quietly and forgets where it was; others go on", async () => {
+  const run = fakeRun();
+  const other = fakeRun();
+  const followers = new RunFollowers();
+  const a = reader();
+  const b = reader();
+  const readingA = followers.follow("c1", "m", run.start, a.handlers, "report");
+  const readingB = followers.follow("c1", "n", other.start, b.handlers, "report");
+  run.push("run.created", { run_id: "run_1" });
+  await tick();
+  followers.stop("m");
+  await readingA;
+  assert.equal(followers.isFollowing("m"), false);
+  assert.equal(followers.lastEventId("m"), undefined);
+  assert.equal(run.stats().open, 0);
+  run.push("run.completed", {});
+  assert.deepEqual([a.ends, a.errors], [[], []]);
+  assert.equal(followers.isFollowing("n"), true);
+  other.push("run.completed", {});
+  await readingB;
+  assert.deepEqual(b.ends, ["run.completed"]);
+});
+
+test("a tab in the background: closeShown closes the readings that have shown an event, keeping where they were; one with no event yet stays open", async () => {
+  const shown = fakeRun();
+  const quiet = fakeRun();
+  const followers = new RunFollowers();
+  const a = reader();
+  const b = reader();
+  const readingA = followers.follow("c1", "m", shown.start, a.handlers);
+  const readingB = followers.follow("c2", "n", quiet.start, b.handlers, "report");
+  shown.push("run.created", { run_id: "run_1" });
+  shown.push("message.delta", { delta: "Hello" });
+  await tick();
+  followers.closeShown();
+  await readingA;
+  assert.equal(followers.isFollowing("m"), false);
+  assert.equal(followers.lastEventId("m"), "2");
+  assert.deepEqual([a.ends, a.errors], [[], []]);
+  assert.equal(followers.isFollowing("n"), true);
+  // Shown again: read from after the last event, the text not repeated.
+  const again = followers.follow("c1", "m", shown.start, a.handlers);
+  shown.push("message.delta", { delta: " world" });
+  shown.push("run.completed", {});
+  await again;
+  assert.equal(shown.stats().afters.at(-1), "2");
+  assert.equal(a.message().text, "Hello world");
+  quiet.push("run.completed", {});
+  await readingB;
+});
