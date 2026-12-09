@@ -88,8 +88,8 @@ export class RunFollowers {
   /**
    * Closes readings of a deleted conversation, the ones with no event yet too, and forgets where
    * they were: nothing of it is picked up again, and no late error or end of those runs is reported.
-   * Pass `kind: 'reply'` when deleting a conversation so only its reply streams are closed while
-   * independent report runs keep going. True when at least one reading was closed.
+   * Deleting a conversation closes every kind: its reports not done yet are stopped and deleted with
+   * it. `kind` closes only readings of that kind. True when at least one reading was closed.
    */
   drop(conversationId: string, kind?: RunKind): boolean {
     let dropped = false

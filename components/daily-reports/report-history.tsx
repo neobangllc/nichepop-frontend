@@ -18,14 +18,19 @@ import { useChatStore } from "@/components/workspace/chat-store"
 import { EmptyState, ErrorState, LoadingState } from "@/components/workspace/resource-states"
 import { useQueryClient } from "@tanstack/react-query"
 import { useWorkspaceOwner } from "@/hooks/use-cached-query"
+import { readSession } from "@/lib/auth"
 import { forgetReportsFromCache, useReport, type useReportHistory } from "@/hooks/use-daily-reports"
 import { ApiError } from "@/lib/api"
 import { refusedWhileGenerating } from "@/lib/api/client"
 import { SECTION_KEYS } from "@/lib/api/daily-reports"
-import { createReport, deleteReport, reportFailure, type OneOffReport, type ReportFailure, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
+import { conversationForReport, createReport, deleteReport, reportFailure, retryReport, type OneOffReport, type ReportFailure, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
+import { askAboutReport, refreshChatList, showsAskAI } from "@/lib/data/ask-about-report"
 import { queuePlace } from "@/lib/data/chat"
-import { canAfford, canRetryReport, deleteEach, newReportError, newRequestId, reportPrice, retryFailedReport, type NewReportError, type NewReportKind } from "@/lib/data/new-report"
+import { canAfford, canRetryReport, deleteEach, newReportError, newRequestId, reportPrice, retriedReportGone, retryFailedReport, type NewReportError, type NewReportKind } from "@/lib/data/new-report"
+import { showRetried } from "@/lib/data/report-retry"
 import { heldPoints } from "@/lib/data/run-error"
+import { workspaceKeys } from "@/lib/data/workspace-cache"
+import { DEMO_MODE } from "@/lib/demo"
 import { cn } from "@/lib/utils"
 import { formatMoment, formatReportDate } from "./report-frame"
 import { Tag } from "./report-item"
@@ -53,6 +58,86 @@ export function NewReportButton({ onClick, className }: { onClick: () => void; c
     </button>
   )
 }
+
+/** Where "Ask AI" on a report goes in demo builds: its conversation when it has a real one, else Ask AI (unchanged). */
+const demoChatOf = (report: { conversation_id?: string }) =>
+  report.conversation_id && report.conversation_id !== "demo" ? `/ask?c=${encodeURIComponent(report.conversation_id)}` : "/ask"
+
+/**
+ * "Ask AI" on a report: asks the backend for its conversation (`POST /reports/:id/conversation`) and
+ * opens it. A report made on the Reports page is written in a conversation kept out of the Ask AI list
+ * until then (owner, 2026-12-09); asking shows it there, or makes a new one holding the report when its
+ * own is gone. So the Ask AI list is read again before going there, every time. One request at a time,
+ * so clicking twice makes one conversation. `problem`: why it could not open (the report did not come
+ * out, it is gone, or an error). `onGone`: the report no longer exists; it leaves the page.
+ */
+function useAskAboutReport() {
+  const router = useRouter()
+  const client = useQueryClient()
+  const { owner } = useWorkspaceOwner()
+  const [asking, setAsking] = useState<string | null>(null)
+  const [problem, setProblem] = useState<{ id: string; kind: "notReady" | "generating" | "gone" | "error" } | null>(null)
+  const busy = useRef(false)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  const ask = async (report: { id: string; conversation_id?: string }, onGone?: (stillHere: boolean) => void) => {
+    if (DEMO_MODE) return router.push(demoChatOf(report))
+    if (busy.current) return
+    busy.current = true
+    setAsking(report.id)
+    setProblem(null)
+    const outcome = await askAboutReport(report, conversationForReport)
+    busy.current = false
+    // Another account signed in meanwhile (another tab): this one's conversation is not opened for it.
+    if (!owner || readSession()?.user.id !== owner) {
+      if (mounted.current) setAsking(null)
+      return
+    }
+    if (outcome.kind === "open") {
+      // It may have just been shown (or made): the Ask AI list is read before going there, so it is on
+      // it (waited for a few seconds at most). The report may point at a new conversation now.
+      if (outcome.created) {
+        void client.invalidateQueries({ queryKey: workspaceKeys.reportsAll(owner) })
+        void client.invalidateQueries({ queryKey: workspaceKeys.reportAnyLocale(owner, report.id) })
+      }
+      await refreshChatList(client, CHAT_LIST_WAIT_MS)
+      if (!mounted.current) return
+      // Checked again after the wait: another account may have signed in meanwhile.
+      if (readSession()?.user.id !== owner) return setAsking(null)
+      setAsking(null)
+      router.push(`/ask?c=${encodeURIComponent(outcome.conversationId)}`)
+      return
+    }
+    if (outcome.kind === "gone") onGone?.(mounted.current)
+    // What the page shows of it is out of date (it is being written again, say): read it again.
+    if (outcome.kind === "generating" || outcome.kind === "notReady") {
+      void client.invalidateQueries({ queryKey: workspaceKeys.reportsAll(owner) })
+      void client.invalidateQueries({ queryKey: workspaceKeys.reportAnyLocale(owner, report.id) })
+    }
+    if (!mounted.current) return
+    setAsking(null)
+    setProblem({ id: report.id, kind: outcome.kind })
+  }
+  const problemText = (t: { notFound: string; list: { openChatNotReady: string; openChatGenerating: string; openChatFailed: string } }) =>
+    !problem
+      ? ""
+      : problem.kind === "notReady"
+        ? t.list.openChatNotReady
+        : problem.kind === "generating"
+          ? t.list.openChatGenerating
+          : problem.kind === "gone"
+            ? t.notFound
+            : t.list.openChatFailed
+  return { ask, asking, problem, problemText, clearProblem: () => setProblem(null) }
+}
+
+/** How long "Ask AI" waits for the Ask AI list to be read again before going to the conversation anyway. */
+const CHAT_LIST_WAIT_MS = 3_000
 
 /** A `generating` report that is still waiting for a slot (backend #156): its place, else nothing. */
 const queuedAt = (report: { status: string; queue_position?: number }) => (report.status === "generating" ? queuePlace(report.queue_position) : undefined)
@@ -95,8 +180,11 @@ function HistoryRow({
   selected,
   retrying,
   retryDisabled,
+  asking,
+  askDisabled,
   onSelect,
   onRetry,
+  onAsk,
   onDelete,
 }: {
   report: ReportRow
@@ -104,8 +192,13 @@ function HistoryRow({
   selected: boolean
   retrying?: boolean
   retryDisabled?: boolean
+  /** "Ask AI" is opening this report's conversation. */
+  asking?: boolean
+  /** Another report's "Ask AI" is on its way: one at a time. */
+  askDisabled?: boolean
   onSelect: (on: boolean) => void
   onRetry?: () => void
+  onAsk: () => void
   onDelete: () => void
 }) {
   const dict = useT()
@@ -173,12 +266,10 @@ function HistoryRow({
                 {t.list.retry}
               </DropdownMenuItem>
             )}
-            {report.conversation_id && report.conversation_id !== "demo" && (
-              <DropdownMenuItem asChild className="cursor-pointer">
-                <Link href={`/ask?c=${encodeURIComponent(report.conversation_id)}`}>
-                  <MessageSquare className="h-4 w-4" />
-                  {t.list.openChat}
-                </Link>
+            {showsAskAI(report) && (
+              <DropdownMenuItem disabled={asking || askDisabled} className="cursor-pointer" onSelect={onAsk}>
+                {asking ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquare className="h-4 w-4" />}
+                {t.list.openChat}
               </DropdownMenuItem>
             )}
             <DropdownMenuItem disabled={retrying} className="cursor-pointer text-destructive focus:text-destructive" onSelect={onDelete}>
@@ -258,7 +349,10 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
       mountedRef.current = false
     }
   }, [])
-  const { forgetReports } = useChatStore()
+  const { forgetReports, reloadConversation } = useChatStore()
+  const client = useQueryClient()
+  const { owner } = useWorkspaceOwner()
+  const asker = useAskAboutReport()
 
   const retryRow = async (report: ReportRow) => {
     if (report.status !== "failed" || !canRetryReport(report) || retryingRef.current || deleting) return
@@ -281,19 +375,43 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
       const created = await retryFailedReport(
         report.id,
         { kind: report.kind, subject: report.subject.trim(), request_id: requestId, locale },
-        { create: createReport, remove: deleteReport },
+        { retry: DEMO_MODE ? undefined : retryReport, create: createReport, remove: deleteReport },
       )
       requestIdsRef.current.delete(report.id)
-      if (created.id !== report.id) {
-        forgetReports([{ id: report.id, runId: report.run_id }])
-        history.forget([report.id])
+      if (created.id === report.id) {
+        // Retried in place: its row turns to being written right here (and is polled); its card in
+        // Ask AI follows when that conversation is next opened.
+        showRetried(client, owner, created)
+        if (report.conversation_id) reloadConversation(report.conversation_id)
+        retryingRef.current = false
+        if (mountedRef.current) setRetryingId(null)
+        return
       }
+      // An older backend made a new report: the failed one goes, and the new one opens.
+      forgetReports([{ id: report.id, runId: report.run_id }])
+      history.forget([report.id])
       if (!mountedRef.current) return
       router.push(`/reports/${encodeURIComponent(created.id)}`)
     } catch (error) {
       retryingRef.current = false
+      // Deleted meanwhile (another tab): it leaves the list.
+      if (retriedReportGone(error)) {
+        requestIdsRef.current.delete(report.id)
+        forgetReports([{ id: report.id, runId: report.run_id }])
+        history.forget([report.id])
+        if (!mountedRef.current) return
+        setRetryingId(null)
+        setNotice({ tone: "bad", text: t.notFound })
+        return
+      }
+      const problem = newReportError(error)
+      // Not failed any more (retried in another tab, say): read again, nothing to say.
+      if (problem.code === "REPORT_NOT_FAILED") {
+        requestIdsRef.current.delete(report.id)
+        void history.refresh()
+      }
       if (!mountedRef.current) return
-      setRetryError({ error: newReportError(error), kind: report.kind })
+      if (problem.code !== "REPORT_NOT_FAILED") setRetryError({ error: problem, kind: report.kind })
       setRetryingId(null)
     }
   }
@@ -436,6 +554,7 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
         </div>
       )}
       {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
+      {asker.problem && <Notice notice={{ tone: "bad", text: asker.problemText(t) }} onClose={asker.clearProblem} />}
       {retryError && (
         <RetryErrorNotice
           error={retryError.error}
@@ -467,8 +586,19 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
                 })
               }
               onRetry={report.status === "failed" && canRetryReport(report) ? () => void retryRow(report) : undefined}
+              asking={asker.asking === report.id}
+              askDisabled={asker.asking !== null}
+              onAsk={() => {
+                setNotice(null)
+                // Deleted meanwhile (another tab): it leaves the list.
+                void asker.ask(report, () => {
+                  forgetReports([{ id: report.id, runId: report.run_id }])
+                  history.forget([report.id])
+                })
+              }}
               onDelete={() => {
                 setNotice(null)
+                asker.clearProblem()
                 setRetryError(null)
                 setConfirm([report.id])
               }}
@@ -550,8 +680,8 @@ function OneOff({ report }: { report: OneOffReport }) {
   const dict = useT()
   const t = dict.dailyReports
   const locale = useLocale()
-  const chat = report.conversation_id && report.conversation_id !== "demo" ? `/ask?c=${encodeURIComponent(report.conversation_id)}` : "/ask"
   const router = useRouter()
+  const asker = useAskAboutReport()
   const client = useQueryClient()
   const { owner, userId } = useWorkspaceOwner()
   const pricing = usePricing()
@@ -564,7 +694,7 @@ function OneOff({ report }: { report: OneOffReport }) {
   const [confirming, setConfirming] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [failure, setFailure] = useState<unknown>(null)
-  const { forgetReports } = useChatStore()
+  const { forgetReports, reloadConversation } = useChatStore()
   const generating = report.status === "generating"
   const [retrying, setRetrying] = useState(false)
   const [retryError, setRetryError] = useState<NewReportError | null>(null)
@@ -600,6 +730,13 @@ function OneOff({ report }: { report: OneOffReport }) {
       if (refusedWhileGenerating(error)) setConfirming(false)
     }
   }
+  // "Ask AI" found it deleted meanwhile (another tab): forgotten here, and back to the list.
+  const forgetGone = (stillHere: boolean) => {
+    forgetReports([{ id: report.id, runId: report.run_id }])
+    forgetReportsFromCache(client, owner, userId, [report.id], report.run_id ? [report.run_id] : [])
+    // Only from this page: a reader who has gone elsewhere meanwhile stays there.
+    if (stillHere) router.push("/reports")
+  }
   const retry = async () => {
     if (!retryable || retryingRef.current || deleting) return
     setConfirming(false)
@@ -617,23 +754,40 @@ function OneOff({ report }: { report: OneOffReport }) {
       const created = await retryFailedReport(
         report.id,
         { kind: report.kind, subject: report.subject.trim(), request_id: requestIdRef.current, locale },
-        { create: createReport, remove: deleteReport },
+        { retry: DEMO_MODE ? undefined : retryReport, create: createReport, remove: deleteReport },
       )
       requestIdRef.current = null
-      if (created.id !== report.id) {
-        forgetReports([{ id: report.id, runId: report.run_id }])
-        forgetReportsFromCache(client, owner, userId, [report.id], report.run_id ? [report.run_id] : [])
-      }
-      if (!mountedRef.current) return
       if (created.id === report.id) {
+        // Retried in place: this page turns to being written (and polls it); so does its row in the list,
+        // and its card in Ask AI when that conversation is next opened.
+        showRetried(client, owner, created)
+        if (report.conversation_id) reloadConversation(report.conversation_id)
         retryingRef.current = false
-        setRetrying(false)
+        if (mountedRef.current) setRetrying(false)
+        return
       }
+      // An older backend made a new report: the failed one goes, and the new one opens.
+      forgetReports([{ id: report.id, runId: report.run_id }])
+      forgetReportsFromCache(client, owner, userId, [report.id], report.run_id ? [report.run_id] : [])
+      if (!mountedRef.current) return
       router.replace(`/reports/${encodeURIComponent(created.id)}`)
     } catch (error) {
       retryingRef.current = false
+      // Deleted meanwhile (another tab): forgotten here, and back to the list.
+      if (retriedReportGone(error)) {
+        requestIdRef.current = null
+        forgetGone(mountedRef.current)
+        return
+      }
+      const problem = newReportError(error)
+      // Not failed any more (retried in another tab, say): read again, nothing to say.
+      if (problem.code === "REPORT_NOT_FAILED") {
+        requestIdRef.current = null
+        void client.invalidateQueries({ queryKey: workspaceKeys.reportAnyLocale(owner, report.id) })
+        void client.invalidateQueries({ queryKey: workspaceKeys.reportsAll(owner) })
+      }
       if (!mountedRef.current) return
-      setRetryError(newReportError(error))
+      if (problem.code !== "REPORT_NOT_FAILED") setRetryError(problem)
       setRetrying(false)
     }
   }
@@ -660,16 +814,25 @@ function OneOff({ report }: { report: OneOffReport }) {
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            <Link href={chat} className={cn(buttonStyles.secondary, "h-9")}>
-              <MessageSquare className="h-4 w-4" />
-              {t.list.openChat}
-            </Link>
+            {/* Demo builds as before: always there, to the report's conversation or to Ask AI. */}
+            {DEMO_MODE ? (
+              <Link href={demoChatOf(report)} className={cn(buttonStyles.secondary, "h-9")}>
+                <MessageSquare className="h-4 w-4" />
+                {t.list.openChat}
+              </Link>
+            ) : !showsAskAI(report) ? null : (
+              <button type="button" onClick={() => void asker.ask(report, forgetGone)} disabled={asker.asking !== null || deleting || retrying} className={cn(buttonStyles.secondary, "h-9")}>
+                {asker.asking ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquare className="h-4 w-4" />}
+                {t.list.openChat}
+              </button>
+            )}
             <button type="button" onClick={() => setConfirming(true)} disabled={retrying} aria-label={t.list.delete} title={t.list.delete} className={cn(buttonStyles.ghost, "h-9 px-2.5")}>
               <Trash2 className="h-4 w-4" />
             </button>
           </div>
         )}
       </div>
+      {asker.problem && <Notice notice={{ tone: "bad", text: asker.problemText(t) }} onClose={asker.clearProblem} />}
       {failure != null &&
         (refusedWhileGenerating(failure) ? (
           <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2.5 text-sm text-destructive">

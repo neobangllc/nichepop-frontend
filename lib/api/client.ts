@@ -106,6 +106,15 @@ export function refusedWhileGenerating(error: unknown): boolean {
   return code === 'BUSY' || code === 'REPORT_GENERATING' || (error instanceof ApiError && error.status === 409 && !code);
 }
 
+/**
+ * A 404 that is the router's own: an older backend without the address. No JSON envelope came back, so
+ * `refusal` below made up the message `http 404` and there is no data. One the backend wrote has an
+ * envelope (its own message, maybe `data.code: NOT_FOUND`): that is "no such thing", not "no such address".
+ */
+export function isRouteMissing(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404 && error.message === 'http 404' && error.data == null && !errorCode(error);
+}
+
 export function errorCode(error: unknown): string {
   const code = error instanceof ApiError ? (error.data as { code?: unknown } | null | undefined)?.code : undefined;
   return typeof code === 'string' ? code : '';

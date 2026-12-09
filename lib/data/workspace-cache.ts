@@ -40,6 +40,8 @@ export const ACCOUNT_RESOURCE_ROOT = ['account-resource'] as const
 export const workspaceKeys = {
   reports: (owner: string, locale: string) => ['workspace', owner, 'reports', locale] as const,
   reportsAll: (owner: string) => ['workspace', owner, 'reports'] as const,
+  /** The rows loaded with "load more" after the first page (lib/data/report-pages.ts); under `reportsAll`, so changes to rows reach them too. */
+  reportsMore: (owner: string, locale: string) => ['workspace', owner, 'reports', locale, 'more'] as const,
   report: (owner: string, id: string, locale: string) => ['workspace', owner, 'report', id, locale] as const,
   reportAnyLocale: (owner: string, id: string) => ['workspace', owner, 'report', id] as const,
   monitors: (owner: string, locale: string) => ['workspace', owner, 'monitors', locale] as const,
