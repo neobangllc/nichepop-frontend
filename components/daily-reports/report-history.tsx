@@ -444,7 +444,7 @@ function OneOff({ report }: { report: OneOffReport }) {
         if (!(error instanceof ApiError && error.status === 404)) throw error
       }
       forgetReports([{ id: report.id, runId: report.run_id }])
-      forgetReportsFromCache(client, owner, userId, [report.id])
+      forgetReportsFromCache(client, owner, userId, [report.id], report.run_id ? [report.run_id] : [])
       router.push("/reports")
     } catch (error) {
       setFailure(error)

@@ -2,6 +2,10 @@ import type { QueryClient } from '@tanstack/react-query'
 import type { Usage } from '../account'
 import {
   CONVERSATIONS_CACHE_KEY,
+  MONITOR_DETAILS_CACHE_KEY,
+  MONITOR_RUN_DETAILS_CACHE_KEY,
+  MONITOR_RUNS_CACHE_KEY,
+  REPORT_DETAILS_CACHE_KEY,
   USAGE_CACHE_KEY,
   WORKSPACE_BROWSER_CACHE_KEYS,
 } from '../storageKeys'
@@ -68,6 +72,55 @@ interface StoredLru<T> {
   entries: Record<string, StoredLruEntry<T>>
 }
 
+/**
+ * Hard total byte budget across all workspace localStorage caches (~1.5 MB), leaving ample
+ * headroom inside the browser's ~5 MB quota for critical records like session and pending reports.
+ */
+export const WORKSPACE_CACHE_TOTAL_MAX_BYTES = 1_500_000
+
+/** Eviction order when approaching the total workspace cache budget (largest/detail caches first). */
+const EVICTION_ORDER = [
+  REPORT_DETAILS_CACHE_KEY,
+  MONITOR_RUN_DETAILS_CACHE_KEY,
+  CONVERSATIONS_CACHE_KEY,
+  MONITOR_DETAILS_CACHE_KEY,
+  MONITOR_RUNS_CACHE_KEY,
+] as const
+
+export function workspaceCacheUsedBytes(store: CacheStore | undefined, excludeKey?: string): number {
+  if (!store) return 0
+  let total = 0
+  for (const k of WORKSPACE_BROWSER_CACHE_KEYS) {
+    if (k === excludeKey) continue
+    try {
+      total += store.getItem(k)?.length ?? 0
+    } catch {
+      return 0
+    }
+  }
+  return total
+}
+
+function makeRoomWithinBudget(store: CacheStore, targetKey: string, neededBytes: number, budget = WORKSPACE_CACHE_TOTAL_MAX_BYTES): boolean {
+  if (neededBytes > budget) return false
+  let used = workspaceCacheUsedBytes(store, targetKey)
+  if (used + neededBytes <= budget) return true
+  for (const victim of EVICTION_ORDER) {
+    if (victim === targetKey) continue
+    try {
+      const len = store.getItem(victim)?.length ?? 0
+      if (len > 0) {
+        store.removeItem(victim)
+        used -= len
+        if (used + neededBytes <= budget) return true
+      }
+    } catch {
+      return false
+    }
+  }
+  return used + neededBytes <= budget
+}
+
 function safeRemove(store: CacheStore | undefined, key: string): void {
   if (!store) return
   try {
@@ -110,6 +163,7 @@ export function readAccountCache<T>(
 
 export interface WriteCacheOptions {
   maxBytes?: number
+  totalBudgetBytes?: number
   now?: number
   /** Guard against late async responses writing after an account switch or sign-out. */
   canWrite?: () => boolean
@@ -132,6 +186,7 @@ export function writeAccountCache<T>(
       data,
     } satisfies StoredSingle<T>)
     if (options.maxBytes && payload.length > options.maxBytes) return false
+    if (!makeRoomWithinBudget(store, key, payload.length, options.totalBudgetBytes)) return false
     store.setItem(key, payload)
     return true
   } catch {
@@ -231,13 +286,22 @@ export function writeAccountLruCache<T>(
 
   let next = pruneLruEntries({ ...existing, [itemKey]: { savedAt: now, data } }, Math.max(1, options.maxEntries))
   try {
-    store.setItem(key, JSON.stringify({ owner, entries: next } satisfies StoredLru<T>))
+    const serialized = JSON.stringify({ owner, entries: next } satisfies StoredLru<T>)
+    if (!makeRoomWithinBudget(store, key, serialized.length, options.totalBudgetBytes)) {
+      const single = JSON.stringify({ owner, entries: { [itemKey]: { savedAt: now, data } } } satisfies StoredLru<T>)
+      if (!makeRoomWithinBudget(store, key, single.length, options.totalBudgetBytes)) return false
+      store.setItem(key, single)
+      return true
+    }
+    store.setItem(key, serialized)
     return true
   } catch {
     // Storage tight: keep only this newest entry and try once more.
     try {
       next = { [itemKey]: { savedAt: now, data } }
-      store.setItem(key, JSON.stringify({ owner, entries: next } satisfies StoredLru<T>))
+      const single = JSON.stringify({ owner, entries: next } satisfies StoredLru<T>)
+      if (!makeRoomWithinBudget(store, key, single.length, options.totalBudgetBytes)) return false
+      store.setItem(key, single)
       return true
     } catch {
       return false
@@ -294,12 +358,20 @@ export function deleteAccountLruEntriesWhere(
  * started before deletion from writing a deleted report back into memory or browser storage.
  */
 const deletedReportsByOwner = new Map<string, Set<string>>()
+const deletedReportRunsByOwner = new Map<string, Set<string>>()
 
-export function markReportsDeleted(owner: string, ids: readonly string[]): void {
-  if (!owner || ids.length === 0) return
-  let set = deletedReportsByOwner.get(owner)
-  if (!set) deletedReportsByOwner.set(owner, (set = new Set()))
-  for (const id of ids) set.add(id)
+export function markReportsDeleted(owner: string, ids: readonly string[], runIds: readonly string[] = []): void {
+  if (!owner || (ids.length === 0 && runIds.length === 0)) return
+  if (ids.length > 0) {
+    let set = deletedReportsByOwner.get(owner)
+    if (!set) deletedReportsByOwner.set(owner, (set = new Set()))
+    for (const id of ids) if (id) set.add(id)
+  }
+  if (runIds.length > 0) {
+    let runs = deletedReportRunsByOwner.get(owner)
+    if (!runs) deletedReportRunsByOwner.set(owner, (runs = new Set()))
+    for (const runId of runIds) if (runId) runs.add(runId)
+  }
 }
 
 export function isReportDeleted(owner: string, id: string): boolean {
@@ -318,6 +390,9 @@ export function filterDeletedReports<T extends { id: string }>(owner: string, ro
 export function forgetWorkspaceCaches(client: QueryClient, store: CacheStore | undefined, keepOwner = ''): void {
   for (const owner of [...deletedReportsByOwner.keys()]) {
     if (!keepOwner || owner !== keepOwner) deletedReportsByOwner.delete(owner)
+  }
+  for (const owner of [...deletedReportRunsByOwner.keys()]) {
+    if (!keepOwner || owner !== keepOwner) deletedReportRunsByOwner.delete(owner)
   }
   const shouldDrop = (query: { queryKey: readonly unknown[] }) => !keepOwner || query.queryKey[1] !== keepOwner
   client.removeQueries({ queryKey: WORKSPACE_QUERY_ROOT, predicate: shouldDrop })
@@ -367,21 +442,42 @@ export function writeUsageCache(store: CacheStore | undefined, owner: string, us
 // Conversation content cache (LRU in localStorage, strips in-flight running runs)
 // ---------------------------------------------------------------------------
 
-export const CONVERSATION_CACHE_MAX_ENTRIES = 5
-export const CONVERSATION_CACHE_MAX_BYTES = 200_000
+export const CONVERSATION_CACHE_MAX_ENTRIES = 3
+export const CONVERSATION_CACHE_MAX_BYTES = 120_000
 
 const isCachedConversation = (value: unknown): value is Conversation => {
   const c = value as Conversation | null | undefined
   return Boolean(c && typeof c.id === 'string' && typeof c.updatedAt === 'number' && Array.isArray(c.messages))
 }
 
+function stripDeletedReportMessages(
+  messages: Conversation['messages'],
+  dropReportIds: ReadonlySet<string>,
+  dropRunIds?: ReadonlySet<string>,
+): Conversation['messages'] {
+  return messages.filter((m) => {
+    if (m.role === 'report') {
+      if (m.deleted) return false
+      if (m.reportId && dropReportIds.has(m.reportId)) return false
+      if (dropRunIds && m.runId && dropRunIds.has(m.runId)) return false
+    }
+    if (m.role === 'ai' && m.type === 'followup' && dropReportIds.has(m.reportId)) return false
+    return true
+  })
+}
+
+const EMPTY_SET: ReadonlySet<string> = new Set()
+
 /**
- * Prepares a conversation for browser persistence: strips any in-flight `running` messages so a
- * reload never shows a stale spinner/queue state or tries to resume a run that already ended.
+ * Prepares a conversation for browser persistence: strips any in-flight `running` messages (so a
+ * reload never shows a stale spinner/queue state) and any reports already known to be deleted.
  */
-export function sanitizeConversationForCache(conversation: Conversation): Conversation | null {
+export function sanitizeConversationForCache(conversation: Conversation, owner = ''): Conversation | null {
   if (conversation.demo || conversation.remote) return null
-  const messages = conversation.messages.filter((m) => !(isRunMessage(m) && m.status === 'running'))
+  const deleted = (owner ? deletedReportsByOwner.get(owner) : undefined) ?? EMPTY_SET
+  const deletedRuns = (owner ? deletedReportRunsByOwner.get(owner) : undefined) ?? EMPTY_SET
+  let messages = conversation.messages.filter((m) => !(isRunMessage(m) && m.status === 'running'))
+  messages = stripDeletedReportMessages(messages, deleted, deletedRuns)
   if (messages.length === 0) return null
   return {
     id: conversation.id,
@@ -393,7 +489,12 @@ export function sanitizeConversationForCache(conversation: Conversation): Conver
 }
 
 export function readConversationCache(store: CacheStore | undefined, owner: string, id: string): Conversation | undefined {
-  return readAccountLruCache(store, CONVERSATIONS_CACHE_KEY, owner, id, isCachedConversation)?.data
+  const cached = readAccountLruCache(store, CONVERSATIONS_CACHE_KEY, owner, id, isCachedConversation)?.data
+  if (!cached) return undefined
+  const deleted = deletedReportsByOwner.get(owner) ?? EMPTY_SET
+  const deletedRuns = deletedReportRunsByOwner.get(owner) ?? EMPTY_SET
+  const messages = stripDeletedReportMessages(cached.messages, deleted, deletedRuns)
+  return messages.length > 0 ? { ...cached, messages } : undefined
 }
 
 export function writeConversationCache(
@@ -402,7 +503,7 @@ export function writeConversationCache(
   conversation: Conversation,
   canWrite?: () => boolean,
 ): boolean {
-  const clean = sanitizeConversationForCache(conversation)
+  const clean = sanitizeConversationForCache(conversation, owner)
   if (!clean) return false
   return writeAccountLruCache(store, CONVERSATIONS_CACHE_KEY, owner, clean.id, clean, {
     maxEntries: CONVERSATION_CACHE_MAX_ENTRIES,
@@ -413,6 +514,45 @@ export function writeConversationCache(
 
 export function deleteConversationCache(store: CacheStore | undefined, owner: string, id: string): void {
   deleteAccountLruEntry(store, CONVERSATIONS_CACHE_KEY, owner, id)
+}
+
+/**
+ * Removes messages referencing deleted reports (by `reportId` or `runId`) from every cached
+ * conversation of `owner` in localStorage, so refreshing that chat never flashes a deleted report.
+ */
+export function removeReportsFromConversationCache(
+  store: CacheStore | undefined,
+  owner: string,
+  reportIds: readonly string[],
+  runIds: readonly string[] = [],
+  canWrite?: () => boolean,
+): void {
+  if (!store || !owner || (reportIds.length === 0 && runIds.length === 0)) return
+  try {
+    if (canWrite && !canWrite()) return
+    const raw = store.getItem(CONVERSATIONS_CACHE_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw) as StoredLru<Conversation>
+    if (!parsed || parsed.owner !== owner || !parsed.entries) return
+    const dropReports = new Set(reportIds.filter(Boolean))
+    const dropRuns = new Set(runIds.filter(Boolean))
+    let changed = false
+    for (const key of Object.keys(parsed.entries)) {
+      const entry = parsed.entries[key]
+      if (!entry?.data || !Array.isArray(entry.data.messages)) continue
+      const filtered = stripDeletedReportMessages(entry.data.messages, dropReports, dropRuns)
+      if (filtered.length !== entry.data.messages.length) {
+        changed = true
+        if (filtered.length === 0) delete parsed.entries[key]
+        else parsed.entries[key] = { ...entry, data: { ...entry.data, messages: filtered } }
+      }
+    }
+    if (!changed) return
+    if (Object.keys(parsed.entries).length === 0) store.removeItem(CONVERSATIONS_CACHE_KEY)
+    else store.setItem(CONVERSATIONS_CACHE_KEY, JSON.stringify(parsed))
+  } catch {
+    safeRemove(store, CONVERSATIONS_CACHE_KEY)
+  }
 }
 
 export function renameConversationCache(
@@ -427,17 +567,17 @@ export function renameConversationCache(
   writeConversationCache(store, owner, { ...existing, title }, canWrite)
 }
 
-/** Standard size & entry caps for workspace LRU caches. */
+/** Standard size & entry caps for workspace LRU caches (bounded well within WORKSPACE_CACHE_TOTAL_MAX_BYTES). */
 export const CACHE_LIMITS = {
-  reportsListMaxBytes: 100_000,
-  reportDetailsMaxEntries: 5,
-  reportDetailsMaxBytes: 200_000,
-  monitorsListMaxBytes: 100_000,
-  monitorDetailsMaxEntries: 10,
-  monitorDetailsMaxBytes: 50_000,
-  monitorRunsMaxEntries: 10,
-  monitorRunsMaxBytes: 100_000,
-  monitorRunDetailsMaxEntries: 5,
-  monitorRunDetailsMaxBytes: 200_000,
+  reportsListMaxBytes: 60_000,
+  reportDetailsMaxEntries: 3,
+  reportDetailsMaxBytes: 120_000,
+  monitorsListMaxBytes: 50_000,
+  monitorDetailsMaxEntries: 5,
+  monitorDetailsMaxBytes: 30_000,
+  monitorRunsMaxEntries: 5,
+  monitorRunsMaxBytes: 50_000,
+  monitorRunDetailsMaxEntries: 3,
+  monitorRunDetailsMaxBytes: 120_000,
   feishuBindingMaxBytes: 16_000,
 } as const

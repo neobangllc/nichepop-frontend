@@ -21,6 +21,7 @@ import {
   isReportDeleted,
   markReportsDeleted,
   readAccountLruCache,
+  removeReportsFromConversationCache,
   workspaceKeys,
   writeAccountLruCache,
 } from "@/lib/data/workspace-cache"
@@ -37,9 +38,15 @@ const NO_MARKS: Record<string, ItemState | ""> = {}
  * Removes deleted reports from TanStack Query and browser caches for `owner` / `userId`,
  * cancels any in-flight list/detail reads that might write them back, and invalidates the list.
  */
-export function forgetReportsFromCache(client: QueryClient, owner: string, userId: string, ids: string[]) {
+export function forgetReportsFromCache(
+  client: QueryClient,
+  owner: string,
+  userId: string,
+  ids: string[],
+  runIds: string[] = [],
+) {
   if (!owner || ids.length === 0) return
-  markReportsDeleted(owner, ids)
+  markReportsDeleted(owner, ids, runIds)
   const drop = new Set(ids)
   void client.cancelQueries({ queryKey: workspaceKeys.reportsAll(owner) })
   client.setQueriesData<ReportRow[]>(
@@ -73,6 +80,8 @@ export function forgetReportsFromCache(client: QueryClient, owner: string, userI
         const id = key.slice(0, key.lastIndexOf(":"))
         return drop.has(id)
       })
+      // Also strip deleted report bodies/follow-ups from cached conversations so reloading that chat never shows them.
+      removeReportsFromConversationCache(store, userId, ids, runIds, canWrite)
     }
   }
   void client.invalidateQueries({ queryKey: workspaceKeys.reportsAll(owner) })
@@ -104,6 +113,10 @@ export function useReport(id: string) {
         const isGenerating = Boolean(data && data.kind !== "daily" && data.oneOff.status === "generating")
         if (!data || isGenerating || isReportDeleted(owner, id)) {
           deleteAccountLruEntry(browserStorage(), REPORT_DETAILS_CACHE_KEY, userId, itemKey)
+          if (!data) {
+            markReportsDeleted(owner, [id])
+            removeReportsFromConversationCache(browserStorage(), userId, [id], [], canWrite)
+          }
           return
         }
         writeAccountLruCache(browserStorage(), REPORT_DETAILS_CACHE_KEY, userId, itemKey, data, {
@@ -240,10 +253,11 @@ export function useReportHistory() {
   const forget = useCallback(
     (ids: string[]) => {
       if (ids.length === 0) return
+      const runIds = all.filter((r) => ids.includes(r.id) && r.run_id).map((r) => r.run_id!)
       setRemoved((previous) => new Set([...previous, ...ids]))
-      forgetReportsFromCache(client, owner, userId, ids)
+      forgetReportsFromCache(client, owner, userId, ids, runIds)
     },
-    [client, owner, userId],
+    [all, client, owner, userId],
   )
 
   return { ...first, reports, exhausted, loadMore, loadingMore, moreError, forget }

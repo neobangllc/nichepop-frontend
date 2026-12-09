@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import {
+  CACHE_LIMITS,
+  CONVERSATION_CACHE_MAX_BYTES,
+  CONVERSATION_CACHE_MAX_ENTRIES,
+  WORKSPACE_CACHE_TOTAL_MAX_BYTES,
   deleteAccountLruEntriesWhere,
   deleteAccountLruEntry,
   deleteConversationCache,
@@ -13,8 +17,10 @@ import {
   readAccountLruCache,
   readConversationCache,
   readUsageCache,
+  removeReportsFromConversationCache,
   renameConversationCache,
   sanitizeConversationForCache,
+  workspaceCacheUsedBytes,
   workspaceKeys,
   writeAccountCache,
   writeAccountLruCache,
@@ -390,4 +396,118 @@ test("renaming a cached conversation updates its stored title and deleting remov
 
   deleteConversationCache(store, A, "conv-rename");
   assert.equal(readConversationCache(store, A, "conv-rename"), undefined);
+});
+
+test("deleting a report strips its report body and follow-up from cached conversations in localStorage", () => {
+  const store = new MemoryStorage();
+  const conv: Conversation = {
+    id: "conv-with-report",
+    title: "SaaS ideas",
+    updatedAt: 2000,
+    remote: false,
+    messages: [
+      { id: "m1", role: "user", text: "Analyze SaaS market" },
+      { id: "m2", role: "ai", type: "text", text: "Here is a summary.", sources: [], steps: [], notices: [], points: 2, refunded: 0, status: "done" },
+      {
+        id: "m3",
+        role: "report",
+        kind: "market",
+        subject: "SaaS",
+        reportId: "rep-del-1",
+        runId: "run-del-1",
+        report: { id: "rep-del-1", kind: "market", query: "SaaS" } as never,
+        steps: [],
+        notices: [],
+        points: 20,
+        refunded: 0,
+        status: "done",
+      },
+      { id: "m4", role: "ai", type: "followup", kind: "market", reportId: "rep-del-1", followUps: ["Next?"] },
+      {
+        id: "m5",
+        role: "report",
+        kind: "product",
+        subject: "Other",
+        reportId: "rep-keep-2",
+        runId: "run-keep-2",
+        report: { id: "rep-keep-2", kind: "product", query: "Other" } as never,
+        steps: [],
+        notices: [],
+        points: 20,
+        refunded: 0,
+        status: "done",
+      },
+    ],
+  };
+
+  assert.equal(writeConversationCache(store, A, conv), true);
+  // Deleting rep-del-1 removes m3 (report) and m4 (followup), keeping m1, m2, and unrelated m5.
+  removeReportsFromConversationCache(store, A, ["rep-del-1"]);
+  const after = readConversationCache(store, A, "conv-with-report");
+  assert.ok(after);
+  assert.deepEqual(after.messages.map((m) => m.id), ["m1", "m2", "m5"]);
+
+  // Deleting by runId also strips the matching report message.
+  removeReportsFromConversationCache(store, A, [], ["run-keep-2"]);
+  const afterRunDel = readConversationCache(store, A, "conv-with-report");
+  assert.deepEqual(afterRunDel?.messages.map((m) => m.id), ["m1", "m2"]);
+
+  // Marked-deleted reports are also stripped on read/sanitize so late writes cannot resurrect them.
+  markReportsDeleted(A, ["rep-del-1"]);
+  const sanitized = sanitizeConversationForCache(conv, A);
+  assert.deepEqual(sanitized?.messages.map((m) => m.id), ["m1", "m2", "m5"]);
+
+  // A generating report deleted in-session (marked deleted: true or tracked by runId without reportId) is never cached.
+  const withDeletedGenerating: Conversation = {
+    id: "conv-gen-del",
+    updatedAt: 200,
+    remote: false,
+    messages: [
+      { id: "g1", role: "user", text: "gen report" },
+      { id: "g2", role: "report", kind: "product", subject: "A", status: "canceled", deleted: true, runId: "run-gen-1", steps: [], notices: [], points: 0, refunded: 0 },
+      { id: "g3", role: "report", kind: "market", subject: "B", status: "canceled", runId: "run-gen-2", steps: [], notices: [], points: 0, refunded: 0 },
+    ],
+  };
+  markReportsDeleted(A, ["rep-gen-2"], ["run-gen-2"]);
+  const sanitizedGen = sanitizeConversationForCache(withDeletedGenerating, A);
+  assert.deepEqual(sanitizedGen?.messages.map((m) => m.id), ["g1"]);
+
+  // Clean up deletedReportsByOwner for A.
+  forgetWorkspaceCaches(newClient(), store, B);
+});
+
+test("workspace cache enforces total byte budget and evicts detail caches instead of crowding out critical storage", () => {
+  const store = new MemoryStorage();
+  // Critical non-cache key (e.g., pending report) must never be touched by workspace cache eviction.
+  store.setItem("myapp_pending_report", JSON.stringify({ request_id: "req-1" }));
+
+  // Fill detail cache near a tight test budget (500 bytes).
+  assert.equal(
+    writeAccountLruCache(store, REPORT_DETAILS_CACHE_KEY, A, "r1:zh", { body: "x".repeat(250) }, { maxEntries: 3, totalBudgetBytes: 500 }),
+    true,
+  );
+  assert.ok(store.getItem(REPORT_DETAILS_CACHE_KEY));
+
+  // Writing a higher-priority list cache that would exceed the 500-byte total budget evicts REPORT_DETAILS_CACHE_KEY first.
+  assert.equal(
+    writeAccountLruCache(store, REPORTS_LIST_CACHE_KEY, A, "zh", [{ id: "r2", subject: "y".repeat(200) }], { maxEntries: 2, totalBudgetBytes: 500 }),
+    true,
+  );
+  assert.equal(store.getItem(REPORT_DETAILS_CACHE_KEY), null);
+  assert.ok(store.getItem(REPORTS_LIST_CACHE_KEY));
+  assert.ok(workspaceCacheUsedBytes(store) <= 500);
+  assert.ok(store.getItem("myapp_pending_report"), "critical pending report record stays intact");
+
+  // Default caps stay safely below WORKSPACE_CACHE_TOTAL_MAX_BYTES (~1.5 MB).
+  const worstCaseBytes =
+    CACHE_LIMITS.reportsListMaxBytes * 2 +
+    CACHE_LIMITS.reportDetailsMaxEntries * CACHE_LIMITS.reportDetailsMaxBytes +
+    CACHE_LIMITS.monitorsListMaxBytes * 2 +
+    CACHE_LIMITS.monitorDetailsMaxEntries * CACHE_LIMITS.monitorDetailsMaxBytes +
+    CACHE_LIMITS.monitorRunsMaxEntries * CACHE_LIMITS.monitorRunsMaxBytes +
+    CACHE_LIMITS.monitorRunDetailsMaxEntries * CACHE_LIMITS.monitorRunDetailsMaxBytes +
+    CONVERSATION_CACHE_MAX_ENTRIES * CONVERSATION_CACHE_MAX_BYTES +
+    CACHE_LIMITS.feishuBindingMaxBytes +
+    16_000;
+  assert.ok(worstCaseBytes <= WORKSPACE_CACHE_TOTAL_MAX_BYTES + 300_000, `worstCaseBytes=${worstCaseBytes}`);
 });

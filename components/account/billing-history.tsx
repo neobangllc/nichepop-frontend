@@ -62,6 +62,8 @@ export function BillingHistory({ token, revision = 0, invoicesEnabled = true, un
     }
     return initialHistory()
   })
+  // Payment-attention banner & portal button must wait for a live invoice response on this visit, never cached Stripe status.
+  const [freshInvoices, setFreshInvoices] = useState(false)
   const snapshot = useRef(state)
   useEffect(() => {
     snapshot.current = state
@@ -84,6 +86,9 @@ export function BillingHistory({ token, revision = 0, invoicesEnabled = true, un
     ])
     if (generation.current !== request || readSession()?.token !== owner) return
     busy.current = false
+    if (invoicePage && invoices.status === "fulfilled" && invoices.value !== null) {
+      setFreshInvoices(true)
+    }
     setState((previous) => {
       const base = previous.owner === owner ? previous : initialHistory()
       const showFailure = (error: unknown) => !background || !describeRequestFailure(error, "Payments").retryable
@@ -130,7 +135,8 @@ export function BillingHistory({ token, revision = 0, invoicesEnabled = true, un
   const loadMore = () => void load(token, generation.current, history.nextPurchasePage, history.nextInvoicePage)
   const moneyLocale = locale === "zh" ? "zh-CN" : "en-US"
   // The invoice API reports what was paid (go-modules#46): an unpaid invoice would read $0.00.
-  const hasUnpaid = rows.some((row) => row.invoice && invoiceAmountState(row.invoice) === "unpaid")
+  // Never surface the unpaid-invoice notice or payment-portal CTA from cached invoice state.
+  const hasUnpaid = freshInvoices && rows.some((row) => row.invoice && invoiceAmountState(row.invoice) === "unpaid")
 
   function amount(row: (typeof rows)[number]) {
     if (row.purchase) return formatBillingAmount(row.purchase.amount, row.purchase.currency, moneyLocale)

@@ -180,15 +180,14 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
       // A deleted conversation stays deleted: a late event, error or queue read of its run is dropped.
       if (deleted.current.has(id)) return
       setCustom((prev) => {
-        const cached = !DEMO_MODE && owner ? readConversationCache(browserStorage(), owner, id) : undefined
-        const base = prev.find((c) => c.id === id) ?? cached ?? seeds.find((c) => c.id === id) ?? { id, messages: [], updatedAt: Date.now() }
+        const base = prev.find((c) => c.id === id) ?? seeds.find((c) => c.id === id) ?? { id, messages: [], updatedAt: Date.now() }
         const next: Conversation = { ...base, demo: false, remote: false, messages: update(base.messages), updatedAt: Date.now() }
         const list = [next, ...prev.filter((c) => c.id !== id)]
         persist(list)
         return list
       })
     },
-    [owner, seeds, persist],
+    [seeds, persist],
   )
 
   const openConversation = useCallback(
