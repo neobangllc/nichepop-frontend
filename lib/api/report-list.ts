@@ -305,3 +305,19 @@ export function getAnyReport(id: string, locale: Locale = 'en'): Promise<AnyRepo
     },
   )
 }
+
+/**
+ * The conversation to ask AI about a report in (`POST /reports/:id/conversation`): the one it was
+ * written in while that is still there; once it was deleted (or there never was one) and the report is
+ * ready, a new conversation named after the report's subject, holding the report so the reader can ask
+ * about it at once. Asking again returns the same conversation, and creating it charges nothing. A
+ * report that is not ready and has no conversation any more is refused with 409 `REPORT_NOT_READY`.
+ * An older backend has no such address (404): lib/data/ask-about-report.ts falls back to the
+ * report's own `conversation_id`.
+ */
+export function conversationForReport(id: string): Promise<{ conversation_id: string }> {
+  return demoOr(
+    () => ({ conversation_id: 'demo' }),
+    () => apiClient.post<{ conversation_id: string }>(`/reports/${segment(id)}/conversation`),
+  )
+}

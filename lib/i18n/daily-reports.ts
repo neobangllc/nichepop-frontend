@@ -97,7 +97,9 @@ export const dailyReportsEn = {
     queuedText: (position: number) =>
       `${position <= 1 ? 'Queued — first in line.' : `Queued — about ${position - 1} ahead of it.`} Other replies and reports are being written right now (some may be your own); it starts by itself when a slot frees up, after any of your own still being written. Nothing is charged while it waits.`,
     failedText: 'This report could not be generated. Nothing was charged.',
-    openChat: 'Continue in Ask AI',
+    openChat: 'Ask AI',
+    openChatNotReady: 'This report did not come out, so there is nothing to ask about. You can generate it again.',
+    openChatFailed: 'Could not open Ask AI for this report. Please try again.',
     emptyTitle: 'No reports yet',
     emptyText: 'Make a report on a product or a market, or ask AI first when you are not sure what you need. Every report is saved here.',
     select: 'Select',
@@ -142,7 +144,7 @@ export const dailyReportsEn = {
     },
     subject: { product: 'Product', market: 'Market' },
     hint: { product: 'Its website or its name.', market: 'Describe the market in one sentence.' },
-    placeholder: { product: 'e.g. raycast.com or Raycast', market: 'e.g. AI video generators for small online shops' },
+    placeholder: { product: 'e.g. raycast.com, Raycast or obsidian', market: 'e.g. AI video generators for small online shops' },
     price: (n: number) => `${n} points`,
     noChargeOnFail: 'nothing if it fails',
     balance: (n: number) => `${n} points left`,
@@ -154,7 +156,7 @@ export const dailyReportsEn = {
       empty: { product: 'Enter the product’s website or name.', market: 'Describe the market in a sentence.' },
       long: 'Keep it under 200 characters.',
       INVALID: {
-        product: 'This does not look like a product. Enter its website (raycast.com) or its name with a capital letter (Raycast).',
+        product: 'This product name cannot be used. Enter its website (raycast.com) or its name (Raycast, obsidian), up to 200 characters.',
         market: 'This cannot be used as a market. Describe it in a sentence.',
       },
       INSUFFICIENT_CREDITS: (need: number, balance: number, held = 0) =>
@@ -343,7 +345,9 @@ export const dailyReportsZh: DailyReportsDictionary = {
     queued: '排队中',
     queuedText: (position: number) => `${position <= 1 ? '排队中，排在最前面。' : `排队中，前面大约还有 ${position - 1} 个。`}前面还有回答和报告在生成（可能也有你自己的），空出位置后会自动开始；你自己还有回答或报告在生成时，会在它们之后开始。排队不扣点。`,
     failedText: '这份报告没有生成成功，没有扣点。',
-    openChat: '在问 AI 里继续追问',
+    openChat: '问 AI',
+    openChatNotReady: '这份报告没有生成成功，可以重新生成。',
+    openChatFailed: '没能打开这份报告的问 AI，请再试一次。',
     emptyTitle: '还没有报告',
     emptyText: '直接新建一份产品或赛道报告；还不确定要什么，可以先问 AI。生成的报告都会存到这里。',
     select: '选择',
@@ -388,7 +392,7 @@ export const dailyReportsZh: DailyReportsDictionary = {
     },
     subject: { product: '产品', market: '赛道' },
     hint: { product: '填网址或产品名。', market: '用一句话描述这个赛道。' },
-    placeholder: { product: '例如 raycast.com 或 Raycast', market: '例如 面向小网店的 AI 视频生成工具' },
+    placeholder: { product: '例如 raycast.com、Raycast 或 obsidian', market: '例如 面向小网店的 AI 视频生成工具' },
     price: (n: number) => `${n} 点`,
     noChargeOnFail: '失败不扣点',
     balance: (n: number) => `剩余 ${n} 点`,
@@ -400,7 +404,7 @@ export const dailyReportsZh: DailyReportsDictionary = {
       empty: { product: '请填产品的网址或名字。', market: '请用一句话描述这个赛道。' },
       long: '不能超过 200 个字。',
       INVALID: {
-        product: '这看起来不是一个产品。请填网址（如 raycast.com），或首字母大写的产品名（如 Raycast）。',
+        product: '这个产品名没法用。请填网址（如 raycast.com）或产品名（如 Raycast、obsidian），不超过 200 个字。',
         market: '这个描述没法用来做赛道报告，换一句话描述试试。',
       },
       INSUFFICIENT_CREDITS: (need: number, balance: number, held = 0) =>

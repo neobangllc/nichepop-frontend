@@ -9,6 +9,7 @@ import { deleteConversation, getConversation, listConversations, listMessages, r
 import { getReport } from "@/lib/api/reports"
 import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversations, markReportsDeleted, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
 import { changeListFirst, CHAT_LIST_ROOT, chatListKey, chatListQueryOptions, forgetChatLists, removeAfterServer, removeFromList, renameInList, summariesFromPage, withoutDeleted, writeChatListCache, type ChatSummary } from "@/lib/data/chat-list"
+import { cachedReportRows, dropConversationReports, liveReportsOf, type LiveReport } from "@/lib/data/ask-about-report"
 import { loadSavedConversation, sameAccountAs } from "@/lib/data/open-conversation"
 import { RunFollowers, type RunKind } from "@/lib/data/run-followers"
 import {
@@ -41,11 +42,13 @@ interface ChatStore {
   /**
    * Deletes a conversation: on the account for a real build, in this browser for a demo. One still
    * answering or waiting for a slot is deleted too: the backend stops its reply run first (backend
-   * #156/#190; an older one refuses with 409 BUSY), while any generating/queued reports started from
-   * it continue independently and remain in the Reports list. It leaves the list at once and comes
+   * #156/#190; an older one refuses with 409 BUSY). Its reports still being written or waiting for a
+   * slot are stopped and deleted with it, charging nothing (owner's rule 2026-12-09: a report not done
+   * yet belongs to its conversation); ready and failed ones stay. It leaves the list at once and comes
    * back when the account refuses (this rejects then); with `waitForServer` (the one being read, or
    * one still running) it stays until the account has deleted it. Once deleted, its reply streams are
-   * closed and nothing they or a list read late bring writes it back.
+   * and report streams are closed, its unfinished reports leave the Reports list (no more polling), and
+   * nothing they or a list read late bring writes it back.
    */
   removeConversation: (id: string, options?: { waitForServer?: boolean }) => Promise<void>
   /** Gives a conversation a name; an empty one goes back to its first question. Shown at once; when the account refuses, the old name comes back and this rejects. */
@@ -55,6 +58,11 @@ interface ChatStore {
    * in the chats this visit holds say they were deleted, and one still running stops showing as such.
    */
   forgetReports: (reports: readonly { id: string; runId?: string }[]) => void
+  /**
+   * The reports of a conversation this visit knows are still being written or waiting for a slot (its
+   * running report cards, and `generating` rows of the Reports list naming it): deleting it stops them.
+   */
+  liveReports: (id: string) => LiveReport[]
   /** Fetches a saved conversation's messages the first time it is opened. Rejects when it cannot be read. */
   openConversation: (id: string) => Promise<void>
   /** Returns this account's browser-cached snapshot of a saved conversation (completed messages only) while fresh messages load. */
@@ -255,12 +263,14 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
           setRemoving((prev) => prev.filter((c) => c !== id))
         }
       }
-      // Deleted: the backend stops only this conversation's reply runs (reports keep running on their
-      // own and stay in the Reports list), so only reply readings are closed here and nothing brings the
-      // deleted conversation back.
+      // Deleted: the backend stopped its replies and its reports not done yet (and deleted those
+      // reports, charging nothing), so every reading of it is closed, those reports leave the Reports
+      // list, and nothing brings the deleted conversation back.
       deleted.current.add(id)
-      // A reply run it stopped may have held points: the balance is read again.
-      if (runs.current.drop(id, "reply") && !DEMO_MODE) void refresh()
+      const messages = customRef.current.find((c) => c.id === id)?.messages ?? []
+      const droppedReports = DEMO_MODE ? [] : dropConversationReports(client, owner, id, messages)
+      // A run it stopped may have held points: the balance is read again.
+      if ((runs.current.drop(id) || droppedReports.length > 0) && !DEMO_MODE) void refresh()
       if (!DEMO_MODE) setGone((prev) => (prev.includes(id) ? prev : [...prev, id]))
       if (!DEMO_MODE && owner) deleteConversationCache(browserStorage(), owner, id)
       setCustom((prev) => {
@@ -306,6 +316,11 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
   )
 
   const spend = useCallback((points: number) => setSpent((value) => value + points), [])
+
+  const liveReports = useCallback(
+    (id: string) => liveReportsOf(id, customRef.current.find((c) => c.id === id)?.messages ?? [], DEMO_MODE ? [] : cachedReportRows(client, owner)),
+    [client, owner],
+  )
 
   const forgetReports = useCallback(
     (reports: readonly { id: string; runId?: string }[]) => {
@@ -408,8 +423,8 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
   }, [custom, listed, seeds, removed, removing])
 
   const value = useMemo(
-    () => ({ conversations, updateConversation, removeConversation, renameConversation, forgetReports, openConversation, peekCachedConversation, loadingHistory, spent, spend, followRun, isFollowing }),
-    [conversations, updateConversation, removeConversation, renameConversation, forgetReports, openConversation, peekCachedConversation, loadingHistory, spent, spend, followRun, isFollowing],
+    () => ({ conversations, updateConversation, removeConversation, renameConversation, forgetReports, liveReports, openConversation, peekCachedConversation, loadingHistory, spent, spend, followRun, isFollowing }),
+    [conversations, updateConversation, removeConversation, renameConversation, forgetReports, liveReports, openConversation, peekCachedConversation, loadingHistory, spent, spend, followRun, isFollowing],
   )
   return <ChatStoreContext.Provider value={value}>{children}</ChatStoreContext.Provider>
 }

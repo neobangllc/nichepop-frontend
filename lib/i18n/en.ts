@@ -920,7 +920,7 @@ export const en = {
     deleteRestored: 'Could not delete it, so it is back in the list. Please try again.',
     deleteTextRunning: (title: string) => `“${title}” is still writing a reply. Deleting it stops the reply and deletes the chat for good.`,
     deleteTextQueued: (title: string) => `“${title}” has a reply waiting in the queue. Deleting it cancels the queued reply and deletes the chat for good.`,
-    deleteReportContinues: 'Any generating or queued report from this chat will keep running and stay in Reports (credits are still charged as usual).',
+    deleteStopsReports: 'It has a report still being generated or waiting in the queue. Deleting the chat stops that report too and deletes it, and nothing is charged for it. Finished reports stay in Reports.',
     deleteBusy: 'This chat is still writing, so it was not deleted. Open it and stop the reply first, then delete it.',
     deleteBusyRestored: 'Still writing, so it was not deleted and is back in the list. Stop the reply first, then delete it.',
     renameFailed: 'Could not rename it, so the old name is back. Please try again.',

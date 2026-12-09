@@ -6,8 +6,10 @@ import { X } from "lucide-react"
 import { useT } from "@/components/i18n/locale-provider"
 import { PricingModal } from "@/components/pricing-modal"
 import { useAccount } from "@/hooks/use-account"
+import { useQueryClient } from "@tanstack/react-query"
 import { useReportHistory } from "@/hooks/use-daily-reports"
 import { createReport } from "@/lib/api/report-list"
+import { refreshChatList } from "@/lib/data/ask-about-report"
 import { DEMO_MODE } from "@/lib/demo"
 import { usePoll } from "@/hooks/use-report-monitors"
 import {
@@ -48,6 +50,7 @@ function History() {
   const signedIn = DEMO_MODE || isAuthenticated
   const userId = DEMO_MODE ? "demo" : (user?.id ?? "")
   const history = useReportHistory()
+  const client = useQueryClient()
   // The dialog is mounted fresh each time it opens (`opened` is its key), so it starts from its draft.
   const [dialog, setDialog] = useState<{ opened: number; draft?: NewReportDraft } | null>(null)
   const [pricing, setPricing] = useState(false)
@@ -81,6 +84,8 @@ function History() {
       () => {
         clearPending(PENDING_REPORT_KEY, pending.request_id)
         setResend(null)
+        // Written in a new conversation: Ask AI lists it.
+        void refreshChatList(client)
         return refresh()
       },
       (error) => {
@@ -97,14 +102,18 @@ function History() {
       // It may well have started: look at the list now, not only on the next poll.
       if (outcome.kind === "unsure") void refresh()
     })
-  }, [userId, refresh])
+  }, [userId, refresh, client])
   // Not sure it started: the list is read again until it shows up there (then nothing more needs saying).
   const unsure = resend?.outcome.kind === "unsure"
   const arrived = unsure && listedSince(history.reports, resend, resend.sentAt)
   usePoll(unsure && !arrived, refresh)
 
-  // The new report is listed (as being generated) once the list is read again.
-  const created = useCallback(() => refresh().then(() => undefined), [refresh])
+  // The new report is listed (as being generated) once the list is read again, and the conversation the
+  // backend made for it is listed in Ask AI at once (not only after a reload).
+  const created = useCallback(() => {
+    void refreshChatList(client)
+    return refresh().then(() => undefined)
+  }, [refresh, client])
   const start = () => setDialog({ opened: Date.now() })
   // With no reports, the empty card holds the entries (new report, Ask AI): the header does not repeat them (#57).
   const empty = signedIn && !history.error && !history.loading && history.reports.length === 0

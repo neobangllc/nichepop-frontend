@@ -1,0 +1,162 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { QueryClient } from "@tanstack/react-query";
+import { ApiError } from "../lib/api";
+import type { ReportRow } from "../lib/api/report-list";
+import { newRun, type ChatMessage } from "../lib/data/chat";
+import { chatListKey } from "../lib/data/chat-list";
+import { askAboutReport, cachedReportRows, dropConversationReports, liveReportsOf, readLiveReports, refreshChatList } from "../lib/data/ask-about-report";
+import { workspaceKeys } from "../lib/data/workspace-cache";
+import { getDictionary } from "../lib/i18n";
+
+// Owner's rule (2026-12-09): a report not done yet belongs to its conversation (they stop and are
+// deleted together); a done one stands alone. "Ask AI" on a report opens its conversation, or a new one.
+
+const refusal = (status: number, data: unknown) => new ApiError("refused", status, status, data);
+
+test("Ask AI: the conversation the backend returns is opened; a different one from the report's is new", async () => {
+  const asked: string[] = [];
+  const open = async (id: string) => {
+    asked.push(id);
+    return { conversation_id: "conv_new" };
+  };
+  assert.deepEqual(await askAboutReport({ id: "rpt_1", conversation_id: "conv_gone" }, open), { kind: "open", conversationId: "conv_new", created: true });
+  assert.deepEqual(await askAboutReport({ id: "rpt_1" }, open), { kind: "open", conversationId: "conv_new", created: true });
+  assert.deepEqual(asked, ["rpt_1", "rpt_1"]);
+  // Its own conversation is still there: returned as it is, nothing new.
+  assert.deepEqual(await askAboutReport({ id: "rpt_2", conversation_id: "conv_2" }, async () => ({ conversation_id: "conv_2" })), { kind: "open", conversationId: "conv_2", created: false });
+});
+
+test("Ask AI: 409 REPORT_NOT_READY says the report did not come out (it can be generated again)", async () => {
+  const outcome = await askAboutReport({ id: "rpt_failed", conversation_id: "conv_gone" }, async () => {
+    throw refusal(409, { code: "REPORT_NOT_READY" });
+  });
+  assert.deepEqual(outcome, { kind: "notReady" });
+  for (const locale of ["zh", "en"] as const) {
+    const t = getDictionary(locale).dailyReports.list;
+    assert.match(t.openChatNotReady, locale === "zh" ? /没有生成成功，可以重新生成/ : /did not come out.*generate it again/i);
+    assert.equal(t.openChat, locale === "zh" ? "问 AI" : "Ask AI");
+  }
+});
+
+test("Ask AI on an older backend (404, no such address): the report's own conversation opens as before", async () => {
+  const notFound = async () => {
+    throw refusal(404, null);
+  };
+  assert.deepEqual(await askAboutReport({ id: "rpt_1", conversation_id: "conv_1" }, notFound), { kind: "open", conversationId: "conv_1", created: false });
+  // Nothing to fall back to: an error to show.
+  assert.equal((await askAboutReport({ id: "rpt_1" }, notFound)).kind, "error");
+});
+
+test("Ask AI: any other refusal is an error, never a navigation", async () => {
+  for (const error of [refusal(500, null), refusal(403, { code: "FORBIDDEN" }), new Error("offline"), refusal(409, { code: "BUSY" })]) {
+    const outcome = await askAboutReport({ id: "rpt_1", conversation_id: "conv_1" }, async () => {
+      throw error;
+    });
+    assert.equal(outcome.kind, "error");
+  }
+  // An empty answer falls back to the report's conversation when it has one.
+  assert.deepEqual(await askAboutReport({ id: "rpt_1", conversation_id: "conv_1" }, async () => ({ conversation_id: "" })), { kind: "open", conversationId: "conv_1", created: false });
+});
+
+const row = (over: Partial<ReportRow>): ReportRow => ({ id: "rpt", kind: "product", status: "ready", created_at: "2026-12-09T00:00:00Z", ...over });
+
+test("a conversation's live reports: running report cards and generating Reports rows naming it, deduplicated", () => {
+  const messages: ChatMessage[] = [
+    { id: "m1", role: "report", kind: "product", subject: "a", runId: "run_a", ...newRun() },
+    { id: "m2", role: "report", kind: "market", subject: "b", reportId: "rpt_b", runId: "run_b", ...newRun(), status: "done" },
+    { id: "m3", role: "report", kind: "market", subject: "c", reportId: "rpt_c", runId: "run_c", ...newRun(), deleted: true },
+    { id: "m4", role: "ai", type: "text", text: "", sources: [], ...newRun() },
+  ];
+  const rows = [
+    row({ id: "rpt_a", status: "generating", conversation_id: "conv_1", run_id: "run_a" }),
+    row({ id: "rpt_q", status: "generating", queue_position: 2, conversation_id: "conv_1", run_id: "run_q" }),
+    row({ id: "rpt_ready", status: "ready", conversation_id: "conv_1" }),
+    row({ id: "rpt_failed", status: "failed", conversation_id: "conv_1" }),
+    row({ id: "rpt_other", status: "generating", conversation_id: "conv_2" }),
+  ];
+  assert.deepEqual(liveReportsOf("conv_1", messages, rows), [
+    { id: "rpt_a", runId: "run_a" },
+    { id: "rpt_q", runId: "run_q" },
+  ]);
+  assert.deepEqual(liveReportsOf("conv_3", [], rows), []);
+});
+
+test("an unopened conversation's live reports are read from the latest Reports page; an unreadable list finds none", async () => {
+  const found = await readLiveReports("conv_1", async () => [row({ id: "rpt_a", status: "generating", conversation_id: "conv_1" })]);
+  assert.deepEqual(found.map((r) => r.id), ["rpt_a"]);
+  assert.deepEqual(await readLiveReports("conv_1", async () => { throw new Error("offline"); }), []);
+});
+
+test("deleting a conversation takes its generating reports out of every cached Reports list at once (no more polling), keeps ready and failed ones, and reads the list again", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const owner = "user_1";
+  const rows = [
+    row({ id: "rpt_gen", status: "generating", conversation_id: "conv_1", run_id: "run_gen" }),
+    row({ id: "rpt_ready", status: "ready", conversation_id: "conv_1" }),
+    row({ id: "rpt_failed", status: "failed", conversation_id: "conv_1" }),
+    row({ id: "rpt_else", status: "generating", conversation_id: "conv_2" }),
+  ];
+  client.setQueryData(workspaceKeys.reports(owner, "zh"), rows);
+  client.setQueryData(workspaceKeys.reports(owner, "en"), rows);
+  client.setQueryData(workspaceKeys.report(owner, "rpt_gen", "zh"), { kind: "product" });
+  client.setQueryData(workspaceKeys.report(owner, "rpt_ready", "zh"), { kind: "product" });
+  // Another account's list is never touched.
+  client.setQueryData(workspaceKeys.reports("user_2", "zh"), rows);
+  const invalidated: unknown[] = [];
+  const original = client.invalidateQueries.bind(client);
+  client.invalidateQueries = ((filters?: Parameters<typeof original>[0]) => {
+    invalidated.push(filters?.queryKey);
+    return original(filters);
+  }) as typeof client.invalidateQueries;
+
+  // A card in the open conversation that the list does not have yet (started a moment ago) counts too.
+  const messages: ChatMessage[] = [{ id: "m1", role: "report", kind: "market", subject: "x", reportId: "rpt_card", runId: "run_card", ...newRun() }];
+  const dropped = dropConversationReports(client, owner, "conv_1", messages);
+  assert.deepEqual(dropped.map((r) => r.id).sort(), ["rpt_card", "rpt_gen"]);
+  for (const locale of ["zh", "en"]) {
+    assert.deepEqual(client.getQueryData<ReportRow[]>(workspaceKeys.reports(owner, locale))?.map((r) => r.id), ["rpt_ready", "rpt_failed", "rpt_else"]);
+  }
+  assert.equal(client.getQueryData(workspaceKeys.report(owner, "rpt_gen", "zh")), undefined);
+  assert.notEqual(client.getQueryData(workspaceKeys.report(owner, "rpt_ready", "zh")), undefined);
+  assert.equal(client.getQueryData<ReportRow[]>(workspaceKeys.reports("user_2", "zh"))?.length, 4);
+  assert.deepEqual(invalidated, [workspaceKeys.reportsAll(owner)]);
+  // Nothing more to take out the second time.
+  assert.deepEqual(dropConversationReports(client, owner, "conv_1"), []);
+  // Signed out: nothing happens.
+  assert.deepEqual(dropConversationReports(client, "", "conv_2"), []);
+  assert.equal(cachedReportRows(client, owner).length, 3);
+});
+
+test("a new report or a new conversation for one: the Ask AI chat list is read again", async () => {
+  const client = new QueryClient();
+  client.setQueryData(chatListKey("user_1"), []);
+  await refreshChatList(client);
+  assert.equal(client.getQueryState(chatListKey("user_1"))?.isInvalidated, true);
+});
+
+test("product names are not asked to start with a capital letter any more", () => {
+  for (const locale of ["zh", "en"] as const) {
+    const t = getDictionary(locale).dailyReports.create;
+    assert.doesNotMatch(t.errors.INVALID.product, locale === "zh" ? /首字母大写/ : /capital/i);
+    assert.match(t.placeholder.product, /obsidian/);
+  }
+});
+
+test("the Reports page wires it up: Ask AI asks the backend, new reports and retries refresh the chat list", async () => {
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
+  const history = read("components/daily-reports/report-history.tsx");
+  // Row menu and detail page both go through the same asker; the row's item no longer needs a conversation_id.
+  assert.match(history, /askAboutReport\(report, conversationForReport\)/);
+  assert.match(history, /onAsk=\{\(\) => \{/);
+  assert.match(history, /onClick=\{\(\) => void asker\.ask\(report\)\}/);
+  assert.match(history, /!DEMO_MODE \|\| \(report\.conversation_id && report\.conversation_id !== "demo"\)/);
+  assert.match(history, /t\.list\.openChatNotReady/);
+  // Retrying a failed report writes it in a new conversation: the chat list is read again (row and detail).
+  assert.equal(history.match(/void refreshChatList\(client\)/g)?.length, 3);
+  const pages = read("components/daily-reports/pages.tsx");
+  // A new report from the dialog, and one resent after a reload.
+  assert.equal(pages.match(/void refreshChatList\(client\)/g)?.length, 2);
+});

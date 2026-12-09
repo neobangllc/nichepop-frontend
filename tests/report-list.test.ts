@@ -67,3 +67,21 @@ test("demo: product and market reports and nothing a monitor made, one being wri
   assert.ok(!(await layer.listAllReports({}, "zh")).some((r) => r.id === gone.id));
   assert.equal(await layer.getAnyReport(gone.id, "zh"), null);
 });
+
+test("Ask AI on a report: POST /reports/:id/conversation, the conversation id read from the envelope", async () => {
+  const layer = loadLayer();
+  const calls: { url: string; method: string }[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), method: init?.method ?? "GET" });
+    return new Response(JSON.stringify({ code: 200, msg: "ok", data: { conversation_id: "conv_new" } }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  assert.deepEqual(await layer.conversationForReport("rpt 1"), { conversation_id: "conv_new" });
+  assert.deepEqual(calls, [{ url: "https://api.example.com/api/v1/reports/rpt%201/conversation", method: "POST" }]);
+});
+
+test("Ask AI on a report: 409 REPORT_NOT_READY comes through with its code", async () => {
+  const layer = loadLayer();
+  const { errorCode } = require("../lib/api/client") as typeof import("../lib/api/client");
+  respondWith(409, { code: "REPORT_NOT_READY" });
+  await assert.rejects(layer.conversationForReport("rpt_failed"), (error: unknown) => errorCode(error) === "REPORT_NOT_READY");
+});

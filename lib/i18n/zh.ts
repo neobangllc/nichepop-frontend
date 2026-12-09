@@ -909,7 +909,7 @@ export const zh: Dictionary = {
     deleteRestored: '没删掉，对话已放回列表。请再试一次。',
     deleteTextRunning: (title: string) => `“${title}”还有回答在生成。删除会停止这个回答，并永久删除这个对话。`,
     deleteTextQueued: (title: string) => `“${title}”还有回答在排队。删除会取消排队，并永久删除这个对话。`,
-    deleteReportContinues: '这个对话里正在生成或排队的报告不会停止，会继续完成并保留在报告列表（照常扣点）。',
+    deleteStopsReports: '里面有正在生成的报告，删除会一并停止，不扣点。已经生成好的报告会保留在报告列表。',
     deleteBusy: '这个对话还在生成，没有删除。先打开它停止生成，再删除。',
     deleteBusyRestored: '还在生成，没有删除，对话已放回列表。先停止生成，再删除。',
     renameFailed: '没改成，已换回原来的名字。请再试一次。',

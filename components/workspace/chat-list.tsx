@@ -1,14 +1,17 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import { useLocale, useT } from "@/components/i18n/locale-provider"
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { CalendarClock, Hourglass, Lightbulb, Loader2, Map, MessageSquare, MoreHorizontal, Package, Pencil, Search, Trash2 } from "lucide-react"
-import { useT } from "@/components/i18n/locale-provider"
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { isReplyRunMessage, isRunMessage, type Conversation } from "@/lib/data/chat"
 import { refusedWhileGenerating } from "@/lib/api/client"
+import { listAllReports } from "@/lib/api/report-list"
+import { readLiveReports } from "@/lib/data/ask-about-report"
+import { DEMO_MODE } from "@/lib/demo"
 import { deleteFailureKind, deleteWaitsForServer } from "@/lib/data/chat-list"
 import { cn } from "@/lib/utils"
 import { useChatStore } from "./chat-store"
@@ -64,7 +67,8 @@ type Notice = { id: string; kind: "rename" | "delete" | "deleteBusy" }
  * One conversation, the way chat apps do it: the row is a link, a "more" button appears on hover
  * (always there on the open one and on touch) and opens a menu with Rename and Delete. Renaming
  * edits the name in the row: Enter or clicking away saves, Escape leaves it. Deleting asks in a
- * dialog (stopping any running/queued reply; reports continue independently). When the account
+ * dialog (stopping any running/queued reply, and any report of it still being written or queued,
+ * which is deleted with it and not charged). When the account
  * refuses (including an older backend's 409 BUSY), the dialog or inline `onFailed` says so.
  */
 function ChatRow({
@@ -85,7 +89,8 @@ function ChatRow({
 }) {
   const t = useT()
   const tw = t.workspace
-  const { removeConversation, renameConversation } = useChatStore()
+  const locale = useLocale()
+  const { removeConversation, renameConversation, liveReports } = useChatStore()
   const [renaming, setRenaming] = useState(false)
   const [name, setName] = useState("")
   const [confirming, setConfirming] = useState(false)
@@ -93,11 +98,25 @@ function ChatRow({
   // it refused (`running`: an older backend's 409 BUSY, it is still writing).
   const [busy, setBusy] = useState(false)
   const [refused, setRefused] = useState<"running" | "other" | null>(null)
-  // Deleting a conversation stops only its running/queued replies (backend #156/#190);
-  // generating/queued reports continue on their own and remain in the Reports list.
+  // Deleting a conversation stops its running/queued replies (backend #156/#190) and its reports still
+  // being written or queued, which are deleted with it and not charged (owner's rule 2026-12-09).
   const liveReplies = conversation.messages.filter((m) => isReplyRunMessage(m) && m.status === "running")
   const queuedReply = liveReplies.length > 0 && liveReplies.every((m) => isReplyRunMessage(m) && Boolean(m.queuePosition))
-  const hasLiveReport = conversation.messages.some((m) => m.role === "report" && m.status === "running")
+  // Whether it has such a report, worked out when the dialog opens: what this visit knows (its open
+  // messages, the Reports list it read), else the latest reports are read once to find out.
+  const [liveReport, setLiveReport] = useState(false)
+  const dialogTurn = useRef(0)
+  const openDialog = () => {
+    const turn = ++dialogTurn.current
+    const known = liveReports(conversation.id).length > 0
+    setRefused(null)
+    setLiveReport(known)
+    setConfirming(true)
+    if (known || DEMO_MODE) return
+    void readLiveReports(conversation.id, () => listAllReports({ limit: 30 }, locale)).then((found) => {
+      if (dialogTurn.current === turn && found.length > 0) setLiveReport(true)
+    })
+  }
   const title = conversationTitle(conversation, t.ask.starters, tw.newChat)
   const shape = "flex items-center gap-2 rounded-full py-1.5 pl-3 text-sm"
 
@@ -114,7 +133,8 @@ function ChatRow({
     if (busy) return
     const id = conversation.id
     onFailed(null)
-    if (deleteWaitsForServer(conversation, active ? id : null)) {
+    // One with a report still being written waits too: what the server stopped is then known for sure.
+    if (deleteWaitsForServer(conversation, active ? id : null) || liveReport) {
       // The reader stays where they are until the server has deleted it (an older backend may refuse with 409 BUSY).
       setBusy(true)
       setRefused(null)
@@ -192,10 +212,7 @@ function ChatRow({
               </DropdownMenuItem>
               <DropdownMenuItem
                 className="cursor-pointer text-destructive focus:text-destructive"
-                onSelect={() => {
-                  setRefused(null)
-                  setConfirming(true)
-                }}
+                onSelect={openDialog}
               >
                 <Trash2 className="h-4 w-4 text-destructive" />
                 {tw.delete}
@@ -225,7 +242,7 @@ function ChatRow({
                     : liveReplies.length > 0
                       ? tw.deleteTextRunning(title)
                       : tw.deleteText(title)}
-              {!refused && hasLiveReport && <span className="mt-2 block">{tw.deleteReportContinues}</span>}
+              {!refused && liveReport && <span className="mt-2 block font-medium text-foreground">{tw.deleteStopsReports}</span>}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

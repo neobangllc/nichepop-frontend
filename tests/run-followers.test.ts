@@ -268,7 +268,7 @@ test("deleting a conversation drops only its reply streams; an independent repor
   );
   await tick();
 
-  // Deleting conversation c1 closes only reply streams (including queued ones with no event yet).
+  // Closing only the reply kind leaves report streams alone (including queued replies with no event yet).
   assert.equal(followers.drop("c1", "reply"), true);
   assert.equal(followers.isFollowing("m-reply"), false);
   assert.equal(followers.isFollowing("m-queued-reply"), false);
