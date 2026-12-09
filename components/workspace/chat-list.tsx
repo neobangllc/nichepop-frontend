@@ -10,7 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { isReplyRunMessage, isRunMessage, type Conversation } from "@/lib/data/chat"
 import { refusedWhileGenerating } from "@/lib/api/client"
 import { listAllReports } from "@/lib/api/report-list"
-import { liveReportsOf, readLiveReports } from "@/lib/data/ask-about-report"
+import { readLiveReports } from "@/lib/data/ask-about-report"
 import { DEMO_MODE } from "@/lib/demo"
 import { deleteFailureKind, deleteWaitsForServer } from "@/lib/data/chat-list"
 import { cn } from "@/lib/utils"
@@ -116,7 +116,8 @@ function ChatRow({
   const dialogTurn = useRef(0)
   const openDialog = () => {
     const turn = ++dialogTurn.current
-    const streaming = liveReportsOf(conversation.id, conversation.messages, []).length > 0
+    // A card whose run is read live right now; a card's saved snapshot may be old (stopped since), so it does not count here.
+    const streaming = conversation.messages.some((m) => m.role === "report" && !m.deleted && m.status === "running")
     setRefused(null)
     setLiveReport(streaming || liveReports(conversation.id).length > 0)
     setConfirming(true)

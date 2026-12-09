@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useLocale } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
 import { useWorkspaceOwner } from "@/hooks/use-cached-query"
+import { ApiError } from "@/lib/api"
 import { errorCode } from "@/lib/api/client"
 import { retryReport, stopReport, type OneOffReport } from "@/lib/api/report-list"
 import { newReportError, newRequestId, reportGone, retryInPlace, type NewReportError } from "@/lib/data/new-report"
@@ -13,6 +14,9 @@ import { workspaceKeys } from "@/lib/data/workspace-cache"
 import { DEMO_MODE } from "@/lib/demo"
 
 /** A report the reader acts on: its id, and its run (to forget it when it turns out to be gone). */
+/** The backend answered with a refusal (a 4xx): nothing changed. Anything else may have gone through. */
+const isRefusal = (failure: unknown) => failure instanceof ApiError && failure.status >= 400 && failure.status < 500
+
 export interface ActedReport {
   id: string
   run_id?: string
@@ -36,7 +40,9 @@ export function useReportActions(onGone: (report: ActedReport) => void) {
   const [error, setError] = useState<ReportActionError | null>(null)
   const busyRef = useRef(false)
   // One request id per report until the backend answers: a retry sent twice is generated once.
-  const requestIds = useRef(new Map<string, string>())
+  // The request id of a retry that got no answer, with the run the report had then: sent again until
+  // an answer comes, unless the report has had a run since (that retry did start; this is a new one).
+  const requestIds = useRef(new Map<string, { id: string; run?: string }>())
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -91,6 +97,7 @@ export function useReportActions(onGone: (report: ActedReport) => void) {
           return settle(null, null)
         }
         settle(null, { id: report.id, action: "stop", error: failure })
+        if (!isRefusal(failure)) readAgain(report.id)
       }
     },
     [locale, readAgain, refresh, settle],
@@ -102,11 +109,9 @@ export function useReportActions(onGone: (report: ActedReport) => void) {
       busyRef.current = true
       setBusy({ id: report.id, action: "retry" })
       setError(null)
-      let requestId = requestIds.current.get(report.id)
-      if (!requestId) {
-        requestId = newRequestId()
-        requestIds.current.set(report.id, requestId)
-      }
+      const kept = requestIds.current.get(report.id)
+      const requestId = kept && kept.run === report.run_id ? kept.id : newRequestId()
+      requestIds.current.set(report.id, { id: requestId, run: report.run_id })
       try {
         const again = await retryInPlace(report.id, requestId, (id, request) => retryReport(id, request, locale))
         requestIds.current.delete(report.id)
@@ -127,6 +132,9 @@ export function useReportActions(onGone: (report: ActedReport) => void) {
         // A refusal the backend answered: the next try is a new request. A timeout keeps the id (it may have started).
         if (problem.code !== "TIMEOUT") requestIds.current.delete(report.id)
         settle(null, { id: report.id, action: "retry", error: problem })
+        // No answer, or one the page cannot read: it may have started all the same. Read it again, so the
+        // card and the row show what the backend has (and poll it while it is being written).
+        if (!isRefusal(failure)) readAgain(report.id)
       }
     },
     [locale, readAgain, settle],

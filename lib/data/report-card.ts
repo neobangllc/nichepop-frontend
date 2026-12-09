@@ -1,7 +1,7 @@
 import type { AnyReport, ReportAction, ReportSnapshot } from '../api/report-list'
 import { reportActions } from '../api/report-list'
 import type { RadarReport } from '../types'
-import { queuePlace, type ChatMessage, type RunError } from './chat'
+import { queuePlace, startMayHaveHappened, type ChatMessage, type RunError } from './chat'
 
 /**
  * A report card in a conversation is a window on one report (owner's skeleton, 2026-12-09): it shows
@@ -21,6 +21,10 @@ export type CardView =
   | { kind: 'starting'; queuePosition?: number }
   /** The start was refused before any report was made (no points, busy…): nothing exists, nothing was charged. */
   | { kind: 'refused'; error: RunError }
+  /** The start's answer was lost before the backend named the report: it may exist. Read the conversation again. */
+  | { kind: 'lost' }
+  /** The backend says a status this page does not know (old data): shown as is, with a link to it; it blocks nothing. */
+  | { kind: 'unknown' }
   /** The report could not be read (and nothing read before says what it is): read it again. */
   | { kind: 'unreadable' }
   | {
@@ -29,6 +33,8 @@ export type CardView =
       /** Waiting for a slot: its place, 1 starts next. */
       queuePosition?: number
       actions: ReportAction[]
+      /** Its latest run, once the report has been read by id. */
+      runId?: string
       /** `failed` only. */
       failureCode?: string
       /** `ready`: the report, once read. */
@@ -52,11 +58,16 @@ export function cardView(message: ReportMessage, live: LiveReport = { data: unde
   if (message.deleted || live.data === null) return { kind: 'deleted' }
   if (!message.reportId) {
     if (message.status === 'running') return { kind: 'starting', ...(message.queuePosition ? { queuePosition: message.queuePosition } : {}) }
-    return { kind: 'refused', error: message.error ?? { code: 'generic' } }
+    // Stopped before the backend named it (demo builds, whose cards stop their run).
+    if (message.status === 'canceled') return { kind: 'refused', error: { code: 'canceled' } }
+    if (message.status === 'done' && message.report) return { kind: 'report', status: 'ready', actions: [], body: message.report }
+    if (message.status === 'failed' && !startMayHaveHappened(message.error)) return { kind: 'refused', error: message.error! }
+    return { kind: 'lost' }
   }
   const read = live.data && live.data.kind !== 'daily' ? live.data.oneOff : undefined
   const snapshot: ReportSnapshot | undefined = read ?? message.snapshot
-  if (!snapshot || !isStatus(snapshot.status)) {
+  if (snapshot && !isStatus(snapshot.status)) return { kind: 'unknown' }
+  if (!snapshot) {
     // Nothing read yet. A run this page follows is the report being written; a report delivered on
     // this page (report.completed) is shown as it came until it is read.
     if (message.status === 'running') return { kind: 'report', status: 'generating', actions: [], ...(message.queuePosition ? { queuePosition: message.queuePosition } : {}) }
@@ -64,17 +75,18 @@ export function cardView(message: ReportMessage, live: LiveReport = { data: unde
     if (message.report) return { kind: 'report', status: 'ready', actions: [], body: message.report }
     return { kind: 'starting' }
   }
-  const status = snapshot.status
+  const status = snapshot.status as Status // checked above
   const actions = reportActions(snapshot)
+  const run = read?.run_id ? { runId: read.run_id } : {}
   if (status === 'generating') {
     // The place in the queue: the report's, else the run's while this page follows it.
     const queuePosition = queuePlace(snapshot.queue_position) ?? (message.status === 'running' ? message.queuePosition : undefined)
-    return { kind: 'report', status, actions, ...(queuePosition ? { queuePosition } : {}) }
+    return { kind: 'report', status, actions, ...run, ...(queuePosition ? { queuePosition } : {}) }
   }
-  if (status === 'failed') return { kind: 'report', status, actions, failureCode: snapshot.failure_code || 'generic' }
-  if (status === 'canceled') return { kind: 'report', status, actions }
+  if (status === 'failed') return { kind: 'report', status, actions, ...run, failureCode: snapshot.failure_code || 'generic' }
+  if (status === 'canceled') return { kind: 'report', status, actions, ...run }
   const body = read?.report ?? message.report
-  return { kind: 'report', status, actions, ...(body ? { body } : live.error ? { bodyError: true } : {}) }
+  return { kind: 'report', status, actions, ...run, ...(body ? { body } : live.error ? { bodyError: true } : {}) }
 }
 
 /** The view is a report being written or waiting for a slot, or about to be. */
@@ -98,8 +110,12 @@ export function askBlockedBy(messages: readonly ChatMessage[], views: ReadonlyMa
   return null
 }
 
-/** The run id of a report being written, from the report read by id; else the card's own. */
-export function currentRunId(message: ReportMessage, live: LiveReport): string | undefined {
+/**
+ * The run of a report being written that this page can read, once the report has been read by id
+ * (the snapshot read with the conversation does not name it, and the card's own run may be an earlier
+ * one: the report was generated again elsewhere). Nothing until then.
+ */
+export function currentRunId(_message: ReportMessage, live: LiveReport): string | undefined {
   const read = live.data && live.data.kind !== 'daily' ? live.data.oneOff : undefined
-  return read?.run_id || message.runId
+  return read?.run_id || undefined
 }

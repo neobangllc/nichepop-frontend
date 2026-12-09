@@ -66,7 +66,7 @@ function ChatWorkspace() {
   const ta = t.ask
   const { ready, isAuthenticated } = useAccount()
   const { gate, dialog } = useAuthGate()
-  const { conversations, updateConversation, openConversation, peekCachedConversation, spent, followRun, isFollowing, forgetReports } = useChatStore()
+  const { conversations, updateConversation, openConversation, peekCachedConversation, spent, followRun, isFollowing, forgetReports, reloadConversation } = useChatStore()
   const pricing = usePricing()
 
   const [draft, setDraft] = useState("")
@@ -167,27 +167,34 @@ function ChatWorkspace() {
   // when it ends. Each run once; when it ends the report is read again (chat-store), which settles it.
   const followed = useRef(new Set<string>())
   // Cards whose report is being written, with its run: "message:run" each, in order.
-  const toFollow = (active?.messages ?? [])
+  // Only on the conversation as the backend has it (not this browser's copy shown while it loads), and
+  // only the run a fresh read of the report names (the card's own may be an earlier one).
+  // "message:run:the run being read on the card now, if any", each, in order.
+  const toFollow = (liveActive?.messages ?? [])
     .flatMap((m) => {
       if (m.role !== "report") return []
       const view = cards.views.get(m.id)
       const runId = view && view.kind === "report" && view.status === "generating" ? currentRunId(m, cards.liveOf(m)) : undefined
-      return runId ? [`${m.id}\u0000${runId}`] : []
+      return runId ? [`${m.id}\u0000${runId}\u0000${isFollowing(m.id) ? (m.runId ?? "") : "-"}`] : []
     })
     .join("\u0001")
-  const activeConversation = active?.id
+  const activeConversation = liveActive?.id
   useEffect(() => {
     if (!activeConversation || !toFollow) return
     for (const pair of toFollow.split("\u0001")) {
-      const [messageId, runId] = pair.split("\u0000")
+      const [messageId, runId, reading] = pair.split("\u0000")
       if (followed.current.has(runId)) continue
+      // The card is being read already: this very run (started here) is not read twice; an earlier
+      // one is let finish, and this run is read once it has (the key changes then).
+      if (reading !== "-") {
+        if (reading === runId) followed.current.add(runId)
+        continue
+      }
       followed.current.add(runId)
-      // Started here and read already: once it ends it is not read again.
-      if (isFollowing(messageId)) continue
       updateConversation(activeConversation, (messages) => messages.map((m) => (m.id === messageId && m.role === "report" ? { ...m, ...newRun(), runId } : m)))
       void follow(activeConversation, messageId, (options, after) => resumeRun(runId, options, after), undefined, "report")
     }
-  }, [activeConversation, toFollow, follow, isFollowing, updateConversation])
+  }, [activeConversation, toFollow, follow, updateConversation])
 
   // Far back in the queue (backend #156): the backend only tells a run its place again once it is
   // among the first 10, so until then the open conversation reads it every 15 seconds. A place only
@@ -337,6 +344,7 @@ function ChatWorkspace() {
                 blocked={blockedBy !== null}
                 acts={acts}
                 onReread={cards.reread}
+                onReloadChat={() => reloadConversation(active.id)}
                 balance={freshBalance}
                 cap={cap}
                 flat={Boolean(pricing?.flat)}
@@ -549,6 +557,8 @@ interface MessageViewProps {
   acts: ReturnType<typeof useReportActions>
   /** Reads a card's report again (its body could not be read). */
   onReread: (reportId: string) => void
+  /** Reads the whole conversation again from the backend (a report start whose answer was lost). */
+  onReloadChat: () => void
   balance: number | null
   cap: number | null
   /** Prices are flat (GET /pricing `flat`): one price per reply and per report, lookups not charged on their own. */
@@ -780,7 +790,7 @@ function hostOf(url: string) {
  * backend has it (`view`), the same as its row on the Reports page, with the same actions: Stop while it
  * is written or queued, Generate again once it failed or was stopped, View report once it is ready.
  */
-function ReportMessageView({ message, view = { kind: "starting" }, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade, readOnly, acts, onReread }: MessageViewProps & { message: ReportMessage }) {
+function ReportMessageView({ message, view = { kind: "starting" }, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade, readOnly, blocked, acts, onReread, onReloadChat }: MessageViewProps & { message: ReportMessage }) {
   const t = useT()
   const ta = t.ask
   const title = t.reports.kinds[message.kind].title
@@ -790,9 +800,16 @@ function ReportMessageView({ message, view = { kind: "starting" }, latestReport,
     </p>
   )
   const reportId = message.reportId
-  const acted = reportId ? { id: reportId, run_id: message.runId } : null
+  const acted = reportId ? { id: reportId, run_id: (view.kind === "report" && view.runId) || message.runId } : null
   const busy = acts.busy !== null
   const error = acts.error && acts.error.id === reportId ? acts.error : null
+  // The report's own page, from any state the report has a body or might (as on the Reports page).
+  const viewLink = reportId ? (
+    <Link href={`/reports/${encodeURIComponent(reportId)}`} className={cn(buttonStyles.secondary, "h-8")}>
+      <ExternalLink className="h-3.5 w-3.5" />
+      {ta.viewReport}
+    </Link>
+  ) : null
   const line = (icon: React.ReactNode, text: string, action?: React.ReactNode) => (
     <div className="space-y-2">
       {heading}
@@ -815,9 +832,27 @@ function ReportMessageView({ message, view = { kind: "starting" }, latestReport,
       null,
       ta.reportUnreadable,
       reportId && (
-        <button type="button" onClick={() => onReread(reportId)} className={cn(buttonStyles.secondary, "h-8")}>
+        <>
+          <button type="button" onClick={() => onReread(reportId)} className={cn(buttonStyles.secondary, "h-8")}>
+            <RotateCcw className="h-3.5 w-3.5" />
+            {ta.readAgain}
+          </button>
+          {view.kind === "report" && viewLink}
+        </>
+      ),
+    )
+  }
+  if (view.kind === "unknown") return line(null, ta.reportUnknownState, viewLink)
+  if (view.kind === "lost") {
+    // The answer to "Generate" was lost before the backend named the report: it may have been made.
+    // The conversation is read again (its offer then says whether), never started a second time from here.
+    return line(
+      null,
+      ta.reportStartLost,
+      !readOnly && (
+        <button type="button" onClick={onReloadChat} className={cn(buttonStyles.secondary, "h-8")}>
           <RotateCcw className="h-3.5 w-3.5" />
-          {ta.readAgain}
+          {ta.readChatAgain}
         </button>
       ),
     )
@@ -827,7 +862,12 @@ function ReportMessageView({ message, view = { kind: "starting" }, latestReport,
     return (
       <div className="space-y-2">
         {heading}
-        <RunProblem message={{ ...message, status: "failed", error: view.error }} onRetry={readOnly ? undefined : () => onGenerate(message.kind, message.subject, { cardId: message.id })} onStop={onStop} onUpgrade={onUpgrade} />
+        <RunProblem
+          message={{ ...message, status: view.error.code === "canceled" ? "canceled" : "failed", error: view.error }}
+          onRetry={readOnly || blocked ? undefined : () => onGenerate(message.kind, message.subject, { cardId: message.id, offerId: message.offerId })}
+          onStop={onStop}
+          onUpgrade={onUpgrade}
+        />
       </div>
     )
   }
@@ -835,9 +875,11 @@ function ReportMessageView({ message, view = { kind: "starting" }, latestReport,
     const following = message.status === "running"
     const shown: ReportMessage = following ? { ...message, queuePosition: view.queuePosition ?? message.queuePosition } : { ...message, ...newRun(), ...(view.queuePosition ? { queuePosition: view.queuePosition } : {}) }
     const canStop = view.kind === "report" && view.actions.includes("stop") && acted && !readOnly
+    // Demo builds have no report to stop until it is delivered: their card stops its run, as before.
+    const demoStop = DEMO_MODE && !canStop && following && message.runId && !readOnly ? () => onStop(message.runId) : undefined
     return (
       <div className="space-y-2">
-        <RunCard message={shown} title={title} cap={cap} price={flat ? reportPrice : undefined} onStop={canStop ? () => void acts.stop(acted) : undefined} stopping={busy} />
+        <RunCard message={shown} title={title} cap={cap} price={flat ? reportPrice : undefined} onStop={canStop ? () => void acts.stop(acted) : demoStop} stopping={busy} />
         {error && <CardActionError error={error} onUpgrade={onUpgrade} />}
       </div>
     )
@@ -860,10 +902,13 @@ function ReportMessageView({ message, view = { kind: "starting" }, latestReport,
     return (
       <div className="space-y-2">
         {heading}
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          {ta.loadingReport}
-        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {ta.loadingReport}
+          </p>
+          {viewLink}
+        </div>
       </div>
     )
   }

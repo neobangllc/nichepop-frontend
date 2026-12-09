@@ -543,12 +543,22 @@ export function applyRunEvent(messages: ChatMessage[], messageId: string, event:
  * the report once the run does, and can be taken again when the start was refused before any report
  * was made (no points, busy).
  */
+/**
+ * A report start that ended without a report id for a reason that is not a refusal (the stream was
+ * lost, the network or the service failed): the backend may have made the report all the same. The
+ * card says so and reads the conversation again; it never starts a second one on its own.
+ */
+export const LOST_START_CODES: readonly string[] = ['STREAM_LOST', 'OFFLINE', 'generic']
+export const startMayHaveHappened = (error: RunError | undefined) => !error || LOST_START_CODES.includes(error.code)
+
 function withOffer(messages: ChatMessage[], card: ChatMessage): ChatMessage[] {
   if (card.role !== 'report' || !card.offerId) return messages
   return messages.map((m) => {
     if (m.id !== card.offerId || m.role !== 'ai' || m.type !== 'offer') return m
     if (card.reportId) return m.reportId === card.reportId && !m.starting ? m : { ...m, reportId: card.reportId, starting: false }
-    if (card.status !== 'running' && m.starting) return { ...m, starting: false }
+    // Refused: the offer can be taken again. Lost: it waits until the conversation is read again (its
+    // report_id then says whether the report was made).
+    if (card.status !== 'running' && m.starting && !(card.status === 'failed' && startMayHaveHappened(card.error))) return { ...m, starting: false }
     return m
   })
 }
