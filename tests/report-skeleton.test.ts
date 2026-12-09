@@ -160,7 +160,7 @@ test("a refused card is not started again once its offer was used since; reloadi
   const page = read("app/(workspace)/ask/page.tsx");
   assert.match(page, /const offerUsed = Boolean\(offer && offer\.role === "ai" && offer\.type === "offer" && \(offer\.reportId \|\| offer\.starting\)\)/);
   assert.match(page, /onRetry=\{readOnly \|\| offerUsed \? undefined/);
-  assert.match(page, /onClick=\{onReloadChat\} disabled=\{blocked\}/);
+  assert.match(page, /onClick=\{onReloadChat\} disabled=\{blocked \|\| /);
 });
 
 test("a status this page does not know (old data) shows as is with its link and blocks nothing", () => {
@@ -503,4 +503,9 @@ test("step two: a retry refused because a report on the same subject is being wr
   // A refusal (4xx): the request id is dropped and the report is not read as if it may have started.
   const actions = read("hooks/use-report-actions.ts");
   assert.match(actions, /const isRefusal = \(failure: unknown\) => failure instanceof ApiError && failure\.status >= 400 && failure\.status < 500/);
+});
+
+test("step two: Read the chat again waits for a reply being written and for another report's start not answered yet", () => {
+  const page = read("app/(workspace)/ask/page.tsx");
+  assert.match(page, /onClick=\{onReloadChat\} disabled=\{blocked \|\| messages\.some\(\(m\) => m\.id !== message\.id && m\.role === "report" && m\.status === "running" && !m\.runId\)\}/);
 });

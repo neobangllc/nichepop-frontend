@@ -865,8 +865,9 @@ function ReportMessageView({ message, messages, view = { kind: "starting" }, lat
       null,
       ta.reportStartLost,
       !readOnly && (
-        // Not while a reply is being written (its words would be read over); reports being written do not matter.
-        <button type="button" onClick={onReloadChat} disabled={blocked} className={cn(buttonStyles.secondary, "h-8")}>
+        // Not while a reply is being written (its words would be read over), nor while another report's
+        // start has no answer yet (reading again would cut it off); reports being written do not matter.
+        <button type="button" onClick={onReloadChat} disabled={blocked || messages.some((m) => m.id !== message.id && m.role === "report" && m.status === "running" && !m.runId)} className={cn(buttonStyles.secondary, "h-8")}>
           <RotateCcw className="h-3.5 w-3.5" />
           {ta.readChatAgain}
         </button>
