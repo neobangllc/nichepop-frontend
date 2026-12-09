@@ -184,9 +184,11 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
         // Checked against the session in storage when the answer lands: another tab's sign-in is there before this page re-renders.
         const stillSameAccount = sameAccountAs(token, () => readSession()?.token, () => accountTurn.current === account)
         const loaded = await loadSavedConversation(id, { getConversation, listMessages, getReport }, stillSameAccount)
-        if (!loaded) return
+        // Deleted while its messages were on their way: it stays deleted.
+        if (!loaded || deleted.current.has(id)) return
         const { detail, saved, messages: filled } = loaded
         setCustom((prev) => {
+          if (deleted.current.has(id)) return prev
           const base = prev.find((c) => c.id === id)
           // The reader may have asked something here while the messages were on their way: keep what was added.
           if (base && !base.remote) return prev

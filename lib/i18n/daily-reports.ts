@@ -115,7 +115,7 @@ export const dailyReportsEn = {
     deleteConfirmGenerating: 'Still being generated. Delete it? That stops it, and nothing is charged.',
     deleteBusy: 'Still being generated, so it was not deleted. Stop it in Ask AI first, then delete it.',
     notDeleted: (titles: string) => `Not deleted: ${titles}. Try again.`,
-    notDeletedGenerating: (titles: string) => `Not deleted, still being generated: ${titles}. Stop it in Ask AI first, then delete it.`,
+    notDeletedGenerating: (titles: string) => `Not deleted, still being generated: ${titles}. Stop them in Ask AI first, then delete them.`,
     deleted: (n: number) => (n === 1 ? 'Report deleted.' : `${n} reports deleted.`),
     failedWith: (reason: string) => `${reason} Nothing was charged.`,
     retry: 'Try again',

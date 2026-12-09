@@ -14,6 +14,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useChatStore } from "@/components/workspace/chat-store"
 import { EmptyState, ErrorState, LoadingState } from "@/components/workspace/resource-states"
 import { useReport, type useReportHistory } from "@/hooks/use-daily-reports"
+import { ApiError } from "@/lib/api"
 import { refusedWhileGenerating } from "@/lib/api/client"
 import { SECTION_KEYS } from "@/lib/api/daily-reports"
 import { deleteReport, reportFailure, type OneOffReport, type ReportFailure, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
@@ -432,7 +433,12 @@ function OneOff({ report }: { report: OneOffReport }) {
     setDeleting(true)
     setFailure(null)
     try {
-      await deleteReport(report.id)
+      try {
+        await deleteReport(report.id)
+      } catch (error) {
+        // Already gone (another tab deleted it): as good as deleted here.
+        if (!(error instanceof ApiError && error.status === 404)) throw error
+      }
       forgetReports([{ id: report.id, runId: report.run_id }])
       router.push("/reports")
     } catch (error) {
