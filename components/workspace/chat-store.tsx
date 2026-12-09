@@ -7,7 +7,7 @@ import { useAccount } from "@/hooks/use-account"
 import { readSession } from "@/lib/auth"
 import { deleteConversation, getConversation, listConversations, listMessages, renameConversation as renameOnAccount, type StreamOptions } from "@/lib/api/agent"
 import { getReport } from "@/lib/api/reports"
-import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversations, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
+import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversations, markReportsDeleted, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
 import { changeListFirst, CHAT_LIST_ROOT, chatListKey, chatListQueryOptions, forgetChatLists, removeAfterServer, removeFromList, renameInList, summariesFromPage, withoutDeleted, writeChatListCache, type ChatSummary } from "@/lib/data/chat-list"
 import { loadSavedConversation, sameAccountAs } from "@/lib/data/open-conversation"
 import { RunFollowers } from "@/lib/data/run-followers"
@@ -31,13 +31,21 @@ interface ChatStore {
   /** Update or create a conversation; demo conversations become the user's own once continued. */
   updateConversation: (id: string, update: (messages: ChatMessage[]) => ChatMessage[]) => void
   /**
-   * Deletes a conversation: on the account for a real build (the API refuses while it is answering), in this browser for a demo.
-   * It leaves the list at once and comes back when the account refuses (this rejects then); with `waitForServer`
-   * (the one being read, or one still answering) it stays until the account has deleted it.
+   * Deletes a conversation: on the account for a real build, in this browser for a demo. One still
+   * answering or waiting for a slot is deleted too: the backend stops the run first (backend #156/#190;
+   * an older one refuses with 409 BUSY). It leaves the list at once and comes back when the account
+   * refuses (this rejects then); with `waitForServer` (the one being read, or one still answering) it
+   * stays until the account has deleted it. Once deleted, its streams are closed and nothing they or a
+   * list read late bring writes it back.
    */
   removeConversation: (id: string, options?: { waitForServer?: boolean }) => Promise<void>
   /** Gives a conversation a name; an empty one goes back to its first question. Shown at once; when the account refuses, the old name comes back and this rejects. */
   renameConversation: (id: string, title: string) => Promise<void>
+  /**
+   * Reports deleted on the Reports page (by id, and the run of one still being written): their cards
+   * in the chats this visit holds say they were deleted, and one still running stops showing as such.
+   */
+  forgetReports: (reports: readonly { id: string; runId?: string }[]) => void
   /** Fetches a saved conversation's messages the first time it is opened. Rejects when it cannot be read. */
   openConversation: (id: string) => Promise<void>
   /** The account's saved conversations are still being listed. */
@@ -149,6 +157,8 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
 
   const updateConversation = useCallback(
     (id: string, update: (messages: ChatMessage[]) => ChatMessage[]) => {
+      // A deleted conversation stays deleted: a late event, error or queue read of its run is dropped.
+      if (deleted.current.has(id)) return
       setCustom((prev) => {
         const base = prev.find((c) => c.id === id) ?? seeds.find((c) => c.id === id) ?? { id, messages: [], updatedAt: Date.now() }
         const next: Conversation = { ...base, demo: false, remote: false, messages: update(base.messages), updatedAt: Date.now() }
@@ -214,7 +224,11 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
           setRemoving((prev) => prev.filter((c) => c !== id))
         }
       }
-      runs.current.close(id)
+      // Deleted: its runs are not read any more (the backend stopped them), and nothing brings it back.
+      deleted.current.add(id)
+      // A run it stopped may have held points: the balance is read again.
+      if (runs.current.drop(id) && !DEMO_MODE) void refresh()
+      if (!DEMO_MODE) setGone((prev) => (prev.includes(id) ? prev : [...prev, id]))
       setCustom((prev) => {
         const list = prev.filter((c) => c.id !== id)
         persist(list)
@@ -228,7 +242,7 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
         })
       }
     },
-    [client, owner, persist],
+    [client, owner, persist, refresh],
   )
 
   const renameConversation = useCallback(
@@ -257,6 +271,25 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
   )
 
   const spend = useCallback((points: number) => setSpent((value) => value + points), [])
+
+  const forgetReports = useCallback(
+    (reports: readonly { id: string; runId?: string }[]) => {
+      if (reports.length === 0) return
+      setCustom((prev) => {
+        let changed = false
+        const list = prev.map((c) => {
+          const messages = markReportsDeleted(c.messages, reports)
+          if (messages === c.messages) return c
+          changed = true
+          return { ...c, messages }
+        })
+        if (!changed) return prev
+        persist(list)
+        return list
+      })
+    },
+    [persist],
+  )
 
   // Leaving the workspace (signing out, another account) closes every reading.
   useEffect(() => {
@@ -321,8 +354,8 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
   }, [custom, listed, seeds, removed, removing])
 
   const value = useMemo(
-    () => ({ conversations, updateConversation, removeConversation, renameConversation, openConversation, loadingHistory, spent, spend, followRun, isFollowing }),
-    [conversations, updateConversation, removeConversation, renameConversation, openConversation, loadingHistory, spent, spend, followRun, isFollowing],
+    () => ({ conversations, updateConversation, removeConversation, renameConversation, forgetReports, openConversation, loadingHistory, spent, spend, followRun, isFollowing }),
+    [conversations, updateConversation, removeConversation, renameConversation, forgetReports, openConversation, loadingHistory, spent, spend, followRun, isFollowing],
   )
   return <ChatStoreContext.Provider value={value}>{children}</ChatStoreContext.Provider>
 }

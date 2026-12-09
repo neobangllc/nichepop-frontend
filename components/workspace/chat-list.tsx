@@ -8,6 +8,7 @@ import { useT } from "@/components/i18n/locale-provider"
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { isRunMessage, type Conversation } from "@/lib/data/chat"
+import { refusedWhileGenerating } from "@/lib/api/client"
 import { deleteWaitsForServer } from "@/lib/data/chat-list"
 import { cn } from "@/lib/utils"
 import { useChatStore } from "./chat-store"
@@ -53,8 +54,11 @@ function RunMark({ conversation }: { conversation: Conversation }) {
   )
 }
 
-/** Why a rename or a delete did not go through, under the conversation it was about. */
-type Notice = { id: string; kind: "rename" | "delete" }
+/**
+ * Why a rename or a delete did not go through, under the conversation it was about. `deleteBusy`: an
+ * older backend refused to delete it while it was still writing (409 BUSY).
+ */
+type Notice = { id: string; kind: "rename" | "delete" | "deleteBusy" }
 
 /**
  * One conversation, the way chat apps do it: the row is a link, a "more" button appears on hover
@@ -84,9 +88,13 @@ function ChatRow({
   const [renaming, setRenaming] = useState(false)
   const [name, setName] = useState("")
   const [confirming, setConfirming] = useState(false)
-  // Deleting the open chat, or one still answering: the dialog waits for the server and says when it refused.
+  // Deleting the open chat, or one still answering: the dialog waits for the server and says when it
+  // refused (`running`: an older backend's 409 BUSY, it is still writing).
   const [busy, setBusy] = useState(false)
-  const [refused, setRefused] = useState(false)
+  const [refused, setRefused] = useState<"running" | "other" | null>(null)
+  // Still writing or waiting for a slot: deleting it stops that (backend #156/#190), said in the same dialog.
+  const live = conversation.messages.filter((m) => isRunMessage(m) && m.status === "running")
+  const queued = live.length > 0 && live.every((m) => isRunMessage(m) && Boolean(m.queuePosition))
   const title = conversationTitle(conversation, t.ask.starters, tw.newChat)
   const shape = "flex items-center gap-2 rounded-full py-1.5 pl-3 text-sm"
 
@@ -105,13 +113,13 @@ function ChatRow({
     if (deleteWaitsForServer(conversation, active ? id : null)) {
       // The reader stays where they are until the server has deleted it (it refuses one still answering).
       setBusy(true)
-      setRefused(false)
+      setRefused(null)
       try {
         await removeConversation(id, { waitForServer: true })
         setConfirming(false)
         onDeleted(id)
-      } catch {
-        setRefused(true)
+      } catch (error) {
+        setRefused(refusedWhileGenerating(error) ? "running" : "other")
       } finally {
         setBusy(false)
       }
@@ -119,7 +127,7 @@ function ChatRow({
     }
     // Any other: the row leaves at once and comes back if the account refuses.
     setConfirming(false)
-    removeConversation(id).catch(() => onFailed({ id, kind: "delete" }))
+    removeConversation(id).catch((error: unknown) => onFailed({ id, kind: refusedWhileGenerating(error) ? "deleteBusy" : "delete" }))
   }
 
 
@@ -181,7 +189,7 @@ function ChatRow({
               <DropdownMenuItem
                 className="cursor-pointer text-destructive focus:text-destructive"
                 onSelect={() => {
-                  setRefused(false)
+                  setRefused(null)
                   setConfirming(true)
                 }}
               >
@@ -195,7 +203,7 @@ function ChatRow({
 
       {failed && (
         <p role="alert" className="px-3 pb-1 pt-0.5 text-xs text-destructive">
-          {failed === "rename" ? tw.renameFailed : tw.deleteRestored}
+          {failed === "rename" ? tw.renameFailed : failed === "deleteBusy" ? tw.deleteBusyRestored : tw.deleteRestored}
         </p>
       )}
 
@@ -203,7 +211,7 @@ function ChatRow({
         <AlertDialogContent className="radar-theme max-w-md bg-paper">
           <AlertDialogHeader>
             <AlertDialogTitle>{tw.deleteConfirm}</AlertDialogTitle>
-            <AlertDialogDescription>{refused ? tw.deleteFailed : tw.deleteText(title)}</AlertDialogDescription>
+            <AlertDialogDescription>{refused === "running" ? tw.deleteBusy : refused ? tw.deleteFailed : queued ? tw.deleteTextQueued(title) : live.length > 0 ? tw.deleteTextRunning(title) : tw.deleteText(title)}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <button type="button" onClick={() => setConfirming(false)} disabled={busy} className="btn btn--soft h-9">

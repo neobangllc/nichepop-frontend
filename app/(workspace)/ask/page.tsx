@@ -3,7 +3,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Sparkles, Square, type LucideIcon } from "lucide-react"
+import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Sparkles, Square, Trash2, type LucideIcon } from "lucide-react"
 import { Markdown } from "@/components/chat/markdown"
 import { MonitorOfferCard } from "@/components/chat/monitor-offer-card"
 import { RunCard, RunNotices, RunSteps, RunWaiting, usePricing } from "@/components/chat/run-steps"
@@ -703,6 +703,20 @@ function hostOf(url: string) {
 /** A report: the calls while it runs, then the report itself. */
 function ReportMessageView({ message, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade }: MessageViewProps & { message: ReportMessage }) {
   const t = useT()
+  // Deleted on the Reports page (while it was being written too): there is nothing left to show or stop.
+  if (message.deleted) {
+    return (
+      <div className="space-y-2">
+        <p className="text-sm font-semibold text-foreground">
+          {t.reports.kinds[message.kind].title} · <span className="text-primary">{message.subject}</span>
+        </p>
+        <p className="flex items-center gap-2 rounded-lg border border-border bg-subtle px-3 py-2.5 text-sm text-muted-foreground">
+          <Trash2 className="h-3.5 w-3.5 shrink-0" />
+          {t.ask.reportDeleted}
+        </p>
+      </div>
+    )
+  }
   if (message.status === "running") return <RunCard message={message} title={t.reports.kinds[message.kind].title} cap={cap} price={flat ? reportPrice : undefined} onStop={() => onStop(message.runId)} />
   if (message.status === "done" && message.report) {
     return (

@@ -70,3 +70,17 @@ test("the account is checked against the session in storage, so another tab's si
   stored = "tok-a";
   assert.equal(sameAccountAs("tok-a", () => stored, () => false)(), false);
 });
+
+test("a report deleted since (404) shows as deleted; one that cannot be read for another reason as failed", async () => {
+  const { ApiError } = await import("../lib/api");
+  const { calls } = api();
+  const gone = await loadSavedConversation("a1", { ...calls, getReport: async () => { throw new ApiError("not found", 404, 404, null); } }, () => true);
+  const card = gone?.messages[1];
+  assert.ok(card && card.role === "report");
+  assert.equal(card.deleted, true);
+  const broken = await loadSavedConversation("a1", { ...calls, getReport: async () => { throw new Error("offline"); } }, () => true);
+  const failed = broken?.messages[1];
+  assert.ok(failed && failed.role === "report");
+  assert.equal(failed.deleted, undefined);
+  assert.equal(failed.status, "failed");
+});

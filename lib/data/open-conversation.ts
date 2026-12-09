@@ -1,4 +1,5 @@
 import type { ConversationDetail, Message } from '../api/agent'
+import { ApiError } from '../api'
 import type { RadarReport } from '../types'
 import { messagesFromServer, type ChatMessage } from './chat'
 
@@ -12,7 +13,8 @@ export interface SavedConversation {
 
 /**
  * Reads a saved conversation when it is opened: the conversation (its title and a run still going),
- * its messages, and the body of each report in it (one that cannot be read shows as failed).
+ * its messages, and the body of each report in it (one that cannot be read shows as failed, one that
+ * was deleted as deleted).
  *
  * `stillSameAccount` is asked after each wait: when the reader signed out or another account signed
  * in meanwhile (another tab, say), what came back belongs to the previous account and is dropped
@@ -34,7 +36,9 @@ export async function loadSavedConversation(
       if (message.role !== 'report' || !message.reportId || message.report) return message
       try {
         return { ...message, report: (await api.getReport(message.reportId)).report }
-      } catch {
+      } catch (error) {
+        // 404: the report was deleted (the Reports page); the card says so.
+        if (isNotFound(error)) return { ...message, deleted: true }
         return { ...message, status: 'failed' as const, error: { code: 'generic' } }
       }
     }),
@@ -50,3 +54,5 @@ export async function loadSavedConversation(
  */
 export const sameAccountAs = (token: string, readToken: () => string | undefined, also: () => boolean = () => true) => () =>
   Boolean(token) && readToken() === token && also()
+
+const isNotFound = (error: unknown) => error instanceof ApiError && error.status === 404

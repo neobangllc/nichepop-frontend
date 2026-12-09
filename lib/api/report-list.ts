@@ -273,13 +273,13 @@ export function reportFailure(runId: string, wait = 15_000): Promise<ReportFailu
 
 /**
  * Deletes one report (`DELETE /reports/:id`): its share link stops working and the points spent on it
- * are not given back. One being written is refused with 409 `REPORT_GENERATING`.
+ * are not given back. One being written or waiting for a slot is deleted too: the backend stops it
+ * first and charges nothing for it (backend #156/#190). An older backend refuses it with 409
+ * `REPORT_GENERATING` (lib/api/client.ts `refusedWhileGenerating`).
  */
 export function deleteReport(id: string): Promise<void> {
   return demoOr(
     () => {
-      const row = demoRows('en').find((r) => r.id === id)
-      if (row?.status === 'generating') throw new ApiError('report is being generated', 409, 409, { code: 'REPORT_GENERATING' })
       demoDeleted.add(id)
       saveDemoMade(demoMade().filter((m) => m.id !== id))
     },

@@ -207,3 +207,32 @@ test("a stream picked up after an event reopens after the last one read, and clo
   });
   assert.equal(reopens, 0);
 });
+
+test("a deleted conversation: every reading of it is closed, one with no event yet too, quietly and for good", async () => {
+  const run = fakeRun();
+  const other = fakeRun();
+  const followers = new RunFollowers();
+  const r = reader();
+  const o = reader();
+  // One with events, one with none yet (queued, say), and one of another conversation.
+  run.push("run.created", { run_id: "run_1" });
+  const reading = followers.follow("c1", "m", run.start, r.handlers);
+  const waiting = followers.follow("c1", "m2", fakeRun().start, reader().handlers);
+  const elsewhere = followers.follow("c2", "m3", other.start, o.handlers);
+  await tick();
+  assert.equal(followers.drop("c1"), true);
+  assert.equal(followers.isFollowing("m"), false);
+  assert.equal(followers.isFollowing("m2"), false);
+  assert.equal(followers.isFollowing("m3"), true);
+  await reading;
+  await waiting;
+  // Nothing more is reported for it: no end, no error, and nowhere to pick it up from.
+  run.push("run.canceled", {});
+  assert.deepEqual(r.ends, []);
+  assert.deepEqual(r.errors, []);
+  assert.equal(followers.lastEventId("m"), undefined);
+  assert.equal(followers.drop("c1"), false);
+  other.push("run.completed", {});
+  await elsewhere;
+  assert.deepEqual(o.ends, ["run.completed"]);
+});

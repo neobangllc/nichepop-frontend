@@ -57,12 +57,13 @@ export function useReportHistory() {
   const locale = useLocale()
   const load = useCallback(() => listAllReports({ limit: HISTORY_PAGE }, locale), [locale])
   const first = useResource(useSignedIn() ? load : null)
-  const generatingIds = (first.data ?? []).filter((r) => r.status === "generating").map((r) => r.id)
+  // Deleted on this page: gone from every loaded page at once, without reading the list again.
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
+  // One deleted while it was being written is not waited for any more.
+  const generatingIds = (first.data ?? []).filter((r) => r.status === "generating" && !removed.has(r.id)).map((r) => r.id)
   // Asked again quietly while one is being written: a failed read keeps the list shown.
   usePoll(generatingIds.length > 0, first.refresh, GENERATING_POLL_MS)
   useBalanceAfter(generatingIds)
-  // Deleted on this page: gone from every loaded page at once, without reading the list again.
-  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
   // Later pages belong to the first page they continue; a fresh first page starts again.
   const [more, setMore] = useState<{ after: ReportRow[] | null; reports: ReportRow[]; done: boolean }>({ after: null, reports: [], done: false })
   const [loadingMore, setLoadingMore] = useState(false)

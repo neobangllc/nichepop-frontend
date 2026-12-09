@@ -81,6 +81,23 @@ export class RunFollowers {
     }
   }
 
+  /**
+   * Closes every reading of a deleted conversation, the ones with no event yet too, and forgets where
+   * they were: nothing of it is picked up again, and no late error or end of its runs is reported.
+   * True when one was being read.
+   */
+  drop(conversationId: string): boolean {
+    let dropped = false
+    for (const [messageId, reading] of this.readings) {
+      if (reading.conversationId !== conversationId) continue
+      reading.controller.abort()
+      this.readings.delete(messageId)
+      this.lastEvent.delete(messageId)
+      dropped = true
+    }
+    return dropped
+  }
+
   /** Closes every reading and forgets where they were (signing out, another account). */
   closeAll(): void {
     for (const reading of this.readings.values()) reading.controller.abort()

@@ -1,5 +1,5 @@
 import { ApiError } from '../api'
-import { errorCode } from '../api/client'
+import { errorCode, refusedWhileGenerating } from '../api/client'
 import type { Locale } from '../i18n'
 
 /**
@@ -225,7 +225,7 @@ export function readPending(key: string, userId: string, now = Date.now(), stora
 
 export interface DeleteOutcome {
   deleted: string[]
-  /** The ones not deleted and why: REPORT_GENERATING (being written), NOT_FOUND (already gone) or another error. */
+  /** The ones not deleted and why: REPORT_GENERATING (an older backend refused one still being written, 409 REPORT_GENERATING or BUSY), NOT_FOUND (already gone) or another error. */
   failed: { id: string; code: string }[]
 }
 
@@ -240,7 +240,8 @@ export async function deleteEach(ids: string[], remove: (id: string) => Promise<
       await remove(id)
       outcome.deleted.push(id)
     } catch (error) {
-      const code = errorCode(error) || (error instanceof ApiError && error.status === 404 ? 'NOT_FOUND' : 'generic')
+      // Still being written, refused by an older backend (409 REPORT_GENERATING, or BUSY): one code for the page.
+      const code = refusedWhileGenerating(error) ? 'REPORT_GENERATING' : errorCode(error) || (error instanceof ApiError && error.status === 404 ? 'NOT_FOUND' : 'generic')
       if (code === 'NOT_FOUND') outcome.deleted.push(id)
       else outcome.failed.push({ id, code })
     }

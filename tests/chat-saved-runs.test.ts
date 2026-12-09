@@ -194,3 +194,22 @@ test("demo: the seeded answers carry their lookups and points, as a saved reply 
     }
   }
 });
+
+test("reports deleted on the Reports page: their cards say so, one still running stops running, others stay as they were", async () => {
+  const { markReportsDeleted } = await import("../lib/data/chat");
+  type M = import("../lib/data/chat").ChatMessage;
+  const done: M = { id: "a", role: "report", kind: "product", subject: "x", reportId: "rpt_1", ...newRun(), status: "done", runId: "run_a" };
+  const writing: M = { id: "b", role: "report", kind: "market", subject: "y", ...newRun(), runId: "run_b", queuePosition: 4 };
+  const other: M = { id: "c", role: "report", kind: "market", subject: "z", reportId: "rpt_9", ...newRun(), status: "done" };
+  const reply: M = { id: "d", role: "ai", type: "text", text: "hi", sources: [], ...newRun(), runId: "run_b" };
+  const messages = [done, writing, other, reply];
+  const marked = markReportsDeleted(messages, [{ id: "rpt_1" }, { id: "rpt_2", runId: "run_b" }]);
+  const [a, b, c, d] = marked;
+  assert.ok(a.role === "report" && a.deleted === true && a.status === "done");
+  assert.ok(b.role === "report" && b.deleted === true && b.status === "canceled" && b.queuePosition === undefined);
+  assert.equal(c, other);
+  assert.equal(d, reply);
+  // Nothing matches: the very same list, so nothing re-renders or is saved again.
+  assert.equal(markReportsDeleted(messages, [{ id: "rpt_x", runId: "run_x" }]), messages);
+  assert.equal(markReportsDeleted(marked, [{ id: "rpt_1" }]), marked);
+});
