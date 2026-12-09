@@ -546,6 +546,21 @@ export function applyRunEvent(messages: ChatMessage[], messageId: string, event:
 }
 
 /**
+ * The update a run's event makes to its conversation, for the latest messages (a state updater).
+ * `onCardGone` is called when the event took the card away: the backend handed back a report another
+ * card here already shows (the same subject started again), so this card's stream is not needed.
+ * Decided on the messages as they are, not as last shown: two starts of a subject answered in one go
+ * still close the second card's stream.
+ */
+export function runEventUpdate(messageId: string, event: RunEvent, onCardGone: () => void): (messages: ChatMessage[]) => ChatMessage[] {
+  return (messages) => {
+    const next = applyRunEvent(messages, messageId, event)
+    if (next !== messages && messages.some((m) => m.id === messageId && m.role === 'report') && !next.some((m) => m.id === messageId)) onCardGone()
+    return next
+  }
+}
+
+/**
  * A report start that ended without a report id for a reason that is not a refusal (the stream was
  * lost, the network or the service failed): the backend may have made the report all the same. The
  * card says so and reads the conversation again; it never starts a second one on its own.

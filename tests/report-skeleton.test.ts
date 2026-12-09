@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 import type { Message, Run, RunEvent } from "../lib/api/agent";
 import type { AnyReport, OneOffReport, ReportRow } from "../lib/api/report-list";
-import { activeRunMessage, applyRunEvent, failRun, markReportsDeleted, messagesFromServer, newRun, type ChatMessage } from "../lib/data/chat";
+import { activeRunMessage, applyRunEvent, failRun, markReportsDeleted, messagesFromServer, newRun, runEventUpdate, type ChatMessage } from "../lib/data/chat";
 import { askBlockedBy, cardView, currentRunId, isGenerating, missingBody, offerOpen, type CardView } from "../lib/data/report-card";
 import { showReport } from "../lib/data/report-retry";
 import { newReportError } from "../lib/data/new-report";
@@ -485,10 +485,37 @@ test("step two: generating a subject already being written here hands back that 
   assert.deepEqual(fresh.map((m) => [m.id, m.role === "report" ? m.reportId : undefined]), [["card_1", "rpt_1"], ["offer_2", undefined], ["card_2", "rpt_2"]]);
 });
 
-test("step two: a handed-back report's dropped card stops reading its run (no second stream on the same run)", () => {
+test("step two: a handed-back report's dropped card stops reading its run, decided on the latest messages (two starts answered in one go)", () => {
   const store = read("components/workspace/chat-store.tsx");
-  assert.match(store, /const handedBack = Boolean\(card && card\.role === "report" && !card\.reportId && here\?\.some\(\(m\) => m\.id !== messageId && m\.role === "report" && !m\.deleted && m\.reportId === reportIdOf\(event\)\)\)/);
-  assert.ok(store.indexOf("if (handedBack) return runs.current.stop(messageId)") > store.indexOf("updateConversation(conversationId, (messages) => applyRunEvent(messages, messageId, event))"));
+  assert.match(store, /updateConversation\(conversationId, runEventUpdate\(messageId, event, \(\) => queueMicrotask\(\(\) => runs\.current\.stop\(messageId\)\)\)\)/);
+  assert.doesNotMatch(store, /handedBack|customRef\.current\.find\(\(c\) => c\.id === conversationId\)\?\.messages/);
+  // Two offers of one subject generated at once: both run.created land before any render. The updates
+  // run one after the other on the latest messages (as React applies queued updaters).
+  const offer = (id: string): ChatMessage => ({ id, role: "ai", type: "offer", offer: { kind: "product", subject: "linear.app", kinds: [] } as never, kind: "product", starting: true });
+  const card = (id: string, offerId: string): ChatMessage => ({ id, role: "report", kind: "product", subject: "linear.app", offerId, ...newRun() });
+  const shown: ChatMessage[] = [offer("o1"), card("c1", "o1"), offer("o2"), card("c2", "o2")];
+  const created = { id: "1", type: "run.created", data: { run_id: "run_1", conversation_id: "conv_1", report_id: "rpt_1" } } as RunEvent;
+  const gone: string[] = [];
+  const queued = [runEventUpdate("c1", created, () => gone.push("c1")), runEventUpdate("c2", created, () => gone.push("c2"))];
+  const latest = queued.reduce((messages, update) => update(messages), shown);
+  assert.deepEqual(gone, ["c2"]);
+  assert.deepEqual(latest.map((m) => m.id), ["o1", "c1", "o2"]);
+  assert.equal((latest[2] as Extract<ChatMessage, { type: "offer" }>).reportId, "rpt_1");
+  // An event that keeps its card (or lands on no card) closes nothing.
+  assert.equal(runEventUpdate("c1", { id: "2", type: "run.started", data: { run_id: "run_1" } } as RunEvent, () => gone.push("again"))(latest).length, 3);
+  runEventUpdate("c2", { id: "2", type: "run.started", data: { run_id: "run_1" } } as RunEvent, () => gone.push("again"))(latest);
+  assert.deepEqual(gone, ["c2"]);
+});
+
+test("a tab left in the background gives its run streams back after a while and reads them again from the last event once shown; a hidden tab opens none", () => {
+  const store = read("components/workspace/chat-store.tsx");
+  assert.match(store, /if \(document\.hidden\) runs\.current\.closeShown\(\)\s*\}, HIDDEN_RELEASE_MS\)/);
+  assert.match(store, /if \(!isRunMessage\(m\) \|\| m\.status !== "running" \|\| !m\.runId \|\| runs\.current\.isFollowing\(m\.id\)\) continue/);
+  assert.match(store, /void followRun\(conversation\.id, m\.id, \(options, after\) => resumeRun\(runId, options, after\), runError, undefined, m\.role === "report" \? "report" : "reply"\)/);
+  assert.match(store, /document\.addEventListener\("visibilitychange", onChange\)/);
+  assert.match(store, /if \(DEMO_MODE \|\| typeof document === "undefined"\) return/);
+  const page = read("app/(workspace)/ask/page.tsx");
+  assert.match(page, /if \(!active \|\| !pending\?\.runId \|\| isFollowing\(pending\.id\)\) return\s*\/\/[^\n]*\n\s*if \(document\.hidden\) return/);
 });
 
 test("step two: a retry refused because a report on the same subject is being written (409 REPORT_SUBJECT_GENERATING) says so on the card and the Reports page; the report is left as it was", () => {

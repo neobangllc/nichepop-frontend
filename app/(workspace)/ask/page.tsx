@@ -159,6 +159,8 @@ function ChatWorkspace() {
   const pending = active?.messages.find((m): m is RunMessage => isRunMessage(m) && m.status === "running" && Boolean(m.runId) && !isFollowing(m.id))
   useEffect(() => {
     if (!active || !pending?.runId || isFollowing(pending.id)) return
+    // A tab in the background holds no streams (chat-store reads them again once it is shown).
+    if (document.hidden) return
     const runId = pending.runId
     void follow(active.id, pending.id, (options, after) => resumeRun(runId, options, after), undefined, pending.role === "report" ? "report" : "reply")
   }, [active, pending, follow, isFollowing])

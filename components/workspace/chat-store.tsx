@@ -5,13 +5,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useLocale } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
 import { readSession } from "@/lib/auth"
-import { deleteConversation, getConversation, listConversations, listMessages, renameConversation as renameOnAccount, type StreamOptions } from "@/lib/api/agent"
+import { deleteConversation, getConversation, listConversations, listMessages, renameConversation as renameOnAccount, resumeRun, type StreamOptions } from "@/lib/api/agent"
 import type { AnyReport } from "@/lib/api/report-list"
-import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversations, isReplyRunMessage, markReportsDeleted, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
+import { activeRunMessage, failRun, isRunMessage, runEventUpdate, fromStored, getSeedConversations, isReplyRunMessage, markReportsDeleted, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
 import { changeListFirst, CHAT_LIST_ROOT, chatListKey, chatListQueryOptions, forgetChatLists, removeAfterServer, removeFromList, renameInList, summariesFromPage, withoutDeleted, writeChatListCache, type ChatSummary } from "@/lib/data/chat-list"
 import { cachedReportRows, liveReportsOf, type LiveReport } from "@/lib/data/ask-about-report"
 import { loadSavedConversation, sameAccountAs } from "@/lib/data/open-conversation"
-import { RunFollowers, type RunKind } from "@/lib/data/run-followers"
+import { runError } from "@/lib/data/run-error"
+import { HIDDEN_RELEASE_MS, RunFollowers, type RunKind } from "@/lib/data/run-followers"
 import {
   deleteConversationCache,
   readConversationCache,
@@ -106,12 +107,6 @@ const ChatStoreContext = createContext<ChatStore | null>(null)
  * this browser for the next visit: lib/data/chat-list.ts) and fetch each one's messages when it is
  * opened; what this visit adds sits on top.
  */
-/** The report a report run's event names, if any (from run.created on). */
-const reportIdOf = (event: { data?: unknown }) => {
-  const id = (event.data as { report_id?: unknown } | undefined)?.report_id
-  return typeof id === "string" && id ? id : undefined
-}
-
 export function ChatStoreProvider({ children }: { children: ReactNode }) {
   const locale = useLocale()
   const { ready, isAuthenticated, session, refresh } = useAccount()
@@ -420,12 +415,9 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
         {
           onEvent: (event) => {
             // The backend handed back a report already shown on another card here (the same subject
-            // started again): applyRunEvent drops this card, and its reading is closed with it.
-            const here = kind === "report" && reportIdOf(event) !== undefined ? customRef.current.find((c) => c.id === conversationId)?.messages : undefined
-            const card = here?.find((m) => m.id === messageId)
-            const handedBack = Boolean(card && card.role === "report" && !card.reportId && here?.some((m) => m.id !== messageId && m.role === "report" && !m.deleted && m.reportId === reportIdOf(event)))
-            updateConversation(conversationId, (messages) => applyRunEvent(messages, messageId, event))
-            if (handedBack) return runs.current.stop(messageId)
+            // started again): the event drops this card, and its reading is closed with it (once the
+            // update has run on the latest messages; closing twice is harmless).
+            updateConversation(conversationId, runEventUpdate(messageId, event, () => queueMicrotask(() => runs.current.stop(messageId))))
             if (event.type === "run.completed" && event.data.credits_charged) spend(event.data.credits_charged)
           },
           onError: (error) => {
@@ -460,6 +452,37 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
     [client, forgetConversation, locale, owner, refresh, spend, updateConversation],
   )
   const isFollowing = useCallback((messageId: string) => runs.current.isFollowing(messageId), [])
+
+  // A tab left in the background gives its streams back after HIDDEN_RELEASE_MS (each run's stream is a
+  // connection held open; over HTTP/1.1 a browser keeps at most 6 per host, across tabs, and a tab full
+  // of streams would hold every other request back). The runs go on; once the tab is shown again each
+  // run still being written here is read again from the last event shown.
+  useEffect(() => {
+    if (DEMO_MODE || typeof document === "undefined") return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const onChange = () => {
+      clearTimeout(timer)
+      if (document.hidden) {
+        timer = setTimeout(() => {
+          if (document.hidden) runs.current.closeShown()
+        }, HIDDEN_RELEASE_MS)
+        return
+      }
+      for (const conversation of customRef.current) {
+        if (conversation.remote || deleted.current.has(conversation.id)) continue
+        for (const m of conversation.messages) {
+          if (!isRunMessage(m) || m.status !== "running" || !m.runId || runs.current.isFollowing(m.id)) continue
+          const runId = m.runId
+          void followRun(conversation.id, m.id, (options, after) => resumeRun(runId, options, after), runError, undefined, m.role === "report" ? "report" : "reply")
+        }
+      }
+    }
+    document.addEventListener("visibilitychange", onChange)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener("visibilitychange", onChange)
+    }
+  }, [followRun])
 
   const conversations = useMemo(() => {
     const summaries = new Map((listed ?? []).map((c) => [c.id, c]))
