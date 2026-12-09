@@ -515,7 +515,22 @@ test("a tab left in the background gives its run streams back after a while and 
   assert.match(store, /document\.addEventListener\("visibilitychange", onChange\)/);
   assert.match(store, /if \(DEMO_MODE \|\| typeof document === "undefined"\) return/);
   const page = read("app/(workspace)/ask/page.tsx");
-  assert.match(page, /if \(!active \|\| !pending\?\.runId \|\| isFollowing\(pending\.id\)\) return\s*\/\/[^\n]*\n\s*if \(document\.hidden\) return/);
+  assert.match(page, /if \(!shown \|\| !active \|\| !pending\?\.runId \|\| isFollowing\(pending\.id\)\) return/);
+});
+
+test("a tab opened in the background opens no report stream either; once shown, both follows run (their effects wait on the tab being shown)", () => {
+  const page = read("app/(workspace)/ask/page.tsx");
+  assert.match(page, /const shown = usePageShown\(\)/);
+  // The card follow (toFollow) skips while hidden and runs again when shown (it depends on it).
+  assert.match(page, /if \(!shown \|\| !activeConversation \|\| !toFollow\) return/);
+  assert.match(page, /\}, \[shown, activeConversation, toFollow, follow, updateConversation\]\)/);
+  assert.match(page, /\}, \[shown, active, pending, follow, isFollowing\]\)/);
+  assert.doesNotMatch(page, /document\.hidden/);
+  // Hidden from the start counts: read at mount and on every change; the server renders as shown.
+  const hook = read("hooks/use-page-shown.ts");
+  assert.match(hook, /useSyncExternalStore\(subscribe, \(\) => !document\.hidden, \(\) => true\)/);
+  assert.match(hook, /document\.addEventListener\("visibilitychange", onChange\)/);
+  assert.match(hook, /document\.removeEventListener\("visibilitychange", onChange\)/);
 });
 
 test("step two: a retry refused because a report on the same subject is being written (409 REPORT_SUBJECT_GENERATING) says so on the card and the Reports page; the report is left as it was", () => {
