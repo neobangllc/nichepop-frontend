@@ -39,13 +39,23 @@ test("Ask AI: 409 REPORT_NOT_READY says the report did not come out (it can be g
   }
 });
 
-test("Ask AI on an older backend (404, no such address): the report's own conversation opens as before", async () => {
+test("Ask AI on an older backend (a bare 404 from its router, no such address): the report's own conversation opens as before", async () => {
+  // lib/api.ts writes `http 404` when no JSON envelope came back.
   const notFound = async () => {
-    throw refusal(404, null);
+    throw new ApiError("http 404", 404, 404, undefined);
   };
   assert.deepEqual(await askAboutReport({ id: "rpt_1", conversation_id: "conv_1" }, notFound), { kind: "open", conversationId: "conv_1", created: false });
   // Nothing to fall back to: an error to show.
   assert.equal((await askAboutReport({ id: "rpt_1" }, notFound)).kind, "error");
+});
+
+test("Ask AI: a 404 the new backend wrote (no such report of this reader's, e.g. deleted in another tab) is gone, never the old conversation", async () => {
+  for (const error of [new ApiError("not found", 404, 404, null), refusal(404, { code: "NOT_FOUND" })]) {
+    const outcome = await askAboutReport({ id: "rpt_1", conversation_id: "conv_1" }, async () => {
+      throw error;
+    });
+    assert.deepEqual(outcome, { kind: "gone" });
+  }
 });
 
 test("Ask AI: any other refusal is an error, never a navigation", async () => {
@@ -82,10 +92,13 @@ test("a conversation's live reports: running report cards and generating Reports
   assert.deepEqual(liveReportsOf("conv_3", [], rows), []);
 });
 
-test("an unopened conversation's live reports are read from the latest Reports page; an unreadable list finds none", async () => {
+test("a conversation's live reports are read afresh from the latest Reports page; an unreadable list says so", async () => {
   const found = await readLiveReports("conv_1", async () => [row({ id: "rpt_a", status: "generating", conversation_id: "conv_1" })]);
-  assert.deepEqual(found.map((r) => r.id), ["rpt_a"]);
-  assert.deepEqual(await readLiveReports("conv_1", async () => { throw new Error("offline"); }), []);
+  assert.deepEqual(found?.map((r) => r.id), ["rpt_a"]);
+  // Read afresh: a report finished since the list was cached is not live any more.
+  assert.deepEqual(await readLiveReports("conv_1", async () => [row({ id: "rpt_a", status: "ready", conversation_id: "conv_1" })]), []);
+  // Unreadable: null, so what the visit knew stands.
+  assert.equal(await readLiveReports("conv_1", async () => { throw new Error("offline"); }), null);
 });
 
 test("deleting a conversation takes its generating reports out of every cached Reports list at once (no more polling), keeps ready and failed ones, and reads the list again", async () => {
@@ -159,4 +172,22 @@ test("the Reports page wires it up: Ask AI asks the backend, new reports and ret
   const pages = read("components/daily-reports/pages.tsx");
   // A new report from the dialog, and one resent after a reload.
   assert.equal(pages.match(/void refreshChatList\(client\)/g)?.length, 2);
+});
+
+test("the delete dialog waits for its fresh check, and deleting always reads the balance again", async () => {
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
+  const chatList = read("components/workspace/chat-list.tsx");
+  assert.match(chatList, /disabled=\{busy \|\| checking\}/);
+  assert.match(chatList, /if \(busy \|\| checking\) return/);
+  assert.match(chatList, /if \(found\) setLiveReport\(found\.length > 0\)/);
+  const store = read("components/workspace/chat-store.tsx");
+  const removeBlock = store.slice(store.indexOf("const removeConversation"), store.indexOf("const renameConversation"));
+  assert.match(removeBlock, /if \(!DEMO_MODE\) void refresh\(\)/);
+  // Ask AI: nothing is opened for an account that signed in meanwhile; not while retrying either.
+  const history = read("components/daily-reports/report-history.tsx");
+  assert.match(history, /readSession\(\)\?\.user\.id !== owner/);
+  assert.match(history, /disabled=\{asker\.asking !== null \|\| deleting \|\| retrying\}/);
+  assert.match(history, /askDisabled=\{asker\.asking !== null\}/);
 });

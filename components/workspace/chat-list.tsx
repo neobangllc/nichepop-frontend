@@ -10,7 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { isReplyRunMessage, isRunMessage, type Conversation } from "@/lib/data/chat"
 import { refusedWhileGenerating } from "@/lib/api/client"
 import { listAllReports } from "@/lib/api/report-list"
-import { readLiveReports } from "@/lib/data/ask-about-report"
+import { liveReportsOf, readLiveReports } from "@/lib/data/ask-about-report"
 import { DEMO_MODE } from "@/lib/demo"
 import { deleteFailureKind, deleteWaitsForServer } from "@/lib/data/chat-list"
 import { cn } from "@/lib/utils"
@@ -102,19 +102,25 @@ function ChatRow({
   // being written or queued, which are deleted with it and not charged (owner's rule 2026-12-09).
   const liveReplies = conversation.messages.filter((m) => isReplyRunMessage(m) && m.status === "running")
   const queuedReply = liveReplies.length > 0 && liveReplies.every((m) => isReplyRunMessage(m) && Boolean(m.queuePosition))
-  // Whether it has such a report, worked out when the dialog opens: what this visit knows (its open
-  // messages, the Reports list it read), else the latest reports are read once to find out.
+  // Whether it has such a report, worked out when the dialog opens. A report card still running in it
+  // (followed live) settles it; otherwise what this visit last read of the Reports list is shown at
+  // once (it may be old) and the latest page is read again to be sure. Deleting waits for that check.
   const [liveReport, setLiveReport] = useState(false)
+  const [checking, setChecking] = useState(false)
   const dialogTurn = useRef(0)
   const openDialog = () => {
     const turn = ++dialogTurn.current
-    const known = liveReports(conversation.id).length > 0
+    const streaming = liveReportsOf(conversation.id, conversation.messages, []).length > 0
     setRefused(null)
-    setLiveReport(known)
+    setLiveReport(streaming || liveReports(conversation.id).length > 0)
     setConfirming(true)
-    if (known || DEMO_MODE) return
+    if (streaming || DEMO_MODE) return setChecking(false)
+    setChecking(true)
     void readLiveReports(conversation.id, () => listAllReports({ limit: 30 }, locale)).then((found) => {
-      if (dialogTurn.current === turn && found.length > 0) setLiveReport(true)
+      if (dialogTurn.current !== turn) return
+      // Unreadable: what this visit knew stands.
+      if (found) setLiveReport(found.length > 0)
+      setChecking(false)
     })
   }
   const title = conversationTitle(conversation, t.ask.starters, tw.newChat)
@@ -130,7 +136,7 @@ function ChatRow({
     renameConversation(conversation.id, next).catch(() => onFailed({ id: conversation.id, kind: "rename" }))
   }
   const remove = async () => {
-    if (busy) return
+    if (busy || checking) return
     const id = conversation.id
     onFailed(null)
     // One with a report still being written waits too: what the server stopped is then known for sure.
@@ -249,8 +255,8 @@ function ChatRow({
             <button type="button" onClick={() => setConfirming(false)} disabled={busy} className="btn btn--soft h-9">
               {tw.cancel}
             </button>
-            <button type="button" onClick={() => void remove()} disabled={busy} className="btn btn--soft h-9 text-destructive">
-              {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            <button type="button" onClick={() => void remove()} disabled={busy || checking} className="btn btn--soft h-9 text-destructive">
+              {(busy || checking) && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {tw.delete}
             </button>
           </AlertDialogFooter>

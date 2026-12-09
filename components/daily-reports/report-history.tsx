@@ -18,6 +18,7 @@ import { useChatStore } from "@/components/workspace/chat-store"
 import { EmptyState, ErrorState, LoadingState } from "@/components/workspace/resource-states"
 import { useQueryClient } from "@tanstack/react-query"
 import { useWorkspaceOwner } from "@/hooks/use-cached-query"
+import { readSession } from "@/lib/auth"
 import { forgetReportsFromCache, useReport, type useReportHistory } from "@/hooks/use-daily-reports"
 import { ApiError } from "@/lib/api"
 import { refusedWhileGenerating } from "@/lib/api/client"
@@ -71,7 +72,7 @@ function useAskAboutReport() {
   const client = useQueryClient()
   const { owner } = useWorkspaceOwner()
   const [asking, setAsking] = useState<string | null>(null)
-  const [problem, setProblem] = useState<{ id: string; kind: "notReady" | "error" } | null>(null)
+  const [problem, setProblem] = useState<{ id: string; kind: "notReady" | "gone" | "error" } | null>(null)
   const busy = useRef(false)
   const mounted = useRef(true)
   useEffect(() => {
@@ -88,6 +89,11 @@ function useAskAboutReport() {
     setProblem(null)
     const outcome = await askAboutReport(report, conversationForReport)
     busy.current = false
+    // Another account signed in meanwhile (another tab): this one's conversation is not opened for it.
+    if (!owner || readSession()?.user.id !== owner) {
+      if (mounted.current) setAsking(null)
+      return
+    }
     if (outcome.kind === "open" && outcome.created) {
       // A new conversation: the Ask AI list shows it, and the report now points at it.
       void refreshChatList(client)
@@ -101,7 +107,9 @@ function useAskAboutReport() {
     if (outcome.kind === "open") router.push(`/ask?c=${encodeURIComponent(outcome.conversationId)}`)
     else setProblem({ id: report.id, kind: outcome.kind })
   }
-  return { ask, asking, problem, clearProblem: () => setProblem(null) }
+  const problemText = (t: { notFound: string; list: { openChatNotReady: string; openChatFailed: string } }) =>
+    !problem ? "" : problem.kind === "notReady" ? t.list.openChatNotReady : problem.kind === "gone" ? t.notFound : t.list.openChatFailed
+  return { ask, asking, problem, problemText, clearProblem: () => setProblem(null) }
 }
 
 /** A `generating` report that is still waiting for a slot (backend #156): its place, else nothing. */
@@ -146,6 +154,7 @@ function HistoryRow({
   retrying,
   retryDisabled,
   asking,
+  askDisabled,
   onSelect,
   onRetry,
   onAsk,
@@ -158,6 +167,8 @@ function HistoryRow({
   retryDisabled?: boolean
   /** "Ask AI" is opening this report's conversation. */
   asking?: boolean
+  /** Another report's "Ask AI" is on its way: one at a time. */
+  askDisabled?: boolean
   onSelect: (on: boolean) => void
   onRetry?: () => void
   onAsk: () => void
@@ -230,7 +241,7 @@ function HistoryRow({
             )}
             {/* Always there (a new conversation is made when its own is gone); demo builds unchanged. */}
             {(!DEMO_MODE || (report.conversation_id && report.conversation_id !== "demo")) && (
-              <DropdownMenuItem disabled={asking} className="cursor-pointer" onSelect={onAsk}>
+              <DropdownMenuItem disabled={asking || askDisabled} className="cursor-pointer" onSelect={onAsk}>
                 {asking ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquare className="h-4 w-4" />}
                 {t.list.openChat}
               </DropdownMenuItem>
@@ -494,7 +505,7 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
         </div>
       )}
       {notice && <Notice notice={notice} onClose={() => setNotice(null)} />}
-      {asker.problem && <Notice notice={{ tone: "bad", text: asker.problem.kind === "notReady" ? t.list.openChatNotReady : t.list.openChatFailed }} onClose={asker.clearProblem} />}
+      {asker.problem && <Notice notice={{ tone: "bad", text: asker.problemText(t) }} onClose={asker.clearProblem} />}
       {retryError && (
         <RetryErrorNotice
           error={retryError.error}
@@ -527,6 +538,7 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
               }
               onRetry={report.status === "failed" && canRetryReport(report) ? () => void retryRow(report) : undefined}
               asking={asker.asking === report.id}
+              askDisabled={asker.asking !== null}
               onAsk={() => {
                 setNotice(null)
                 void asker.ask(report)
@@ -733,7 +745,7 @@ function OneOff({ report }: { report: OneOffReport }) {
                 {t.list.openChat}
               </Link>
             ) : (
-              <button type="button" onClick={() => void asker.ask(report)} disabled={asker.asking !== null || deleting} className={cn(buttonStyles.secondary, "h-9")}>
+              <button type="button" onClick={() => void asker.ask(report)} disabled={asker.asking !== null || deleting || retrying} className={cn(buttonStyles.secondary, "h-9")}>
                 {asker.asking ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquare className="h-4 w-4" />}
                 {t.list.openChat}
               </button>
@@ -744,11 +756,7 @@ function OneOff({ report }: { report: OneOffReport }) {
           </div>
         )}
       </div>
-      {asker.problem && (
-        <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2.5 text-sm text-destructive">
-          {asker.problem.kind === "notReady" ? t.list.openChatNotReady : t.list.openChatFailed}
-        </p>
-      )}
+      {asker.problem && <Notice notice={{ tone: "bad", text: asker.problemText(t) }} onClose={asker.clearProblem} />}
       {failure != null &&
         (refusedWhileGenerating(failure) ? (
           <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2.5 text-sm text-destructive">

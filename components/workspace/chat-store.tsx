@@ -268,9 +268,10 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
       // list, and nothing brings the deleted conversation back.
       deleted.current.add(id)
       const messages = customRef.current.find((c) => c.id === id)?.messages ?? []
-      const droppedReports = DEMO_MODE ? [] : dropConversationReports(client, owner, id, messages)
-      // A run it stopped may have held points: the balance is read again.
-      if ((runs.current.drop(id) || droppedReports.length > 0) && !DEMO_MODE) void refresh()
+      if (!DEMO_MODE) dropConversationReports(client, owner, id, messages)
+      runs.current.drop(id)
+      // A reply or report it stopped may have held points (this visit may not have known of it): the balance is read again.
+      if (!DEMO_MODE) void refresh()
       if (!DEMO_MODE) setGone((prev) => (prev.includes(id) ? prev : [...prev, id]))
       if (!DEMO_MODE && owner) deleteConversationCache(browserStorage(), owner, id)
       setCustom((prev) => {

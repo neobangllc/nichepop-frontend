@@ -20,13 +20,16 @@ export type AskAboutReport =
   | { kind: 'open'; conversationId: string; created: boolean }
   /** 409 REPORT_NOT_READY: it did not come out (or is not done) and its conversation is gone; it can be generated again. */
   | { kind: 'notReady' }
+  /** The backend has no such report (deleted, say in another tab): nothing to open. */
+  | { kind: 'gone' }
   /** Anything else: shown as an error. */
   | { kind: 'error'; error: unknown }
 
 /**
  * Asks the backend for the conversation to ask AI about report `report` in (`POST /reports/:id/conversation`).
- * An older backend without that address answers 404: then the report's own `conversation_id` is
- * opened as before (when it has one).
+ * An older backend without that address answers a bare 404 (no JSON envelope, the router's own page):
+ * then the report's own `conversation_id` is opened as before (when it has one). A 404 the new
+ * backend writes (a JSON envelope: no such report of this reader's) is `gone`.
  */
 export async function askAboutReport(
   report: { id: string; conversation_id?: string },
@@ -38,10 +41,20 @@ export async function askAboutReport(
     return report.conversation_id ? { kind: 'open', conversationId: report.conversation_id, created: false } : { kind: 'error', error: new Error('no conversation') }
   } catch (error) {
     if (errorCode(error) === 'REPORT_NOT_READY') return { kind: 'notReady' }
-    if (error instanceof ApiError && error.status === 404 && report.conversation_id) return { kind: 'open', conversationId: report.conversation_id, created: false }
+    if (error instanceof ApiError && error.status === 404) {
+      if (!routeMissing(error)) return { kind: 'gone' }
+      if (report.conversation_id) return { kind: 'open', conversationId: report.conversation_id, created: false }
+    }
     return { kind: 'error', error }
   }
 }
+
+/**
+ * A 404 that is the router's own (an older backend without the address): no JSON envelope came back,
+ * so lib/api.ts made up the message `http 404` and there is no data. One the backend wrote has an
+ * envelope (its own message, maybe `data.code: NOT_FOUND`).
+ */
+const routeMissing = (error: ApiError) => error.message === 'http 404' && error.data == null && !errorCode(error)
 
 /** A report still being written or waiting for a slot, by id and/or by its run. */
 export interface LiveReport {
@@ -111,13 +124,13 @@ export function refreshChatList(client: QueryClient): Promise<void> {
 }
 
 /**
- * The reports of conversation `conversationId` still being written, read from the latest page of the
- * Reports list (`list`): for a conversation this visit has not opened. A list that cannot be read finds none.
+ * The reports of conversation `conversationId` still being written, read afresh from the latest page of
+ * the Reports list (`list`): what this visit holds of that list may be old. Null when it cannot be read.
  */
-export async function readLiveReports(conversationId: string, list: () => Promise<ReportRow[]>): Promise<LiveReport[]> {
+export async function readLiveReports(conversationId: string, list: () => Promise<ReportRow[]>): Promise<LiveReport[] | null> {
   try {
     return liveReportsOf(conversationId, [], await list())
   } catch {
-    return []
+    return null
   }
 }
