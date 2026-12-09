@@ -266,6 +266,7 @@ test("both retry buttons go through /retry in live builds, retried rows stay in 
   // Gone meanwhile: the row is forgotten, the detail page leaves (only while it is still open).
   assert.equal(history.match(/if \(retriedReportGone\(error\)\)/g)?.length, 2);
   assert.match(history, /forgetGone\(mountedRef\.current\)/);
+  assert.match(history, /setNotice\(\{ tone: "bad", text: t\.notFound \}\)/);
   const store = read("components/workspace/chat-store.tsx");
   assert.match(store, /\{ \.\.\.c, remote: true \}/);
 });

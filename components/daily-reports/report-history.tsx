@@ -399,7 +399,9 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
         requestIdsRef.current.delete(report.id)
         forgetReports([{ id: report.id, runId: report.run_id }])
         history.forget([report.id])
-        if (mountedRef.current) setRetryingId(null)
+        if (!mountedRef.current) return
+        setRetryingId(null)
+        setNotice({ tone: "bad", text: t.notFound })
         return
       }
       const problem = newReportError(error)
