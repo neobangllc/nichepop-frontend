@@ -121,13 +121,14 @@ function ChatWorkspace() {
   const { balance, freshBalance } = usePoints(spent)
   // A monitor offer is done once a monitor on its subject was made after it.
   const monitors = useReportMonitors().data?.monitors
-  const runningMessage = active?.messages.find((m): m is RunMessage => isRunMessage(m) && m.status === "running")
   // Each report card shows its report as the backend has it (lib/data/report-card.ts).
   const cards = useReportCards(active?.messages)
-  // Step one of the skeleton: a conversation whose reply or report is being written takes no question
-  // yet; the box, the follow-ups and "Generate report" wait together, and the line under the box says which.
-  const blockedBy = active ? askBlockedBy(active.messages, cards.views) : null
+  // Step two of the skeleton: a report being written runs on its own and takes nothing from the
+  // conversation, which can go on. Only one reply at a time: while one is being written the box, Send and
+  // the follow-ups wait (the backend answers 409 BUSY to a second one), and the line under the box says so.
+  // Reports can be started, stopped and generated again meanwhile.
   const runningReply = active?.messages.find((m): m is RunMessage => m.role === "ai" && m.type === "text" && m.status === "running")
+  const blockedBy = active ? askBlockedBy(active.messages) : null
   const client = useQueryClient()
   const { owner, userId } = useWorkspaceOwner()
   // Stopping a report or generating it again, as on the Reports page; one gone meanwhile is forgotten.
@@ -199,7 +200,8 @@ function ChatWorkspace() {
   // Far back in the queue (backend #156): the backend only tells a run its place again once it is
   // among the first 10, so until then the open conversation reads it every 15 seconds. A place only
   // goes down (see applyRunEvent), so a read that lands late changes nothing.
-  const farBack = !DEMO_MODE && active && runningMessage?.runId && (runningMessage.queuePosition ?? 0) > FAR_IN_QUEUE ? { conversationId: active.id, messageId: runningMessage.id, runId: runningMessage.runId } : null
+  // A report's place comes with the report (read by id, lib/data/report-card.ts); this is the reply's.
+  const farBack = !DEMO_MODE && active && runningReply?.runId && (runningReply.queuePosition ?? 0) > FAR_IN_QUEUE ? { conversationId: active.id, messageId: runningReply.id, runId: runningReply.runId } : null
   const farConversation = farBack?.conversationId
   const farMessage = farBack?.messageId
   const farRun = farBack?.runId
@@ -342,7 +344,6 @@ function ChatWorkspace() {
                 latestReport={message.id === [...active.messages].reverse().find((m) => m.role === "report")?.id}
                 view={cards.views.get(message.id)}
                 blocked={blockedBy !== null}
-                blockedBy={blockedBy}
                 acts={acts}
                 onReread={cards.reread}
                 onReloadChat={() => reloadConversation(active.id)}
@@ -411,7 +412,7 @@ function ChatWorkspace() {
           </p>
         ) : blockedBy ? (
           <p className="mt-1.5 px-1 text-[11px] text-muted-foreground" role="status">
-            {blockedBy === "report" ? ta.waitReport : ta.waitReply}
+            {ta.waitReply}
           </p>
         ) : (
           <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">{ta.costHint(DEMO_MODE || isAuthenticated ? balance : undefined, pricing?.reply ?? 1)}</p>
@@ -553,10 +554,8 @@ interface MessageViewProps {
   latestReport: boolean
   /** A report card: its report as the backend has it. */
   view?: CardView
-  /** The conversation takes no question now (a reply or a report is being written): follow-ups and offers wait. */
+  /** A reply is being written in the conversation: the follow-ups wait (one reply at a time). Reports do not. */
   blocked: boolean
-  /** What is being written in it (a reply or a report), to say why a card's button waits. */
-  blockedBy?: "reply" | "report" | null
   acts: ReturnType<typeof useReportActions>
   /** Reads a card's report again (its body could not be read). */
   onReread: (reportId: string) => void
@@ -626,7 +625,7 @@ function MessageView(props: MessageViewProps) {
  * then suggest) it carries on from the answer, lined up with its text as part of the same reply; on
  * its own (the reader asked for the report) it is the answer.
  */
-function OfferCard({ message, messages, balance, cap, estimates, onSwitchKind, onGenerate, onUpgrade, readOnly: cached, blocked }: MessageViewProps & { message: OfferMessage }) {
+function OfferCard({ message, messages, balance, cap, estimates, onSwitchKind, onGenerate, onUpgrade, readOnly }: MessageViewProps & { message: OfferMessage }) {
   const t = useT()
   const ta = t.ask
   const { offer, kind } = message
@@ -640,9 +639,9 @@ function OfferCard({ message, messages, balance, cap, estimates, onSwitchKind, o
   const others = switchableKinds(offer, kind)
   const intro = (under ? ta.intro : ta.introAsked)[kind]?.(offer.subject)
   const costs = [estimate && ta.estimate(estimate[0], estimate[1]), cap !== null && ta.cap(cap), ta.noChargeOnFail].filter(Boolean).join(" · ")
-  // Taken already (the backend names the report made from it), or the conversation takes nothing now.
+  // Taken already (the backend names the report made from it; one on the same subject being written
+  // keeps it taken). A reply or another report being written in the conversation does not hold it back.
   const answered = !offerOpen(message)
-  const readOnly = cached || blocked
   const body = (
     <>
       <p className="text-sm leading-relaxed text-foreground">{intro}</p>
@@ -793,7 +792,7 @@ function hostOf(url: string) {
  * backend has it (`view`), the same as its row on the Reports page, with the same actions: Stop while it
  * is written or queued, Generate again once it failed or was stopped, View report once it is ready.
  */
-function ReportMessageView({ message, messages, view = { kind: "starting" }, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade, readOnly, blocked, blockedBy, acts, onReread, onReloadChat }: MessageViewProps & { message: ReportMessage }) {
+function ReportMessageView({ message, messages, view = { kind: "starting" }, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade, readOnly, blocked, acts, onReread, onReloadChat }: MessageViewProps & { message: ReportMessage }) {
   const t = useT()
   // The offer this card came from was used again since (another card made its report): this one is not started again.
   const offer = message.offerId ? messages.find((m) => m.id === message.offerId) : undefined
@@ -816,7 +815,7 @@ function ReportMessageView({ message, messages, view = { kind: "starting" }, lat
       {ta.viewReport}
     </Link>
   ) : null
-  const line = (icon: React.ReactNode, text: string, action?: React.ReactNode, note?: string) => (
+  const line = (icon: React.ReactNode, text: string, action?: React.ReactNode) => (
     <div className="space-y-2">
       {heading}
       <div className="flex flex-col gap-2 rounded-lg border border-border bg-subtle px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:gap-3">
@@ -826,7 +825,6 @@ function ReportMessageView({ message, messages, view = { kind: "starting" }, lat
         </p>
         {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
       </div>
-      {note && <p className="px-1 text-xs text-muted-foreground">{note}</p>}
       {error && <CardActionError error={error} onUpgrade={onUpgrade} />}
     </div>
   )
@@ -858,7 +856,7 @@ function ReportMessageView({ message, messages, view = { kind: "starting" }, lat
       null,
       ta.reportStartLost,
       !readOnly && (
-        // Not while something else here is being written (the conversation is read again once it ends).
+        // Not while a reply is being written (its words would be read over); reports being written do not matter.
         <button type="button" onClick={onReloadChat} disabled={blocked} className={cn(buttonStyles.secondary, "h-8")}>
           <RotateCcw className="h-3.5 w-3.5" />
           {ta.readChatAgain}
@@ -873,7 +871,7 @@ function ReportMessageView({ message, messages, view = { kind: "starting" }, lat
         {heading}
         <RunProblem
           message={{ ...message, status: view.error.code === "canceled" ? "canceled" : "failed", error: view.error }}
-          onRetry={readOnly || blocked || offerUsed ? undefined : () => onGenerate(message.kind, message.subject, { cardId: message.id, offerId: message.offerId })}
+          onRetry={readOnly || offerUsed ? undefined : () => onGenerate(message.kind, message.subject, { cardId: message.id, offerId: message.offerId })}
           onStop={onStop}
           onUpgrade={onUpgrade}
         />
@@ -894,23 +892,20 @@ function ReportMessageView({ message, messages, view = { kind: "starting" }, lat
     )
   }
   if (view.kind !== "report") return null
-  // Waits, like the offers, while another report or a reply in this conversation is being written (step
-  // one): shown but disabled, with why (the Reports page offers it too; the backend would refuse with BUSY).
-  const waiting = blocked && blockedBy ? (blockedBy === "reply" ? ta.regenerateWaitReply : ta.regenerateWaitReport) : undefined
-  const canRegenerate = view.actions.includes("retry") && acted && !readOnly
+  // Generated again in place whenever the backend allows it: a reply or another report being written in
+  // the conversation does not hold it back (step two).
   const regenerate =
-    canRegenerate ? (
-      <button type="button" onClick={() => void acts.retry(acted)} disabled={busy || blocked} title={waiting} className={cn(buttonStyles.secondary, "h-8")}>
+    view.actions.includes("retry") && acted && !readOnly ? (
+      <button type="button" onClick={() => void acts.retry(acted)} disabled={busy} className={cn(buttonStyles.secondary, "h-8")}>
         {acts.busy?.id === reportId && acts.busy?.action === "retry" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
         {ta.regenerate}
       </button>
     ) : null
-  const regenerateNote = canRegenerate ? waiting : undefined
-  if (view.status === "canceled") return line(<Square className="h-3 w-3 shrink-0 fill-current text-muted-foreground" />, ta.reportStopped, regenerate, regenerateNote)
+  if (view.status === "canceled") return line(<Square className="h-3 w-3 shrink-0 fill-current text-muted-foreground" />, ta.reportStopped, regenerate)
   if (view.status === "failed") {
     const list = t.dailyReports.list
     const code = failureCode({ status: "failed", failure_code: view.failureCode })
-    return line(null, code !== "generic" && list.failure[code] ? list.failedWith(list.failure[code]) : list.failedText, regenerate, regenerateNote)
+    return line(null, code !== "generic" && list.failure[code] ? list.failedWith(list.failure[code]) : list.failedText, regenerate)
   }
   if (!view.body) {
     return (

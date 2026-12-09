@@ -280,11 +280,14 @@ export function useReportHistory() {
 
   const readLater = useCallback(async () => {
     const ids = laterGenerating ? laterGenerating.split(",") : []
+    if (ids.length === 0) return
     const key = moreKey
+    // Each row as it is when the reads are sent: one changed meanwhile keeps its newer state.
+    const readFrom = new Map((client.getQueryData<ReportRow[]>(key) ?? NO_ROWS).filter((r) => ids.includes(r.id)).map((r) => [r.id, r]))
     const results = await Promise.all(ids.map((id) => getAnyReport(id, locale).then((read) => ({ id, read }), () => ({ id, read: undefined }))))
     const reads = new Map<string, OneOffReport>()
     for (const { id, read } of results) if (read && read.kind !== "daily" && !isReportDeleted(owner, id)) reads.set(id, read.oneOff)
-    client.setQueryData<ReportRow[]>(key, (rows) => withReads(rows ?? NO_ROWS, reads))
+    client.setQueryData<ReportRow[]>(key, (rows) => withReads(rows ?? NO_ROWS, reads, readFrom))
     // Gone on the server (404): off every page.
     const gone = results.filter((r) => r.read === null).map((r) => r.id)
     if (gone.length > 0) forget(gone)

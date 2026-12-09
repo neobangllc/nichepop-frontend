@@ -98,18 +98,12 @@ export const isGenerating = (view: CardView) => view.kind === 'starting' || (vie
 export const offerOpen = (offer: Extract<ChatMessage, { type: 'offer' }>) => !offer.reportId && !offer.starting
 
 /**
- * What keeps the conversation from taking a question now (step one of the skeleton: a conversation
- * whose report is being written cannot be asked anything yet): a reply being written, a report, or
- * nothing.
+ * What keeps the conversation from taking a question now: a reply being written (one reply at a time;
+ * the backend answers 409 BUSY to a second). A report being written does not (step two of the
+ * skeleton): it runs on its own, and the conversation goes on beside it.
  */
-export function askBlockedBy(messages: readonly ChatMessage[], views: ReadonlyMap<string, CardView>): 'reply' | 'report' | null {
-  if (messages.some((m) => m.role === 'ai' && m.type === 'text' && m.status === 'running')) return 'reply'
-  for (const m of messages) {
-    if (m.role !== 'report') continue
-    const view = views.get(m.id) ?? cardView(m)
-    if (isGenerating(view)) return 'report'
-  }
-  return null
+export function askBlockedBy(messages: readonly ChatMessage[]): 'reply' | null {
+  return messages.some((m) => m.role === 'ai' && m.type === 'text' && m.status === 'running') ? 'reply' : null
 }
 
 /**

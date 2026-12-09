@@ -7,7 +7,7 @@ import { useAccount } from "@/hooks/use-account"
 import { readSession } from "@/lib/auth"
 import { deleteConversation, getConversation, listConversations, listMessages, renameConversation as renameOnAccount, type StreamOptions } from "@/lib/api/agent"
 import type { AnyReport } from "@/lib/api/report-list"
-import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversations, isRunMessage, markReportsDeleted, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
+import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversations, isReplyRunMessage, markReportsDeleted, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
 import { changeListFirst, CHAT_LIST_ROOT, chatListKey, chatListQueryOptions, forgetChatLists, removeAfterServer, removeFromList, renameInList, summariesFromPage, withoutDeleted, writeChatListCache, type ChatSummary } from "@/lib/data/chat-list"
 import { cachedReportRows, liveReportsOf, type LiveReport } from "@/lib/data/ask-about-report"
 import { loadSavedConversation, sameAccountAs } from "@/lib/data/open-conversation"
@@ -66,7 +66,8 @@ interface ChatStore {
   /**
    * A conversation changed elsewhere (a failed report retried in it from the Reports page): what this
    * visit holds of it is read again the next time it is opened, so its report card shows being written
-   * again. One still writing something is left alone (its own stream keeps it current).
+   * again. One still writing a reply is left alone (its own stream keeps it current); report cards being
+   * written are read again with it.
    */
   reloadConversation: (id: string) => void
   /** Fetches a saved conversation's messages the first time it is opened. Rejects when it cannot be read. */
@@ -324,9 +325,16 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
   const reloadConversation = useCallback(
     (id: string) => {
       if (DEMO_MODE) return
+      // A reply being written is left alone (its words would be read over). Report cards being written
+      // are not (step two: they run beside the conversation): their readings are closed, and the cards
+      // the backend sends are followed again under their own ids.
+      const replying = (messages: ChatMessage[]) => messages.some((m) => isReplyRunMessage(m) && m.status === "running")
+      const known = customRef.current.find((c) => c.id === id)
+      if (!known || known.remote || replying(known.messages)) return
+      runs.current.drop(id, "report")
       setCustom((prev) => {
-        const known = prev.find((c) => c.id === id)
-        if (!known || known.remote || known.messages.some((m) => isRunMessage(m) && m.status === "running")) return prev
+        const now = prev.find((c) => c.id === id)
+        if (!now || now.remote || replying(now.messages)) return prev
         return prev.map((c) => (c.id === id ? { ...c, remote: true } : c))
       })
       // The copy this browser kept shows the failed card: not shown first any more.

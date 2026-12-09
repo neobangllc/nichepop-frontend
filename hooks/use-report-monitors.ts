@@ -370,7 +370,8 @@ export function useMonitorCacheActions() {
 
 /**
  * Calls `tick` every RUN_POLL_MS while `active`, e.g. to read a running run again until it is done.
- * Stops when `active` turns false and when the page goes away; skips a tick while the tab is hidden.
+ * Stops when `active` turns false and when the page goes away; skips a tick while the tab is hidden
+ * and while the last one is still going (ticks never overlap).
  */
 export function usePoll(active: boolean, tick: () => unknown, every = RUN_POLL_MS) {
   const latest = useRef(tick)
@@ -379,9 +380,17 @@ export function usePoll(active: boolean, tick: () => unknown, every = RUN_POLL_M
   })
   useEffect(() => {
     if (!active) return
+    // One tick at a time: a slow one is not overlapped by the next (that one is skipped).
+    let busy = false
     const timer = setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return
-      void latest.current()
+      if (busy || (typeof document !== "undefined" && document.hidden)) return
+      busy = true
+      void Promise.resolve()
+        .then(() => latest.current())
+        .catch(() => undefined)
+        .finally(() => {
+          busy = false
+        })
     }, every)
     return () => clearInterval(timer)
   }, [active, every])
