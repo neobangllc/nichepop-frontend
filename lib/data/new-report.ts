@@ -23,6 +23,11 @@ export interface NewReportRequest {
   /** Sending the same id again returns the first request's report: nothing is written or charged twice. */
   request_id: string
   locale?: Locale
+  /**
+   * Retrying a failed report: the conversation it was written in, so the new one is written there too
+   * while it still exists (the backend makes a new hidden one when it does not). Never sent otherwise.
+   */
+  conversation_id?: string
 }
 
 /** Why a new report did not start. */
@@ -224,14 +229,21 @@ export function readPending(key: string, userId: string, now = Date.now(), stora
 /* ---------- Retrying a failed report ---------- */
 
 /** Whether a failed report can be retried directly via `POST /reports` (product or market, with a valid subject). */
+/** What retrying failed report `report` sends: same kind and subject, and its conversation (not the demo one). */
+export function retryRequest(report: { kind: NewReportKind; subject: string; conversation_id?: string }, requestId: string, locale?: Locale): NewReportRequest {
+  const conversation = report.conversation_id && report.conversation_id !== 'demo' ? report.conversation_id : undefined
+  return { kind: report.kind, subject: report.subject.trim(), request_id: requestId, locale, ...(conversation ? { conversation_id: conversation } : {}) }
+}
+
 export function canRetryReport(report: { kind: unknown; subject?: unknown }): report is { kind: NewReportKind; subject: string } {
   return isNewReportKind(report.kind) && typeof report.subject === 'string' && subjectProblem(report.subject) === null
 }
 
 /**
- * Retries a failed report in place: starts a new report with the same kind and subject, and once
- * accepted silently deletes the old failed record (a failed delete never blocks opening the new
- * report). If creation fails, the old failed record is left untouched.
+ * Retries a failed report in place: starts a new report with the same kind and subject, in the failed
+ * one's conversation while it is still there (`retryRequest`), and once accepted silently deletes the
+ * old failed record (a failed delete never blocks opening the new report; the backend keeps the
+ * conversation, which the new report now uses). If creation fails, the old failed record is left untouched.
  */
 export async function retryFailedReport<T extends { id: string }>(
   oldId: string,

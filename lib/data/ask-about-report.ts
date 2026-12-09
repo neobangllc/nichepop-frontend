@@ -156,3 +156,15 @@ export async function readLiveReports(conversationId: string, list: () => Promis
     clearTimeout(timer)
   }
 }
+
+/**
+ * A report card that was generated again further down the same conversation: it failed, or its record
+ * was deleted (retrying a failed report deletes the failed one), and a later card has the same kind and
+ * subject. It is not shown, so the conversation does not hold the failed attempt next to the new one.
+ */
+export function supersededReport(messages: readonly ChatMessage[], message: ChatMessage): boolean {
+  if (message.role !== 'report' || !(message.deleted || message.status === 'failed')) return false
+  const same = (m: ChatMessage) => m.role === 'report' && m.kind === message.kind && m.subject.trim().toLowerCase() === message.subject.trim().toLowerCase()
+  const at = messages.findIndex((m) => m.id === message.id)
+  return at >= 0 && messages.slice(at + 1).some(same)
+}

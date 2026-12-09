@@ -213,3 +213,64 @@ test("the delete dialog waits for its fresh check, and deleting always reads the
   assert.match(history, /disabled=\{asker\.asking !== null \|\| deleting \|\| retrying\}/);
   assert.match(history, /askDisabled=\{asker\.asking !== null\}/);
 });
+
+test("retrying a failed report: written in its conversation while it has one (visible or hidden alike), never the demo one", async () => {
+  const { retryRequest, retryFailedReport } = await import("../lib/data/new-report");
+  assert.deepEqual(retryRequest({ kind: "product", subject: " obsidian ", conversation_id: "conv_1" }, "req_1", "zh"), { kind: "product", subject: "obsidian", request_id: "req_1", locale: "zh", conversation_id: "conv_1" });
+  // Its conversation is not known (gone, or never had one): sent without, the backend makes a new hidden one.
+  assert.deepEqual(retryRequest({ kind: "market", subject: "AI video" }, "req_2"), { kind: "market", subject: "AI video", request_id: "req_2", locale: undefined });
+  assert.equal("conversation_id" in retryRequest({ kind: "market", subject: "x", conversation_id: "demo" }, "req_3"), false);
+
+  // Clicked twice: the same request id both times, so the backend makes one report; the old one is deleted, never the conversation.
+  const made = new Map<string, { id: string; conversation_id?: string }>();
+  const sent: unknown[] = [];
+  const removed: string[] = [];
+  const deps = {
+    create: async (request: { request_id: string; conversation_id?: string }) => {
+      sent.push(request);
+      if (!made.has(request.request_id)) made.set(request.request_id, { id: `rpt_${made.size + 1}`, conversation_id: request.conversation_id ?? "conv_hidden_new" });
+      return made.get(request.request_id)!;
+    },
+    remove: async (id: string) => {
+      removed.push(id);
+    },
+  };
+  const request = retryRequest({ kind: "product", subject: "obsidian", conversation_id: "conv_1" }, "req_same");
+  const [a, b] = await Promise.all([retryFailedReport("rpt_old", request, deps), retryFailedReport("rpt_old", request, deps)]);
+  assert.equal(a.id, b.id);
+  assert.equal(made.size, 1);
+  assert.equal(a.conversation_id, "conv_1");
+  assert.ok(removed.every((id) => id === "rpt_old"));
+  // Its conversation is gone: the backend writes it in a new (hidden) one instead of refusing.
+  const elsewhere = await retryFailedReport("rpt_old2", retryRequest({ kind: "product", subject: "notion" }, "req_other"), deps);
+  assert.equal(elsewhere.conversation_id, "conv_hidden_new");
+});
+
+test("a failed or deleted report card generated again further down the same conversation is not shown; the new card is", async () => {
+  const { supersededReport } = await import("../lib/data/ask-about-report");
+  const failed: ChatMessage = { id: "m1", role: "report", kind: "product", subject: "Obsidian", reportId: "rpt_old", ...newRun(), status: "failed" };
+  const deleted: ChatMessage = { ...failed, id: "m1d", status: "done", deleted: true };
+  const fresh: ChatMessage = { id: "m2", role: "report", kind: "product", subject: "obsidian ", reportId: "rpt_new", ...newRun() };
+  const other: ChatMessage = { id: "m3", role: "report", kind: "market", subject: "obsidian", ...newRun() };
+  assert.equal(supersededReport([failed, fresh], failed), true);
+  assert.equal(supersededReport([deleted, fresh], deleted), true);
+  assert.equal(supersededReport([failed, fresh], fresh), false);
+  // Nothing newer of the same kind and subject: the failed card stays (it can still be retried).
+  assert.equal(supersededReport([failed], failed), false);
+  assert.equal(supersededReport([failed, other], failed), false);
+  // A ready card is never hidden, even with a newer one.
+  const ready: ChatMessage = { ...failed, id: "m0", status: "done" };
+  assert.equal(supersededReport([ready, fresh], ready), false);
+});
+
+test("after a retry the conversation it was written in is read again when opened, and the Ask AI page hides superseded cards", async () => {
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
+  const history = read("components/daily-reports/report-history.tsx");
+  assert.equal(history.match(/retryRequest\(report, /g)?.length, 2);
+  assert.equal(history.match(/if \(created\.conversation_id\) reloadConversation\(created\.conversation_id\)/g)?.length, 2);
+  const store = read("components/workspace/chat-store.tsx");
+  assert.match(store, /\{ \.\.\.c, remote: true \}/);
+  assert.match(read("app/(workspace)/ask/page.tsx"), /if \(supersededReport\(messages, message\)\) return null/);
+});

@@ -26,6 +26,7 @@ import { cancelRun, createConversation, getConversation, resumeRun, streamMessag
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { heldPoints, runError } from "@/lib/data/run-error"
 import { monitorFor } from "@/lib/data/ask-intents"
+import { supersededReport } from "@/lib/data/ask-about-report"
 import { SCHEDULE_EXAMPLE, applyRunEvent, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import type { RunKind } from "@/lib/data/run-followers"
 import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
@@ -713,8 +714,10 @@ function hostOf(url: string) {
 }
 
 /** A report: the calls while it runs, then the report itself. */
-function ReportMessageView({ message, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade, readOnly }: MessageViewProps & { message: ReportMessage }) {
+function ReportMessageView({ message, messages, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade, readOnly }: MessageViewProps & { message: ReportMessage }) {
   const t = useT()
+  // Generated again further down (a failed report retried in this conversation): only the new card shows.
+  if (supersededReport(messages, message)) return null
   // Deleted on the Reports page (while it was being written too): there is nothing left to show or stop.
   if (message.deleted) {
     return (

@@ -94,3 +94,18 @@ test("Ask AI through the real client: an older backend's bare router 404 falls b
   globalThis.fetch = (async () => new Response(JSON.stringify({ code: 404, msg: "not found" }), { status: 404, headers: { "content-type": "application/json" } })) as typeof fetch;
   assert.deepEqual(await askAboutReport({ id: "rpt_1", conversation_id: "conv_1" }, layer.conversationForReport), { kind: "gone" });
 });
+
+test("a new report sends conversation_id only when one is given (retrying a failed report in its conversation)", async () => {
+  const layer = loadLayer();
+  const bodies: unknown[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return new Response(JSON.stringify({ code: 200, msg: "ok", data: { id: "rpt_new", kind: "product", subject: "x", status: "generating", created_at: "" } }), { status: 202, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  await layer.createReport({ kind: "product", subject: " obsidian ", request_id: "req_1" });
+  await layer.createReport({ kind: "product", subject: "obsidian", request_id: "req_2", conversation_id: "conv_1" });
+  assert.deepEqual(bodies, [
+    { kind: "product", subject: "obsidian", request_id: "req_1" },
+    { kind: "product", subject: "obsidian", request_id: "req_2", conversation_id: "conv_1" },
+  ]);
+});
