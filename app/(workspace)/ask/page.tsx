@@ -28,6 +28,7 @@ import { useWorkspaceOwner } from "@/hooks/use-cached-query"
 import { forgetReportsFromCache } from "@/hooks/use-daily-reports"
 import { useReportActions, type ReportActionError } from "@/hooks/use-report-actions"
 import { useReportCards } from "@/hooks/use-report-cards"
+import { usePageShown } from "@/hooks/use-page-shown"
 import { failureCode } from "@/lib/api/report-list"
 import { askBlockedBy, currentRunId, offerOpen, type CardView } from "@/lib/data/report-card"
 import { shareReport, streamReport } from "@/lib/api/reports"
@@ -157,13 +158,13 @@ function ChatWorkspace() {
   // from the start, so its steps and text come back and the reply or report arrives here when it is done.
   // One already being read (this visit started it, or the page was left and opened again) is not read twice.
   const pending = active?.messages.find((m): m is RunMessage => isRunMessage(m) && m.status === "running" && Boolean(m.runId) && !isFollowing(m.id))
+  // A tab in the background, opened there too, holds no streams: these wait until it is shown.
+  const shown = usePageShown()
   useEffect(() => {
-    if (!active || !pending?.runId || isFollowing(pending.id)) return
-    // A tab in the background holds no streams (chat-store reads them again once it is shown).
-    if (document.hidden) return
+    if (!shown || !active || !pending?.runId || isFollowing(pending.id)) return
     const runId = pending.runId
     void follow(active.id, pending.id, (options, after) => resumeRun(runId, options, after), undefined, pending.role === "report" ? "report" : "reply")
-  }, [active, pending, follow, isFollowing])
+  }, [shown, active, pending, follow, isFollowing])
 
   // A card's report being written that this page does not follow yet (opened again, generated again
   // here or elsewhere): its run is read from the start, so its lookups show and the card hears at once
@@ -185,7 +186,7 @@ function ChatWorkspace() {
     .join("\u0001")
   const activeConversation = liveActive?.id
   useEffect(() => {
-    if (!activeConversation || !toFollow) return
+    if (!shown || !activeConversation || !toFollow) return
     for (const pair of toFollow.split("\u0001")) {
       const [messageId, runId, reading] = pair.split("\u0000")
       if (followed.current.has(runId)) continue
@@ -199,7 +200,7 @@ function ChatWorkspace() {
       updateConversation(activeConversation, (messages) => messages.map((m) => (m.id === messageId && m.role === "report" ? { ...m, ...newRun(), runId } : m)))
       void follow(activeConversation, messageId, (options, after) => resumeRun(runId, options, after), undefined, "report")
     }
-  }, [activeConversation, toFollow, follow, updateConversation])
+  }, [shown, activeConversation, toFollow, follow, updateConversation])
 
   // Far back in the queue (backend #156): the backend only tells a run its place again once it is
   // among the first 10, so until then the open conversation reads it every 15 seconds. A place only
