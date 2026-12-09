@@ -13,7 +13,9 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { useChatStore } from "@/components/workspace/chat-store"
 import { EmptyState, ErrorState, LoadingState } from "@/components/workspace/resource-states"
-import { useReport, type useReportHistory } from "@/hooks/use-daily-reports"
+import { useQueryClient } from "@tanstack/react-query"
+import { useWorkspaceOwner } from "@/hooks/use-cached-query"
+import { forgetReportsFromCache, useReport, type useReportHistory } from "@/hooks/use-daily-reports"
 import { ApiError } from "@/lib/api"
 import { refusedWhileGenerating } from "@/lib/api/client"
 import { SECTION_KEYS } from "@/lib/api/daily-reports"
@@ -420,6 +422,8 @@ function OneOff({ report }: { report: OneOffReport }) {
   const locale = useLocale()
   const chat = report.conversation_id && report.conversation_id !== "demo" ? `/ask?c=${encodeURIComponent(report.conversation_id)}` : "/ask"
   const router = useRouter()
+  const client = useQueryClient()
+  const { owner, userId } = useWorkspaceOwner()
   const failed = useFailureText(report)
   const queued = queuedAt(report)
   // A failed product or market report can be made again from the Reports page, with what it was about.
@@ -440,6 +444,7 @@ function OneOff({ report }: { report: OneOffReport }) {
         if (!(error instanceof ApiError && error.status === 404)) throw error
       }
       forgetReports([{ id: report.id, runId: report.run_id }])
+      forgetReportsFromCache(client, owner, userId, [report.id])
       router.push("/reports")
     } catch (error) {
       setFailure(error)

@@ -1,4 +1,4 @@
-import { CHAT_LIST_KEY, PENDING_REPORT_KEY } from "./storageKeys";
+import { ACCOUNT_DATA_KEYS } from "./storageKeys";
 
 export type SessionUser = {
   id: string;
@@ -44,13 +44,18 @@ function emit(name: string): void {
 }
 
 /**
- * What this browser keeps for one account and must not carry over to the next: a report request
- * that was still on its way (lib/data/new-report.ts) and the conversation list (lib/data/chat-list.ts).
- * Cleared on sign-out and when the account changes.
+ * What this browser keeps for one account and must not carry over to the next: a pending report
+ * request (lib/data/new-report.ts), the conversation list (lib/data/chat-list.ts), and all
+ * workspace browser caches (lib/data/workspace-cache.ts). Cleared on sign-out and account change.
  */
 function forgetAccountData(): void {
-  window.localStorage.removeItem(PENDING_REPORT_KEY);
-  window.localStorage.removeItem(CHAT_LIST_KEY);
+  for (const key of ACCOUNT_DATA_KEYS) {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Storage blocked or unavailable: continue clearing the rest.
+    }
+  }
 }
 
 export function readSession(): AuthSession | null {
@@ -58,11 +63,20 @@ export function readSession(): AuthSession | null {
     return null;
   }
 
-  const rawSession = window.localStorage.getItem(SESSION_KEY);
+  let rawSession: string | null = null;
+  try {
+    rawSession = window.localStorage.getItem(SESSION_KEY);
+  } catch {
+    return null;
+  }
   const session = safeParse<AuthSession>(rawSession);
   if (!session?.token || !session?.expires_at || !session.user?.id) {
     if (rawSession !== null) {
-      window.localStorage.removeItem(SESSION_KEY);
+      try {
+        window.localStorage.removeItem(SESSION_KEY);
+      } catch {
+        // Storage blocked or unavailable.
+      }
       forgetAccountData();
       emit(SESSION_EVENT);
     }
@@ -71,7 +85,11 @@ export function readSession(): AuthSession | null {
 
   const expiresAt = new Date(session.expires_at);
   if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
-    window.localStorage.removeItem(SESSION_KEY);
+    try {
+      window.localStorage.removeItem(SESSION_KEY);
+    } catch {
+      // Storage blocked or unavailable.
+    }
     forgetAccountData();
     emit(SESSION_EVENT);
     return null;
@@ -86,15 +104,28 @@ export function writeSession(session: AuthSession | null): void {
   }
 
   if (!session) {
-    window.localStorage.removeItem(SESSION_KEY);
+    try {
+      window.localStorage.removeItem(SESSION_KEY);
+    } catch {
+      // Storage blocked or unavailable.
+    }
     forgetAccountData();
     emit(SESSION_EVENT);
     return;
   }
 
-  const previous = safeParse<AuthSession>(window.localStorage.getItem(SESSION_KEY));
+  let previous: AuthSession | null = null;
+  try {
+    previous = safeParse<AuthSession>(window.localStorage.getItem(SESSION_KEY));
+  } catch {
+    previous = null;
+  }
   if (previous?.user?.id && previous.user.id !== session.user?.id) forgetAccountData();
-  window.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  try {
+    window.localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // Storage full or blocked.
+  }
   emit(SESSION_EVENT);
 }
 

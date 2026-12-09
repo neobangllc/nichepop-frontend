@@ -4,27 +4,23 @@ import { useCallback, useEffect, useId, useState } from "react"
 import { AlertTriangle, Check, ChevronDown, Hourglass, Loader2, Minus, Square } from "lucide-react"
 import { useT } from "@/components/i18n/locale-provider"
 import { cardStyles } from "@/components/radar/ui"
-import { useAccount } from "@/hooks/use-account"
-import { useResource } from "@/hooks/use-resource"
+import { useCachedQuery, useWorkspaceOwner } from "@/hooks/use-cached-query"
 import { getPricing, type Pricing } from "@/lib/api/agent"
+import { workspaceKeys } from "@/lib/data/workspace-cache"
 import { runPhase, shownNotices, WRITING_AFTER_MS, type RunMessage, type RunStep } from "@/lib/data/chat"
 import { sourceKey } from "@/lib/data/sources"
-import { DEMO_MODE } from "@/lib/demo"
 import { cn } from "@/lib/utils"
 
-let pricing: Promise<Pricing> | null = null
-
-/** What replies, reports and lookups cost, read once per visit (GET /agent/platform/pricing). */
+/** What replies, reports and lookups cost, kept in memory for the workspace session (GET /agent/platform/pricing). */
 export function usePricing(): Pricing | null {
-  const { isAuthenticated } = useAccount()
-  const load = useCallback(() => {
-    pricing ??= getPricing().catch((error) => {
-      pricing = null
-      throw error
-    })
-    return pricing
-  }, [])
-  return useResource(DEMO_MODE || isAuthenticated ? load : null).data
+  const { owner, signedIn } = useWorkspaceOwner()
+  const queryFn = useCallback(() => getPricing(), [])
+  return useCachedQuery<Pricing>({
+    queryKey: workspaceKeys.pricing(owner),
+    queryFn,
+    enabled: signedIn,
+    staleTime: 5 * 60_000,
+  }).data
 }
 
 /**

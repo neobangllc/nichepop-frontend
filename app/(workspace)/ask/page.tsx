@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useCallback, useEffect, useRef, useState } from "react"
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Sparkles, Square, Trash2, type LucideIcon } from "lucide-react"
@@ -17,12 +17,10 @@ import { ReportView } from "@/components/radar/report-view"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { EmptyState } from "@/components/workspace/resource-states"
 import { useAccount } from "@/hooks/use-account"
-import { getFeishuBinding } from "@/lib/api/channels"
 import { ApiError } from "@/lib/api"
 import { DEMO_MODE } from "@/lib/demo"
 import { useAuthGate } from "@/hooks/use-auth-gate"
-import { useReportMonitors } from "@/hooks/use-report-monitors"
-import { useResource } from "@/hooks/use-resource"
+import { useFeishuBinding, useReportMonitors } from "@/hooks/use-report-monitors"
 import { useChatStore } from "@/components/workspace/chat-store"
 import { cancelRun, createConversation, getConversation, resumeRun, streamMessage, type StreamOptions } from "@/lib/api/agent"
 import { shareReport, streamReport } from "@/lib/api/reports"
@@ -61,7 +59,7 @@ function ChatWorkspace() {
   const ta = t.ask
   const { ready, isAuthenticated } = useAccount()
   const { gate, dialog } = useAuthGate()
-  const { conversations, updateConversation, openConversation, spent, followRun, isFollowing } = useChatStore()
+  const { conversations, updateConversation, openConversation, peekCachedConversation, spent, followRun, isFollowing } = useChatStore()
   const pricing = usePricing()
 
   const [draft, setDraft] = useState("")
@@ -78,12 +76,18 @@ function ChatWorkspace() {
     activeRef.current = activeId
   }, [activeId])
   const found = conversations.find((c) => c.id === activeId) ?? null
-  // A saved conversation shows once its messages are here.
-  const active = found && !found.remote ? found : null
   // The conversation the link names that could not be read: `gone` when the backend says there is no
   // such conversation (404); otherwise the network or the service failed, and it is still there.
   const [missing, setMissing] = useState<{ id: string; gone: boolean } | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const failed = missing?.id === activeId ? missing : null
+  // A saved conversation shows once its messages are here, or immediately from this account's browser cache while refreshing.
+  const needsCachedActive = !DEMO_MODE && ready && isAuthenticated && Boolean(activeId) && (!found || Boolean(found.remote)) && !failed?.gone
+  const cachedActive = useMemo(
+    () => (needsCachedActive && activeId ? peekCachedConversation(activeId) : null),
+    [needsCachedActive, activeId, peekCachedConversation],
+  )
+  const active = found && !found.remote ? found : failed?.gone ? null : cachedActive
   useEffect(() => {
     if (!activeId || DEMO_MODE || !ready || !isAuthenticated) return
     let stale = false
@@ -98,11 +102,11 @@ function ChatWorkspace() {
       stale = true
     }
   }, [activeId, ready, isAuthenticated, openConversation, attempt])
-  const failed = missing?.id === activeId ? missing : null
   // Opening: a saved conversation whose messages are on their way, or one the list has not brought yet.
   const opening = !DEMO_MODE && Boolean(activeId) && !active && !failed && isAuthenticated
   // The ledger balance from the server (GET /usage), the same number /credits shows.
-  const { balance } = usePoints(spent)
+  // Gating (OfferCard) uses `freshBalance` so cached balance never blocks or approves spending.
+  const { balance, freshBalance } = usePoints(spent)
   // A monitor offer is done once a monitor on its subject was made after it.
   const monitors = useReportMonitors().data?.monitors
   const runningMessage = active?.messages.find((m): m is RunMessage => isRunMessage(m) && m.status === "running")
@@ -269,7 +273,7 @@ function ChatWorkspace() {
                 messages={active.messages}
                 answered={offerTaken(active.messages, index)}
                 latestReport={message.id === [...active.messages].reverse().find((m) => m.role === "report")?.id}
-                balance={balance}
+                balance={freshBalance}
                 cap={cap}
                 flat={Boolean(pricing?.flat)}
                 reportPrice={pricing?.report_analysis}
@@ -396,9 +400,7 @@ function Welcome({ onSend }: { onSend: (text: string) => void }) {
 /** The same analyst answers in the team's Feishu group: where that is, or how to connect it. */
 function FeishuHint() {
   const t = useT().channels.feishu
-  const { isAuthenticated } = useAccount()
-  const load = useCallback(() => getFeishuBinding(), [])
-  const binding = useResource(DEMO_MODE || isAuthenticated ? load : null).data
+  const binding = useFeishuBinding().data
   if (!binding) return null
   const connected = binding.bound && binding.state === "active"
   return (

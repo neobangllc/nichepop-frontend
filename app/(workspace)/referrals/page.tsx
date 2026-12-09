@@ -4,13 +4,15 @@
 // in NichePop's style: the same requests, request generations and
 // background refreshes; only the presentation differs.
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react"
+import { QueryClientContext } from "@tanstack/react-query"
 import { useT } from "@/components/i18n/locale-provider"
 import { AccountGate, AccountPage, Card, Metric, Notice, Pager, useAccountDate } from "@/components/account/ui"
 import { buttonStyles, cardStyles, inputStyles } from "@/components/radar/ui"
 import { CopyDiagnostics } from "@/components/workspace/diagnostics"
 import { usePageReturn } from "@/components/use-page-return"
 import { useAccount } from "@/hooks/use-account"
+import { workspaceKeys } from "@/lib/data/workspace-cache"
 import {
   getCapabilities,
   getReferralCode,
@@ -29,7 +31,6 @@ import {
 import {
   describeRequestFailure,
   idleResource,
-  loadingResource,
   reconcileResourceRefresh,
   settleResource,
   startResourceRefresh,
@@ -69,11 +70,27 @@ function Empty({ children }: { children: ReactNode }) {
 export default function ReferralsPage() {
   const t = useT().referrals
   const formatDate = useAccountDate()
-  const { session } = useAccount()
-  const [capabilitiesState, setCapabilitiesState] = useState<ResourceState<CapabilitiesView>>(idleResource())
-  const [codeState, setCodeState] = useState<ResourceState<ReferralCodeResult>>(idleResource())
-  const [statsState, setStatsState] = useState<ResourceState<ReferralStats>>(idleResource())
-  const [listState, setListState] = useState<ResourceState<Awaited<ReturnType<typeof listReferrals>>>>(idleResource())
+  const { session, user } = useAccount()
+  const client = useContext(QueryClientContext)
+  const ownerId = user?.id || ""
+  const readCached = <T,>(key: string, ...params: unknown[]): ResourceState<T> => {
+    if (!client || !ownerId) return idleResource()
+    const cached = client.getQueryData<T>(workspaceKeys.accountResource(ownerId, key, ...params))
+    return cached !== undefined ? { status: "ready", data: cached, failure: null } : idleResource()
+  }
+  const sessionToken = session?.token || ""
+  const [stateOwner, setStateOwner] = useState(sessionToken)
+  const [capabilitiesState, setCapabilitiesState] = useState<ResourceState<CapabilitiesView>>(() => readCached<CapabilitiesView>("referral-capabilities"))
+  const [codeState, setCodeState] = useState<ResourceState<ReferralCodeResult>>(() => readCached<ReferralCodeResult>("referral-code"))
+  const [statsState, setStatsState] = useState<ResourceState<ReferralStats>>(() => readCached<ReferralStats>("referral-stats"))
+  const [listState, setListState] = useState<ResourceState<Awaited<ReturnType<typeof listReferrals>>>>(() => readCached("referral-list", 1))
+  // Never keep another account's referral state across a direct account switch (even for one render).
+  if (stateOwner !== sessionToken) {
+    setStateOwner(sessionToken)
+    setCodeState(readCached<ReferralCodeResult>("referral-code"))
+    setStatsState(readCached<ReferralStats>("referral-stats"))
+    setListState(readCached("referral-list", 1))
+  }
   const [status, setStatus] = useState("")
   const [actionFailure, setActionFailure] = useState<RequestFailure | null>(null)
   const capabilitiesGenerationRef = useRef(0)
@@ -88,37 +105,45 @@ export default function ReferralsPage() {
   const page = listState.data?.page || 1
   const referralEnabled = capabilitiesState.status === "ready" && capabilitiesState.data.referral.enabled
   const referralDisabled = capabilitiesState.status === "ready" && !capabilitiesState.data.referral.enabled
-  const sessionToken = session?.token || ""
 
   const loadCodeState = useCallback(async (token: string, background = false) => {
     if (readSession()?.token !== token) return
     const generation = beginRequestGeneration(codeGenerationRef)
-    setCodeState((current) => startResourceRefresh(current, background))
+    setCodeState((current) => startResourceRefresh(current, background || current.data !== null))
     const nextState = await settleResource(getReferralCode(token), "Referral link")
     if (readSession()?.token === token && isCurrentRequestGeneration(codeGenerationRef, generation)) {
-      setCodeState((current) => reconcileResourceRefresh(current, nextState, background))
+      if (nextState.status === "ready" && client && ownerId && readSession()?.user.id === ownerId) {
+        client.setQueryData(workspaceKeys.accountResource(ownerId, "referral-code"), nextState.data)
+      }
+      setCodeState((current) => reconcileResourceRefresh(current, nextState, background || current.data !== null))
     }
-  }, [])
+  }, [client, ownerId])
 
   const loadStatsState = useCallback(async (token: string, background = false) => {
     if (readSession()?.token !== token) return
     const generation = beginRequestGeneration(statsGenerationRef)
-    setStatsState((current) => startResourceRefresh(current, background))
+    setStatsState((current) => startResourceRefresh(current, background || current.data !== null))
     const nextState = await settleResource(getReferralStats(token), "Referral statistics")
     if (readSession()?.token === token && isCurrentRequestGeneration(statsGenerationRef, generation)) {
-      setStatsState((current) => reconcileResourceRefresh(current, nextState, background))
+      if (nextState.status === "ready" && client && ownerId && readSession()?.user.id === ownerId) {
+        client.setQueryData(workspaceKeys.accountResource(ownerId, "referral-stats"), nextState.data)
+      }
+      setStatsState((current) => reconcileResourceRefresh(current, nextState, background || current.data !== null))
     }
-  }, [])
+  }, [client, ownerId])
 
   const loadListState = useCallback(async (token: string, requestedPage = 1, background = false) => {
     if (readSession()?.token !== token) return
     const generation = beginRequestGeneration(listGenerationRef)
-    setListState((current) => startResourceRefresh(current, background))
+    setListState((current) => startResourceRefresh(current, background || current.data !== null))
     const nextState = await settleResource(listReferrals(token, requestedPage), "Referral history")
     if (readSession()?.token === token && isCurrentRequestGeneration(listGenerationRef, generation)) {
-      setListState((current) => reconcileResourceRefresh(current, nextState, background))
+      if (nextState.status === "ready" && client && ownerId && readSession()?.user.id === ownerId) {
+        client.setQueryData(workspaceKeys.accountResource(ownerId, "referral-list", requestedPage), nextState.data)
+      }
+      setListState((current) => reconcileResourceRefresh(current, nextState, background || current.data !== null))
     }
-  }, [])
+  }, [client, ownerId])
 
   const load = useCallback(async (token: string, background = false, requestedPage = 1) => {
     await Promise.all([
@@ -136,12 +161,15 @@ export default function ReferralsPage() {
   const loadCapabilitiesState = useCallback(async () => {
     if (!capabilitiesMountedRef.current) return
     const generation = beginRequestGeneration(capabilitiesGenerationRef)
-    setCapabilitiesState((current) => loadingResource(current.data))
+    setCapabilitiesState((current) => startResourceRefresh(current, current.data !== null))
     const nextState = await settleResource(getCapabilities(), "API capabilities")
     if (capabilitiesMountedRef.current && isCurrentRequestGeneration(capabilitiesGenerationRef, generation)) {
-      setCapabilitiesState(nextState)
+      if (nextState.status === "ready" && client && ownerId && readSession()?.user.id === ownerId) {
+        client.setQueryData(workspaceKeys.accountResource(ownerId, "referral-capabilities"), nextState.data)
+      }
+      setCapabilitiesState((current) => reconcileResourceRefresh(current, nextState, current.data !== null))
     }
-  }, [])
+  }, [client, ownerId])
 
   useEffect(() => {
     capabilitiesMountedRef.current = true

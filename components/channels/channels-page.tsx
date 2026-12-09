@@ -11,11 +11,13 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ErrorState, LoadingState } from "@/components/workspace/resource-states"
 import { useAccount } from "@/hooks/use-account"
+import { useCachedQuery, useWorkspaceOwner } from "@/hooks/use-cached-query"
+import { useFeishuBinding, useUpdateFeishuBindingCache } from "@/hooks/use-report-monitors"
 import { useResource, type Resource } from "@/hooks/use-resource"
+import { workspaceKeys } from "@/lib/data/workspace-cache"
 import {
   chooseFeishuChat,
   feishuErrorCode,
-  getFeishuBinding,
   getFeishuSetupGuide,
   isBoundChat,
   listFeishuChats,
@@ -480,7 +482,13 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
   const b = binding
   const active = Boolean(b.bound && b.state === "active")
   const loadGuide = useCallback(() => getFeishuSetupGuide(), [])
-  const guide = useResource<FeishuSetupGuide>(loadGuide)
+  const { owner, signedIn } = useWorkspaceOwner()
+  const guide = useCachedQuery<FeishuSetupGuide>({
+    queryKey: workspaceKeys.feishuGuide(owner),
+    queryFn: loadGuide,
+    enabled: signedIn,
+    staleTime: 5 * 60_000,
+  })
   const [picking, setPicking] = useState(false)
   const [showSteps, setShowSteps] = useState(false)
   // Changing the group of a connected app asks for the groups the bot is in now.
@@ -924,8 +932,8 @@ type ChannelId = "feishu" | "email"
 /** One tab per channel, each with a dot for its state; a new channel is one more entry here and one more panel. */
 function Channels() {
   const t = useT().channels
-  const load = useCallback(() => getFeishuBinding(), [])
-  const loaded = useResource(load)
+  const loaded = useFeishuBinding()
+  const updateBindingCache = useUpdateFeishuBindingCache()
   // A change made on this page belongs to the account that made it: another account starts from its own binding.
   const { session } = useAccount()
   const owner = session?.token ?? ""
@@ -933,7 +941,13 @@ function Channels() {
   const mine = changed?.owner === owner ? changed : null
   const feishu = mine?.binding ?? loaded.data
   // The last check's answer stays with the binding it came with, so leaving the tab and coming back keeps it.
-  const setFeishu = useCallback((binding: FeishuBinding, setup?: FeishuSetupResult) => setChanged({ owner, binding, setup: setup ?? null }), [owner])
+  const setFeishu = useCallback(
+    (binding: FeishuBinding, setup?: FeishuSetupResult) => {
+      setChanged({ owner, binding, setup: setup ?? null })
+      updateBindingCache(binding)
+    },
+    [owner, updateBindingCache],
+  )
   const [tab, setTab] = useState<ChannelId>("feishu")
   // The same state as the panel's label (lib/feishu-checks.ts); a group not chosen yet is one step short.
   const feishuTone: Tone = feishuStatus(feishu, false).tone

@@ -44,9 +44,9 @@ function AccountUsage({ subscription }: { subscription: { data: SubscriptionView
   const pick = usePick()
   const formatDate = useAccountDate()
   const { session, usage, usageError, refresh } = useAccount()
-  const recent = useAccountResource(session?.token || "", loadRecent)
+  const recent = useAccountResource(session?.token || "", loadRecent, undefined, ["credit-transactions", 1])
   // Plan and trial points still valid, told apart (/usage's granted_this_period adds them together, backend #210).
-  const grants = useAccountResource(session?.token || "", getRecentGrants)
+  const grants = useAccountResource(session?.token || "", getRecentGrants, undefined, ["recent-grants"])
   const { revalidate } = recent
   const { revalidate: revalidateGrants } = grants
   usePageReturn(useCallback(() => void Promise.all([refresh(), revalidate(), revalidateGrants()]), [refresh, revalidate, revalidateGrants]))
@@ -178,13 +178,15 @@ function DemoUsage() {
 export default function UsagePage() {
   const t = useT()
   const tu = t.usage
-  const { ready, isAuthenticated, session } = useAccount()
+  const { ready, isAuthenticated, session, usageFresh } = useAccount()
   const { name: plan } = usePlan()
   const [showPricing, setShowPricing] = useState(false)
   // The subscription says what /usage cannot: a payment due (/usage then says free) or none at all (an administrator's plan).
+  // Kept uncached (fresh per visit) so Stripe/payment state is never stale.
   const subscription = useAccountResource(session?.token || "", getSubscription)
   const subscriptionView = { data: subscription.data, settled: Boolean(subscription.data || subscription.error) }
   const paymentDue = ["past_due", "unpaid", "incomplete", "payment_failed"].includes((subscription.data?.status || "").toLowerCase())
+  const billingActionReady = DEMO_MODE || !isAuthenticated || (usageFresh && subscriptionView.settled)
 
   return (
     <div className="radar-theme min-h-screen bg-radar-bg text-radar-text">
@@ -200,12 +202,14 @@ export default function UsagePage() {
               {tu.plan}: <strong className="text-foreground">{tu.planNames[plan]}</strong>
             </span>
             {/* A payment due is settled in Plan & billing, not by buying a plan again. */}
-            {paymentDue ? (
-              <Link href="/billing" className={cn(buttonStyles.primary, "h-9")}>{tu.payNow}</Link>
-            ) : !isTopPlan(plan) && (
-              <button onClick={() => setShowPricing(true)} className={cn(buttonStyles.primary, "h-9")}>
-                {t.common.upgrade}
-              </button>
+            {billingActionReady && (
+              paymentDue ? (
+                <Link href="/billing" className={cn(buttonStyles.primary, "h-9")}>{tu.payNow}</Link>
+              ) : !isTopPlan(plan) && (
+                <button onClick={() => setShowPricing(true)} className={cn(buttonStyles.primary, "h-9")}>
+                  {t.common.upgrade}
+                </button>
+              )
             )}
           </div>
         </header>

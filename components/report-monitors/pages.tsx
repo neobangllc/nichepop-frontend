@@ -1,7 +1,7 @@
 "use client"
 /* Hallmark · genre: playful · macrostructure: workbench · design-system: design.md · designed-as-app */
 
-import { Suspense, useEffect, useState, type ReactNode } from "react"
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowLeft, Check, ChevronRight, Clock, Loader2, Mail, MessageSquare, Pause, Pencil, Play, Plus, Send, Trash2, Zap } from "lucide-react"
@@ -12,7 +12,7 @@ import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { EmptyState, ErrorState, LoadingState } from "@/components/workspace/resource-states"
 import { useAccount } from "@/hooks/use-account"
-import { useMonitorRun, useMonitorRuns, useReportMonitor, useReportMonitors, useWaitFor } from "@/hooks/use-report-monitors"
+import { useMonitorCacheActions, useMonitorRun, useMonitorRuns, useReportMonitor, useReportMonitors, useWaitFor } from "@/hooks/use-report-monitors"
 import type { SectionKey } from "@/lib/api/daily-reports"
 import {
   createMonitor,
@@ -282,7 +282,7 @@ function MonitorList({ list }: { list: ReturnType<typeof useReportMonitors> }) {
           title={t.emptyTitle}
           text={t.emptyText}
           action={
-            <NewMonitorLink limits={limits} className={cn(buttonStyles.primary, "h-9")}>
+            <NewMonitorLink limits={list.fresh ? limits : undefined} className={cn(buttonStyles.primary, "h-9")}>
               <Plus className="h-4 w-4" />
               {t.newMonitor}
             </NewMonitorLink>
@@ -315,7 +315,7 @@ export function MonitorsPage() {
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{t.intro}</p>
           </div>
           {!empty && (
-            <NewMonitorLink limits={list.data?.limits} className={cn(buttonStyles.primary, "h-10 shrink-0")}>
+            <NewMonitorLink limits={list.fresh ? list.data?.limits : undefined} className={cn(buttonStyles.primary, "h-10 shrink-0")}>
               <Plus className="h-4 w-4" />
               {t.newMonitor}
             </NewMonitorLink>
@@ -525,6 +525,7 @@ export function MonitorPage({ id }: { id: string }) {
   const locale = useLocale()
   const router = useRouter()
   const monitor = useReportMonitor(id)
+  const { onMonitorUpdated, onMonitorDeleted, onMonitorRan } = useMonitorCacheActions()
   const back = <BackLink href="/monitors">{t.back}</BackLink>
   const m = monitor.data
   const credits = m?.paused && m.paused_reason === "credits"
@@ -543,7 +544,10 @@ export function MonitorPage({ id }: { id: string }) {
   const wait = useWaitFor(running || stale, async () => {
     const result = await checkRuns(going, (runId) => getRun(id, runId), async () => (await Promise.all([history.refresh(), monitor.refresh()])).every(Boolean), stale)
     setStale(result.stale)
-    if (result.outcome === "done") setStarted(null)
+    if (result.outcome === "done") {
+      setStarted(null)
+      onMonitorRan(id)
+    }
     return result.outcome
   })
 
@@ -553,10 +557,17 @@ export function MonitorPage({ id }: { id: string }) {
           <MonitorActions
             monitor={m}
             running={running}
-            onChanged={() => void monitor.reload()}
-            onDeleted={() => router.push("/monitors")}
+            onChanged={() => {
+              onMonitorUpdated(id)
+              void monitor.reload()
+            }}
+            onDeleted={() => {
+              onMonitorDeleted(id)
+              router.push("/monitors")
+            }}
             onRan={(run) => {
               setStarted(run)
+              onMonitorRan(id)
               void history.reload()
               void monitor.reload()
             }}
@@ -637,8 +648,19 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
   const locale = useLocale()
   const monitor = useReportMonitor(id)
   const run = useMonitorRun(id, runId)
+  const { onMonitorRan } = useMonitorCacheActions()
   // A run still going is read again until it is done; a failed read keeps "running" shown and the next one tries again.
-  const wait = useWaitFor(isRunning(run.data), async () => ((await run.refresh()) ? "running" : "missed"))
+  const runGoing = isRunning(run.data)
+  const wait = useWaitFor(runGoing, async () => ((await run.refresh()) ? "running" : "missed"))
+  const sawRunning = useRef(false)
+  useEffect(() => {
+    if (runGoing) {
+      sawRunning.current = true
+    } else if (sawRunning.current && run.data) {
+      sawRunning.current = false
+      onMonitorRan(id)
+    }
+  }, [runGoing, run.data, id, onMonitorRan])
   const back = <BackLink href={`/monitors/${encodeURIComponent(id)}`}>{monitor.data?.name ?? t.backToMonitor}</BackLink>
 
   return (
@@ -696,11 +718,12 @@ function NewMonitor() {
   const router = useRouter()
   const params = useSearchParams()
   const list = useReportMonitors()
+  const { onMonitorCreated } = useMonitorCacheActions()
   const [link] = useState(() => settingsFromLink(new URLSearchParams(params.toString())))
   const [initial] = useState(() => newMonitorSettings(locale, link.prefill))
   // With no room for another monitor the page says so instead of the form (#60): nothing to fill in only to be refused.
-  // A failed read shows the form; the save is checked anyway.
-  const limits = list.data?.limits
+  // Only freshly fetched backend limits may gate /monitors/new; cached limits are display-only.
+  const limits = list.fresh ? list.data?.limits : undefined
   const full = monitorRoom(limits) !== "room"
   // Limits that do not come in time do not keep the reader out: the form shows, and the save is checked (#60 follow-up).
   const [waitedOut, setWaitedOut] = useState(limitsJustTimedOut)
@@ -713,7 +736,7 @@ function NewMonitor() {
     <Frame title={t.form.newTitle} intro={t.intro}>
       <div className="space-y-5">
         <BackLink href="/monitors">{t.back}</BackLink>
-        {list.loading && !list.data && !waitedOut ? (
+        {!limits && !waitedOut && !list.settled && !list.error ? (
           <LoadingState />
         ) : full && limits ? (
           <MonitorLimitPanel limits={limits} />
@@ -723,10 +746,11 @@ function NewMonitor() {
             isNew
             readAtOnce={link.fromAsk}
             noMonitors={limits?.monitors === 0}
-            minIntervalHours={list.data?.limits.min_interval_hours}
+            minIntervalHours={limits?.min_interval_hours}
             cancelHref="/monitors"
             onSubmit={async (settings) => {
               const created = await createMonitor(settings)
+              onMonitorCreated(created)
               router.push(`/monitors/${encodeURIComponent(created.id)}`)
             }}
           />
@@ -750,6 +774,7 @@ export function EditMonitorPage({ id }: { id: string }) {
   const router = useRouter()
   const monitor = useReportMonitor(id)
   const list = useReportMonitors()
+  const { onMonitorUpdated } = useMonitorCacheActions()
   const href = `/monitors/${encodeURIComponent(id)}`
   const back = <BackLink href={href}>{monitor.data?.name ?? t.backToMonitor}</BackLink>
 
@@ -768,10 +793,11 @@ export function EditMonitorPage({ id }: { id: string }) {
             key={monitor.data.id}
             initial={newMonitorSettings(monitor.data.settings.locale, monitor.data.settings)}
             isNew={false}
-            minIntervalHours={list.data?.limits.min_interval_hours}
+            minIntervalHours={list.fresh ? list.data?.limits.min_interval_hours : undefined}
             cancelHref={href}
             onSubmit={async (settings) => {
               await updateMonitor(id, settings)
+              onMonitorUpdated(id)
               // Saved: back to the monitor, which reads it again (#57).
               router.push(href)
             }}

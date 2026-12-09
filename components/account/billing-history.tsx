@@ -4,13 +4,16 @@
 // NichePop's style: purchases and Stripe invoices joined by invoice ID, the
 // loaded pages reloaded in the background when billing changes.
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { QueryClientContext } from "@tanstack/react-query"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { ApiErrorNotice, Notice, useAccountDate } from "@/components/account/ui"
+import { useAccount } from "@/hooks/use-account"
 import { listInvoices, listPurchases, type InvoiceItem, type PurchaseItem } from "@/lib/api"
 import { readSession } from "@/lib/auth"
 import { formatBillingAmount } from "@/lib/billing-money"
+import { workspaceKeys } from "@/lib/data/workspace-cache"
 import { formatCurrencyUSD } from "@/lib/format"
 import { invoiceDownloadURL, paymentRecords, reloadLoadedPaymentPages } from "@/lib/payment-history"
 import { invoiceAmountState } from "@/lib/billing-portal"
@@ -45,11 +48,27 @@ export function BillingHistory({ token, revision = 0, invoicesEnabled = true, un
   const t = useT().billing.history
   const locale = useLocale()
   const formatDate = useAccountDate()
-  const [state, setState] = useState<History>(initialHistory)
+  const client = useContext(QueryClientContext)
+  const { user } = useAccount()
+  const ownerId = user?.id || ""
+  const cacheKey = useMemo(
+    () => (ownerId ? workspaceKeys.accountResource(ownerId, "billing-history") : null),
+    [ownerId],
+  )
+  const [state, setState] = useState<History>(() => {
+    if (client && cacheKey) {
+      const cached = client.getQueryData<History>(cacheKey)
+      if (cached && cached.owner === token) return cached
+    }
+    return initialHistory()
+  })
   const snapshot = useRef(state)
   useEffect(() => {
     snapshot.current = state
-  }, [state])
+    if (client && cacheKey && state.loaded && state.owner === token && readSession()?.user.id === ownerId) {
+      client.setQueryData<History>(cacheKey, state)
+    }
+  }, [state, client, cacheKey, token, ownerId])
   const generation = useRef(0)
   const busy = useRef(false)
 

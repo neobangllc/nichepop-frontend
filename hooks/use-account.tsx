@@ -7,8 +7,10 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { logout } from "@/lib/api"
-import { readSession, SESSION_EVENT, writeSession, type AuthSession, type SessionUser } from "@/lib/auth"
+import { readSession, SESSION_EVENT, SESSION_KEY, writeSession, type AuthSession, type SessionUser } from "@/lib/auth"
 import { getUsage, planTier, type PlanId, type Usage } from "@/lib/account"
+import { browserStorage, readUsageCache, writeUsageCache } from "@/lib/data/workspace-cache"
+import { DEMO_MODE } from "@/lib/demo"
 import { LEGACY_TOKEN_KEY, LEGACY_USER_KEY } from "@/lib/storageKeys"
 
 type AccountContextValue = {
@@ -17,8 +19,10 @@ type AccountContextValue = {
   session: AuthSession | null
   user: SessionUser | null
   isAuthenticated: boolean
-  /** The plan and this billing period's use (backend #210); null when signed out or not loaded yet. */
+  /** The plan and this billing period's use (backend #210); may be hydrated from browser cache for display while refreshing. */
   usage: Usage | null
+  /** True only after a live GET /usage response has succeeded for the current session (never true for browser-cached usage). */
+  usageFresh: boolean
   /** Why usage could not be loaded, until the next successful load. */
   usageError: unknown
   plan: PlanId
@@ -39,31 +43,53 @@ export function AccountProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     // The old sign-in's token no longer works with the API; don't keep it around.
-    window.localStorage.removeItem(LEGACY_TOKEN_KEY)
-    window.localStorage.removeItem(LEGACY_USER_KEY)
-    const sync = () => setSession(readSession())
+    try {
+      window.localStorage.removeItem(LEGACY_TOKEN_KEY)
+      window.localStorage.removeItem(LEGACY_USER_KEY)
+    } catch {
+      // Storage blocked or unavailable.
+    }
+    const sync = () => {
+      const next = readSession()
+      setSession((prev) => {
+        if (prev === next) return prev
+        if (prev && next && prev.token === next.token && prev.user.id === next.user.id && prev.expires_at === next.expires_at) return prev
+        return next
+      })
+    }
+    const onStorage = (event: StorageEvent) => {
+      // Ignore unrelated workspace cache writes from other tabs so they don't re-render AccountProvider.
+      if (event.key !== null && event.key !== SESSION_KEY) return
+      sync()
+    }
     sync()
     setReady(true)
-    window.addEventListener("storage", sync)
+    window.addEventListener("storage", onStorage)
     window.addEventListener(SESSION_EVENT, sync)
     return () => {
-      window.removeEventListener("storage", sync)
+      window.removeEventListener("storage", onStorage)
       window.removeEventListener(SESSION_EVENT, sync)
     }
   }, [])
 
   const token = session?.token || ""
+  const userId = session?.user.id || ""
   const refresh = useCallback(async () => {
     if (!token) return
     const current = ++generation.current
     try {
       const usage = await getUsage(token)
-      if (generation.current === current) setLoaded({ owner: token, usage, error: null })
+      if (generation.current === current) {
+        setLoaded({ owner: token, usage, error: null })
+        if (!DEMO_MODE && userId) {
+          writeUsageCache(browserStorage(), userId, usage, () => readSession()?.user.id === userId)
+        }
+      }
     } catch (error) {
       // A 401 has already cleared the session. Otherwise keep what was shown.
       if (generation.current === current) setLoaded((previous) => ({ owner: token, usage: previous.owner === token ? previous.usage : null, error }))
     }
-  }, [token])
+  }, [token, userId])
 
   useEffect(() => {
     void refresh()
@@ -80,7 +106,14 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   }, [])
 
   // Another account's usage is never shown, even for a moment after switching.
-  const usage = token && loaded.owner === token ? loaded.usage : null
+  // Before the first live GET /usage returns, hydrate display-only usage from this account's browser cache.
+  const freshUsage = token && loaded.owner === token ? loaded.usage : null
+  const cachedUsage = useMemo(() => {
+    if (DEMO_MODE || !ready || !userId || freshUsage) return null
+    return readUsageCache(browserStorage(), userId)?.data ?? null
+  }, [ready, userId, freshUsage])
+  const usage = freshUsage ?? cachedUsage
+  const usageFresh = Boolean(freshUsage)
   const usageError = token && loaded.owner === token ? loaded.error : null
   const value = useMemo<AccountContextValue>(() => ({
     ready,
@@ -88,11 +121,12 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     user: session?.user ?? null,
     isAuthenticated: !!session,
     usage,
+    usageFresh,
     usageError,
     plan: planTier(usage?.plan),
     refresh,
     signOut,
-  }), [ready, session, usage, usageError, refresh, signOut])
+  }), [ready, session, usage, usageFresh, usageError, refresh, signOut])
 
   return <AccountContext.Provider value={value}>{children}</AccountContext.Provider>
 }

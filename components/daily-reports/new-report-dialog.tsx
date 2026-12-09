@@ -60,7 +60,7 @@ export function NewReportDialog({
   const t = useT().dailyReports.create
   const locale = useLocale()
   const pricing = usePricing()
-  const { balance } = usePoints()
+  const { balance, freshBalance } = usePoints()
   const [kind, setKind] = useState<NewReportKind>(draft?.kind ?? "product")
   const [subject, setSubject] = useState(draft?.subject ?? "")
   const [problem, setProblem] = useState<"empty" | "long" | null>(null)
@@ -79,7 +79,8 @@ export function NewReportDialog({
   const request = useRef<{ key: string; id: string } | null>(null)
 
   const price = reportPrice(pricing, kind)
-  const enough = canAfford(balance, price)
+  // Never gate report creation on browser-cached balance; wait for live /usage (backend checks on submit either way).
+  const enough = canAfford(freshBalance, price)
 
   const submit = async () => {
     const check = subjectProblem(subject)
