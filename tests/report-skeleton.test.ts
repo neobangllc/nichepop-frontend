@@ -367,6 +367,10 @@ test("stopping or generating again that gets no answer (timeout, network, 5xx) r
   // The "did not work" message goes once the read shows it went through after all.
   assert.match(hook, /const done = problem\.action === "stop" \? status !== undefined && status !== "generating" : status === "generating" \|\| status === "ready"/);
   assert.match(hook, /setError\(\(now\) => \(now === problem \? null : now\)\)/);
+  // Only what was read again just now counts (an old visit's entry says nothing), and the Reports list's row counts too.
+  assert.match(hook, /const status = owner \? freshStatus\(client, owner, problem\.id, since\) : undefined/);
+  assert.match(hook, /query\.state\.dataUpdatedAt >= since && data && data\.kind !== "daily"/);
+  assert.match(hook, /workspaceKeys\.reportsAll\(owner\)[\s\S]*?const row = \(query\.state\.data as ReportRow\[\]\)\.find\(\(r\) => r\.id === id\)/);
   // A retry with no answer is sent again with the same request id, unless the report has had a run since (that retry started).
   assert.match(hook, /const requestId = kept && kept\.run === report\.run_id \? kept\.id : newRequestId\(\)/);
   assert.match(read("app/(workspace)/ask/page.tsx"), /run_id: \(view\.kind === "report" && view\.runId\) \|\| message\.runId/);

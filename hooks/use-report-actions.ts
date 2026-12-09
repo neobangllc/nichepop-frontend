@@ -1,13 +1,13 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { useQueryClient } from "@tanstack/react-query"
+import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { useLocale } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
 import { useWorkspaceOwner } from "@/hooks/use-cached-query"
 import { ApiError } from "@/lib/api"
 import { errorCode } from "@/lib/api/client"
-import { retryReport, stopReport, type AnyReport, type OneOffReport } from "@/lib/api/report-list"
+import { retryReport, stopReport, type AnyReport, type OneOffReport, type ReportRow } from "@/lib/api/report-list"
 import { newReportError, newRequestId, reportGone, retryInPlace, type NewReportError } from "@/lib/data/new-report"
 import { showReport } from "@/lib/data/report-retry"
 import { workspaceKeys } from "@/lib/data/workspace-cache"
@@ -69,8 +69,9 @@ export function useReportActions(onGone: (report: ActedReport) => void) {
   // shows it went through after all (stopped; being generated again), the message goes.
   const readAfterNoAnswer = useCallback(
     async (problem: ReportActionError) => {
+      const since = Date.now()
       await readAgain(problem.id).catch(() => undefined)
-      const status = owner ? readStatus(client.getQueriesData<AnyReport | null>({ queryKey: workspaceKeys.reportAnyLocale(owner, problem.id) })) : undefined
+      const status = owner ? freshStatus(client, owner, problem.id, since) : undefined
       const done = problem.action === "stop" ? status !== undefined && status !== "generating" : status === "generating" || status === "ready"
       if (done && mounted.current) setError((now) => (now === problem ? null : now))
     },
@@ -159,8 +160,20 @@ export function useReportActions(onGone: (report: ActedReport) => void) {
   return { stop, retry, busy, error, clearError: () => setError(null), setError }
 }
 
-/** The status of a report as the cache last read it (any locale). */
-function readStatus(entries: [unknown, AnyReport | null | undefined][]): string | undefined {
-  for (const [, data] of entries) if (data && data.kind !== "daily") return data.oneOff.status
+/**
+ * The report's status as read again just now (`since`): its own entry (its page, a chat card) or its row
+ * on a page of the Reports list, whichever was read; an entry nothing re-read (an old visit's) says nothing.
+ */
+function freshStatus(client: QueryClient, owner: string, id: string, since: number): string | undefined {
+  const cache = client.getQueryCache()
+  for (const query of cache.findAll({ queryKey: workspaceKeys.reportAnyLocale(owner, id) })) {
+    const data = query.state.data as AnyReport | null | undefined
+    if (query.state.dataUpdatedAt >= since && data && data.kind !== "daily") return data.oneOff.status
+  }
+  for (const query of cache.findAll({ queryKey: workspaceKeys.reportsAll(owner) })) {
+    if (query.state.dataUpdatedAt < since || !Array.isArray(query.state.data)) continue
+    const row = (query.state.data as ReportRow[]).find((r) => r.id === id)
+    if (row) return row.status
+  }
   return undefined
 }
