@@ -952,8 +952,8 @@ function CardActionError({ error, onUpgrade }: { error: ReportActionError; onUpg
   const text =
     problem.code === "INSUFFICIENT_CREDITS"
       ? problemText(ta, { code: problem.code, need: problem.need ?? 0, balance: problem.balance ?? 0 }, balance)
-      : problem.code === "BUSY"
-        ? t.dailyReports.create.errors.BUSY // an older backend's; about generating again, not sending
+      : problem.code === "BUSY" || problem.code === "REPORT_SUBJECT_GENERATING"
+        ? t.dailyReports.create.errors[problem.code] // BUSY: an older backend's; about generating again, not sending
         : problem.code === "MODEL_UNAVAILABLE" || problem.code === "QUOTA_EXCEEDED"
         ? problemText(ta, { code: problem.code }, balance)
         : (ta.errors.generic as string)

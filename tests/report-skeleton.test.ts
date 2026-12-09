@@ -8,6 +8,8 @@ import type { AnyReport, OneOffReport, ReportRow } from "../lib/api/report-list"
 import { activeRunMessage, applyRunEvent, failRun, markReportsDeleted, messagesFromServer, newRun, type ChatMessage } from "../lib/data/chat";
 import { askBlockedBy, cardView, currentRunId, isGenerating, missingBody, offerOpen, type CardView } from "../lib/data/report-card";
 import { showReport } from "../lib/data/report-retry";
+import { newReportError } from "../lib/data/new-report";
+import { ApiError } from "../lib/api";
 import { workspaceKeys } from "../lib/data/workspace-cache";
 import { getDictionary } from "../lib/i18n";
 
@@ -462,7 +464,7 @@ test("step two: an older backend's BUSY naming a report's run offers no reply st
   const page = read("app/(workspace)/ask/page.tsx");
   assert.match(page, /const reportRun = error\.code === "BUSY" && Boolean\(error\.runId\) && Boolean\(conversations\.find\(\(c\) => c\.id === searchParams\.get\("c"\)\)\?\.messages\.some\(\(m\) => m\.role === "report" && m\.runId === error\.runId\)\)/);
   assert.match(page, /\{error\.code === "BUSY" && error\.runId && !reportRun && \(/);
-  assert.match(page, /problem\.code === "BUSY"\s*\? t\.dailyReports\.create\.errors\.BUSY/);
+  assert.match(page, /problem\.code === "BUSY" \|\| problem\.code === "REPORT_SUBJECT_GENERATING"\s*\? t\.dailyReports\.create\.errors\[problem\.code\]/);
 });
 
 test("step two: generating a subject already being written here hands back that report: no second card, the offer names it", () => {
@@ -481,4 +483,24 @@ test("step two: generating a subject already being written here hands back that 
   // A new report (another id) keeps its card.
   const fresh = applyRunEvent(before, "card_2", { id: "1", type: "run.created", data: { run_id: "run_2", conversation_id: "conv_1", report_id: "rpt_2" } } as RunEvent);
   assert.deepEqual(fresh.map((m) => [m.id, m.role === "report" ? m.reportId : undefined]), [["card_1", "rpt_1"], ["offer_2", undefined], ["card_2", "rpt_2"]]);
+});
+
+test("step two: a handed-back report's dropped card stops reading its run (no second stream on the same run)", () => {
+  const store = read("components/workspace/chat-store.tsx");
+  assert.match(store, /const handedBack = Boolean\(card && card\.role === "report" && !card\.reportId && here\?\.some\(\(m\) => m\.id !== messageId && m\.role === "report" && !m\.deleted && m\.reportId === reportIdOf\(event\)\)\)/);
+  assert.ok(store.indexOf("if (handedBack) return runs.current.stop(messageId)") > store.indexOf("updateConversation(conversationId, (messages) => applyRunEvent(messages, messageId, event))"));
+});
+
+test("step two: a retry refused because a report on the same subject is being written (409 REPORT_SUBJECT_GENERATING) says so on the card and the Reports page; the report is left as it was", () => {
+  const refused = newReportError(new ApiError("subject generating", 409, 409, { code: "REPORT_SUBJECT_GENERATING", report_id: "rpt_live" }));
+  assert.deepEqual(refused, { code: "REPORT_SUBJECT_GENERATING", reportId: "rpt_live" });
+  assert.equal(getDictionary("zh").dailyReports.create.errors.REPORT_SUBJECT_GENERATING, "这个主题的报告正在生成，等它完成后再重新生成。");
+  assert.match(getDictionary("en").dailyReports.create.errors.REPORT_SUBJECT_GENERATING, /being generated/);
+  // The card shows it (not the general problem); the Reports page shows the code's copy.
+  const page = read("app/(workspace)/ask/page.tsx");
+  assert.match(page, /problem\.code === "BUSY" \|\| problem\.code === "REPORT_SUBJECT_GENERATING"\s*\? t\.dailyReports\.create\.errors\[problem\.code\]/);
+  assert.match(read("components/daily-reports/report-history.tsx"), /: t\.create\.errors\[error\.code\]/);
+  // A refusal (4xx): the request id is dropped and the report is not read as if it may have started.
+  const actions = read("hooks/use-report-actions.ts");
+  assert.match(actions, /const isRefusal = \(failure: unknown\) => failure instanceof ApiError && failure\.status >= 400 && failure\.status < 500/);
 });

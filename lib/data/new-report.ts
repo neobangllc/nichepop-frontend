@@ -35,6 +35,11 @@ export type NewReportError =
   | { code: 'BUSY'; conversationId?: string; runId?: string }
   /** 409 on a retry: the report is neither failed nor stopped any more (another tab retried it, say); it is read again, nothing is shown. */
   | { code: 'REPORT_NOT_FAILED' }
+  /**
+   * 409 on a retry (step two): another report of the same kind and subject is being written in its
+   * conversation (`reportId`); the one retried is left as it was. Generate it again once that one is done.
+   */
+  | { code: 'REPORT_SUBJECT_GENERATING'; reportId?: string }
   /** No answer within NEW_REPORT_TIMEOUT_MS: it may or may not have started; trying again with the same request id makes it once. */
   | { code: 'TIMEOUT' }
   | { code: 'MODEL_UNAVAILABLE' | 'QUOTA_EXCEEDED' | 'generic' }
@@ -72,8 +77,9 @@ export const reportGone = (error: unknown) => error instanceof ApiError && error
 export function newReportError(error: unknown): NewReportError {
   if (error instanceof NewReportTimeout) return { code: 'TIMEOUT' }
   const code = errorCode(error)
-  const data = error instanceof ApiError ? (error.data as { need?: number; balance?: number; conversation_id?: string; run_id?: string } | null) : null
+  const data = error instanceof ApiError ? (error.data as { need?: number; balance?: number; conversation_id?: string; run_id?: string; report_id?: string } | null) : null
   if (code === 'INSUFFICIENT_CREDITS') return { code, need: data?.need, balance: data?.balance }
+  if (code === 'REPORT_SUBJECT_GENERATING') return { code, reportId: data?.report_id || undefined }
   if (code === 'BUSY') return { code, conversationId: data?.conversation_id || undefined, runId: data?.run_id || undefined }
   if (code === 'MODEL_UNAVAILABLE' || code === 'QUOTA_EXCEEDED' || code === 'REPORT_NOT_FAILED') return { code }
   // The backend answers a subject it cannot use with a plain 400 and no code.

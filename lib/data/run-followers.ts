@@ -104,6 +104,13 @@ export class RunFollowers {
     return dropped
   }
 
+  /** Closes one message's reading and forgets where it was (its card is gone); nothing more of it is reported. */
+  stop(messageId: string): void {
+    this.readings.get(messageId)?.controller.abort()
+    this.readings.delete(messageId)
+    this.lastEvent.delete(messageId)
+  }
+
   /** Closes every reading and forgets where they were (signing out, another account). */
   closeAll(): void {
     for (const reading of this.readings.values()) reading.controller.abort()

@@ -115,7 +115,7 @@
 1. `active_run` 只表示回答；只有报告在生成时是 `null`。进行中的报告看 messages 里 `type: "report"` 消息的 `report` 快照，或轮询 `GET /reports/:id`。
 2. 事件流按运行分开：`GET /api/v1/agent/platform/runs/:runID/events`，**每个运行的事件序号各自从 1 开始**（`?after=` 只对这个运行有效）。`POST …/messages`、`POST …/reports` 带 `Accept: text/event-stream` 时返回的也只是自己那个运行的流。
 3. 发消息只在同一对话有**回答**在排队或生成时回 409 `BUSY`（`data.run_id` 是那条回答）；发起报告、重跑报告不再回 409 `BUSY`。
-4. 同一对话里同类型、同主题的报告正在排队或生成时再发起：返回正在生成的那一份（同一个 `report_id`、运行、请求消息），不新建、不扣点。不同主题可以同时生成。
+4. 同一对话里同类型、同主题的报告正在排队或生成时再发起：返回正在生成的那一份（202，同一个 `report_id`、运行、请求消息，不是 409），不新建、不扣点。不同主题可以同时生成。重跑一份失败或已停止的报告时遇到这种情况，则回 409 `REPORT_SUBJECT_GENERATING`（见 2 节 `POST /reports/:id/retry`），被重跑的报告保持原状。
 5. 两个停止：`POST …/runs/:runID/cancel` 停传入的那个运行（输入框旁的停止传回答的运行 id）；`POST /reports/:id/stop` 只停报告。
 6. 飞书里回复报告卡片接着问时，报告还在生成也照常回答。
 
@@ -312,7 +312,8 @@
 |---|---|---|
 | 402 | `INSUFFICIENT_CREDITS`（带 `need`、`balance`） | 和新建报告一样提示，给"获取更多点数"；报告保持原状 |
 | 409 | `REPORT_NOT_FAILED` | 报告已经不是失败或已停止的（例如在别的标签页重跑了）：不提示，重读这份报告和列表 |
-| 409 | `BUSY` | 只有旧后端会回（第二步起重跑不因原对话有回答在生成被拒）：显示通用说明和打开那个对话的链接 |
+| 409 | `REPORT_SUBJECT_GENERATING`（带 `report_id`：正在生成的那份） | 第二步新增：同一对话里另一份同类型、同主题的报告正在排队或生成，被重跑的这份保持原状（`actions` 里仍有 `retry`，点了才收到）。卡片和报告页（行和详情）都提示"这个主题的报告正在生成，等它完成后再重新生成。"（英文 "A report on this subject is being generated. Generate this one again once it is done."），报告状态不变，下次点击换新的 `request_id` |
+| 409 | `BUSY` | 只有旧后端会回（第二步起重跑不因原对话有回答在生成被拒）：显示只提回答的说明和「在问 AI 里打开」（走 `POST /reports/:id/conversation`） |
 | 404 | 任何 404 | 报告已不在：从列表和对话卡片里去掉（卡片显示"这份报告已删除"），提示"找不到这份报告" |
 
 前端：点击后这一行、详情页、对话卡片**原地变成生成中并开始轮询**（不跳页）；这份报告在浏览器里存的旧详情删掉。

@@ -106,6 +106,12 @@ const ChatStoreContext = createContext<ChatStore | null>(null)
  * this browser for the next visit: lib/data/chat-list.ts) and fetch each one's messages when it is
  * opened; what this visit adds sits on top.
  */
+/** The report a report run's event names, if any (from run.created on). */
+const reportIdOf = (event: { data?: unknown }) => {
+  const id = (event.data as { report_id?: unknown } | undefined)?.report_id
+  return typeof id === "string" && id ? id : undefined
+}
+
 export function ChatStoreProvider({ children }: { children: ReactNode }) {
   const locale = useLocale()
   const { ready, isAuthenticated, session, refresh } = useAccount()
@@ -413,7 +419,13 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
         ({ signal, onEvent, after }) => start({ signal, onEvent, locale }, after),
         {
           onEvent: (event) => {
+            // The backend handed back a report already shown on another card here (the same subject
+            // started again): applyRunEvent drops this card, and its reading is closed with it.
+            const here = kind === "report" && reportIdOf(event) !== undefined ? customRef.current.find((c) => c.id === conversationId)?.messages : undefined
+            const card = here?.find((m) => m.id === messageId)
+            const handedBack = Boolean(card && card.role === "report" && !card.reportId && here?.some((m) => m.id !== messageId && m.role === "report" && !m.deleted && m.reportId === reportIdOf(event)))
             updateConversation(conversationId, (messages) => applyRunEvent(messages, messageId, event))
+            if (handedBack) return runs.current.stop(messageId)
             if (event.type === "run.completed" && event.data.credits_charged) spend(event.data.credits_charged)
           },
           onError: (error) => {
