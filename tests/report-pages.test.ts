@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 import type { ReportRow } from "../lib/api/report-list";
-import { dropConversationReports } from "../lib/data/ask-about-report";
 import { laterPagesAfter, mergePages } from "../lib/data/report-pages";
 import { showRetried } from "../lib/data/report-retry";
 import { workspaceKeys } from "../lib/data/workspace-cache";
@@ -43,7 +42,7 @@ test("nothing loaded with load more, or a short first page (the whole list): no 
   assert.deepEqual(laterPagesAfter(rows(1, 3), rows(4, 6), null, PAGE), []);
 });
 
-test("a failed row on a later page retried in place turns to being written there; a conversation deleted drops its rows there too", () => {
+test("a failed row on a later page retried in place turns to being written there; a conversation deleted leaves its rows", () => {
   const client = new QueryClient();
   const owner = "user_1";
   client.setQueryData(workspaceKeys.reports(owner, "zh"), rows(1, 3));
@@ -57,8 +56,9 @@ test("a failed row on a later page retried in place turns to being written there
   // The first page is untouched (same rows), so nothing loaded collapses.
   assert.deepEqual(client.getQueryData<ReportRow[]>(workspaceKeys.reports(owner, "zh"))!.map((r) => r.id), ["r1", "r2", "r3"]);
 
-  assert.deepEqual(dropConversationReports(client, owner, "conv_6").map((r) => r.id), ["r6"]);
-  assert.deepEqual(client.getQueryData<ReportRow[]>(workspaceKeys.reportsMore(owner, "zh"))!.map((r) => r.id), ["r4", "r5"]);
+  // Deleting conv_6 changes nothing here: its report goes on (owner's skeleton, 2026-12-09).
+  assert.equal(writing.status, "generating");
+  assert.deepEqual(client.getQueryData<ReportRow[]>(workspaceKeys.reportsMore(owner, "zh"))!.map((r) => r.id), ["r4", "r5", "r6"]);
 });
 
 test("the Reports list keeps later pages in the query cache and reconciles them when the first page changes", async () => {

@@ -330,13 +330,13 @@ test("isReplyRunMessage matches only reply runs, never report runs", () => {
   assert.equal(isReplyRunMessage(user), false);
 });
 
-test("sidebar chat delete confirms in AlertDialog, says unfinished reports stop with it, and report delete keeps confirmation", () => {
+test("sidebar chat delete confirms in AlertDialog, says its reports go on (stoppable on the Reports page), and report delete keeps confirmation", () => {
   const root = process.cwd();
   const chatList = readFileSync(path.join(root, "components/workspace/chat-list.tsx"), "utf8");
   assert.match(chatList, /<AlertDialog\b/);
   assert.match(chatList, /setConfirming\(true\)/);
   assert.match(chatList, /isReplyRunMessage\(m\)\s*&&\s*m\.status\s*===\s*"running"/);
-  assert.match(chatList, /tw\.deleteStopsReports/);
+  assert.match(chatList, /tw\.deleteKeepsReports\(/);
   // Known from this visit first, else the latest reports are read once.
   assert.match(chatList, /liveReports\(conversation\.id\)/);
   assert.match(chatList, /readLiveReports\(conversation\.id/);
@@ -349,13 +349,12 @@ test("sidebar chat delete confirms in AlertDialog, says unfinished reports stop 
   assert.match(reportHistory, /t\.deleteGenerating/);
   assert.match(reportHistory, /t\.list\.deleteConfirmGenerating/);
 
-  // Deleting a conversation closes every reading of it (reports too) and takes its unfinished reports
-  // out of the Reports list, without marking them deleted for good (an older backend lets them run on).
+  // Deleting a conversation closes the streams this page read for it; its reports stay on the Reports
+  // list as they are (owner's skeleton, 2026-12-09): nothing is taken out or marked deleted.
   const chatStore = readFileSync(path.join(root, "components/workspace/chat-store.tsx"), "utf8");
   assert.match(chatStore, /runs\.current\.drop\(id\)/);
   const removeBlock = chatStore.slice(chatStore.indexOf("const removeConversation"), chatStore.indexOf("const renameConversation"));
-  assert.match(removeBlock, /dropConversationReports\(client, owner, id, messages\)/);
-  assert.doesNotMatch(removeBlock, /forgetReports|markReportsDeleted/);
+  assert.doesNotMatch(removeBlock, /dropConversationReports|forgetReports|markReportsDeleted|reportsAll/);
 
   // Copy: chat delete dialog clarifies only replies stop and reports continue; report confirm copy intact.
   for (const locale of ["zh", "en"] as const) {
@@ -363,7 +362,7 @@ test("sidebar chat delete confirms in AlertDialog, says unfinished reports stop 
     assert.equal(typeof dict.workspace.deleteConfirm, "string");
     assert.match(dict.workspace.deleteTextRunning("X"), locale === "zh" ? /回答/ : /reply/i);
     assert.match(dict.workspace.deleteTextQueued("X"), locale === "zh" ? /回答/ : /reply/i);
-    assert.match(dict.workspace.deleteStopsReports, locale === "zh" ? /正在生成的报告.*一并停止.*不扣点/ : /report.*stops.*nothing is charged/i);
+    assert.match(dict.workspace.deleteKeepsReports(20), locale === "zh" ? /继续生成.*扣 20 点.*报告页停止/ : /keeps being generated.*20 points.*stop it on the Reports page/i);
     assert.equal(typeof dict.workspace.deleteBusy, "string");
     assert.equal(typeof dict.workspace.deleteBusyRestored, "string");
     assert.equal(typeof dict.dailyReports.list.deleteGenerating, "string");

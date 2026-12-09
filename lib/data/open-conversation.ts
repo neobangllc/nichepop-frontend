@@ -1,20 +1,19 @@
 import type { ConversationDetail, Message } from '../api/agent'
-import { ApiError } from '../api'
-import type { RadarReport } from '../types'
 import { messagesFromServer, type ChatMessage } from './chat'
 
 export interface SavedConversation {
   detail: ConversationDetail
   /** The messages as the server sent them (a run still going is read from them). */
   saved: Message[]
-  /** The messages as the page shows them, report bodies filled in. */
+  /** The messages as the page shows them. */
   messages: ChatMessage[]
 }
 
 /**
- * Reads a saved conversation when it is opened: the conversation (its title and a run still going),
- * its messages, and the body of each report in it (one that cannot be read shows as failed, one that
- * was deleted as deleted).
+ * Reads a saved conversation when it is opened: the conversation (its title and a run still going) and
+ * its messages. Each report card comes with the report as it is now (`report` of its message); the
+ * card reads the report itself (its body too) by id afterwards (lib/data/report-card.ts), so a report
+ * that cannot be read is never taken for a failed one.
  *
  * `stillSameAccount` is asked after each wait: when the reader signed out or another account signed
  * in meanwhile (another tab, say), what came back belongs to the previous account and is dropped
@@ -25,26 +24,12 @@ export async function loadSavedConversation(
   api: {
     getConversation: (id: string) => Promise<ConversationDetail>
     listMessages: (id: string) => Promise<Message[]>
-    getReport: (id: string) => Promise<{ report: RadarReport }>
   },
   stillSameAccount: () => boolean,
 ): Promise<SavedConversation | null> {
   const [detail, saved] = await Promise.all([api.getConversation(id), api.listMessages(id)])
   if (!stillSameAccount()) return null
-  const filled = await Promise.all(
-    messagesFromServer(saved).map(async (message) => {
-      if (message.role !== 'report' || !message.reportId || message.report) return message
-      try {
-        return { ...message, report: (await api.getReport(message.reportId)).report }
-      } catch (error) {
-        // 404: the report was deleted (the Reports page); the card says so.
-        if (isNotFound(error)) return { ...message, deleted: true }
-        return { ...message, status: 'failed' as const, error: { code: 'generic' } }
-      }
-    }),
-  )
-  if (!stillSameAccount()) return null
-  return { detail, saved, messages: filled }
+  return { detail, saved, messages: messagesFromServer(saved) }
 }
 
 /**
@@ -55,4 +40,3 @@ export async function loadSavedConversation(
 export const sameAccountAs = (token: string, readToken: () => string | undefined, also: () => boolean = () => true) => () =>
   Boolean(token) && readToken() === token && also()
 
-const isNotFound = (error: unknown) => error instanceof ApiError && error.status === 404

@@ -6,10 +6,10 @@ import { useLocale } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
 import { readSession } from "@/lib/auth"
 import { deleteConversation, getConversation, listConversations, listMessages, renameConversation as renameOnAccount, type StreamOptions } from "@/lib/api/agent"
-import { getReport } from "@/lib/api/reports"
+import type { AnyReport } from "@/lib/api/report-list"
 import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversations, isRunMessage, markReportsDeleted, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
 import { changeListFirst, CHAT_LIST_ROOT, chatListKey, chatListQueryOptions, forgetChatLists, removeAfterServer, removeFromList, renameInList, summariesFromPage, withoutDeleted, writeChatListCache, type ChatSummary } from "@/lib/data/chat-list"
-import { cachedReportRows, dropConversationReports, liveReportsOf, type LiveReport } from "@/lib/data/ask-about-report"
+import { cachedReportRows, liveReportsOf, type LiveReport } from "@/lib/data/ask-about-report"
 import { loadSavedConversation, sameAccountAs } from "@/lib/data/open-conversation"
 import { RunFollowers, type RunKind } from "@/lib/data/run-followers"
 import {
@@ -42,13 +42,12 @@ interface ChatStore {
   /**
    * Deletes a conversation: on the account for a real build, in this browser for a demo. One still
    * answering or waiting for a slot is deleted too: the backend stops its reply run first (backend
-   * #156/#190; an older one refuses with 409 BUSY). Its reports still being written or waiting for a
-   * slot are stopped and deleted with it, charging nothing (owner's rule 2026-12-09: a report not done
-   * yet belongs to its conversation); ready and failed ones stay. It leaves the list at once and comes
-   * back when the account refuses (this rejects then); with `waitForServer` (the one being read, or
-   * one still running) it stays until the account has deleted it. Once deleted, its reply streams are
-   * and report streams are closed, its unfinished reports leave the Reports list (no more polling), and
-   * nothing they or a list read late bring writes it back.
+   * #156/#190; an older one refuses with 409 BUSY). Its reports are not touched (owner's skeleton,
+   * 2026-12-09): one being written goes on, is charged when delivered, and stays on the Reports page,
+   * where it can be stopped. It leaves the list at once and comes back when the account refuses (this
+   * rejects then); with `waitForServer` (the one being read, or one still running) it stays until the
+   * account has deleted it. Once deleted, the streams this page read for it are closed (the runs go
+   * on), and nothing they or a list read late bring writes it back.
    */
   removeConversation: (id: string, options?: { waitForServer?: boolean }) => Promise<void>
   /** Gives a conversation a name; an empty one goes back to its first question. Shown at once; when the account refuses, the old name comes back and this rejects. */
@@ -60,7 +59,8 @@ interface ChatStore {
   forgetReports: (reports: readonly { id: string; runId?: string }[]) => void
   /**
    * The reports of a conversation this visit knows are still being written or waiting for a slot (its
-   * running report cards, and `generating` rows of the Reports list naming it): deleting it stops them.
+   * report cards being written, and `generating` rows of the Reports list naming it): deleting the
+   * conversation leaves them going, and the dialog says so.
    */
   liveReports: (id: string) => LiveReport[]
   /**
@@ -219,7 +219,7 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
         const stillSameAccount = sameAccountAs(token, () => readSession()?.token, () => accountTurn.current === account)
         let loaded: Awaited<ReturnType<typeof loadSavedConversation>>
         try {
-          loaded = await loadSavedConversation(id, { getConversation, listMessages, getReport }, stillSameAccount)
+          loaded = await loadSavedConversation(id, { getConversation, listMessages }, stillSameAccount)
         } catch (error) {
           if (error instanceof ApiError && (error.status === 404 || error.status === 400)) {
             deleteConversationCache(browserStorage(), owner, id)
@@ -269,14 +269,11 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
           setRemoving((prev) => prev.filter((c) => c !== id))
         }
       }
-      // Deleted: the backend stopped its replies and its reports not done yet (and deleted those
-      // reports, charging nothing), so every reading of it is closed, those reports leave the Reports
-      // list, and nothing brings the deleted conversation back.
+      // Deleted: the backend stopped its replies; its reports go on (the Reports page keeps showing and
+      // polling them). Every reading of it is closed, and nothing brings the deleted conversation back.
       deleted.current.add(id)
-      const messages = customRef.current.find((c) => c.id === id)?.messages ?? []
-      if (!DEMO_MODE) dropConversationReports(client, owner, id, messages)
       runs.current.drop(id)
-      // A reply or report it stopped may have held points (this visit may not have known of it): the balance is read again.
+      // A reply it stopped may have held points (this visit may not have known of it): the balance is read again.
       if (!DEMO_MODE) void refresh()
       if (!DEMO_MODE) setGone((prev) => (prev.includes(id) ? prev : [...prev, id]))
       if (!DEMO_MODE && owner) deleteConversationCache(browserStorage(), owner, id)
@@ -339,7 +336,15 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
   )
 
   const liveReports = useCallback(
-    (id: string) => liveReportsOf(id, customRef.current.find((c) => c.id === id)?.messages ?? [], DEMO_MODE ? [] : cachedReportRows(client, owner)),
+    (id: string) =>
+      liveReportsOf(id, customRef.current.find((c) => c.id === id)?.messages ?? [], DEMO_MODE ? [] : cachedReportRows(client, owner), (reportId) => {
+        // The report as this visit last read it by id (its card, or its page on the Reports page).
+        for (const [, data] of client.getQueriesData<AnyReport | null>({ queryKey: workspaceKeys.reportAnyLocale(owner, reportId) })) {
+          if (data === null) return "deleted"
+          if (data && data.kind !== "daily") return data.oneOff.status
+        }
+        return undefined
+      }),
     [client, owner],
   )
 
@@ -421,6 +426,8 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
                 return prev
               })
               void client.invalidateQueries({ queryKey: workspaceKeys.reportsAll(owner) })
+              // A report's run ended: its card reads the report again, which says how it ended.
+              if (kind === "report") void client.invalidateQueries({ queryKey: ["workspace", owner, "report"] })
             }
             // The list again: a new conversation is on it now, with the name the backend gave it.
             void client.invalidateQueries({ queryKey: CHAT_LIST_ROOT })

@@ -1,0 +1,280 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { QueryClient } from "@tanstack/react-query";
+import type { Message, Run, RunEvent } from "../lib/api/agent";
+import type { AnyReport, OneOffReport, ReportRow } from "../lib/api/report-list";
+import { activeRunMessage, applyRunEvent, failRun, markReportsDeleted, messagesFromServer, newRun, type ChatMessage } from "../lib/data/chat";
+import { askBlockedBy, cardView, currentRunId, isGenerating, offerOpen, type CardView } from "../lib/data/report-card";
+import { showReport } from "../lib/data/report-retry";
+import { workspaceKeys } from "../lib/data/workspace-cache";
+import { getDictionary } from "../lib/i18n";
+
+// The owner's skeleton (2026-12-09): a report lives from "Generate" until it is deleted; its state is
+// the backend's, and the card in a conversation is only a window on it, the same as its row on the
+// Reports page, with the same actions.
+
+const base = { conversation_id: "conv_1", status: "completed", created_at: "2026-12-09T00:00:00Z" };
+const msg = (sequence: number, rest: Partial<Message>): Message => ({ id: `msg_${sequence}`, sequence, role: "assistant", content: "", type: "text", ...base, ...rest });
+const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
+
+type ReportMessage = Extract<ChatMessage, { role: "report" }>;
+const card = (over: Partial<ReportMessage> = {}): ReportMessage => ({ id: "card", role: "report", kind: "product", subject: "raycast.com", reportId: "rpt_1", runId: "run_1", ...newRun(), status: "done", ...over });
+const oneOff = (over: Partial<OneOffReport> = {}): AnyReport => ({ kind: "product", oneOff: { id: "rpt_1", kind: "product", subject: "raycast.com", status: "ready", created_at: base.created_at, actions: ["delete", "ask_ai"], ...over } });
+const body = { id: "rpt_1", kind: "product", query: "raycast.com" } as never;
+
+/* ---------- Reading a conversation ---------- */
+
+test("a report card carries the report as the backend read it with the conversation; null means deleted; none sent is left to the card's own read", () => {
+  const messages = messagesFromServer([
+    msg(1, { type: "report", run_id: "run_1", payload: { report_id: "rpt_1", kind: "product", subject: "raycast.com" }, report: { id: "rpt_1", kind: "product", subject: "raycast.com", status: "generating", queue_position: 3, actions: ["stop", "delete", 7 as never] } }),
+    msg(2, { type: "report", run_id: "run_2", payload: { report_id: "rpt_2", kind: "market", subject: "AI video" }, report: null }),
+    msg(3, { type: "report", run_id: "run_3", payload: { report_id: "rpt_3", kind: "market", subject: "AI video" } }),
+    // Leniently read from the payload too; one naming another report is not taken.
+    msg(4, { type: "report", run_id: "run_4", payload: { report_id: "rpt_4", kind: "market", subject: "x", report: { id: "rpt_4", status: "failed", failure_code: "TIMEOUT", actions: ["retry", "delete"] } } }),
+    msg(5, { type: "report", run_id: "run_5", payload: { report_id: "rpt_5", kind: "market", subject: "x" }, report: { id: "rpt_other", status: "ready", actions: [] } }),
+  ]);
+  const [a, b, c, d, e] = messages as ReportMessage[];
+  assert.deepEqual(a.snapshot, { id: "rpt_1", status: "generating", kind: "product", subject: "raycast.com", queue_position: 3, actions: ["stop", "delete"] });
+  assert.equal(a.deleted, undefined);
+  assert.equal(b.deleted, true);
+  assert.equal(c.snapshot, undefined);
+  assert.equal(c.deleted, undefined);
+  assert.deepEqual([d.snapshot?.status, d.snapshot?.failure_code], ["failed", "TIMEOUT"]);
+  assert.equal(e.snapshot, undefined);
+  // The card's own run state never stands for the report: every saved card is a run this page did not follow.
+  assert.ok(messages.every((m) => m.role === "report" && m.status === "done"));
+});
+
+test("a report offer is taken only when the backend names the report made from it (top-level report_id, or in its payload); none or deleted: it can be taken", () => {
+  const offer = { kind: "product", subject: "raycast.com", estimate_credits: [20, 20], kinds: ["product", "market"] };
+  const [taken, fromPayload, open, emptied] = messagesFromServer([
+    msg(1, { type: "report_offer", payload: offer, report_id: "rpt_1" }),
+    msg(2, { type: "report_offer", payload: { ...offer, report_id: "rpt_2" } }),
+    msg(3, { type: "report_offer", payload: offer }),
+    msg(4, { type: "report_offer", payload: offer, report_id: "" }),
+  ]) as Extract<ChatMessage, { type: "offer" }>[];
+  assert.equal(taken.reportId, "rpt_1");
+  assert.equal(fromPayload.reportId, "rpt_2");
+  assert.equal(offerOpen(taken), false);
+  assert.equal(offerOpen(fromPayload), false);
+  assert.equal(offerOpen(open), true);
+  assert.equal(offerOpen(emptied), true);
+  // The page no longer scans later messages for a report on the same subject.
+  assert.doesNotMatch(read("app/(workspace)/ask/page.tsx"), /function offerTaken|answered=\{offerTaken/);
+});
+
+test("a report generated again (a new run) keeps its one card: the conversation's running report run adds no second card", () => {
+  const saved = [msg(1, { type: "report", run_id: "run_1", payload: { report_id: "rpt_1", kind: "product", subject: "x" }, report: { id: "rpt_1", status: "generating", actions: ["stop"] } })];
+  const run = { id: "run_2", status: "running", purpose: "report", report_kind: "product", subject: "x", report_id: "rpt_1" } as Run;
+  assert.equal(activeRunMessage(run, saved), null);
+  // No report id on the run: a card whose report is being written stands for it.
+  assert.equal(activeRunMessage({ ...run, report_id: undefined }, saved), null);
+  // A report run of another report, with no card yet (started a moment ago, before its message was read): shown.
+  assert.ok(activeRunMessage({ ...run, report_id: "rpt_9" }, saved));
+  // A reply run is unaffected.
+  assert.ok(activeRunMessage({ ...run, purpose: "reply" }, saved));
+});
+
+/* ---------- Starting a report in the conversation ---------- */
+
+test("the card names its report from the run's first event; the offer it came from is taken with it", () => {
+  const start: ChatMessage[] = [
+    { id: "offer", role: "ai", type: "offer", offer: { kind: "product", subject: "x", estimate_credits: [20, 20], kinds: [] }, kind: "product", starting: true },
+    { id: "card", role: "report", kind: "product", subject: "x", offerId: "offer", ...newRun() },
+  ];
+  const created = { id: "1", type: "run.created", data: { run_id: "run_1", report_id: "rpt_1" } } as RunEvent;
+  const after = applyRunEvent(start, "card", created);
+  const [offer, report] = after as [Extract<ChatMessage, { type: "offer" }>, ReportMessage];
+  assert.deepEqual([report.reportId, report.runId], ["rpt_1", "run_1"]);
+  assert.deepEqual([offer.reportId, offer.starting], ["rpt_1", false]);
+  assert.equal(offerOpen(offer), false);
+  // A later event naming the report does not rename it.
+  const later = applyRunEvent(after, "card", { id: "2", type: "run.completed", data: { report_id: "rpt_other" } } as RunEvent);
+  assert.equal((later[1] as ReportMessage).reportId, "rpt_1");
+  // A report id on any event works too (a backend that names it a little later).
+  const late = applyRunEvent(start, "card", { id: "3", type: "run.queued", data: { run_id: "run_1", position: 2, report_id: "rpt_2" } as never } as RunEvent);
+  assert.equal((late[1] as ReportMessage).reportId, "rpt_2");
+});
+
+test("a start refused before any report was made (no points, busy) opens the offer again and the card says why; nothing exists to stop", () => {
+  const start: ChatMessage[] = [
+    { id: "offer", role: "ai", type: "offer", offer: { kind: "product", subject: "x", estimate_credits: [20, 20], kinds: [] }, kind: "product", starting: true },
+    { id: "card", role: "report", kind: "product", subject: "x", offerId: "offer", ...newRun() },
+  ];
+  const refused = failRun(start, "card", { code: "INSUFFICIENT_CREDITS", need: 20, balance: 3 });
+  const [offer, report] = refused as [Extract<ChatMessage, { type: "offer" }>, ReportMessage];
+  assert.equal(offerOpen(offer), true);
+  assert.deepEqual(cardView(report), { kind: "refused", error: { code: "INSUFFICIENT_CREDITS", need: 20, balance: 3 } });
+  // Starting again reuses the same card (no second card).
+  assert.match(read("app/(workspace)/ask/page.tsx"), /onGenerate\(message\.kind, message\.subject, \{ cardId: message\.id \}\)/);
+});
+
+test("a report deleted on the Reports page: its card says so and its offer can be taken again", () => {
+  const messages: ChatMessage[] = [
+    { id: "offer", role: "ai", type: "offer", offer: { kind: "product", subject: "x", estimate_credits: [20, 20], kinds: [] }, kind: "product", reportId: "rpt_1" },
+    card(),
+  ];
+  const after = markReportsDeleted(messages, [{ id: "rpt_1" }]);
+  assert.equal(offerOpen(after[0] as Extract<ChatMessage, { type: "offer" }>), true);
+  assert.deepEqual(cardView(after[1] as ReportMessage), { kind: "deleted" });
+});
+
+/* ---------- The card: one cell of the owner's table each ---------- */
+
+test("queued and generating: Stop only when the backend allows it; the place in the queue is the report's", () => {
+  const queued = cardView(card({ snapshot: { id: "rpt_1", status: "generating", queue_position: 4, actions: ["stop", "delete"] } }));
+  assert.deepEqual(queued, { kind: "report", status: "generating", queuePosition: 4, actions: ["stop", "delete"] });
+  assert.equal(isGenerating(queued), true);
+  // Read by id since: started (no place), still allowed to stop.
+  const writing = cardView(card({ snapshot: { id: "rpt_1", status: "generating", queue_position: 4, actions: ["stop"] } }), { data: oneOff({ status: "generating", actions: ["stop", "delete"] }) });
+  assert.deepEqual(writing, { kind: "report", status: "generating", actions: ["stop", "delete"] });
+});
+
+test("ready: the report (its body read by id); a body that cannot be read is read again, never generated again", () => {
+  const ready = cardView(card({ snapshot: { id: "rpt_1", status: "ready", actions: ["delete", "ask_ai"] } }), { data: oneOff({ report: body }) });
+  assert.deepEqual(ready, { kind: "report", status: "ready", actions: ["delete", "ask_ai"], body });
+  // Reading it failed (a 500, offline): not "failed", no "try again" that would generate it again.
+  const unread = cardView(card({ snapshot: { id: "rpt_1", status: "ready", actions: ["delete"] } }), { data: undefined, error: true });
+  assert.deepEqual(unread, { kind: "report", status: "ready", actions: ["delete"], bodyError: true });
+  // Nothing known at all and the read failed: read it again.
+  assert.deepEqual(cardView(card(), { data: undefined, error: true }), { kind: "unreadable" });
+  // The page offers "Load again" (a read) for both, never onGenerate.
+  const page = read("app/(workspace)/ask/page.tsx");
+  const view = page.slice(page.indexOf("function ReportMessageView"), page.indexOf("function CardActionError"));
+  const unreadable = view.slice(view.indexOf('view.kind === "unreadable"'), view.indexOf('view.kind === "refused"'));
+  assert.match(unreadable, /onReread\(reportId\)/);
+  assert.doesNotMatch(unreadable, /onGenerate|acts\.retry/);
+  // Opening a conversation no longer reads report bodies (and turns a failed read into "failed").
+  assert.doesNotMatch(read("lib/data/open-conversation.ts"), /getReport|status: 'failed'/);
+});
+
+test("stopped and failed: Generate again when the backend allows it; why it failed is the backend's failure_code", () => {
+  const stopped = cardView(card({ snapshot: { id: "rpt_1", status: "canceled", actions: ["retry", "delete"] } }));
+  assert.deepEqual(stopped, { kind: "report", status: "canceled", actions: ["retry", "delete"] });
+  const failed = cardView(card(), { data: oneOff({ status: "failed", failure_code: "QUEUE_TIMEOUT", actions: ["retry", "delete"] }) });
+  assert.deepEqual(failed, { kind: "report", status: "failed", actions: ["retry", "delete"], failureCode: "QUEUE_TIMEOUT" });
+  // Old data without a code.
+  assert.equal((cardView(card({ snapshot: { id: "rpt_1", status: "failed", actions: [] } })) as Extract<CardView, { kind: "report" }>).failureCode, "generic");
+});
+
+test("the report read by id wins over the snapshot read with the conversation (stopped or generated again elsewhere)", () => {
+  const snapshot = { id: "rpt_1", status: "failed", actions: ["retry", "delete"] };
+  const again = cardView(card({ snapshot }), { data: oneOff({ status: "generating", actions: ["stop", "delete"] }) });
+  assert.equal(again.kind === "report" && again.status, "generating");
+  // 404 when read: deleted, whatever the snapshot said.
+  assert.deepEqual(cardView(card({ snapshot }), { data: null }), { kind: "deleted" });
+  // A daily report never stands for a card's report.
+  assert.deepEqual(cardView(card({ snapshot }), { data: { kind: "daily", daily: {} as never } }), { kind: "report", status: "failed", actions: ["retry", "delete"], failureCode: "generic" });
+});
+
+test("a run this page follows only shows progress until the report is read; when it ends, the report read again settles it", () => {
+  // Following, nothing read yet: being written, no actions yet (Stop waits for the report).
+  assert.deepEqual(cardView(card({ ...newRun(), queuePosition: 2 })), { kind: "report", status: "generating", actions: [], queuePosition: 2 });
+  // The run said failed, the report (not read again yet) still says generating: the report wins.
+  const failedRun = card({ status: "failed", error: { code: "PROVIDER_ERROR" }, snapshot: { id: "rpt_1", status: "generating", actions: ["stop"] } });
+  assert.equal((cardView(failedRun) as Extract<CardView, { kind: "report" }>).status, "generating");
+  // An unknown status from the backend is not shown as anything it is not.
+  assert.deepEqual(cardView(card({ snapshot: { id: "rpt_1", status: "archived", actions: [] } })), { kind: "starting" });
+  // When the run ends, the cards read their reports again.
+  assert.match(read("components/workspace/chat-store.tsx"), /if \(kind === "report"\) void client\.invalidateQueries\(\{ queryKey: \["workspace", owner, "report"\] \}\)/);
+});
+
+test("the run a card follows is the report's current one (generated again: a new run), else the card's own", () => {
+  const m = card({ runId: "run_1" });
+  assert.equal(currentRunId(m, { data: oneOff({ status: "generating", run_id: "run_2" }) }), "run_2");
+  assert.equal(currentRunId(m, { data: undefined }), "run_1");
+});
+
+/* ---------- The conversation's input ---------- */
+
+test("while a reply or a report is being written the conversation takes no question, and says which", () => {
+  const reply: ChatMessage = { id: "r", role: "ai", type: "text", text: "", sources: [], ...newRun() };
+  const generating = card({ snapshot: { id: "rpt_1", status: "generating", actions: ["stop"] } });
+  const ready = card({ id: "c2", reportId: "rpt_2", snapshot: { id: "rpt_2", status: "ready", actions: [] } });
+  assert.equal(askBlockedBy([reply, ready], new Map()), "reply");
+  assert.equal(askBlockedBy([generating, ready], new Map()), "report");
+  assert.equal(askBlockedBy([ready], new Map()), null);
+  // What the card shows decides it: stopped on the Reports page, the box opens again.
+  assert.equal(askBlockedBy([generating], new Map([["card", { kind: "report", status: "canceled", actions: [] } as CardView]])), null);
+  // Just clicked, not named yet: blocked too.
+  assert.equal(askBlockedBy([card({ reportId: undefined, ...newRun() })], new Map()), "report");
+
+  const page = read("app/(workspace)/ask/page.tsx");
+  // Box, send, follow-ups and "Generate report" are blocked together, with the hint.
+  assert.match(page, /disabled=\{blockedBy !== null \|\| showingCached\}/);
+  assert.match(page, /disabled=\{!draft\.trim\(\) \|\| showingCached \|\| blockedBy !== null\}/);
+  assert.match(page, /readOnly=\{props\.readOnly \|\| props\.blocked\}/);
+  assert.match(page, /const readOnly = cached \|\| blocked/);
+  assert.match(page, /blockedBy === "report" \? ta\.waitReport : ta\.waitReply/);
+  for (const locale of ["zh", "en"] as const) {
+    const ask = getDictionary(locale).ask;
+    assert.match(ask.waitReport, locale === "zh" ? /报告/ : /report/);
+    assert.match(ask.waitReply, locale === "zh" ? /回答/ : /reply/);
+  }
+});
+
+/* ---------- One report, shown the same everywhere ---------- */
+
+test("stopped or generated again: the answer shows at once on its row, on every loaded page, and on its detail (the entry its card reads)", () => {
+  const client = new QueryClient();
+  const owner = "user_1";
+  const generating: ReportRow = { id: "rpt_1", kind: "product", subject: "x", status: "generating", queue_position: 2, actions: ["stop", "delete"], created_at: "2026-12-01T00:00:00Z" };
+  client.setQueryData(workspaceKeys.reports(owner, "zh"), [generating]);
+  client.setQueryData(workspaceKeys.reportsMore(owner, "zh"), [{ ...generating, id: "rpt_2" }]);
+  client.setQueryData(workspaceKeys.report(owner, "rpt_1", "zh"), oneOff({ status: "generating", queue_position: 2, actions: ["stop", "delete"] }));
+  showReport(client, owner, { id: "rpt_1", kind: "product", subject: "x", status: "canceled", actions: ["retry", "delete"], created_at: "2026-12-09T00:00:00Z" }, undefined);
+  const row = client.getQueryData<ReportRow[]>(workspaceKeys.reports(owner, "zh"))![0];
+  assert.deepEqual([row.status, row.queue_position, row.actions, row.created_at], ["canceled", undefined, ["retry", "delete"], "2026-12-01T00:00:00Z"]);
+  const detail = client.getQueryData<AnyReport>(workspaceKeys.report(owner, "rpt_1", "zh"))!;
+  assert.ok(detail.kind !== "daily");
+  assert.deepEqual([detail.oneOff.status, detail.oneOff.queue_position, detail.oneOff.actions], ["canceled", undefined, ["retry", "delete"]]);
+  // Another report on a later page is untouched.
+  assert.equal(client.getQueryData<ReportRow[]>(workspaceKeys.reportsMore(owner, "zh"))![0].status, "generating");
+  // The card reads that same entry.
+  assert.match(read("hooks/use-report-cards.ts"), /queryKey: workspaceKeys\.report\(owner, id, locale\)/);
+});
+
+test("the Reports page and its detail show Stop and the stopped state; nothing is read from run events any more", () => {
+  const history = read("components/daily-reports/report-history.tsx");
+  assert.match(history, /if \(status === "canceled"\) return <Tag>\{t\.list\.stopped\}<\/Tag>/);
+  assert.match(history, /report\.status === "canceled"\s*\? t\.list\.stoppedText/);
+  assert.match(history, /report\.status === "canceled" \? \(\s*<EmptyState title=\{t\.list\.stopped\} text=\{t\.list\.stoppedText\}/);
+  assert.equal(history.match(/onSelect=\{onStop\}/g)?.length, 1);
+  assert.match(history, /onClick=\{\(\) => act\("stop"\)\}/);
+  assert.doesNotMatch(history, /reportFailure|useFailureText|resumeRun/);
+  assert.doesNotMatch(read("lib/api/report-list.ts"), /resumeRun|isQueueTimeout/);
+});
+
+test("why a report failed, in both languages: the backend's code; a queue turn with no points left says so honestly; an unknown or retired code reads as a general failure", () => {
+  for (const locale of ["zh", "en"] as const) {
+    const list = getDictionary(locale).dailyReports.list;
+    assert.equal(typeof list.failure.QUEUE_TIMEOUT, "string");
+    assert.match(list.failure.INSUFFICIENT_CREDITS, locale === "zh" ? /排队轮到.*点数.*没有开始/ : /turn in the queue.*not enough points.*did not start/);
+    // A report written is always delivered now: no words for failing at delivery, so it reads as a general failure.
+    assert.equal(list.failure.INSUFFICIENT_CREDITS_AT_DELIVERY, undefined);
+    assert.equal(typeof list.stopped, "string");
+    assert.equal(typeof list.stoppedText, "string");
+    assert.equal(typeof list.stop, "string");
+    assert.equal(typeof list.stopFailed, "string");
+    const ask = getDictionary(locale).ask;
+    for (const key of ["reportStopped", "viewReport", "regenerate", "reportUnreadable", "readAgain", "loadingReport"] as const) assert.equal(typeof ask[key], "string", key);
+  }
+  // The card and the rows use the same words for why it failed.
+  const page = read("app/(workspace)/ask/page.tsx");
+  assert.match(page, /list\.failedWith\(list\.failure\[code\]\)/);
+});
+
+test("the chat card's buttons follow the backend's actions: Stop, Generate again, View report", () => {
+  const page = read("app/(workspace)/ask/page.tsx");
+  const view = page.slice(page.indexOf("function ReportMessageView"), page.indexOf("function CardActionError"));
+  assert.match(view, /view\.actions\.includes\("stop"\)/);
+  assert.match(view, /view\.actions\.includes\("retry"\)/);
+  assert.match(view, /acts\.stop\(acted\)/);
+  assert.match(view, /acts\.retry\(acted\)/);
+  // Never the old way of starting a new report from a failed card, nor stopping a run instead of the report.
+  assert.doesNotMatch(view, /onRetry=\{readOnly \? undefined : \(\) => onGenerate\(message\.kind, message\.subject\)\}/);
+  assert.doesNotMatch(view, /cancelRun|onStop\(message\.runId\)/);
+  assert.match(page, /href=\{`\/reports\/\$\{encodeURIComponent\(reportId\)\}`\}/);
+});

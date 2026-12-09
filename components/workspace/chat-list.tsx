@@ -15,6 +15,7 @@ import { DEMO_MODE } from "@/lib/demo"
 import { deleteFailureKind, deleteWaitsForServer } from "@/lib/data/chat-list"
 import { cn } from "@/lib/utils"
 import { useChatStore } from "./chat-store"
+import { usePricing } from "@/components/chat/run-steps"
 
 /** How long the delete dialog waits for the Reports list to say whether a report is still being written. */
 const LIVE_CHECK_MS = 5_000
@@ -94,6 +95,7 @@ function ChatRow({
   const tw = t.workspace
   const locale = useLocale()
   const { removeConversation, renameConversation, liveReports } = useChatStore()
+  const pricing = usePricing()
   const [renaming, setRenaming] = useState(false)
   const [name, setName] = useState("")
   const [confirming, setConfirming] = useState(false)
@@ -101,8 +103,9 @@ function ChatRow({
   // it refused (`running`: an older backend's 409 BUSY, it is still writing).
   const [busy, setBusy] = useState(false)
   const [refused, setRefused] = useState<"running" | "other" | null>(null)
-  // Deleting a conversation stops its running/queued replies (backend #156/#190) and its reports still
-  // being written or queued, which are deleted with it and not charged (owner's rule 2026-12-09).
+  // Deleting a conversation stops its running/queued replies (backend #156/#190). Its reports still
+  // being written or queued go on and are charged once delivered (owner's skeleton, 2026-12-09): the
+  // dialog says so, and that they can be stopped on the Reports page.
   const liveReplies = conversation.messages.filter((m) => isReplyRunMessage(m) && m.status === "running")
   const queuedReply = liveReplies.length > 0 && liveReplies.every((m) => isReplyRunMessage(m) && Boolean(m.queuePosition))
   // Whether it has such a report, worked out when the dialog opens. A report card still running in it
@@ -143,8 +146,7 @@ function ChatRow({
     if (busy || checking) return
     const id = conversation.id
     onFailed(null)
-    // One with a report still being written waits too: what the server stopped is then known for sure.
-    if (deleteWaitsForServer(conversation, active ? id : null) || liveReport) {
+    if (deleteWaitsForServer(conversation, active ? id : null)) {
       // The reader stays where they are until the server has deleted it (an older backend may refuse with 409 BUSY).
       setBusy(true)
       setRefused(null)
@@ -252,7 +254,7 @@ function ChatRow({
                     : liveReplies.length > 0
                       ? tw.deleteTextRunning(title)
                       : tw.deleteText(title)}
-              {!refused && liveReport && <span className="mt-2 block font-medium text-foreground">{tw.deleteStopsReports}</span>}
+              {!refused && liveReport && <span className="mt-2 block font-medium text-foreground">{tw.deleteKeepsReports(pricing?.report_analysis)}</span>}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

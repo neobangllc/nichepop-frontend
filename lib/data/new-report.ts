@@ -1,5 +1,5 @@
 import { ApiError } from '../api'
-import { errorCode, isRouteMissing, refusedWhileGenerating } from '../api/client'
+import { errorCode, refusedWhileGenerating } from '../api/client'
 import type { Locale } from '../i18n'
 
 /**
@@ -33,7 +33,7 @@ export type NewReportError =
   | { code: 'INSUFFICIENT_CREDITS'; need?: number; balance?: number }
   /** 409: a reply or a report of this account is still being written. */
   | { code: 'BUSY'; conversationId?: string; runId?: string }
-  /** 409 on a retry: the report is not failed any more (another tab retried it, say); it is read again, nothing is shown. */
+  /** 409 on a retry: the report is neither failed nor stopped any more (another tab retried it, say); it is read again, nothing is shown. */
   | { code: 'REPORT_NOT_FAILED' }
   /** No answer within NEW_REPORT_TIMEOUT_MS: it may or may not have started; trying again with the same request id makes it once. */
   | { code: 'TIMEOUT' }
@@ -66,8 +66,8 @@ export function withTimeout<T>(promise: Promise<T>, ms = NEW_REPORT_TIMEOUT_MS):
   })
 }
 
-/** A retry refused with a 404 the backend wrote: the report is gone (deleted in another tab, say). */
-export const retriedReportGone = (error: unknown) => error instanceof ApiError && error.status === 404 && !isRouteMissing(error)
+/** A retry or a stop refused with 404: the report is gone (deleted in another tab, say). */
+export const reportGone = (error: unknown) => error instanceof ApiError && error.status === 404
 
 export function newReportError(error: unknown): NewReportError {
   if (error instanceof NewReportTimeout) return { code: 'TIMEOUT' }
@@ -226,46 +226,15 @@ export function readPending(key: string, userId: string, now = Date.now(), stora
   }
 }
 
-/* ---------- Retrying a failed report ---------- */
-
-/** Whether a failed report can be retried directly via `POST /reports` (product or market, with a valid subject). */
-export function canRetryReport(report: { kind: unknown; subject?: unknown }): report is { kind: NewReportKind; subject: string } {
-  return isNewReportKind(report.kind) && typeof report.subject === 'string' && subjectProblem(report.subject) === null
-}
+/* ---------- Generating a failed or stopped report again ---------- */
 
 /**
- * Retries a failed report. With `retry` (`POST /reports/:id/retry`, 2026-12-09) it is retried in place:
- * the same report, its id unchanged, being written again in its own conversation. An older backend
- * without that address (a bare 404), and demo builds (no `retry`), do what was done before: start a new
- * report with the same kind and subject and, once accepted, silently delete the old failed record (a
- * failed delete never blocks opening the new report). Whatever is refused leaves the failed one as it is.
+ * Generates a failed or stopped report again, in place (`POST /reports/:id/retry`): the same report,
+ * its id and address unchanged. Nothing else is ever made or deleted: whatever is refused leaves the
+ * report as it was. Rejects with NewReportTimeout when the backend has not answered in time.
  */
-export async function retryFailedReport<T extends { id: string }>(
-  oldId: string,
-  request: NewReportRequest,
-  deps: {
-    retry?: (id: string, requestId: string) => Promise<T>
-    create: (request: NewReportRequest) => Promise<T>
-    remove: (id: string) => Promise<void>
-    timeoutMs?: number
-  },
-): Promise<T> {
-  if (deps.retry) {
-    try {
-      return await withTimeout(deps.retry(oldId, request.request_id), deps.timeoutMs)
-    } catch (error) {
-      if (!isRouteMissing(error)) throw error
-    }
-  }
-  const created = await withTimeout(deps.create(request), deps.timeoutMs)
-  if (created.id !== oldId) {
-    try {
-      void Promise.resolve(deps.remove(oldId)).catch(() => undefined)
-    } catch {
-      // Silent delete failure must never block opening the new report.
-    }
-  }
-  return created
+export function retryInPlace<T>(id: string, requestId: string, retry: (id: string, requestId: string) => Promise<T>, timeoutMs?: number): Promise<T> {
+  return withTimeout(retry(id, requestId), timeoutMs)
 }
 
 /* ---------- Deleting several ---------- */

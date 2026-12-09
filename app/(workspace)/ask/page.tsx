@@ -23,6 +23,13 @@ import { useAuthGate } from "@/hooks/use-auth-gate"
 import { useFeishuBinding, useReportMonitors } from "@/hooks/use-report-monitors"
 import { useChatStore } from "@/components/workspace/chat-store"
 import { cancelRun, createConversation, getConversation, resumeRun, streamMessage, type StreamOptions } from "@/lib/api/agent"
+import { useQueryClient } from "@tanstack/react-query"
+import { useWorkspaceOwner } from "@/hooks/use-cached-query"
+import { forgetReportsFromCache } from "@/hooks/use-daily-reports"
+import { useReportActions, type ReportActionError } from "@/hooks/use-report-actions"
+import { useReportCards } from "@/hooks/use-report-cards"
+import { failureCode } from "@/lib/api/report-list"
+import { askBlockedBy, currentRunId, offerOpen, type CardView } from "@/lib/data/report-card"
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { heldPoints, runError } from "@/lib/data/run-error"
 import { monitorFor } from "@/lib/data/ask-intents"
@@ -59,7 +66,7 @@ function ChatWorkspace() {
   const ta = t.ask
   const { ready, isAuthenticated } = useAccount()
   const { gate, dialog } = useAuthGate()
-  const { conversations, updateConversation, openConversation, peekCachedConversation, spent, followRun, isFollowing } = useChatStore()
+  const { conversations, updateConversation, openConversation, peekCachedConversation, spent, followRun, isFollowing, forgetReports } = useChatStore()
   const pricing = usePricing()
 
   const [draft, setDraft] = useState("")
@@ -115,6 +122,19 @@ function ChatWorkspace() {
   // A monitor offer is done once a monitor on its subject was made after it.
   const monitors = useReportMonitors().data?.monitors
   const runningMessage = active?.messages.find((m): m is RunMessage => isRunMessage(m) && m.status === "running")
+  // Each report card shows its report as the backend has it (lib/data/report-card.ts).
+  const cards = useReportCards(active?.messages)
+  // Step one of the skeleton: a conversation whose reply or report is being written takes no question
+  // yet; the box, the follow-ups and "Generate report" wait together, and the line under the box says which.
+  const blockedBy = active ? askBlockedBy(active.messages, cards.views) : null
+  const runningReply = active?.messages.find((m): m is RunMessage => m.role === "ai" && m.type === "text" && m.status === "running")
+  const client = useQueryClient()
+  const { owner, userId } = useWorkspaceOwner()
+  // Stopping a report or generating it again, as on the Reports page; one gone meanwhile is forgotten.
+  const acts = useReportActions((report) => {
+    forgetReports([{ id: report.id, runId: report.run_id }])
+    forgetReportsFromCache(client, owner, userId, [report.id], report.run_id ? [report.run_id] : [])
+  })
   // With flat prices (backend #94) a reply or a report costs one price: there is no per-task cap to show.
   const cap = pricing && !pricing.flat ? pricing.task_cap : null
 
@@ -141,6 +161,33 @@ function ChatWorkspace() {
     const runId = pending.runId
     void follow(active.id, pending.id, (options, after) => resumeRun(runId, options, after), undefined, pending.role === "report" ? "report" : "reply")
   }, [active, pending, follow, isFollowing])
+
+  // A card's report being written that this page does not follow yet (opened again, generated again
+  // here or elsewhere): its run is read from the start, so its lookups show and the card hears at once
+  // when it ends. Each run once; when it ends the report is read again (chat-store), which settles it.
+  const followed = useRef(new Set<string>())
+  // Cards whose report is being written, with its run: "message:run" each, in order.
+  const toFollow = (active?.messages ?? [])
+    .flatMap((m) => {
+      if (m.role !== "report") return []
+      const view = cards.views.get(m.id)
+      const runId = view && view.kind === "report" && view.status === "generating" ? currentRunId(m, cards.liveOf(m)) : undefined
+      return runId ? [`${m.id}\u0000${runId}`] : []
+    })
+    .join("\u0001")
+  const activeConversation = active?.id
+  useEffect(() => {
+    if (!activeConversation || !toFollow) return
+    for (const pair of toFollow.split("\u0001")) {
+      const [messageId, runId] = pair.split("\u0000")
+      if (followed.current.has(runId)) continue
+      followed.current.add(runId)
+      // Started here and read already: once it ends it is not read again.
+      if (isFollowing(messageId)) continue
+      updateConversation(activeConversation, (messages) => messages.map((m) => (m.id === messageId && m.role === "report" ? { ...m, ...newRun(), runId } : m)))
+      void follow(activeConversation, messageId, (options, after) => resumeRun(runId, options, after), undefined, "report")
+    }
+  }, [activeConversation, toFollow, follow, isFollowing, updateConversation])
 
   // Far back in the queue (backend #156): the backend only tells a run its place again once it is
   // among the first 10, so until then the open conversation reads it every 15 seconds. A place only
@@ -221,11 +268,20 @@ function ChatWorkspace() {
     ask(q, null)
   }, [ask, ready, searchParams])
 
-  const generate = (conversationId: string, kind: ReportKind, subject: string) =>
+  /**
+   * Starts a report from an offer (`offerId`), or starts it again on the same card (`cardId`) when the
+   * start was refused before any report was made. The card names its report as soon as the run does.
+   */
+  const generate = (conversationId: string, kind: ReportKind, subject: string, from: { offerId?: string; cardId?: string } = {}) =>
     gate("ask", () => {
-      const reportId = newMessageId()
-      updateConversation(conversationId, (messages) => [...messages, { id: reportId, role: "report", kind, subject, ...newRun() }])
-      void follow(conversationId, reportId, (options) => streamReport(conversationId, kind, subject, requestId(), options), undefined, "report")
+      const cardId = from.cardId ?? newMessageId()
+      const offerId = from.offerId
+      updateConversation(conversationId, (messages) => {
+        const marked = offerId ? messages.map((m) => (m.id === offerId && m.role === "ai" && m.type === "offer" ? { ...m, starting: true } : m)) : messages
+        const card: ChatMessage = { id: cardId, role: "report", kind, subject, ...(offerId ? { offerId } : {}), ...newRun() }
+        return from.cardId ? marked.map((m) => (m.id === cardId && m.role === "report" ? { ...card, offerId: m.offerId } : m)) : [...marked, card]
+      })
+      void follow(conversationId, cardId, (options) => streamReport(conversationId, kind, subject, requestId(), options), undefined, "report")
     })
 
   const switchKind = (conversationId: string, messageId: string, kind: ReportKind) =>
@@ -271,20 +327,23 @@ function ChatWorkspace() {
           <Welcome onSend={(text) => ask(text, null)} />
         ) : (
           <div className="space-y-5 pb-6">
-            {active.messages.map((message, index) => (
+            {active.messages.map((message) => (
               <MessageView
                 key={message.id}
                 message={message}
                 messages={active.messages}
-                answered={offerTaken(active.messages, index)}
                 latestReport={message.id === [...active.messages].reverse().find((m) => m.role === "report")?.id}
+                view={cards.views.get(message.id)}
+                blocked={blockedBy !== null}
+                acts={acts}
+                onReread={cards.reread}
                 balance={freshBalance}
                 cap={cap}
                 flat={Boolean(pricing?.flat)}
                 reportPrice={pricing?.report_analysis}
                 estimates={pricing?.estimates}
                 onSwitchKind={(kind) => switchKind(active.id, message.id, kind)}
-                onGenerate={(kind, subject) => generate(active.id, kind, subject)}
+                onGenerate={(kind, subject, from) => generate(active.id, kind, subject, from)}
                 onAsk={(text) => ask(text, active.id)}
                 monitors={monitors ?? NO_MONITORS}
                 onStop={stop}
@@ -300,7 +359,7 @@ function ChatWorkspace() {
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          if (showingCached) return
+          if (showingCached || blockedBy) return
           ask(draft, active?.id ?? null)
         }}
         className="sticky bottom-14 z-30 -mx-4 bg-gradient-to-t from-radar-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 lg:bottom-0 lg:pb-6"
@@ -312,14 +371,14 @@ function ChatWorkspace() {
             placeholder={ta.placeholder}
             aria-label={ta.inputLabel}
             maxLength={MAX_QUESTION}
-            disabled={!!runningMessage || showingCached}
+            disabled={blockedBy !== null || showingCached}
             className="h-10 min-w-0 flex-1 bg-transparent px-3 text-[15px] text-foreground outline-none placeholder:text-faint"
           />
-          {runningMessage ? (
+          {runningReply ? (
             <button
               type="button"
-              onClick={() => void stop(runningMessage.runId)}
-              disabled={!runningMessage.runId}
+              onClick={() => void stop(runningReply.runId)}
+              disabled={!runningReply.runId}
               className={cn(buttonStyles.secondary, "h-10 w-10 shrink-0 px-0")}
               aria-label={ta.stop}
               title={ta.stop}
@@ -327,7 +386,7 @@ function ChatWorkspace() {
               <Square className="h-3.5 w-3.5 fill-current" />
             </button>
           ) : (
-            <button type="submit" disabled={!draft.trim() || showingCached} className={cn(buttonStyles.primary, "h-10 w-10 shrink-0 px-0")} aria-label={ta.send}>
+            <button type="submit" disabled={!draft.trim() || showingCached || blockedBy !== null} className={cn(buttonStyles.primary, "h-10 w-10 shrink-0 px-0")} aria-label={ta.send}>
               <ArrowUp className="h-4 w-4" />
             </button>
           )}
@@ -340,6 +399,10 @@ function ChatWorkspace() {
                 {ta.getPoints}
               </button>
             )}
+          </p>
+        ) : blockedBy ? (
+          <p className="mt-1.5 px-1 text-[11px] text-muted-foreground" role="status">
+            {blockedBy === "report" ? ta.waitReport : ta.waitReply}
           </p>
         ) : (
           <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">{ta.costHint(DEMO_MODE || isAuthenticated ? balance : undefined, pricing?.reply ?? 1)}</p>
@@ -449,14 +512,6 @@ const NO_MONITORS: ReportMonitor[] = []
 const FAR_IN_QUEUE = 10
 const QUEUE_READ_MS = 15_000
 
-/** An offer whose report was started later in the chat: the same subject, after it. */
-function offerTaken(messages: ChatMessage[], index: number) {
-  const message = messages[index]
-  if (message.role !== "ai" || message.type !== "offer") return false
-  const subject = message.offer.subject.trim().toLowerCase()
-  return messages.slice(index + 1).some((m) => m.role === "report" && m.subject.trim().toLowerCase() === subject)
-}
-
 /** Whether an offer carries on from a reply with text (answer first, then suggest), past any other offer of the same run. */
 function followsReply(messages: ChatMessage[], offer: ChatMessage) {
   const before = messages
@@ -486,9 +541,14 @@ interface MessageViewProps {
   message: ChatMessage
   /** The whole conversation, for the report a follow-up belongs to. */
   messages: ChatMessage[]
-  /** The report this offer suggested has already been started. */
-  answered: boolean
   latestReport: boolean
+  /** A report card: its report as the backend has it. */
+  view?: CardView
+  /** The conversation takes no question now (a reply or a report is being written): follow-ups and offers wait. */
+  blocked: boolean
+  acts: ReturnType<typeof useReportActions>
+  /** Reads a card's report again (its body could not be read). */
+  onReread: (reportId: string) => void
   balance: number | null
   cap: number | null
   /** Prices are flat (GET /pricing `flat`): one price per reply and per report, lookups not charged on their own. */
@@ -497,7 +557,7 @@ interface MessageViewProps {
   reportPrice?: number
   estimates?: Partial<Record<ReportKind, [number, number]>>
   onSwitchKind: (kind: ReportKind) => void
-  onGenerate: (kind: ReportKind, subject: string) => void
+  onGenerate: (kind: ReportKind, subject: string, from?: { offerId?: string; cardId?: string }) => void
   onAsk: (text: string) => void
   /** The reader's monitors: a monitor offer is done once one was made on its subject after it. */
   monitors: ReportMonitor[]
@@ -535,7 +595,7 @@ function MessageView(props: MessageViewProps) {
   }
   if (message.type === "followup") {
     const report = messages.find((m): m is ReportMessage => m.role === "report" && m.reportId === message.reportId)?.report
-    return <FollowUpView message={message} report={report} onAsk={props.onAsk} onUpgrade={props.onUpgrade} readOnly={props.readOnly} />
+    return <FollowUpView message={message} report={report} onAsk={props.onAsk} onUpgrade={props.onUpgrade} readOnly={props.readOnly || props.blocked} />
   }
   // A reply: retrying sends the question it answered again.
   const index = messages.indexOf(message)
@@ -553,7 +613,7 @@ function MessageView(props: MessageViewProps) {
  * then suggest) it carries on from the answer, lined up with its text as part of the same reply; on
  * its own (the reader asked for the report) it is the answer.
  */
-function OfferCard({ message, messages, answered, balance, cap, estimates, onSwitchKind, onGenerate, onUpgrade, readOnly }: MessageViewProps & { message: OfferMessage }) {
+function OfferCard({ message, messages, balance, cap, estimates, onSwitchKind, onGenerate, onUpgrade, readOnly: cached, blocked }: MessageViewProps & { message: OfferMessage }) {
   const t = useT()
   const ta = t.ask
   const { offer, kind } = message
@@ -567,6 +627,9 @@ function OfferCard({ message, messages, answered, balance, cap, estimates, onSwi
   const others = switchableKinds(offer, kind)
   const intro = (under ? ta.intro : ta.introAsked)[kind]?.(offer.subject)
   const costs = [estimate && ta.estimate(estimate[0], estimate[1]), cap !== null && ta.cap(cap), ta.noChargeOnFail].filter(Boolean).join(" · ")
+  // Taken already (the backend names the report made from it), or the conversation takes nothing now.
+  const answered = !offerOpen(message)
+  const readOnly = cached || blocked
   const body = (
     <>
       <p className="text-sm leading-relaxed text-foreground">{intro}</p>
@@ -578,7 +641,7 @@ function OfferCard({ message, messages, answered, balance, cap, estimates, onSwi
               <p className="mt-0.5 text-xs text-muted-foreground">{costs}</p>
             </div>
             {enough ? (
-              <button disabled={readOnly} onClick={() => !readOnly && onGenerate(kind, offer.subject)} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
+              <button disabled={readOnly} onClick={() => !readOnly && onGenerate(kind, offer.subject, { offerId: message.id })} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
                 <Sparkles className="h-3.5 w-3.5" />
                 {ta.generate(kindCopy.label)}
               </button>
@@ -712,41 +775,132 @@ function hostOf(url: string) {
   }
 }
 
-/** A report: the calls while it runs, then the report itself. */
-function ReportMessageView({ message, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade, readOnly }: MessageViewProps & { message: ReportMessage }) {
+/**
+ * A report card: a window on one report (owner's skeleton, 2026-12-09). It shows the report as the
+ * backend has it (`view`), the same as its row on the Reports page, with the same actions: Stop while it
+ * is written or queued, Generate again once it failed or was stopped, View report once it is ready.
+ */
+function ReportMessageView({ message, view = { kind: "starting" }, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade, readOnly, acts, onReread }: MessageViewProps & { message: ReportMessage }) {
   const t = useT()
+  const ta = t.ask
+  const title = t.reports.kinds[message.kind].title
+  const heading = (
+    <p className="text-sm font-semibold text-foreground">
+      {title} · <span className="text-primary">{message.subject}</span>
+    </p>
+  )
+  const reportId = message.reportId
+  const acted = reportId ? { id: reportId, run_id: message.runId } : null
+  const busy = acts.busy !== null
+  const error = acts.error && acts.error.id === reportId ? acts.error : null
+  const line = (icon: React.ReactNode, text: string, action?: React.ReactNode) => (
+    <div className="space-y-2">
+      {heading}
+      <div className="flex flex-col gap-2 rounded-lg border border-border bg-subtle px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:gap-3">
+        <p className="flex min-w-0 flex-1 items-center gap-2 text-body">
+          {icon}
+          {text}
+        </p>
+        {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
+      </div>
+      {error && <CardActionError error={error} onUpgrade={onUpgrade} />}
+    </div>
+  )
+
   // Deleted on the Reports page (while it was being written too): there is nothing left to show or stop.
-  if (message.deleted) {
+  if (view.kind === "deleted") return line(<Trash2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />, ta.reportDeleted)
+  if (view.kind === "unreadable" || (view.kind === "report" && view.bodyError)) {
+    // Reading it failed, not the report: it is read again, never generated again (nothing is charged).
+    return line(
+      null,
+      ta.reportUnreadable,
+      reportId && (
+        <button type="button" onClick={() => onReread(reportId)} className={cn(buttonStyles.secondary, "h-8")}>
+          <RotateCcw className="h-3.5 w-3.5" />
+          {ta.readAgain}
+        </button>
+      ),
+    )
+  }
+  if (view.kind === "refused") {
+    // Refused before any report was made (no points, busy…): starting again here costs nothing extra.
     return (
       <div className="space-y-2">
-        <p className="text-sm font-semibold text-foreground">
-          {t.reports.kinds[message.kind].title} · <span className="text-primary">{message.subject}</span>
-        </p>
-        <p className="flex items-center gap-2 rounded-lg border border-border bg-subtle px-3 py-2.5 text-sm text-muted-foreground">
-          <Trash2 className="h-3.5 w-3.5 shrink-0" />
-          {t.ask.reportDeleted}
-        </p>
+        {heading}
+        <RunProblem message={{ ...message, status: "failed", error: view.error }} onRetry={readOnly ? undefined : () => onGenerate(message.kind, message.subject, { cardId: message.id })} onStop={onStop} onUpgrade={onUpgrade} />
       </div>
     )
   }
-  if (message.status === "running") return <RunCard message={message} title={t.reports.kinds[message.kind].title} cap={cap} price={flat ? reportPrice : undefined} onStop={() => onStop(message.runId)} />
-  if (message.status === "done" && message.report) {
+  if (view.kind === "starting" || (view.kind === "report" && view.status === "generating")) {
+    const following = message.status === "running"
+    const shown: ReportMessage = following ? { ...message, queuePosition: view.queuePosition ?? message.queuePosition } : { ...message, ...newRun(), ...(view.queuePosition ? { queuePosition: view.queuePosition } : {}) }
+    const canStop = view.kind === "report" && view.actions.includes("stop") && acted && !readOnly
     return (
       <div className="space-y-2">
-        <div className={cn(cardStyles, "p-5 sm:p-6")}>
-          <ReportView report={message.report} collapsible defaultExpanded={latestReport} />
-        </div>
-        <ReportActions report={message.report} reportId={message.reportId ?? message.report.id} points={message.points} />
+        <RunCard message={shown} title={title} cap={cap} price={flat ? reportPrice : undefined} onStop={canStop ? () => void acts.stop(acted) : undefined} stopping={busy} />
+        {error && <CardActionError error={error} onUpgrade={onUpgrade} />}
+      </div>
+    )
+  }
+  if (view.kind !== "report") return null
+  const regenerate =
+    view.actions.includes("retry") && acted && !readOnly ? (
+      <button type="button" onClick={() => void acts.retry(acted)} disabled={busy} className={cn(buttonStyles.secondary, "h-8")}>
+        {acts.busy?.id === reportId && acts.busy?.action === "retry" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+        {ta.regenerate}
+      </button>
+    ) : null
+  if (view.status === "canceled") return line(<Square className="h-3 w-3 shrink-0 fill-current text-muted-foreground" />, ta.reportStopped, regenerate)
+  if (view.status === "failed") {
+    const list = t.dailyReports.list
+    const code = failureCode({ status: "failed", failure_code: view.failureCode })
+    return line(null, code !== "generic" && list.failure[code] ? list.failedWith(list.failure[code]) : list.failedText, regenerate)
+  }
+  if (!view.body) {
+    return (
+      <div className="space-y-2">
+        {heading}
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          {ta.loadingReport}
+        </p>
       </div>
     )
   }
   return (
     <div className="space-y-2">
-      <p className="text-sm font-semibold text-foreground">
-        {t.reports.kinds[message.kind].title} · <span className="text-primary">{message.subject}</span>
-      </p>
-      <RunProblem message={message} onRetry={readOnly ? undefined : () => onGenerate(message.kind, message.subject)} onStop={onStop} onUpgrade={onUpgrade} />
+      <div className={cn(cardStyles, "p-5 sm:p-6")}>
+        <ReportView report={view.body} collapsible defaultExpanded={latestReport} />
+      </div>
+      <ReportActions report={view.body} reportId={reportId ?? view.body.id} points={message.points} />
     </div>
+  )
+}
+
+/** Why stopping a report or generating it again did not work, on its card. */
+function CardActionError({ error, onUpgrade }: { error: ReportActionError; onUpgrade: () => void }) {
+  const t = useT()
+  const ta = t.ask
+  const { spent } = useChatStore()
+  const { balance } = usePoints(spent)
+  if (error.action === "stop") return <p className="px-1 text-xs text-destructive" role="alert">{t.dailyReports.list.stopFailed}</p>
+  const problem = error.error
+  // A request that got no answer, or a refusal the chat has no words for, reads as a general problem.
+  const text =
+    problem.code === "INSUFFICIENT_CREDITS"
+      ? problemText(ta, { code: problem.code, need: problem.need ?? 0, balance: problem.balance ?? 0 }, balance)
+      : problem.code === "BUSY" || problem.code === "MODEL_UNAVAILABLE" || problem.code === "QUOTA_EXCEEDED"
+        ? problemText(ta, { code: problem.code }, balance)
+        : (ta.errors.generic as string)
+  return (
+    <p className="flex flex-wrap items-center gap-2 px-1 text-xs text-destructive" role="alert">
+      {text}
+      {problem.code === "INSUFFICIENT_CREDITS" && (
+        <button type="button" onClick={onUpgrade} className="font-medium text-primary hover:text-primary-hover cursor-pointer">
+          {ta.getPoints}
+        </button>
+      )}
+    </p>
   )
 }
 
@@ -818,6 +972,10 @@ function ReportActions({ report, reportId, points }: { report: RadarReport; repo
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-3 px-1 text-xs text-muted-foreground">
         {points > 0 && <span className="tabular-nums">{t.spent(points)}</span>}
+        <Link href={`/reports/${encodeURIComponent(reportId)}`} className="inline-flex items-center gap-1 font-medium text-body hover:text-foreground">
+          <ExternalLink className="h-3.5 w-3.5" />
+          {t.viewReport}
+        </Link>
         <button onClick={() => void toggle()} aria-expanded={sharing} className="inline-flex items-center gap-1 font-medium text-body hover:text-foreground cursor-pointer">
           <Share2 className="h-3.5 w-3.5" />
           {t.share}

@@ -1,0 +1,136 @@
+"use client"
+
+import { useCallback, useEffect, useRef, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { useLocale } from "@/components/i18n/locale-provider"
+import { useAccount } from "@/hooks/use-account"
+import { useWorkspaceOwner } from "@/hooks/use-cached-query"
+import { errorCode } from "@/lib/api/client"
+import { retryReport, stopReport, type OneOffReport } from "@/lib/api/report-list"
+import { newReportError, newRequestId, reportGone, retryInPlace, type NewReportError } from "@/lib/data/new-report"
+import { showReport } from "@/lib/data/report-retry"
+import { workspaceKeys } from "@/lib/data/workspace-cache"
+import { DEMO_MODE } from "@/lib/demo"
+
+/** A report the reader acts on: its id, and its run (to forget it when it turns out to be gone). */
+export interface ActedReport {
+  id: string
+  run_id?: string
+}
+
+export type ReportActionError = { id: string; action: "stop"; error: unknown } | { id: string; action: "retry"; error: NewReportError }
+
+/**
+ * Stopping a report and generating it again, the same wherever it is done: a row of the Reports page,
+ * its page, or its card in Ask AI (owner's skeleton, 2026-12-09). Whatever the backend answers is shown
+ * at once wherever this visit holds the report (lib/data/report-retry.ts `showReport`). A report not in
+ * the state the page thought (stopped, finished or generated again elsewhere: 409) is read again and
+ * nothing is said; one that is gone (404) is handed to `onGone`. One action at a time.
+ */
+export function useReportActions(onGone: (report: ActedReport) => void) {
+  const client = useQueryClient()
+  const locale = useLocale()
+  const { owner } = useWorkspaceOwner()
+  const { refresh } = useAccount()
+  const [busy, setBusy] = useState<{ id: string; action: "stop" | "retry" } | null>(null)
+  const [error, setError] = useState<ReportActionError | null>(null)
+  const busyRef = useRef(false)
+  // One request id per report until the backend answers: a retry sent twice is generated once.
+  const requestIds = useRef(new Map<string, string>())
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  const gone = useRef(onGone)
+  useEffect(() => {
+    gone.current = onGone
+  })
+
+  const readAgain = useCallback(
+    (id: string) => {
+      if (!owner) return
+      void client.invalidateQueries({ queryKey: workspaceKeys.reportsAll(owner) })
+      void client.invalidateQueries({ queryKey: workspaceKeys.reportAnyLocale(owner, id) })
+    },
+    [client, owner],
+  )
+
+  const settle = useCallback(
+    (outcome: OneOffReport | null, problem: ReportActionError | null) => {
+      busyRef.current = false
+      if (outcome && owner) showReport(client, owner, outcome)
+      if (!mounted.current) return
+      setBusy(null)
+      setError(problem)
+    },
+    [client, owner],
+  )
+
+  const stop = useCallback(
+    async (report: ActedReport) => {
+      if (busyRef.current) return
+      busyRef.current = true
+      setBusy({ id: report.id, action: "stop" })
+      setError(null)
+      try {
+        const stopped = await stopReport(report.id, locale)
+        settle(stopped, null)
+        // What it held of the balance is free again.
+        if (!DEMO_MODE) void refresh()
+      } catch (failure) {
+        if (reportGone(failure)) {
+          settle(null, null)
+          return gone.current(report)
+        }
+        // Not being written any more (finished, failed, or stopped elsewhere): read it again, nothing to say.
+        if (errorCode(failure) === "REPORT_NOT_RUNNING") {
+          readAgain(report.id)
+          return settle(null, null)
+        }
+        settle(null, { id: report.id, action: "stop", error: failure })
+      }
+    },
+    [locale, readAgain, refresh, settle],
+  )
+
+  const retry = useCallback(
+    async (report: ActedReport) => {
+      if (busyRef.current) return
+      busyRef.current = true
+      setBusy({ id: report.id, action: "retry" })
+      setError(null)
+      let requestId = requestIds.current.get(report.id)
+      if (!requestId) {
+        requestId = newRequestId()
+        requestIds.current.set(report.id, requestId)
+      }
+      try {
+        const again = await retryInPlace(report.id, requestId, (id, request) => retryReport(id, request, locale))
+        requestIds.current.delete(report.id)
+        settle(again, null)
+      } catch (failure) {
+        if (reportGone(failure)) {
+          requestIds.current.delete(report.id)
+          settle(null, null)
+          return gone.current(report)
+        }
+        const problem = newReportError(failure)
+        // Not failed or stopped any more (generated again elsewhere, say): read it again, nothing to say.
+        if (problem.code === "REPORT_NOT_FAILED") {
+          requestIds.current.delete(report.id)
+          readAgain(report.id)
+          return settle(null, null)
+        }
+        // A refusal the backend answered: the next try is a new request. A timeout keeps the id (it may have started).
+        if (problem.code !== "TIMEOUT") requestIds.current.delete(report.id)
+        settle(null, { id: report.id, action: "retry", error: problem })
+      }
+    },
+    [locale, readAgain, settle],
+  )
+
+  return { stop, retry, busy, error, clearError: () => setError(null), setError }
+}

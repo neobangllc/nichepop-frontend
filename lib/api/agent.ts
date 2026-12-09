@@ -11,6 +11,7 @@ import { apiUrl } from '../env'
 import type { Locale } from '../i18n'
 import type { RadarReport, ReportKind } from '../types'
 import { apiClient, segment } from './client'
+import type { ReportSnapshot } from './report-list'
 import { followRun } from './run-stream'
 
 export interface Conversation {
@@ -44,6 +45,16 @@ export interface Message {
    */
   payload?: unknown
   created_at: string
+  /**
+   * `report` messages: the report as it is now, read with the conversation (owner's skeleton,
+   * 2026-12-09): the card shows this and keeps nothing of its own. `null`: the report was deleted.
+   */
+  report?: ReportSnapshot | null
+  /**
+   * `report_offer` messages: the report generated from this offer, read with the conversation; empty
+   * when none was, or when that report was deleted (the offer can then be taken again).
+   */
+  report_id?: string
 }
 
 /**
@@ -87,6 +98,8 @@ export interface Run {
    * run takes to start when a slot is free (it has not waited a heartbeat yet).
    */
   queue_position?: number
+  /** A report's run: the report it writes. */
+  report_id?: string
 }
 
 /** 202 of POST .../messages. */
@@ -161,7 +174,8 @@ export interface RunEndData {
 
 /** Data of each event of a run, in order (docs/agent-platform.md). */
 export interface RunEventData {
-  'run.created': { run_id: string; conversation_id?: string; message_id?: string; purpose?: string }
+  /** A report's run names its report from the start (`report_id`), so it can be stopped at once. */
+  'run.created': { run_id: string; conversation_id?: string; message_id?: string; purpose?: string; report_id?: string }
   /**
    * The site is at its limit of replies and reports at once (backend #156): the run waits, `position` 1
    * starts next. Sent once it has waited a heartbeat (two seconds), then as it moves up. Nothing is

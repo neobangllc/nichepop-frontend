@@ -6,21 +6,51 @@
  */
 
 import { ApiError } from '../api'
-import { QUEUE_TIMEOUT, isQueueTimeout } from '../data/chat'
 import { demoReport } from '../data/daily-reports'
 import type { NewReportRequest } from '../data/new-report'
 import { OFFERED_KINDS, findReport, getReports, reportFor } from '../data/reports'
-import { DEMO_MODE, demoOr } from '../demo'
+import { demoOr } from '../demo'
 import type { Locale } from '../i18n'
 import { DEMO_REPORTS_KEY } from '../storageKeys'
 import type { RadarReport, ReportKind } from '../types'
-import { resumeRun, withLocale } from './agent'
+import { withLocale } from './agent'
 import { apiClient, errorCode, segment } from './client'
 import type { DailyReport, SectionKey } from './daily-reports'
 
 export type ReportRowKind = 'daily' | ReportKind
-/** One-off reports are listed while `generating` and when `failed`; a canceled one is not listed. */
+/**
+ * A report lives from "Generate" until it is deleted (owner's skeleton, 2026-12-09): `generating`
+ * (waiting for a slot too, with `queue_position`), then `ready`, `failed`, or `canceled` (stopped by
+ * the reader: listed, shown as stopped, can be generated again or deleted).
+ */
 export type ReportRowStatus = 'generating' | 'ready' | 'failed' | 'canceled'
+
+/**
+ * What the reader may do with a report now, as the backend says (`actions`): the page shows a button
+ * only for what is listed and never works it out from the status itself.
+ */
+export type ReportAction = 'stop' | 'retry' | 'delete' | 'ask_ai'
+const REPORT_ACTIONS: readonly ReportAction[] = ['stop', 'retry', 'delete', 'ask_ai']
+
+/** The backend's `actions` of a report, only the ones the page knows; none when it sent none. */
+export function reportActions(report: { actions?: unknown } | null | undefined): ReportAction[] {
+  const actions = report?.actions
+  if (!Array.isArray(actions)) return []
+  return REPORT_ACTIONS.filter((action) => actions.includes(action))
+}
+
+/** Whether the backend lets the reader do `action` with this report now. */
+export const allows = (report: { actions?: unknown } | null | undefined, action: ReportAction) => reportActions(report).includes(action)
+
+/**
+ * Why a failed report failed, as the backend says (`failure_code`): TIMEOUT, QUEUE_TIMEOUT (waited too
+ * long for a slot, never started), INTERRUPTED, PROVIDER_ERROR, REPORT_INVALID, MODEL_UNAVAILABLE, or
+ * INSUFFICIENT_CREDITS (its turn in the queue came and the points were gone: it never started). A
+ * report written is always delivered (owner, 2026-12-09), so there is no failure for want of points at
+ * the end; a code the page has no words for, old ones included, reads as a general failure.
+ */
+export const failureCode = (report: { status?: string; failure_code?: unknown }) =>
+  report.status === 'failed' && typeof report.failure_code === 'string' && report.failure_code ? report.failure_code : 'generic'
 
 /** One row of GET /reports. Daily rows carry date and counts; one-off rows the subject and the verdict. */
 export interface ReportRow {
@@ -43,7 +73,17 @@ export interface ReportRow {
    * starts next. Roughly; absent once it has started (and for its first two seconds).
    */
   queue_position?: number
+  /** What the reader may do with it now (ReportAction); the page shows buttons from this only. */
+  actions?: string[]
+  /** `failed` only: why (see failureCode). */
+  failure_code?: string
 }
+
+/**
+ * A report as a conversation's report card sees it (`report` of a `report` message, read when the
+ * conversation is read): the card keeps no state of its own, it shows this.
+ */
+export type ReportSnapshot = Pick<ReportRow, 'id' | 'status' | 'queue_position' | 'actions' | 'failure_code' | 'headline'> & { kind?: string; subject?: string }
 
 /** GET /reports/:id for a one-off report: `report` is there once the status is `ready`. */
 export interface OneOffReport extends ReportRow {
@@ -97,6 +137,29 @@ function demoSparseReport(locale: Locale): RadarReport | undefined {
 // Demo: the reports the reader deleted in this visit.
 const demoDeleted = new Set<string>()
 
+/** Demo: reports stopped (when) or generated again (since when) in this visit. */
+const demoRuns = new Map<string, { stoppedAt?: number; restartedAt?: number }>()
+
+/** Demo: what the backend would allow for a report in this state (the owner's table). */
+export function demoActions(status: string): ReportAction[] {
+  if (status === 'generating') return ['stop', 'delete']
+  if (status === 'ready') return ['delete', 'ask_ai']
+  return ['retry', 'delete']
+}
+
+/** Demo: a row as stopped or generated again in this visit; generated again, it is ready after DEMO_WRITE_MS. */
+function demoRun(row: ReportRow, locale: Locale): ReportRow {
+  const run = demoRuns.get(row.id)
+  let next = row
+  if (run?.stoppedAt) next = { ...row, status: 'canceled', headline: undefined, queue_position: undefined, failure_code: undefined }
+  else if (run?.restartedAt) {
+    const ready = Date.now() - run.restartedAt >= DEMO_WRITE_MS
+    const kind = row.kind === 'daily' ? 'product' : row.kind
+    next = { ...row, status: ready ? 'ready' : 'generating', failure_code: undefined, headline: ready ? reportFor(row.subject ?? '', kind, locale).headline : undefined }
+  }
+  return { ...next, actions: demoActions(next.status) }
+}
+
 function demoRows(locale: Locale): ReportRow[] {
   const zh = locale === 'zh'
   const oneOff: ReportRow[] = getReports(locale).filter((report) => OFFERED_KINDS.includes(report.kind)).map((report, i) => ({
@@ -113,9 +176,12 @@ function demoRows(locale: Locale): ReportRow[] {
   if (sparse) oneOff.push({ id: sparse.id, kind: 'product', status: 'ready', created_at: ago(15), subject: sparse.query, language: locale, headline: sparse.headline, conversation_id: 'demo' })
   const pending: ReportRow[] = [
     { id: 'rpt-demo-generating', kind: 'market', status: 'generating', created_at: ago(0.05), subject: zh ? 'AI 客服这个赛道' : 'AI customer support', language: locale, conversation_id: 'demo', run_id: 'run_demo' },
-    { id: DEMO_FAILED_ID, kind: 'product', status: 'failed', created_at: ago(40), subject: 'uptimely.app', language: locale, conversation_id: 'demo', run_id: 'run_demo_failed' },
+    { id: DEMO_FAILED_ID, kind: 'product', status: 'failed', created_at: ago(40), subject: 'uptimely.app', language: locale, conversation_id: 'demo', run_id: 'run_demo_failed', failure_code: 'TIMEOUT' },
   ]
-  return [...demoMade().map(madeRow), ...oneOff, ...pending].filter((row) => !demoDeleted.has(row.id)).sort((a, b) => b.created_at.localeCompare(a.created_at))
+  return [...demoMade().map(madeRow), ...oneOff, ...pending]
+    .filter((row) => !demoDeleted.has(row.id))
+    .map((row) => demoRun(row, locale))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
 }
 
 /** One page of the list, newest first; `before` is the last row's `created_at`. */
@@ -136,7 +202,14 @@ function demoAny(id: string, locale: Locale): AnyReport | null {
   const row = demoRows(locale).find((r) => r.id === id)
   if (!row || row.kind === 'daily') return null
   const made = demoMade().find((m) => m.id === id)
-  const report = made ? (row.status === 'ready' ? { ...reportFor(made.subject, made.kind, made.language), id } : undefined) : id === SPARSE_ID ? demoSparseReport(locale) : findReport(id, locale)
+  const report =
+    row.status !== 'ready'
+      ? undefined
+      : made
+        ? { ...reportFor(made.subject, made.kind, made.language), id }
+        : id === SPARSE_ID
+          ? demoSparseReport(locale)
+          : (findReport(id, locale) ?? { ...reportFor(row.subject ?? '', row.kind, locale), id })
   return { kind: row.kind, oneOff: { ...row, kind: row.kind, subject: row.subject ?? '', report } }
 }
 
@@ -226,51 +299,6 @@ export function createReport(request: NewReportRequest): Promise<OneOffReport> {
   )
 }
 
-/** Why a report failed and what was given back, read from its run's events (`run.failed`). */
-export interface ReportFailure {
-  code: string
-  refunded?: number
-}
-
-const failures = new Map<string, Promise<ReportFailure | null>>()
-
-/**
- * Why a failed report failed. Neither the list nor the detail says, so this reads the run's events
- * once (`GET /agent/platform/runs/:run_id/events`, which keeps the `run.*` events even after a
- * report is deleted) and keeps the answer for the visit. Null when it cannot tell.
- */
-export function reportFailure(runId: string, wait = 15_000): Promise<ReportFailure | null> {
-  if (DEMO_MODE) return Promise.resolve(runId === 'run_demo_failed' ? { code: 'TIMEOUT', refunded: 0 } : null)
-  const known = failures.get(runId)
-  if (known) return known
-  const read = (async () => {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), wait)
-    const result: { found: ReportFailure | null; started: boolean } = { found: null, started: false }
-    try {
-      await resumeRun(runId, {
-        signal: controller.signal,
-        onEvent: (event) => {
-          if (event.type === 'run.started') result.started = true
-          if (event.type !== 'run.failed') return
-          const code = event.data?.code || 'generic'
-          // Out of time before it ever started: it waited too long for a slot (backend #156).
-          result.found = { code: isQueueTimeout(code, event.data?.error, result.started) ? QUEUE_TIMEOUT : code, refunded: event.data?.credits_refunded }
-          controller.abort()
-        },
-      })
-    } catch {
-      // Unreadable: the page says it failed without saying why.
-    } finally {
-      clearTimeout(timer)
-    }
-    if (!result.found) failures.delete(runId)
-    return result.found
-  })()
-  failures.set(runId, read)
-  return read
-}
-
 /**
  * Deletes one report (`DELETE /reports/:id`): its share link stops working and the points spent on it
  * are not given back. One being written or waiting for a slot is deleted too: the backend stops it
@@ -323,14 +351,45 @@ export function conversationForReport(id: string): Promise<{ conversation_id: st
 }
 
 /**
- * Retries a failed report in place (`POST /reports/:id/retry`, 2026-12-09): same id, address and
+ * Generates a failed or stopped report again in place (`POST /reports/:id/retry`): same id, address and
  * conversation (a new hidden one when its own was deleted); answered at once with the report being
  * written again (`status: generating`). Sending the same `request_id` again, or asking while it is
  * already being written again, returns it without starting another run. Refused with 409
- * `REPORT_NOT_FAILED` when it is not failed (ready, say), 402 `INSUFFICIENT_CREDITS` like a new report
- * (it stays failed). Charged only when delivered. An older backend has no such address (a bare 404):
- * lib/data/new-report.ts `retryFailedReport` then makes a new report and deletes the failed one.
+ * `REPORT_NOT_FAILED` when it is neither failed nor stopped (ready, say), 402 `INSUFFICIENT_CREDITS`
+ * like a new report (it stays as it was). Charged only when delivered.
  */
-export function retryReport(id: string, requestId: string): Promise<OneOffReport> {
-  return apiClient.post<OneOffReport>(`/reports/${segment(id)}/retry`, { request_id: requestId })
+export function retryReport(id: string, requestId: string, locale: Locale = 'en'): Promise<OneOffReport> {
+  return demoOr(
+    () => {
+      const row = demoRows(locale).find((r) => r.id === id)
+      if (!row || row.kind === 'daily') throw new ApiError('report not found', 404, 404, { code: 'NOT_FOUND' })
+      if (row.status === 'generating') return { ...row, kind: row.kind, subject: row.subject ?? '' }
+      if (row.status !== 'failed' && row.status !== 'canceled') throw new ApiError('report is not failed', 409, 409, { code: 'REPORT_NOT_FAILED' })
+      demoRuns.set(id, { restartedAt: Date.now() })
+      const again = demoRun(row, locale)
+      return { ...again, kind: row.kind, subject: row.subject ?? '' }
+    },
+    () => apiClient.post<OneOffReport>(`/reports/${segment(id)}/retry`, { request_id: requestId }),
+  )
+}
+
+/**
+ * Stops a report still being written or waiting for a slot (`POST /reports/:id/stop`): it becomes
+ * `canceled` (stopped), stays in the list and is not charged. Answered with the report as it is now;
+ * asking again is answered the same way. Refused with 409 `REPORT_NOT_RUNNING` when it is not being
+ * written any more (it finished, failed or was stopped elsewhere): the page then reads it again.
+ */
+export function stopReport(id: string, locale: Locale = 'en'): Promise<OneOffReport> {
+  return demoOr(
+    () => {
+      const row = demoRows(locale).find((r) => r.id === id)
+      if (!row || row.kind === 'daily') throw new ApiError('report not found', 404, 404, { code: 'NOT_FOUND' })
+      if (row.status === 'canceled') return { ...row, kind: row.kind, subject: row.subject ?? '' }
+      if (row.status !== 'generating') throw new ApiError('report is not running', 409, 409, { code: 'REPORT_NOT_RUNNING' })
+      demoRuns.set(id, { stoppedAt: Date.now() })
+      const stopped = demoRun(row, locale)
+      return { ...stopped, kind: row.kind, subject: row.subject ?? '' }
+    },
+    () => apiClient.post<OneOffReport>(`/reports/${segment(id)}/stop`),
+  )
 }

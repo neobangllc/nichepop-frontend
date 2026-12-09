@@ -13,44 +13,35 @@ const messages = [
 ] as unknown as Message[];
 
 function api(onRead?: () => void) {
-  const reports: string[] = [];
   return {
-    reports,
     calls: {
       getConversation: async () => detail,
       listMessages: async () => {
         onRead?.();
         return messages;
       },
-      getReport: async (id: string) => {
-        reports.push(id);
-        return { report: { id } as never };
-      },
     },
   };
 }
 
-test("an opened conversation comes back with its messages and report bodies", async () => {
-  const { calls, reports } = api();
+test("an opened conversation comes back with its messages; report bodies are not read with it (each card reads its report by id)", async () => {
+  const { calls } = api();
   const loaded = await loadSavedConversation("a1", calls, () => true);
   assert.equal(loaded?.detail.conversation.title, "A 的对话");
   assert.deepEqual(loaded?.messages.map((m) => m.role), ["user", "report"]);
-  assert.deepEqual(reports, ["rpt_1"]);
+  const card = loaded?.messages[1];
+  assert.ok(card && card.role === "report");
+  // Nothing read failed, so nothing is shown as failed or deleted.
+  assert.equal(card.status, "done");
+  assert.equal(card.deleted, undefined);
+  assert.equal(card.reportId, "rpt_1");
 });
 
-test("another account signed in while it was being read: it is dropped, and no report is read for it", async () => {
+test("another account signed in while it was being read: it is dropped", async () => {
   let account = "a";
-  const { calls, reports } = api(() => (account = "b"));
+  const { calls } = api(() => (account = "b"));
   const loaded = await loadSavedConversation("a1", calls, () => account === "a");
   assert.equal(loaded, null);
-  assert.deepEqual(reports, []);
-});
-
-test("another account signed in while its reports were being read: it is dropped", async () => {
-  let account = "a";
-  const { calls } = api();
-  const slow = { ...calls, getReport: async (id: string) => { account = "b"; return calls.getReport(id); } };
-  assert.equal(await loadSavedConversation("a1", slow, () => account === "a"), null);
 });
 
 test("the account is checked against the session in storage, so another tab's sign-in counts before this page re-renders", async () => {
@@ -71,16 +62,3 @@ test("the account is checked against the session in storage, so another tab's si
   assert.equal(sameAccountAs("tok-a", () => stored, () => false)(), false);
 });
 
-test("a report deleted since (404) shows as deleted; one that cannot be read for another reason as failed", async () => {
-  const { ApiError } = await import("../lib/api");
-  const { calls } = api();
-  const gone = await loadSavedConversation("a1", { ...calls, getReport: async () => { throw new ApiError("not found", 404, 404, null); } }, () => true);
-  const card = gone?.messages[1];
-  assert.ok(card && card.role === "report");
-  assert.equal(card.deleted, true);
-  const broken = await loadSavedConversation("a1", { ...calls, getReport: async () => { throw new Error("offline"); } }, () => true);
-  const failed = broken?.messages[1];
-  assert.ok(failed && failed.role === "report");
-  assert.equal(failed.deleted, undefined);
-  assert.equal(failed.status, "failed");
-});

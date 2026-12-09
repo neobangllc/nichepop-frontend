@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ArrowLeft, ChevronRight, Hourglass, ListChecks, Loader2, MessageSquare, MoreHorizontal, Plus, RotateCcw, Search, Trash2, X } from "lucide-react"
+import { ArrowLeft, ChevronRight, Hourglass, ListChecks, Loader2, MessageSquare, MoreHorizontal, Plus, RotateCcw, Search, Square, Trash2, X } from "lucide-react"
 import { ApiErrorNotice } from "@/components/account/ui"
 import { usePricing } from "@/components/chat/run-steps"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
@@ -23,12 +23,12 @@ import { forgetReportsFromCache, useReport, type useReportHistory } from "@/hook
 import { ApiError } from "@/lib/api"
 import { refusedWhileGenerating } from "@/lib/api/client"
 import { SECTION_KEYS } from "@/lib/api/daily-reports"
-import { conversationForReport, createReport, deleteReport, reportFailure, retryReport, type OneOffReport, type ReportFailure, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
-import { askAboutReport, refreshChatList, showsAskAI } from "@/lib/data/ask-about-report"
+import { allows, conversationForReport, deleteReport, failureCode, type OneOffReport, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
+import { askAboutReport, refreshChatList } from "@/lib/data/ask-about-report"
 import { queuePlace } from "@/lib/data/chat"
-import { canAfford, canRetryReport, deleteEach, newReportError, newRequestId, reportPrice, retriedReportGone, retryFailedReport, type NewReportError, type NewReportKind } from "@/lib/data/new-report"
-import { showRetried } from "@/lib/data/report-retry"
+import { deleteEach, isNewReportKind, reportPrice, type NewReportError, type NewReportKind } from "@/lib/data/new-report"
 import { heldPoints } from "@/lib/data/run-error"
+import { useReportActions, type ActedReport } from "@/hooks/use-report-actions"
 import { workspaceKeys } from "@/lib/data/workspace-cache"
 import { DEMO_MODE } from "@/lib/demo"
 import { cn } from "@/lib/utils"
@@ -153,36 +153,29 @@ function StatusTag({ status, queued }: { status: string; queued?: number }) {
     )
   }
   if (status === "failed") return <Tag tone="bad">{t.history.failed}</Tag>
+  if (status === "canceled") return <Tag>{t.list.stopped}</Tag>
   return null
 }
 
-/** Why a failed report failed (read from its run), and that nothing was charged. */
-export function useFailureText(report: { status: string; run_id?: string }) {
-  const t = useT().dailyReports.list
-  const runId = report.status === "failed" ? report.run_id : undefined
-  const [failure, setFailure] = useState<{ runId: string; value: ReportFailure | null } | null>(null)
-  useEffect(() => {
-    if (!runId) return
-    let stale = false
-    void reportFailure(runId).then((value) => !stale && setFailure({ runId, value }))
-    return () => {
-      stale = true
-    }
-  }, [runId])
-  const code = failure && failure.runId === runId ? failure.value?.code : undefined
-  if (!code) return t.failedText
-  return t.failedWith(t.failure[code] ?? t.failure.generic)
+/** Why a failed report failed (the backend's `failure_code`), and that nothing was charged. */
+export function failureText(t: { failedText: string; failedWith: (reason: string) => string; failure: Record<string, string> }, report: { status: string; failure_code?: string }) {
+  const reason = t.failure[failureCode(report)]
+  return reason && failureCode(report) !== "generic" ? t.failedWith(reason) : t.failedText
 }
+
+/** A report's kind for the copy of a refused retry: the two kinds made now; an older kind reads as a product. */
+const retryKind = (kind: string): NewReportKind => (isNewReportKind(kind) ? kind : "product")
 
 function HistoryRow({
   report,
   selecting,
   selected,
-  retrying,
-  retryDisabled,
+  acting,
+  actDisabled,
   asking,
   askDisabled,
   onSelect,
+  onStop,
   onRetry,
   onAsk,
   onDelete,
@@ -190,14 +183,17 @@ function HistoryRow({
   report: ReportRow
   selecting: boolean
   selected: boolean
-  retrying?: boolean
-  retryDisabled?: boolean
+  /** Being stopped or generated again. */
+  acting?: boolean
+  /** Another report is being stopped or generated again, or deleted: one at a time. */
+  actDisabled?: boolean
   /** "Ask AI" is opening this report's conversation. */
   asking?: boolean
   /** Another report's "Ask AI" is on its way: one at a time. */
   askDisabled?: boolean
   onSelect: (on: boolean) => void
-  onRetry?: () => void
+  onStop: () => void
+  onRetry: () => void
   onAsk: () => void
   onDelete: () => void
 }) {
@@ -207,7 +203,6 @@ function HistoryRow({
   const daily = report.kind === "daily"
   const counts = daily ? SECTION_KEYS.filter((key) => key !== "actions" && (report.counts?.[key] ?? 0) > 0) : []
   const title = daily ? (report.date ? formatReportDate(report.date, locale) : formatMoment(report.created_at, locale)) : report.subject ?? ""
-  const failed = useFailureText(report)
   const generating = report.status === "generating"
   const queued = queuedAt(report)
   const detail = daily
@@ -215,8 +210,15 @@ function HistoryRow({
     : generating
       ? queued ? t.list.queuedText(queued) : t.list.generatingText
       : report.status === "failed"
-        ? failed
-        : report.headline
+        ? failureText(t.list, report)
+        : report.status === "canceled"
+          ? t.list.stoppedText
+          : report.headline
+  // Only what the backend allows now (`actions`).
+  const canStop = allows(report, "stop")
+  const canRetry = allows(report, "retry")
+  const canAsk = allows(report, "ask_ai")
+  const canDelete = allows(report, "delete")
 
   return (
     <li className={cn("flex items-center transition-colors hover:bg-paper-3", selected && "bg-primary-soft/40")}>
@@ -247,35 +249,43 @@ function HistoryRow({
         <span className="hidden shrink-0 text-xs text-muted-foreground tabular-nums sm:block">{formatMoment(report.created_at, locale)}</span>
         {!selecting && <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />}
       </Link>
-      {!selecting && !daily && (
+      {!selecting && !daily && (canStop || canRetry || canAsk || canDelete) && (
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              disabled={retrying}
+              disabled={acting}
               aria-label={t.list.rowOptions(title)}
               className="mr-2 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-paper-3 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60 data-[state=open]:bg-paper-3 sm:mr-3"
             >
-              {retrying ? <Loader2 className="h-4 w-4 animate-spin" /> : <MoreHorizontal className="h-4 w-4" />}
+              {acting ? <Loader2 className="h-4 w-4 animate-spin" /> : <MoreHorizontal className="h-4 w-4" />}
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" side="bottom" className="radar-theme min-w-44">
-            {onRetry && (
-              <DropdownMenuItem disabled={retryDisabled} className="cursor-pointer" onSelect={onRetry}>
-                {retrying ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
+            {canStop && (
+              <DropdownMenuItem disabled={actDisabled} className="cursor-pointer" onSelect={onStop}>
+                <Square className="h-3.5 w-3.5 fill-current" />
+                {t.list.stop}
+              </DropdownMenuItem>
+            )}
+            {canRetry && (
+              <DropdownMenuItem disabled={actDisabled} className="cursor-pointer" onSelect={onRetry}>
+                <RotateCcw className="h-4 w-4" />
                 {t.list.retry}
               </DropdownMenuItem>
             )}
-            {showsAskAI(report) && (
+            {canAsk && (
               <DropdownMenuItem disabled={asking || askDisabled} className="cursor-pointer" onSelect={onAsk}>
                 {asking ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquare className="h-4 w-4" />}
                 {t.list.openChat}
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem disabled={retrying} className="cursor-pointer text-destructive focus:text-destructive" onSelect={onDelete}>
-              <Trash2 className="h-4 w-4 text-destructive" />
-              {t.list.delete}
-            </DropdownMenuItem>
+            {canDelete && (
+              <DropdownMenuItem disabled={acting} className="cursor-pointer text-destructive focus:text-destructive" onSelect={onDelete}>
+                <Trash2 className="h-4 w-4 text-destructive" />
+                {t.list.delete}
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       )}
@@ -327,9 +337,8 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
   const dict = useT()
   const locale = useLocale()
   const t = dict.dailyReports
-  const router = useRouter()
   const pricing = usePricing()
-  const { balance, freshBalance } = usePoints()
+  const { balance } = usePoints()
   const [kind, setKind] = useState<ReportRowKind | "all">("all")
   const [query, setQuery] = useState("")
   const [selecting, setSelecting] = useState(false)
@@ -337,89 +346,29 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
   const [confirm, setConfirm] = useState<string[] | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [notice, setNotice] = useState<{ tone: "good" | "bad"; text: string } | null>(null)
-  const [retryingId, setRetryingId] = useState<string | null>(null)
-  const [retryError, setRetryError] = useState<{ error: NewReportError; kind: NewReportKind } | null>(null)
   const [pricingOpen, setPricingOpen] = useState(false)
-  const retryingRef = useRef(false)
-  const requestIdsRef = useRef<Map<string, string>>(new Map())
-  const mountedRef = useRef(true)
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
-  const { forgetReports, reloadConversation } = useChatStore()
-  const client = useQueryClient()
-  const { owner } = useWorkspaceOwner()
+  const { forgetReports } = useChatStore()
   const asker = useAskAboutReport()
-
-  const retryRow = async (report: ReportRow) => {
-    if (report.status !== "failed" || !canRetryReport(report) || retryingRef.current || deleting) return
-    setNotice(null)
-    setRetryError(null)
-    const price = reportPrice(pricing, report.kind)
-    // Never gate retry on browser-cached balance; wait for live /usage (backend checks on submit either way).
-    if (!canAfford(freshBalance, price)) {
-      setRetryError({ error: { code: "INSUFFICIENT_CREDITS", need: price ?? undefined, balance: freshBalance ?? undefined }, kind: report.kind })
-      return
-    }
-    retryingRef.current = true
-    setRetryingId(report.id)
-    let requestId = requestIdsRef.current.get(report.id)
-    if (!requestId) {
-      requestId = newRequestId()
-      requestIdsRef.current.set(report.id, requestId)
-    }
-    try {
-      const created = await retryFailedReport(
-        report.id,
-        { kind: report.kind, subject: report.subject.trim(), request_id: requestId, locale },
-        { retry: DEMO_MODE ? undefined : retryReport, create: createReport, remove: deleteReport },
-      )
-      requestIdsRef.current.delete(report.id)
-      if (created.id === report.id) {
-        // Retried in place: its row turns to being written right here (and is polled); its card in
-        // Ask AI follows when that conversation is next opened.
-        showRetried(client, owner, created)
-        if (report.conversation_id) reloadConversation(report.conversation_id)
-        retryingRef.current = false
-        if (mountedRef.current) setRetryingId(null)
-        return
-      }
-      // An older backend made a new report: the failed one goes, and the new one opens.
-      forgetReports([{ id: report.id, runId: report.run_id }])
-      history.forget([report.id])
-      if (!mountedRef.current) return
-      router.push(`/reports/${encodeURIComponent(created.id)}`)
-    } catch (error) {
-      retryingRef.current = false
-      // Deleted meanwhile (another tab): it leaves the list.
-      if (retriedReportGone(error)) {
-        requestIdsRef.current.delete(report.id)
-        forgetReports([{ id: report.id, runId: report.run_id }])
-        history.forget([report.id])
-        if (!mountedRef.current) return
-        setRetryingId(null)
-        setNotice({ tone: "bad", text: t.notFound })
-        return
-      }
-      const problem = newReportError(error)
-      // Not failed any more (retried in another tab, say): read again, nothing to say.
-      if (problem.code === "REPORT_NOT_FAILED") {
-        requestIdsRef.current.delete(report.id)
-        void history.refresh()
-      }
-      if (!mountedRef.current) return
-      if (problem.code !== "REPORT_NOT_FAILED") setRetryError({ error: problem, kind: report.kind })
-      setRetryingId(null)
-    }
+  // Gone meanwhile (deleted in another tab): it leaves the list, and its card in Ask AI says so.
+  const forgetGone = (report: ActedReport) => {
+    forgetReports([{ id: report.id, runId: report.run_id }])
+    history.forget([report.id])
+    setNotice({ tone: "bad", text: t.notFound })
   }
+  const acts = useReportActions(forgetGone)
+  const act = (action: "stop" | "retry", report: ReportRow) => {
+    if (deleting) return
+    setNotice(null)
+    asker.clearProblem()
+    void (action === "stop" ? acts.stop(report) : acts.retry(report))
+  }
+  const failedAct = acts.error
+  const retryError = failedAct?.action === "retry" ? { error: failedAct.error, kind: retryKind(history.reports.find((r) => r.id === failedAct.id)?.kind ?? "") } : null
 
   const titleOf = (id: string) => history.reports.find((r) => r.id === id)?.subject ?? id
   const isGenerating = (id: string) => history.reports.some((r) => r.id === id && r.status === "generating")
   const remove = async () => {
-    if (!confirm || retryingRef.current) return
+    if (!confirm || acts.busy) return
     setDeleting(true)
     const outcome = await deleteEach(confirm, deleteReport)
     setDeleting(false)
@@ -471,7 +420,7 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
     ...FILTER_KINDS.filter((k) => ALWAYS.includes(k) || present.has(k)).map((k) => ({ id: k, label: dict.reports.kinds[k as Exclude<ReportRowKind, "daily">].short })),
   ]
   // Only what is shown can be chosen; one still being written too (deleting stops it).
-  const choosable = shown.filter((r) => r.kind !== "daily").map((r) => r.id)
+  const choosable = shown.filter((r) => r.kind !== "daily" && allows(r, "delete")).map((r) => r.id)
   const chosen = [...selected].filter((id) => history.reports.some((r) => r.id === id))
   const allChosen = choosable.length > 0 && choosable.every((id) => selected.has(id))
 
@@ -510,7 +459,7 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
         {!selecting && (
           <button
             type="button"
-            disabled={retryingId !== null || deleting}
+            disabled={acts.busy !== null || deleting}
             onClick={() => {
               setSelecting(true)
               setSelected(new Set())
@@ -562,9 +511,10 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
           price={reportPrice(pricing, retryError.kind)}
           balance={balance}
           onGetPoints={() => setPricingOpen(true)}
-          onClose={() => setRetryError(null)}
+          onClose={acts.clearError}
         />
       )}
+      {failedAct?.action === "stop" && <Notice notice={{ tone: "bad", text: t.list.stopFailed }} onClose={acts.clearError} />}
       {shown.length === 0 ? (
         <p className={cn(cardStyles, "px-5 py-8 text-center text-sm text-muted-foreground")}>{q ? (history.exhausted ? t.list.noneFound : t.list.noneFoundYet) : history.exhausted ? t.list.noneOfKind : t.list.noneOfKindYet}</p>
       ) : (
@@ -575,8 +525,8 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
               report={report}
               selecting={selecting}
               selected={selected.has(report.id)}
-              retrying={retryingId === report.id}
-              retryDisabled={retryingId !== null || deleting}
+              acting={acts.busy?.id === report.id}
+              actDisabled={acts.busy !== null || deleting}
               onSelect={(on) =>
                 setSelected((previous) => {
                   const next = new Set(previous)
@@ -585,7 +535,8 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
                   return next
                 })
               }
-              onRetry={report.status === "failed" && canRetryReport(report) ? () => void retryRow(report) : undefined}
+              onStop={() => act("stop", report)}
+              onRetry={() => act("retry", report)}
               asking={asker.asking === report.id}
               askDisabled={asker.asking !== null}
               onAsk={() => {
@@ -599,7 +550,7 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
               onDelete={() => {
                 setNotice(null)
                 asker.clearProblem()
-                setRetryError(null)
+                acts.clearError()
                 setConfirm([report.id])
               }}
             />
@@ -675,7 +626,7 @@ function Notice({ notice, onClose }: { notice: { tone: "good" | "bad"; text: str
   )
 }
 
-/** A one-off report of the four kinds: being written, failed, or the report itself. */
+/** A one-off report of the four kinds: being written, stopped, failed, or the report itself. Its buttons are the backend's `actions`. */
 function OneOff({ report }: { report: OneOffReport }) {
   const dict = useT()
   const t = dict.dailyReports
@@ -685,22 +636,15 @@ function OneOff({ report }: { report: OneOffReport }) {
   const client = useQueryClient()
   const { owner, userId } = useWorkspaceOwner()
   const pricing = usePricing()
-  const { balance, freshBalance } = usePoints()
-  const failed = useFailureText(report)
+  const { balance } = usePoints()
   const queued = queuedAt(report)
-  // A failed product or market report can be retried directly in place; older kinds degrade to Ask AI.
-  const retryable = report.status === "failed" && canRetryReport(report)
-  const price = retryable ? reportPrice(pricing, report.kind) : null
   const [confirming, setConfirming] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [failure, setFailure] = useState<unknown>(null)
-  const { forgetReports, reloadConversation } = useChatStore()
+  const { forgetReports } = useChatStore()
   const generating = report.status === "generating"
-  const [retrying, setRetrying] = useState(false)
-  const [retryError, setRetryError] = useState<NewReportError | null>(null)
   const [pricingOpen, setPricingOpen] = useState(false)
-  const retryingRef = useRef(false)
-  const requestIdRef = useRef<string | null>(null)
+  // "Ask AI", stopping or generating again found it deleted meanwhile (another tab): forgotten here, and back to the list.
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
@@ -708,11 +652,24 @@ function OneOff({ report }: { report: OneOffReport }) {
       mountedRef.current = false
     }
   }, [])
+  const forgetGone = (stillHere: boolean) => {
+    forgetReports([{ id: report.id, runId: report.run_id }])
+    forgetReportsFromCache(client, owner, userId, [report.id], report.run_id ? [report.run_id] : [])
+    // Only from this page: a reader who has gone elsewhere meanwhile stays there.
+    if (stillHere) router.push("/reports")
+  }
+  const acts = useReportActions(() => forgetGone(mountedRef.current))
+  const acting = acts.busy !== null
+  const canStop = allows(report, "stop")
+  const canRetry = allows(report, "retry")
+  const canAsk = allows(report, "ask_ai")
+  const canDelete = allows(report, "delete")
+  const kind = retryKind(report.kind)
   const remove = async () => {
-    if (retryingRef.current) return
+    if (acting) return
     setDeleting(true)
     setFailure(null)
-    setRetryError(null)
+    acts.clearError()
     try {
       try {
         await deleteReport(report.id)
@@ -726,71 +683,22 @@ function OneOff({ report }: { report: OneOffReport }) {
     } catch (error) {
       setFailure(error)
       setDeleting(false)
-      // An older backend refused it while it is still written: the way to its chat (to stop it) comes back.
       if (refusedWhileGenerating(error)) setConfirming(false)
     }
   }
-  // "Ask AI" found it deleted meanwhile (another tab): forgotten here, and back to the list.
-  const forgetGone = (stillHere: boolean) => {
-    forgetReports([{ id: report.id, runId: report.run_id }])
-    forgetReportsFromCache(client, owner, userId, [report.id], report.run_id ? [report.run_id] : [])
-    // Only from this page: a reader who has gone elsewhere meanwhile stays there.
-    if (stillHere) router.push("/reports")
-  }
-  const retry = async () => {
-    if (!retryable || retryingRef.current || deleting) return
+  const act = (action: "stop" | "retry") => {
+    if (deleting) return
     setConfirming(false)
     setFailure(null)
-    setRetryError(null)
-    // Never gate retry on browser-cached balance; wait for live /usage (backend checks on submit either way).
-    if (!canAfford(freshBalance, price)) {
-      setRetryError({ code: "INSUFFICIENT_CREDITS", need: price ?? undefined, balance: freshBalance ?? undefined })
-      return
-    }
-    retryingRef.current = true
-    setRetrying(true)
-    if (!requestIdRef.current) requestIdRef.current = newRequestId()
-    try {
-      const created = await retryFailedReport(
-        report.id,
-        { kind: report.kind, subject: report.subject.trim(), request_id: requestIdRef.current, locale },
-        { retry: DEMO_MODE ? undefined : retryReport, create: createReport, remove: deleteReport },
-      )
-      requestIdRef.current = null
-      if (created.id === report.id) {
-        // Retried in place: this page turns to being written (and polls it); so does its row in the list,
-        // and its card in Ask AI when that conversation is next opened.
-        showRetried(client, owner, created)
-        if (report.conversation_id) reloadConversation(report.conversation_id)
-        retryingRef.current = false
-        if (mountedRef.current) setRetrying(false)
-        return
-      }
-      // An older backend made a new report: the failed one goes, and the new one opens.
-      forgetReports([{ id: report.id, runId: report.run_id }])
-      forgetReportsFromCache(client, owner, userId, [report.id], report.run_id ? [report.run_id] : [])
-      if (!mountedRef.current) return
-      router.replace(`/reports/${encodeURIComponent(created.id)}`)
-    } catch (error) {
-      retryingRef.current = false
-      // Deleted meanwhile (another tab): forgotten here, and back to the list.
-      if (retriedReportGone(error)) {
-        requestIdRef.current = null
-        forgetGone(mountedRef.current)
-        return
-      }
-      const problem = newReportError(error)
-      // Not failed any more (retried in another tab, say): read again, nothing to say.
-      if (problem.code === "REPORT_NOT_FAILED") {
-        requestIdRef.current = null
-        void client.invalidateQueries({ queryKey: workspaceKeys.reportAnyLocale(owner, report.id) })
-        void client.invalidateQueries({ queryKey: workspaceKeys.reportsAll(owner) })
-      }
-      if (!mountedRef.current) return
-      if (problem.code !== "REPORT_NOT_FAILED") setRetryError(problem)
-      setRetrying(false)
-    }
+    asker.clearProblem()
+    void (action === "stop" ? acts.stop(report) : acts.retry(report))
   }
+  const retryButton = canRetry && (
+    <button type="button" onClick={() => act("retry")} disabled={acting || deleting} className={cn(buttonStyles.primary, "h-9")}>
+      {acts.busy?.action === "retry" ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
+      {t.list.retry}
+    </button>
+  )
 
   return (
     <div className="space-y-5">
@@ -804,7 +712,7 @@ function OneOff({ report }: { report: OneOffReport }) {
         {confirming ? (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm text-body">{generating ? t.list.deleteConfirmGenerating : t.list.deleteConfirm}</span>
-            <button type="button" onClick={() => void remove()} disabled={deleting || retrying} className={cn(buttonStyles.secondary, "h-9 text-destructive")}>
+            <button type="button" onClick={() => void remove()} disabled={deleting || acting} className={cn(buttonStyles.secondary, "h-9 text-destructive")}>
               {deleting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {t.list.delete}
             </button>
@@ -814,21 +722,30 @@ function OneOff({ report }: { report: OneOffReport }) {
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            {/* Demo builds as before: always there, to the report's conversation or to Ask AI. */}
-            {DEMO_MODE ? (
-              <Link href={demoChatOf(report)} className={cn(buttonStyles.secondary, "h-9")}>
-                <MessageSquare className="h-4 w-4" />
-                {t.list.openChat}
-              </Link>
-            ) : !showsAskAI(report) ? null : (
-              <button type="button" onClick={() => void asker.ask(report, forgetGone)} disabled={asker.asking !== null || deleting || retrying} className={cn(buttonStyles.secondary, "h-9")}>
-                {asker.asking ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquare className="h-4 w-4" />}
-                {t.list.openChat}
+            {canStop && (
+              <button type="button" onClick={() => act("stop")} disabled={acting || deleting} className={cn(buttonStyles.secondary, "h-9")}>
+                {acts.busy?.action === "stop" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Square className="h-3.5 w-3.5 fill-current" />}
+                {t.list.stop}
               </button>
             )}
-            <button type="button" onClick={() => setConfirming(true)} disabled={retrying} aria-label={t.list.delete} title={t.list.delete} className={cn(buttonStyles.ghost, "h-9 px-2.5")}>
-              <Trash2 className="h-4 w-4" />
-            </button>
+            {/* Demo builds as before: to the report's conversation or to Ask AI. */}
+            {canAsk &&
+              (DEMO_MODE ? (
+                <Link href={demoChatOf(report)} className={cn(buttonStyles.secondary, "h-9")}>
+                  <MessageSquare className="h-4 w-4" />
+                  {t.list.openChat}
+                </Link>
+              ) : (
+                <button type="button" onClick={() => void asker.ask(report, forgetGone)} disabled={asker.asking !== null || deleting || acting} className={cn(buttonStyles.secondary, "h-9")}>
+                  {asker.asking ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquare className="h-4 w-4" />}
+                  {t.list.openChat}
+                </button>
+              ))}
+            {canDelete && (
+              <button type="button" onClick={() => setConfirming(true)} disabled={acting} aria-label={t.list.delete} title={t.list.delete} className={cn(buttonStyles.ghost, "h-9 px-2.5")}>
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -841,16 +758,17 @@ function OneOff({ report }: { report: OneOffReport }) {
         ) : (
           <ApiErrorNotice error={failure} />
         ))}
-      {retryError && retryable && (
+      {acts.error?.action === "retry" && (
         <RetryErrorNotice
-          error={retryError}
-          kind={report.kind}
-          price={price}
+          error={acts.error.error}
+          kind={kind}
+          price={reportPrice(pricing, kind)}
           balance={balance}
           onGetPoints={() => setPricingOpen(true)}
-          onClose={() => setRetryError(null)}
+          onClose={acts.clearError}
         />
       )}
+      {acts.error?.action === "stop" && <Notice notice={{ tone: "bad", text: t.list.stopFailed }} onClose={acts.clearError} />}
       {report.status === "ready" && report.report ? (
         <div className={cn(cardStyles, "p-5 sm:p-6")}>
           <OneOffReportView report={report.report} />
@@ -860,21 +778,10 @@ function OneOff({ report }: { report: OneOffReport }) {
           {queued ? <Hourglass className="h-4 w-4 shrink-0 text-primary" /> : <Loader2 className="h-4 w-4 shrink-0 animate-spin" />}
           {queued ? t.list.queuedText(queued) : t.list.generatingText}
         </p>
+      ) : report.status === "canceled" ? (
+        <EmptyState title={t.list.stopped} text={t.list.stoppedText} action={retryButton || undefined} />
       ) : (
-        <EmptyState
-          title={t.history.failed}
-          text={failed}
-          action={
-            retryable ? (
-              <button type="button" onClick={() => void retry()} disabled={retrying || deleting} className={cn(buttonStyles.primary, "h-9")}>
-                {retrying ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
-                {t.list.retry}
-              </button>
-            ) : (
-              <AskLink primary />
-            )
-          }
-        />
+        <EmptyState title={t.history.failed} text={failureText(t.list, report)} action={retryButton || undefined} />
       )}
       <PricingModal open={pricingOpen} onOpenChange={setPricingOpen} feature={t.create.title} />
     </div>
