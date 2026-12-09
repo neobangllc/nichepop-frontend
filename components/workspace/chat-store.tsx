@@ -7,10 +7,10 @@ import { useAccount } from "@/hooks/use-account"
 import { readSession } from "@/lib/auth"
 import { deleteConversation, getConversation, listConversations, listMessages, renameConversation as renameOnAccount, type StreamOptions } from "@/lib/api/agent"
 import { getReport } from "@/lib/api/reports"
-import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversations, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
+import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversations, markReportsDeleted, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
 import { changeListFirst, CHAT_LIST_ROOT, chatListKey, chatListQueryOptions, forgetChatLists, removeAfterServer, removeFromList, renameInList, summariesFromPage, withoutDeleted, writeChatListCache, type ChatSummary } from "@/lib/data/chat-list"
 import { loadSavedConversation, sameAccountAs } from "@/lib/data/open-conversation"
-import { RunFollowers } from "@/lib/data/run-followers"
+import { RunFollowers, type RunKind } from "@/lib/data/run-followers"
 import { DEMO_MODE } from "@/lib/demo"
 import { CHAT_KEY, CHAT_REMOVED_KEY } from "@/lib/storageKeys"
 
@@ -31,13 +31,22 @@ interface ChatStore {
   /** Update or create a conversation; demo conversations become the user's own once continued. */
   updateConversation: (id: string, update: (messages: ChatMessage[]) => ChatMessage[]) => void
   /**
-   * Deletes a conversation: on the account for a real build (the API refuses while it is answering), in this browser for a demo.
-   * It leaves the list at once and comes back when the account refuses (this rejects then); with `waitForServer`
-   * (the one being read, or one still answering) it stays until the account has deleted it.
+   * Deletes a conversation: on the account for a real build, in this browser for a demo. One still
+   * answering or waiting for a slot is deleted too: the backend stops its reply run first (backend
+   * #156/#190; an older one refuses with 409 BUSY), while any generating/queued reports started from
+   * it continue independently and remain in the Reports list. It leaves the list at once and comes
+   * back when the account refuses (this rejects then); with `waitForServer` (the one being read, or
+   * one still running) it stays until the account has deleted it. Once deleted, its reply streams are
+   * closed and nothing they or a list read late bring writes it back.
    */
   removeConversation: (id: string, options?: { waitForServer?: boolean }) => Promise<void>
   /** Gives a conversation a name; an empty one goes back to its first question. Shown at once; when the account refuses, the old name comes back and this rejects. */
   renameConversation: (id: string, title: string) => Promise<void>
+  /**
+   * Reports deleted on the Reports page (by id, and the run of one still being written): their cards
+   * in the chats this visit holds say they were deleted, and one still running stops showing as such.
+   */
+  forgetReports: (reports: readonly { id: string; runId?: string }[]) => void
   /** Fetches a saved conversation's messages the first time it is opened. Rejects when it cannot be read. */
   openConversation: (id: string) => Promise<void>
   /** The account's saved conversations are still being listed. */
@@ -57,6 +66,7 @@ interface ChatStore {
     toError: (error: unknown) => RunError,
     /** The backend deleted the conversation with the refusal (`conversationDeleted`): it has left the list already. */
     onDeleted?: (error: RunError) => void,
+    kind?: RunKind,
   ) => Promise<void>
   /** The message's run is being read. */
   isFollowing: (messageId: string) => boolean
@@ -149,6 +159,8 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
 
   const updateConversation = useCallback(
     (id: string, update: (messages: ChatMessage[]) => ChatMessage[]) => {
+      // A deleted conversation stays deleted: a late event, error or queue read of its run is dropped.
+      if (deleted.current.has(id)) return
       setCustom((prev) => {
         const base = prev.find((c) => c.id === id) ?? seeds.find((c) => c.id === id) ?? { id, messages: [], updatedAt: Date.now() }
         const next: Conversation = { ...base, demo: false, remote: false, messages: update(base.messages), updatedAt: Date.now() }
@@ -174,9 +186,11 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
         // Checked against the session in storage when the answer lands: another tab's sign-in is there before this page re-renders.
         const stillSameAccount = sameAccountAs(token, () => readSession()?.token, () => accountTurn.current === account)
         const loaded = await loadSavedConversation(id, { getConversation, listMessages, getReport }, stillSameAccount)
-        if (!loaded) return
+        // Deleted while its messages were on their way: it stays deleted.
+        if (!loaded || deleted.current.has(id)) return
         const { detail, saved, messages: filled } = loaded
         setCustom((prev) => {
+          if (deleted.current.has(id)) return prev
           const base = prev.find((c) => c.id === id)
           // The reader may have asked something here while the messages were on their way: keep what was added.
           if (base && !base.remote) return prev
@@ -214,7 +228,13 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
           setRemoving((prev) => prev.filter((c) => c !== id))
         }
       }
-      runs.current.close(id)
+      // Deleted: the backend stops only this conversation's reply runs (reports keep running on their
+      // own and stay in the Reports list), so only reply readings are closed here and nothing brings the
+      // deleted conversation back.
+      deleted.current.add(id)
+      // A reply run it stopped may have held points: the balance is read again.
+      if (runs.current.drop(id, "reply") && !DEMO_MODE) void refresh()
+      if (!DEMO_MODE) setGone((prev) => (prev.includes(id) ? prev : [...prev, id]))
       setCustom((prev) => {
         const list = prev.filter((c) => c.id !== id)
         persist(list)
@@ -228,7 +248,7 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
         })
       }
     },
-    [client, owner, persist],
+    [client, owner, persist, refresh],
   )
 
   const renameConversation = useCallback(
@@ -257,6 +277,25 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
   )
 
   const spend = useCallback((points: number) => setSpent((value) => value + points), [])
+
+  const forgetReports = useCallback(
+    (reports: readonly { id: string; runId?: string }[]) => {
+      if (reports.length === 0) return
+      setCustom((prev) => {
+        let changed = false
+        const list = prev.map((c) => {
+          const messages = markReportsDeleted(c.messages, reports)
+          if (messages === c.messages) return c
+          changed = true
+          return { ...c, messages }
+        })
+        if (!changed) return prev
+        persist(list)
+        return list
+      })
+    },
+    [persist],
+  )
 
   // Leaving the workspace (signing out, another account) closes every reading.
   useEffect(() => {
@@ -287,26 +326,33 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
       start: (options: StreamOptions, after?: string) => Promise<void>,
       toError: (error: unknown) => RunError,
       onDeleted?: (error: RunError) => void,
+      kind: RunKind = "reply",
     ) =>
-      runs.current.follow(conversationId, messageId, ({ signal, onEvent, after }) => start({ signal, onEvent, locale }, after), {
-        onEvent: (event) => {
-          updateConversation(conversationId, (messages) => applyRunEvent(messages, messageId, event))
-          if (event.type === "run.completed" && event.data.credits_charged) spend(event.data.credits_charged)
+      runs.current.follow(
+        conversationId,
+        messageId,
+        ({ signal, onEvent, after }) => start({ signal, onEvent, locale }, after),
+        {
+          onEvent: (event) => {
+            updateConversation(conversationId, (messages) => applyRunEvent(messages, messageId, event))
+            if (event.type === "run.completed" && event.data.credits_charged) spend(event.data.credits_charged)
+          },
+          onError: (error) => {
+            const problem = toError(error)
+            if (!problem.conversationDeleted) return updateConversation(conversationId, (messages) => failRun(messages, messageId, problem))
+            forgetConversation(conversationId)
+            onDeleted?.(problem)
+          },
+          onEnd: (last) => {
+            void refresh()
+            // The list again: a new conversation is on it now, with the name the backend gave it.
+            void client.invalidateQueries({ queryKey: CHAT_LIST_ROOT })
+            // A lookup still running when a run stops is charged and refunded after its last event; read the balance again.
+            if (last === "run.canceled" || last === "run.failed") setTimeout(() => void refresh(), 15_000)
+          },
         },
-        onError: (error) => {
-          const problem = toError(error)
-          if (!problem.conversationDeleted) return updateConversation(conversationId, (messages) => failRun(messages, messageId, problem))
-          forgetConversation(conversationId)
-          onDeleted?.(problem)
-        },
-        onEnd: (last) => {
-          void refresh()
-          // The list again: a new conversation is on it now, with the name the backend gave it.
-          void client.invalidateQueries({ queryKey: CHAT_LIST_ROOT })
-          // A lookup still running when a run stops is charged and refunded after its last event; read the balance again.
-          if (last === "run.canceled" || last === "run.failed") setTimeout(() => void refresh(), 15_000)
-        },
-      }),
+        kind,
+      ),
     [client, forgetConversation, locale, refresh, spend, updateConversation],
   )
   const isFollowing = useCallback((messageId: string) => runs.current.isFollowing(messageId), [])
@@ -321,8 +367,8 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
   }, [custom, listed, seeds, removed, removing])
 
   const value = useMemo(
-    () => ({ conversations, updateConversation, removeConversation, renameConversation, openConversation, loadingHistory, spent, spend, followRun, isFollowing }),
-    [conversations, updateConversation, removeConversation, renameConversation, openConversation, loadingHistory, spent, spend, followRun, isFollowing],
+    () => ({ conversations, updateConversation, removeConversation, renameConversation, forgetReports, openConversation, loadingHistory, spent, spend, followRun, isFollowing }),
+    [conversations, updateConversation, removeConversation, renameConversation, forgetReports, openConversation, loadingHistory, spent, spend, followRun, isFollowing],
   )
   return <ChatStoreContext.Provider value={value}>{children}</ChatStoreContext.Provider>
 }

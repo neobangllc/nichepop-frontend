@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { ApiError } from "../lib/api";
+import { isReplyRunMessage, isRunMessage, newRun, type ChatMessage } from "../lib/data/chat";
 import {
   changeListFirst,
+  deleteFailureKind,
   deleteWaitsForServer,
   removeAfterServer,
   withoutDeleted,
@@ -16,6 +21,7 @@ import {
   writeChatListCache,
   type ChatSummary,
 } from "../lib/data/chat-list";
+import { getDictionary } from "../lib/i18n";
 import { CHAT_LIST_KEY } from "../lib/storageKeys";
 
 class MemoryStorage {
@@ -303,4 +309,59 @@ test("a conversation the backend deleted (no points) stays out of a list read be
   assert.deepEqual(withoutDeleted(listA, ["c1"])?.map((c) => c.id), ["c2"]);
   assert.equal(withoutDeleted(listA, []), listA);
   assert.equal(withoutDeleted(undefined, ["c1"]), undefined);
+});
+
+test("deleteFailureKind maps older-backend 409 BUSY / bare 409 to inline deleteBusy, others to delete", () => {
+  assert.equal(deleteFailureKind(new ApiError("busy", 409, 409, { code: "BUSY", conversation_id: "c1", run_id: "r1" })), "deleteBusy");
+  assert.equal(deleteFailureKind(new ApiError("conflict", 409, 409, null)), "deleteBusy");
+  assert.equal(deleteFailureKind(new ApiError("conflict", 409, 409, { code: "DUPLICATE" })), "delete");
+  assert.equal(deleteFailureKind(new ApiError("server", 500, 500, null)), "delete");
+  assert.equal(deleteFailureKind(new Error("offline")), "delete");
+});
+
+test("isReplyRunMessage matches only reply runs, never report runs", () => {
+  const reply: ChatMessage = { id: "m1", role: "ai", type: "text", text: "", sources: [], ...newRun() };
+  const report: ChatMessage = { id: "m2", role: "report", kind: "product", subject: "x", ...newRun() };
+  const user: ChatMessage = { id: "m3", role: "user", text: "hi" };
+  assert.equal(isRunMessage(reply), true);
+  assert.equal(isRunMessage(report), true);
+  assert.equal(isReplyRunMessage(reply), true);
+  assert.equal(isReplyRunMessage(report), false);
+  assert.equal(isReplyRunMessage(user), false);
+});
+
+test("sidebar chat delete confirms in AlertDialog, stops only replies (not reports), and report delete keeps confirmation", () => {
+  const root = process.cwd();
+  const chatList = readFileSync(path.join(root, "components/workspace/chat-list.tsx"), "utf8");
+  assert.match(chatList, /<AlertDialog\b/);
+  assert.match(chatList, /setConfirming\(true\)/);
+  assert.match(chatList, /isReplyRunMessage\(m\)\s*&&\s*m\.status\s*===\s*"running"/);
+  assert.match(chatList, /tw\.deleteReportContinues/);
+  assert.match(chatList, /setRefused\(refusedWhileGenerating\(error\)\s*\?\s*"running"\s*:\s*"other"\)/);
+  assert.match(chatList, /onFailed\(\{\s*id,\s*kind:\s*deleteFailureKind\(error\)\s*\}\)/);
+
+  // Reports still confirm before deleting (both list dialog and detail page inline confirmation).
+  const reportHistory = readFileSync(path.join(root, "components/daily-reports/report-history.tsx"), "utf8");
+  assert.match(reportHistory, /<AlertDialog\b/);
+  assert.match(reportHistory, /t\.deleteGenerating/);
+  assert.match(reportHistory, /t\.list\.deleteConfirmGenerating/);
+
+  // Chat store only drops reply streams when deleting a conversation and never marks independent reports deleted.
+  const chatStore = readFileSync(path.join(root, "components/workspace/chat-store.tsx"), "utf8");
+  assert.match(chatStore, /runs\.current\.drop\(id,\s*"reply"\)/);
+  const removeBlock = chatStore.slice(chatStore.indexOf("const removeConversation"), chatStore.indexOf("const renameConversation"));
+  assert.doesNotMatch(removeBlock, /forgetReports|markReportsDeleted/);
+
+  // Copy: chat delete dialog clarifies only replies stop and reports continue; report confirm copy intact.
+  for (const locale of ["zh", "en"] as const) {
+    const dict = getDictionary(locale);
+    assert.equal(typeof dict.workspace.deleteConfirm, "string");
+    assert.match(dict.workspace.deleteTextRunning("X"), locale === "zh" ? /回答/ : /reply/i);
+    assert.match(dict.workspace.deleteTextQueued("X"), locale === "zh" ? /回答/ : /reply/i);
+    assert.match(dict.workspace.deleteReportContinues, locale === "zh" ? /报告.*不会停止/ : /report.*keep running/i);
+    assert.equal(typeof dict.workspace.deleteBusy, "string");
+    assert.equal(typeof dict.workspace.deleteBusyRestored, "string");
+    assert.equal(typeof dict.dailyReports.list.deleteGenerating, "string");
+    assert.equal(typeof dict.dailyReports.list.deleteConfirmGenerating, "string");
+  }
 });

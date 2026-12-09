@@ -96,7 +96,11 @@ export type ChatMessage =
    * the question was about a product or a market, or stands alone when the reader asked for the report.
    */
   | { id: string; role: 'ai'; type: 'offer'; offer: ReportOffer; kind: ReportKind }
-  | ({ id: string; role: 'report'; kind: ReportKind; subject: string; reportId?: string; report?: RadarReport } & RunState)
+  /**
+   * A report the run writes. `deleted`: the report was deleted (on the Reports page, or its body reads
+   * 404): the card says so instead of showing it or still being written.
+   */
+  | ({ id: string; role: 'report'; kind: ReportKind; subject: string; reportId?: string; report?: RadarReport; deleted?: boolean } & RunState)
   /**
    * The analyst suggests a monitor (backend #46, frontend #45): under the reply when the question was
    * about what is new on something, or alone when the reader asked for something on a schedule.
@@ -233,7 +237,13 @@ export function activeRunMessage(run: Run | null | undefined, saved: Message[] =
   return { id, role: 'ai', type: 'text', text: '', sources: [], ...state }
 }
 
+export type ReplyMessage = Extract<ChatMessage, { role: 'ai'; type: 'text' }>
+
+/** Matches both reply (`role: 'ai'`) and report (`role: 'report'`) run messages. */
 export const isRunMessage = (message: ChatMessage): message is RunMessage => 'status' in message
+
+/** Matches only a chat reply run (`role: 'ai'`, `type: 'text'`): deleting a chat stops replies, not reports. */
+export const isReplyRunMessage = (message: ChatMessage): message is ReplyMessage => message.role === 'ai' && message.type === 'text'
 
 /** How long no lookup may run before a run is taken to be writing up what it found. */
 export const WRITING_AFTER_MS = 8000
@@ -572,4 +582,17 @@ export function fromStored(conversations: Conversation[]): Conversation[] {
         return [{ id: m.id, role: 'ai', type: 'monitor_offer', offer, ...(typeof old.at === 'number' ? { at: old.at } : {}) }]
       }),
     }))
+}
+
+/**
+ * Marks the report cards of deleted reports (by report id, or by run id for one still being written,
+ * which has no report id yet): each says it was deleted, and one still running stops showing as such.
+ * The same messages when nothing matches.
+ */
+export function markReportsDeleted(messages: ChatMessage[], reports: readonly { id: string; runId?: string }[]): ChatMessage[] {
+  const ids = new Set(reports.map((r) => r.id))
+  const runs = new Set(reports.flatMap((r) => (r.runId ? [r.runId] : [])))
+  const hit = (m: ChatMessage) => m.role === 'report' && !m.deleted && ((m.reportId !== undefined && ids.has(m.reportId)) || (m.runId !== undefined && runs.has(m.runId)))
+  if (!messages.some(hit)) return messages
+  return messages.map((m) => (m.role === 'report' && hit(m) ? { ...m, deleted: true, status: m.status === 'running' ? 'canceled' : m.status, queuePosition: undefined } : m))
 }

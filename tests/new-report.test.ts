@@ -179,6 +179,28 @@ test("deleting several: one call each; already gone counts as deleted, the rest 
   ]);
 });
 
+test("deleting while it is being written: an older backend's 409 (REPORT_GENERATING, BUSY, or a bare 409) is one code", async () => {
+  const { helpers, api } = load();
+  const outcome = await helpers.deleteEach(["a", "b", "c", "d"], async (id) => {
+    if (id === "a") throw new api.ApiError("being written", 409, 409, { code: "REPORT_GENERATING" });
+    if (id === "b") throw new api.ApiError("busy", 409, 409, { code: "BUSY", conversation_id: "conv_1", run_id: "run_1" });
+    if (id === "c") throw new api.ApiError("conflict", 409, 409, null);
+    throw new api.ApiError("server", 500, 500, null);
+  });
+  assert.deepEqual(outcome.deleted, []);
+  assert.deepEqual(outcome.failed.map((f) => f.code), ["REPORT_GENERATING", "REPORT_GENERATING", "REPORT_GENERATING", "generic"]);
+});
+
+test("demo: a report still being written is deleted too (the backend stops it first)", async () => {
+  const { list } = load({ demo: true });
+  const before = await list.listAllReports({}, "en");
+  const writing = before.find((r) => r.status === "generating");
+  assert.ok(writing);
+  await list.deleteReport(writing.id);
+  assert.equal((await list.listAllReports({}, "en")).some((r) => r.id === writing.id), false);
+  assert.equal(await list.getAnyReport(writing.id, "en"), null);
+});
+
 test("DELETE /reports/:id is called for each report", async () => {
   const { list } = load();
   const calls = respond(200, { status: "deleted" });
@@ -227,8 +249,6 @@ test("demo: a new report is listed as generating at once, the same request id ma
   const rows = await list.listAllReports({}, "zh");
   assert.equal(rows.filter((r) => r.id === first.id).length, 1);
   assert.equal(rows[0].id, first.id);
-  // Being written: it cannot be deleted yet.
-  await assert.rejects(list.deleteReport(first.id), (error: { status?: number; data?: { code?: string } }) => error.status === 409 && error.data?.code === "REPORT_GENERATING");
   const realNow = Date.now;
   Date.now = () => realNow() + list.DEMO_WRITE_MS + 1;
   try {

@@ -96,6 +96,16 @@ export function isNetworkError(error: unknown): boolean {
   return error instanceof TypeError || (error instanceof ApiError && error.status === 0);
 }
 
+/**
+ * A delete refused because what it deletes is still being written: an older backend answers 409
+ * (`BUSY` for a conversation, `REPORT_GENERATING` for a report); since backend #156/#190 it stops the
+ * run and deletes instead.
+ */
+export function refusedWhileGenerating(error: unknown): boolean {
+  const code = errorCode(error);
+  return code === 'BUSY' || code === 'REPORT_GENERATING' || (error instanceof ApiError && error.status === 409 && !code);
+}
+
 export function errorCode(error: unknown): string {
   const code = error instanceof ApiError ? (error.data as { code?: unknown } | null | undefined)?.code : undefined;
   return typeof code === 'string' ? code : '';

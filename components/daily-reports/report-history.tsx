@@ -11,8 +11,11 @@ import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Checkbox } from "@/components/ui/checkbox"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { useChatStore } from "@/components/workspace/chat-store"
 import { EmptyState, ErrorState, LoadingState } from "@/components/workspace/resource-states"
 import { useReport, type useReportHistory } from "@/hooks/use-daily-reports"
+import { ApiError } from "@/lib/api"
+import { refusedWhileGenerating } from "@/lib/api/client"
 import { SECTION_KEYS } from "@/lib/api/daily-reports"
 import { deleteReport, reportFailure, type OneOffReport, type ReportFailure, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
 import { queuePlace } from "@/lib/data/chat"
@@ -113,8 +116,8 @@ function HistoryRow({
   return (
     <li className={cn("flex items-center transition-colors hover:bg-paper-3", selected && "bg-primary-soft/40")}>
       {selecting && (
-        <span className="flex shrink-0 items-center pl-4 sm:pl-5" title={generating ? t.list.cannotDelete : undefined}>
-          <Checkbox checked={selected} disabled={generating} onCheckedChange={(on) => onSelect(on === true)} aria-label={t.list.selectRow(title)} />
+        <span className="flex shrink-0 items-center pl-4 sm:pl-5">
+          <Checkbox checked={selected} onCheckedChange={(on) => onSelect(on === true)} aria-label={t.list.selectRow(title)} />
         </span>
       )}
       <Link
@@ -123,7 +126,7 @@ function HistoryRow({
           // While choosing, a click on the row picks it instead of opening it.
           if (!selecting) return
           e.preventDefault()
-          if (!generating) onSelect(!selected)
+          onSelect(!selected)
         }}
         className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3.5 sm:px-5"
       >
@@ -159,11 +162,10 @@ function HistoryRow({
                 </Link>
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem disabled={generating} className="cursor-pointer text-destructive focus:text-destructive" onSelect={onDelete}>
+            <DropdownMenuItem className="cursor-pointer text-destructive focus:text-destructive" onSelect={onDelete}>
               <Trash2 className="h-4 w-4 text-destructive" />
               {t.list.delete}
             </DropdownMenuItem>
-            {generating && <p className="max-w-56 px-2 pb-1.5 text-xs text-muted-foreground">{t.list.cannotDelete}</p>}
           </DropdownMenuContent>
         </DropdownMenu>
       )}
@@ -171,8 +173,12 @@ function HistoryRow({
   )
 }
 
-/** Asks before deleting one report or several; the list says afterwards which ones could not be deleted. */
-function DeleteDialog({ ids, titles, busy, onCancel, onConfirm }: { ids: string[] | null; titles: string[]; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
+/**
+ * Asks before deleting one report or several; the list says afterwards which ones could not be deleted.
+ * `generating`: how many of them are still being written or waiting for a slot. Deleting stops them and
+ * nothing is charged for them (backend #156/#190), which the dialog says.
+ */
+function DeleteDialog({ ids, titles, generating, busy, onCancel, onConfirm }: { ids: string[] | null; titles: string[]; generating: number; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
   const t = useT().dailyReports.list
   const n = ids?.length ?? 0
   return (
@@ -182,7 +188,8 @@ function DeleteDialog({ ids, titles, busy, onCancel, onConfirm }: { ids: string[
           <AlertDialogTitle>{t.deleteTitle(n)}</AlertDialogTitle>
           <AlertDialogDescription>
             {n === 1 && titles[0] && <span className="mb-1 block font-medium text-foreground">{titles[0]}</span>}
-            {n === 1 ? t.deleteText : t.deleteTextMany}
+            {n === 1 ? (generating ? t.deleteGenerating : t.deleteText) : t.deleteTextMany}
+            {n > 1 && generating > 0 && <span className="mt-2 block font-medium text-foreground">{t.deleteGeneratingMany(generating)}</span>}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -218,13 +225,17 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
   const [deleting, setDeleting] = useState(false)
   const [notice, setNotice] = useState<{ tone: "good" | "bad"; text: string } | null>(null)
 
+  const { forgetReports } = useChatStore()
   const titleOf = (id: string) => history.reports.find((r) => r.id === id)?.subject ?? id
+  const isGenerating = (id: string) => history.reports.some((r) => r.id === id && r.status === "generating")
   const remove = async () => {
     if (!confirm) return
     setDeleting(true)
     const outcome = await deleteEach(confirm, deleteReport)
     setDeleting(false)
     setConfirm(null)
+    // Gone here, from its chat's card, and from what the list asks again about (no more polling for it).
+    forgetReports(outcome.deleted.map((id) => ({ id, runId: history.reports.find((r) => r.id === id)?.run_id })))
     history.forget(outcome.deleted)
     // What failed stays chosen, to try again.
     setSelected(new Set(outcome.failed.map((f) => f.id)))
@@ -269,11 +280,10 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
     { id: "all", label: t.list.all },
     ...FILTER_KINDS.filter((k) => ALWAYS.includes(k) || present.has(k)).map((k) => ({ id: k, label: dict.reports.kinds[k as Exclude<ReportRowKind, "daily">].short })),
   ]
-  // Only what is shown, done or failed, can be chosen; one being written cannot be deleted.
-  const choosable = shown.filter((r) => r.kind !== "daily" && r.status !== "generating").map((r) => r.id)
-  const chosen = [...selected].filter((id) => history.reports.some((r) => r.id === id && r.status !== "generating"))
+  // Only what is shown can be chosen; one still being written too (deleting stops it).
+  const choosable = shown.filter((r) => r.kind !== "daily").map((r) => r.id)
+  const chosen = [...selected].filter((id) => history.reports.some((r) => r.id === id))
   const allChosen = choosable.length > 0 && choosable.every((id) => selected.has(id))
-  const skipped = shown.filter((r) => r.status === "generating").length
 
   return (
     <div className="space-y-4">
@@ -334,7 +344,6 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
             {t.list.selectAll}
           </label>
           <span className="text-sm font-medium text-foreground tabular-nums">{t.list.selected(chosen.length)}</span>
-          {skipped > 0 && <span className="text-xs text-muted-foreground">{t.list.deleteSkipped(skipped)}</span>}
           <span className="ml-auto flex items-center gap-2">
             <button type="button" disabled={chosen.length === 0} onClick={() => setConfirm(chosen)} className={cn(buttonStyles.secondary, "h-8 text-destructive")}>
               <Trash2 className="h-3.5 w-3.5" />
@@ -387,7 +396,7 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
           {t.history.loadMore}
         </button>
       )}
-      <DeleteDialog ids={confirm} titles={(confirm ?? []).map(titleOf)} busy={deleting} onCancel={() => setConfirm(null)} onConfirm={() => void remove()} />
+      <DeleteDialog ids={confirm} titles={(confirm ?? []).map(titleOf)} generating={(confirm ?? []).filter(isGenerating).length} busy={deleting} onCancel={() => setConfirm(null)} onConfirm={() => void remove()} />
     </div>
   )
 }
@@ -418,15 +427,25 @@ function OneOff({ report }: { report: OneOffReport }) {
   const [confirming, setConfirming] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [failure, setFailure] = useState<unknown>(null)
+  const { forgetReports } = useChatStore()
+  const generating = report.status === "generating"
   const remove = async () => {
     setDeleting(true)
     setFailure(null)
     try {
-      await deleteReport(report.id)
+      try {
+        await deleteReport(report.id)
+      } catch (error) {
+        // Already gone (another tab deleted it): as good as deleted here.
+        if (!(error instanceof ApiError && error.status === 404)) throw error
+      }
+      forgetReports([{ id: report.id, runId: report.run_id }])
       router.push("/reports")
     } catch (error) {
       setFailure(error)
       setDeleting(false)
+      // An older backend refused it while it is still written: the way to its chat (to stop it) comes back.
+      if (refusedWhileGenerating(error)) setConfirming(false)
     }
   }
 
@@ -441,7 +460,7 @@ function OneOff({ report }: { report: OneOffReport }) {
         </div>
         {confirming ? (
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm text-body">{t.list.deleteConfirm}</span>
+            <span className="text-sm text-body">{generating ? t.list.deleteConfirmGenerating : t.list.deleteConfirm}</span>
             <button type="button" onClick={() => void remove()} disabled={deleting} className={cn(buttonStyles.secondary, "h-9 text-destructive")}>
               {deleting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {t.list.delete}
@@ -456,15 +475,20 @@ function OneOff({ report }: { report: OneOffReport }) {
               <MessageSquare className="h-4 w-4" />
               {t.list.openChat}
             </Link>
-            {report.status !== "generating" && (
-              <button type="button" onClick={() => setConfirming(true)} aria-label={t.list.delete} title={t.list.delete} className={cn(buttonStyles.ghost, "h-9 px-2.5")}>
-                <Trash2 className="h-4 w-4" />
-              </button>
-            )}
+            <button type="button" onClick={() => setConfirming(true)} aria-label={t.list.delete} title={t.list.delete} className={cn(buttonStyles.ghost, "h-9 px-2.5")}>
+              <Trash2 className="h-4 w-4" />
+            </button>
           </div>
         )}
       </div>
-      {failure != null && <ApiErrorNotice error={failure} />}
+      {failure != null &&
+        (refusedWhileGenerating(failure) ? (
+          <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2.5 text-sm text-destructive">
+            {t.list.deleteBusy}
+          </p>
+        ) : (
+          <ApiErrorNotice error={failure} />
+        ))}
       {report.status === "ready" && report.report ? (
         <div className={cn(cardStyles, "p-5 sm:p-6")}>
           <OneOffReportView report={report.report} />

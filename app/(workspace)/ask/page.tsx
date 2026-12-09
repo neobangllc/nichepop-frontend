@@ -3,7 +3,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Sparkles, Square, type LucideIcon } from "lucide-react"
+import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Sparkles, Square, Trash2, type LucideIcon } from "lucide-react"
 import { Markdown } from "@/components/chat/markdown"
 import { MonitorOfferCard } from "@/components/chat/monitor-offer-card"
 import { RunCard, RunNotices, RunSteps, RunWaiting, usePricing } from "@/components/chat/run-steps"
@@ -29,6 +29,7 @@ import { shareReport, streamReport } from "@/lib/api/reports"
 import { heldPoints, runError } from "@/lib/data/run-error"
 import { monitorFor } from "@/lib/data/ask-intents"
 import { SCHEDULE_EXAMPLE, applyRunEvent, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
+import type { RunKind } from "@/lib/data/run-followers"
 import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
 import { OFFERED_KINDS, REPORT_PLANS, switchableKinds } from "@/lib/data/reports"
@@ -117,8 +118,8 @@ function ChatWorkspace() {
 
   /** Follows a run into the message it writes: once for the whole workspace (components/workspace/chat-store.tsx). */
   const follow = useCallback(
-    (conversationId: string, messageId: string, start: (options: StreamOptions, after?: string) => Promise<void>, onDeleted?: (error: RunError) => void) =>
-      followRun(conversationId, messageId, start, runError, onDeleted),
+    (conversationId: string, messageId: string, start: (options: StreamOptions, after?: string) => Promise<void>, onDeleted?: (error: RunError) => void, kind?: RunKind) =>
+      followRun(conversationId, messageId, start, runError, onDeleted, kind),
     [followRun],
   )
 
@@ -129,7 +130,7 @@ function ChatWorkspace() {
   useEffect(() => {
     if (!active || !pending?.runId || isFollowing(pending.id)) return
     const runId = pending.runId
-    void follow(active.id, pending.id, (options, after) => resumeRun(runId, options, after))
+    void follow(active.id, pending.id, (options, after) => resumeRun(runId, options, after), undefined, pending.role === "report" ? "report" : "reply")
   }, [active, pending, follow, isFollowing])
 
   // Far back in the queue (backend #156): the backend only tells a run its place again once it is
@@ -215,7 +216,7 @@ function ChatWorkspace() {
     gate("ask", () => {
       const reportId = newMessageId()
       updateConversation(conversationId, (messages) => [...messages, { id: reportId, role: "report", kind, subject, ...newRun() }])
-      void follow(conversationId, reportId, (options) => streamReport(conversationId, kind, subject, requestId(), options))
+      void follow(conversationId, reportId, (options) => streamReport(conversationId, kind, subject, requestId(), options), undefined, "report")
     })
 
   const switchKind = (conversationId: string, messageId: string, kind: ReportKind) =>
@@ -703,6 +704,20 @@ function hostOf(url: string) {
 /** A report: the calls while it runs, then the report itself. */
 function ReportMessageView({ message, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade }: MessageViewProps & { message: ReportMessage }) {
   const t = useT()
+  // Deleted on the Reports page (while it was being written too): there is nothing left to show or stop.
+  if (message.deleted) {
+    return (
+      <div className="space-y-2">
+        <p className="text-sm font-semibold text-foreground">
+          {t.reports.kinds[message.kind].title} · <span className="text-primary">{message.subject}</span>
+        </p>
+        <p className="flex items-center gap-2 rounded-lg border border-border bg-subtle px-3 py-2.5 text-sm text-muted-foreground">
+          <Trash2 className="h-3.5 w-3.5 shrink-0" />
+          {t.ask.reportDeleted}
+        </p>
+      </div>
+    )
+  }
   if (message.status === "running") return <RunCard message={message} title={t.reports.kinds[message.kind].title} cap={cap} price={flat ? reportPrice : undefined} onStop={() => onStop(message.runId)} />
   if (message.status === "done" && message.report) {
     return (

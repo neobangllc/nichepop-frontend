@@ -207,3 +207,83 @@ test("a stream picked up after an event reopens after the last one read, and clo
   });
   assert.equal(reopens, 0);
 });
+
+test("a deleted conversation: every reading of it is closed, one with no event yet too, quietly and for good", async () => {
+  const run = fakeRun();
+  const other = fakeRun();
+  const followers = new RunFollowers();
+  const r = reader();
+  const o = reader();
+  // One with events, one with none yet (queued, say), and one of another conversation.
+  run.push("run.created", { run_id: "run_1" });
+  const reading = followers.follow("c1", "m", run.start, r.handlers);
+  const waiting = followers.follow("c1", "m2", fakeRun().start, reader().handlers);
+  const elsewhere = followers.follow("c2", "m3", other.start, o.handlers);
+  await tick();
+  assert.equal(followers.drop("c1"), true);
+  assert.equal(followers.isFollowing("m"), false);
+  assert.equal(followers.isFollowing("m2"), false);
+  assert.equal(followers.isFollowing("m3"), true);
+  await reading;
+  await waiting;
+  // Nothing more is reported for it: no end, no error, and nowhere to pick it up from.
+  run.push("run.canceled", {});
+  assert.deepEqual(r.ends, []);
+  assert.deepEqual(r.errors, []);
+  assert.equal(followers.lastEventId("m"), undefined);
+  assert.equal(followers.drop("c1"), false);
+  other.push("run.completed", {});
+  await elsewhere;
+  assert.deepEqual(o.ends, ["run.completed"]);
+});
+
+test("deleting a conversation drops only its reply streams; an independent report run keeps going", async () => {
+  const replyRun = fakeRun();
+  const queuedReplyRun = fakeRun();
+  const reportRun = fakeRun();
+  const followers = new RunFollowers();
+  const replyReader = reader();
+  const queuedReplyReader = reader();
+  const reportEnds: string[] = [];
+  const reportErrors: unknown[] = [];
+  let reportEvents = 0;
+
+  replyRun.push("run.created", { run_id: "run_reply" });
+  reportRun.push("run.created", { run_id: "run_report" });
+
+  const replyReading = followers.follow("c1", "m-reply", replyRun.start, replyReader.handlers, "reply");
+  const queuedReplyReading = followers.follow("c1", "m-queued-reply", queuedReplyRun.start, queuedReplyReader.handlers, "reply");
+  const reportReading = followers.follow(
+    "c1",
+    "m-report",
+    reportRun.start,
+    {
+      onEvent: () => {
+        reportEvents++;
+      },
+      onError: (error) => reportErrors.push(error),
+      onEnd: (last) => reportEnds.push(last),
+    },
+    "report",
+  );
+  await tick();
+
+  // Deleting conversation c1 closes only reply streams (including queued ones with no event yet).
+  assert.equal(followers.drop("c1", "reply"), true);
+  assert.equal(followers.isFollowing("m-reply"), false);
+  assert.equal(followers.isFollowing("m-queued-reply"), false);
+  assert.equal(followers.isFollowing("m-report"), true);
+  assert.equal(followers.drop("c1", "reply"), false);
+  await replyReading;
+  await queuedReplyReading;
+  assert.deepEqual(replyReader.ends, []);
+  assert.deepEqual(replyReader.errors, []);
+
+  // The report continues independently to completion without being canceled or errored.
+  reportRun.push("run.completed", { credits_charged: 20 });
+  await reportReading;
+  assert.equal(followers.isFollowing("m-report"), false);
+  assert.deepEqual(reportErrors, []);
+  assert.deepEqual(reportEnds, ["run.completed"]);
+  assert.ok(reportEvents >= 2);
+});

@@ -101,3 +101,15 @@ test("calls only the API can answer are refused in demo builds", async () => {
   await assert.rejects(agent.listConversations());
 });
 
+
+test("a delete refused while it is still being written (an older backend): BUSY, REPORT_GENERATING or a bare 409; nothing else", () => {
+  const { api, client } = loadLayer();
+  const refused = (status: number, data: unknown) => client.refusedWhileGenerating(new api.ApiError("x", status, status, data));
+  assert.equal(refused(409, { code: "BUSY", conversation_id: "c1", run_id: "r1" }), true);
+  assert.equal(refused(409, { code: "REPORT_GENERATING" }), true);
+  assert.equal(refused(409, null), true);
+  assert.equal(refused(409, { code: "DUPLICATE" }), false);
+  assert.equal(refused(404, null), false);
+  assert.equal(refused(500, null), false);
+  assert.equal(client.refusedWhileGenerating(new Error("offline")), false);
+});
