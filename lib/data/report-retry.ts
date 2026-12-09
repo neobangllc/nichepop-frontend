@@ -7,7 +7,8 @@ import { browserStorage, deleteAccountLruEntriesWhere, workspaceKeys, type Cache
  * A failed report retried in place (`POST /reports/:id/retry`): the same id is being written again. It
  * shows as such at once wherever this visit holds it: its row in every cached Reports list (which then
  * polls it), its detail (which polls it too, without the old report body or failure), and not the
- * failed copy this browser kept of its detail. Then the list is read again from the server.
+ * failed copy this browser kept of its detail. Then the list is read again from the server. The row
+ * keeps its place (its `created_at`) until then: "load more" pages after it by that time.
  */
 export function showRetried(client: QueryClient, owner: string, retried: OneOffReport, store: CacheStore | undefined = browserStorage()) {
   if (!owner) return
@@ -15,7 +16,7 @@ export function showRetried(client: QueryClient, owner: string, retried: OneOffR
   const row: OneOffReport = { ...retried, report: undefined }
   void client.cancelQueries({ queryKey: workspaceKeys.reportsAll(owner) })
   client.setQueriesData<ReportRow[]>({ queryKey: workspaceKeys.reportsAll(owner) }, (rows) =>
-    rows?.some((r) => r.id === retried.id) ? rows.map((r) => (r.id === retried.id ? { ...r, ...row, headline: undefined } : r)) : rows,
+    rows?.some((r) => r.id === retried.id) ? rows.map((r) => (r.id === retried.id ? { ...r, ...row, headline: undefined, created_at: r.created_at } : r)) : rows,
   )
   void client.cancelQueries({ queryKey: workspaceKeys.reportAnyLocale(owner, retried.id) })
   client.setQueriesData<AnyReport | null>({ queryKey: workspaceKeys.reportAnyLocale(owner, retried.id) }, (data) =>

@@ -531,3 +531,10 @@ test("an older backend without /retry (a bare router 404): a new report is made 
   assert.equal(created.id, "rpt_new");
   assert.deepEqual(order, ["create:req-old", "delete:rpt_old"]);
 });
+
+test("a retry refused with the backend's own 404 means the report is gone; an older backend's bare 404 does not", async () => {
+  const { helpers, api } = load();
+  assert.equal(helpers.retriedReportGone(new api.ApiError("not found", 404, 404, null)), true);
+  assert.equal(helpers.retriedReportGone(new api.ApiError("http 404", 404, 404, undefined)), false);
+  assert.equal(helpers.retriedReportGone(new api.ApiError("credits", 402, 402, { code: "INSUFFICIENT_CREDITS" })), false);
+});

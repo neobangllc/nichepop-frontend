@@ -26,7 +26,7 @@ import { SECTION_KEYS } from "@/lib/api/daily-reports"
 import { conversationForReport, createReport, deleteReport, reportFailure, retryReport, type OneOffReport, type ReportFailure, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
 import { askAboutReport, refreshChatList, showsAskAI } from "@/lib/data/ask-about-report"
 import { queuePlace } from "@/lib/data/chat"
-import { canAfford, canRetryReport, deleteEach, newReportError, newRequestId, reportPrice, retryFailedReport, type NewReportError, type NewReportKind } from "@/lib/data/new-report"
+import { canAfford, canRetryReport, deleteEach, newReportError, newRequestId, reportPrice, retriedReportGone, retryFailedReport, type NewReportError, type NewReportKind } from "@/lib/data/new-report"
 import { showRetried } from "@/lib/data/report-retry"
 import { heldPoints } from "@/lib/data/run-error"
 import { workspaceKeys } from "@/lib/data/workspace-cache"
@@ -76,7 +76,7 @@ function useAskAboutReport() {
   const client = useQueryClient()
   const { owner } = useWorkspaceOwner()
   const [asking, setAsking] = useState<string | null>(null)
-  const [problem, setProblem] = useState<{ id: string; kind: "notReady" | "gone" | "error" } | null>(null)
+  const [problem, setProblem] = useState<{ id: string; kind: "notReady" | "generating" | "gone" | "error" } | null>(null)
   const busy = useRef(false)
   const mounted = useRef(true)
   useEffect(() => {
@@ -114,12 +114,25 @@ function useAskAboutReport() {
       return
     }
     if (outcome.kind === "gone") onGone?.(mounted.current)
+    // What the page shows of it is out of date (it is being written again, say): read it again.
+    if (outcome.kind === "generating" || outcome.kind === "notReady") {
+      void client.invalidateQueries({ queryKey: workspaceKeys.reportsAll(owner) })
+      void client.invalidateQueries({ queryKey: workspaceKeys.reportAnyLocale(owner, report.id) })
+    }
     if (!mounted.current) return
     setAsking(null)
     setProblem({ id: report.id, kind: outcome.kind })
   }
-  const problemText = (t: { notFound: string; list: { openChatNotReady: string; openChatFailed: string } }) =>
-    !problem ? "" : problem.kind === "notReady" ? t.list.openChatNotReady : problem.kind === "gone" ? t.notFound : t.list.openChatFailed
+  const problemText = (t: { notFound: string; list: { openChatNotReady: string; openChatGenerating: string; openChatFailed: string } }) =>
+    !problem
+      ? ""
+      : problem.kind === "notReady"
+        ? t.list.openChatNotReady
+        : problem.kind === "generating"
+          ? t.list.openChatGenerating
+          : problem.kind === "gone"
+            ? t.notFound
+            : t.list.openChatFailed
   return { ask, asking, problem, problemText, clearProblem: () => setProblem(null) }
 }
 
@@ -381,6 +394,14 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
       router.push(`/reports/${encodeURIComponent(created.id)}`)
     } catch (error) {
       retryingRef.current = false
+      // Deleted meanwhile (another tab): it leaves the list.
+      if (retriedReportGone(error)) {
+        requestIdsRef.current.delete(report.id)
+        forgetReports([{ id: report.id, runId: report.run_id }])
+        history.forget([report.id])
+        if (mountedRef.current) setRetryingId(null)
+        return
+      }
       const problem = newReportError(error)
       // Not failed any more (retried in another tab, say): read again, nothing to say.
       if (problem.code === "REPORT_NOT_FAILED") {
@@ -750,11 +771,18 @@ function OneOff({ report }: { report: OneOffReport }) {
       router.replace(`/reports/${encodeURIComponent(created.id)}`)
     } catch (error) {
       retryingRef.current = false
+      // Deleted meanwhile (another tab): forgotten here, and back to the list.
+      if (retriedReportGone(error)) {
+        requestIdRef.current = null
+        forgetGone(mountedRef.current)
+        return
+      }
       const problem = newReportError(error)
       // Not failed any more (retried in another tab, say): read again, nothing to say.
       if (problem.code === "REPORT_NOT_FAILED") {
         requestIdRef.current = null
         void client.invalidateQueries({ queryKey: workspaceKeys.reportAnyLocale(owner, report.id) })
+        void client.invalidateQueries({ queryKey: workspaceKeys.reportsAll(owner) })
       }
       if (!mountedRef.current) return
       if (problem.code !== "REPORT_NOT_FAILED") setRetryError(problem)

@@ -21,6 +21,8 @@ export type AskAboutReport =
   | { kind: 'open'; conversationId: string; created: boolean }
   /** 409 REPORT_NOT_READY: it did not come out (or is not done) and its conversation is gone; it can be generated again. */
   | { kind: 'notReady' }
+  /** 409 REPORT_GENERATING: still being written and its conversation was deleted; ask again once it is done. */
+  | { kind: 'generating' }
   /** The backend has no such report (deleted, say in another tab): nothing to open. */
   | { kind: 'gone' }
   /** Anything else: shown as an error. */
@@ -42,6 +44,7 @@ export async function askAboutReport(
     return report.conversation_id ? { kind: 'open', conversationId: report.conversation_id, created: false } : { kind: 'error', error: new Error('no conversation') }
   } catch (error) {
     if (errorCode(error) === 'REPORT_NOT_READY') return { kind: 'notReady' }
+    if (errorCode(error) === 'REPORT_GENERATING') return { kind: 'generating' }
     if (error instanceof ApiError && error.status === 404) {
       if (!isRouteMissing(error)) return { kind: 'gone' }
       if (report.conversation_id) return { kind: 'open', conversationId: report.conversation_id, created: false }

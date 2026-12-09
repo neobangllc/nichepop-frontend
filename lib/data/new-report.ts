@@ -66,6 +66,9 @@ export function withTimeout<T>(promise: Promise<T>, ms = NEW_REPORT_TIMEOUT_MS):
   })
 }
 
+/** A retry refused with a 404 the backend wrote: the report is gone (deleted in another tab, say). */
+export const retriedReportGone = (error: unknown) => error instanceof ApiError && error.status === 404 && !isRouteMissing(error)
+
 export function newReportError(error: unknown): NewReportError {
   if (error instanceof NewReportTimeout) return { code: 'TIMEOUT' }
   const code = errorCode(error)

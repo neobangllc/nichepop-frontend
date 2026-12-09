@@ -39,6 +39,17 @@ test("Ask AI: 409 REPORT_NOT_READY says the report did not come out (it can be g
   }
 });
 
+test("Ask AI: 409 REPORT_GENERATING (still being written, its conversation deleted) says to ask once it is done", async () => {
+  const outcome = await askAboutReport({ id: "rpt_gen", conversation_id: "conv_gone" }, async () => {
+    throw refusal(409, { code: "REPORT_GENERATING" });
+  });
+  assert.deepEqual(outcome, { kind: "generating" });
+  for (const locale of ["zh", "en"] as const) {
+    const t = getDictionary(locale).dailyReports.list;
+    assert.match(t.openChatGenerating, locale === "zh" ? /报告还在生成，完成后再问 AI/ : /still being generated.*once it is done/i);
+  }
+});
+
 test("Ask AI on an older backend (a bare 404 from its router, no such address): the report's own conversation opens as before", async () => {
   // lib/api/client.ts writes `http 404` when no JSON envelope came back.
   const notFound = async () => {
@@ -226,10 +237,12 @@ test("retried in place: its row and detail turn to being written at once (polled
   const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
   store.set(REPORT_DETAILS_CACHE_KEY, JSON.stringify({ owner, entries: { "rpt_f:zh": { savedAt: 1, data: {} }, "rpt_other:zh": { savedAt: 1, data: {} } } }));
 
-  showRetried(client, owner, { ...failedRow, kind: "product", subject: "obsidian", status: "generating", run_id: "run_new", queue_position: 2 }, storage);
+  showRetried(client, owner, { ...failedRow, kind: "product", subject: "obsidian", status: "generating", run_id: "run_new", queue_position: 2, created_at: "2026-12-09T12:00:00Z" }, storage);
 
   const rows = client.getQueryData<ReportRow[]>(workspaceKeys.reports(owner, "zh"))!;
   assert.deepEqual([rows[0].id, rows[0].status, rows[0].run_id, rows[0].queue_position, rows[0].headline], ["rpt_f", "generating", "run_new", 2, undefined]);
+  // It keeps its place until the list is read again, even when the backend dates the new run.
+  assert.equal(rows[0].created_at, failedRow.created_at);
   assert.equal(rows.length, 2);
   const detail = client.getQueryData<{ oneOff: { status: string; report?: unknown } }>(workspaceKeys.report(owner, "rpt_f", "zh"))!;
   assert.equal(detail.oneOff.status, "generating");
@@ -250,6 +263,24 @@ test("both retry buttons go through /retry in live builds, retried rows stay in 
   assert.equal(history.match(/showRetried\(client, owner, created\)/g)?.length, 2);
   assert.equal(history.match(/if \(report\.conversation_id\) reloadConversation\(report\.conversation_id\)/g)?.length, 2);
   assert.equal(history.match(/problem\.code === "REPORT_NOT_FAILED"/g)?.length, 2);
+  // Gone meanwhile: the row is forgotten, the detail page leaves (only while it is still open).
+  assert.equal(history.match(/if \(retriedReportGone\(error\)\)/g)?.length, 2);
+  assert.match(history, /forgetGone\(mountedRef\.current\)/);
   const store = read("components/workspace/chat-store.tsx");
   assert.match(store, /\{ \.\.\.c, remote: true \}/);
+});
+
+test("a retried report that fails again shows the new run's failure (its reason is read by the new run id), and can be retried again in place", async () => {
+  const { showRetried } = await import("../lib/data/report-retry");
+  const { canRetryReport } = await import("../lib/data/new-report");
+  const client = new QueryClient();
+  const owner = "user_1";
+  const failed = row({ id: "rpt_f", status: "failed", run_id: "run_1", conversation_id: "conv_1", subject: "obsidian" });
+  client.setQueryData(workspaceKeys.reports(owner, "zh"), [failed]);
+  showRetried(client, owner, { ...failed, kind: "product", subject: "obsidian", status: "generating", run_id: "run_2" }, undefined);
+  // The next poll says it failed again: the row is failed with the new run, still one row, retryable again.
+  client.setQueryData(workspaceKeys.reports(owner, "zh"), [{ ...failed, status: "failed", run_id: "run_2" }]);
+  const rows = client.getQueryData<ReportRow[]>(workspaceKeys.reports(owner, "zh"))!;
+  assert.deepEqual(rows.map((r) => [r.id, r.status, r.run_id]), [["rpt_f", "failed", "run_2"]]);
+  assert.equal(canRetryReport(rows[0]), true);
 });
