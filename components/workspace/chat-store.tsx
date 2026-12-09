@@ -7,7 +7,7 @@ import { useAccount } from "@/hooks/use-account"
 import { readSession } from "@/lib/auth"
 import { deleteConversation, getConversation, listConversations, listMessages, renameConversation as renameOnAccount, type StreamOptions } from "@/lib/api/agent"
 import { getReport } from "@/lib/api/reports"
-import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversations, isRunMessage, markReportsDeleted, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
+import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversations, markReportsDeleted, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
 import { changeListFirst, CHAT_LIST_ROOT, chatListKey, chatListQueryOptions, forgetChatLists, removeAfterServer, removeFromList, renameInList, summariesFromPage, withoutDeleted, writeChatListCache, type ChatSummary } from "@/lib/data/chat-list"
 import { cachedReportRows, dropConversationReports, liveReportsOf, type LiveReport } from "@/lib/data/ask-about-report"
 import { loadSavedConversation, sameAccountAs } from "@/lib/data/open-conversation"
@@ -63,11 +63,6 @@ interface ChatStore {
    * running report cards, and `generating` rows of the Reports list naming it): deleting it stops them.
    */
   liveReports: (id: string) => LiveReport[]
-  /**
-   * A conversation changed elsewhere (a failed report retried in it from the Reports page): what this
-   * visit holds of it is read again the next time it is opened. One still writing something is left alone.
-   */
-  reloadConversation: (id: string) => void
   /** Fetches a saved conversation's messages the first time it is opened. Rejects when it cannot be read. */
   openConversation: (id: string) => Promise<void>
   /** Returns this account's browser-cached snapshot of a saved conversation (completed messages only) while fresh messages load. */
@@ -323,19 +318,6 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
 
   const spend = useCallback((points: number) => setSpent((value) => value + points), [])
 
-  const reloadConversation = useCallback(
-    (id: string) => {
-      if (DEMO_MODE) return
-      setCustom((prev) => {
-        const known = prev.find((c) => c.id === id)
-        if (!known || known.remote || known.messages.some((m) => isRunMessage(m) && m.status === "running")) return prev
-        return prev.map((c) => (c.id === id ? { ...c, remote: true } : c))
-      })
-      if (owner) deleteConversationCache(browserStorage(), owner, id)
-    },
-    [owner],
-  )
-
   const liveReports = useCallback(
     (id: string) => liveReportsOf(id, customRef.current.find((c) => c.id === id)?.messages ?? [], DEMO_MODE ? [] : cachedReportRows(client, owner)),
     [client, owner],
@@ -442,8 +424,8 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
   }, [custom, listed, seeds, removed, removing])
 
   const value = useMemo(
-    () => ({ conversations, updateConversation, removeConversation, renameConversation, forgetReports, liveReports, reloadConversation, openConversation, peekCachedConversation, loadingHistory, spent, spend, followRun, isFollowing }),
-    [conversations, updateConversation, removeConversation, renameConversation, forgetReports, liveReports, reloadConversation, openConversation, peekCachedConversation, loadingHistory, spent, spend, followRun, isFollowing],
+    () => ({ conversations, updateConversation, removeConversation, renameConversation, forgetReports, liveReports, openConversation, peekCachedConversation, loadingHistory, spent, spend, followRun, isFollowing }),
+    [conversations, updateConversation, removeConversation, renameConversation, forgetReports, liveReports, openConversation, peekCachedConversation, loadingHistory, spent, spend, followRun, isFollowing],
   )
   return <ChatStoreContext.Provider value={value}>{children}</ChatStoreContext.Provider>
 }

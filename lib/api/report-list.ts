@@ -196,10 +196,7 @@ function madeRow(made: DemoMade): ReportRow {
  * Starts a report from the Reports page (`POST /reports`, backend #24): answered at once with the
  * report being written (`status: generating`), which the list then shows until it is ready or failed.
  * Sending the same `request_id` again returns that report: nothing is written or charged twice. With
- * no `conversation_id` the backend writes it in a new conversation named after the subject, hidden from
- * the Ask AI list until "Ask AI" is used on the report. With one (retrying a failed report), it is
- * written in that conversation while it is still there (visible or hidden, it stays as it was), else
- * as without one.
+ * no `conversation_id` the backend writes it in a new conversation named after the subject.
  */
 export function createReport(request: NewReportRequest): Promise<OneOffReport> {
   return demoOr(
@@ -224,8 +221,6 @@ export function createReport(request: NewReportRequest): Promise<OneOffReport> {
         kind: request.kind,
         subject: request.subject.trim(),
         request_id: request.request_id,
-        // Retrying a failed report: written in its conversation while that is still there (2026-12-09).
-        ...(request.conversation_id ? { conversation_id: request.conversation_id } : {}),
         ...withLocale(request.locale),
       }),
   )

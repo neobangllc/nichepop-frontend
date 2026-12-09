@@ -26,7 +26,7 @@ import { SECTION_KEYS } from "@/lib/api/daily-reports"
 import { conversationForReport, createReport, deleteReport, reportFailure, type OneOffReport, type ReportFailure, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
 import { askAboutReport, refreshChatList, showsAskAI } from "@/lib/data/ask-about-report"
 import { queuePlace } from "@/lib/data/chat"
-import { canAfford, canRetryReport, deleteEach, newReportError, newRequestId, reportPrice, retryFailedReport, retryRequest, type NewReportError, type NewReportKind } from "@/lib/data/new-report"
+import { canAfford, canRetryReport, deleteEach, newReportError, newRequestId, reportPrice, retryFailedReport, type NewReportError, type NewReportKind } from "@/lib/data/new-report"
 import { heldPoints } from "@/lib/data/run-error"
 import { workspaceKeys } from "@/lib/data/workspace-cache"
 import { DEMO_MODE } from "@/lib/demo"
@@ -333,7 +333,7 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
       mountedRef.current = false
     }
   }, [])
-  const { forgetReports, reloadConversation } = useChatStore()
+  const { forgetReports } = useChatStore()
   const asker = useAskAboutReport()
 
   const retryRow = async (report: ReportRow) => {
@@ -356,7 +356,7 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
     try {
       const created = await retryFailedReport(
         report.id,
-        retryRequest(report, requestId, locale),
+        { kind: report.kind, subject: report.subject.trim(), request_id: requestId, locale },
         { create: createReport, remove: deleteReport },
       )
       requestIdsRef.current.delete(report.id)
@@ -364,8 +364,6 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
         forgetReports([{ id: report.id, runId: report.run_id }])
         history.forget([report.id])
       }
-      // Written in its conversation: read again when next opened, so its new card shows.
-      if (created.conversation_id) reloadConversation(created.conversation_id)
       if (!mountedRef.current) return
       router.push(`/reports/${encodeURIComponent(created.id)}`)
     } catch (error) {
@@ -654,7 +652,7 @@ function OneOff({ report }: { report: OneOffReport }) {
   const [confirming, setConfirming] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [failure, setFailure] = useState<unknown>(null)
-  const { forgetReports, reloadConversation } = useChatStore()
+  const { forgetReports } = useChatStore()
   const generating = report.status === "generating"
   const [retrying, setRetrying] = useState(false)
   const [retryError, setRetryError] = useState<NewReportError | null>(null)
@@ -712,7 +710,7 @@ function OneOff({ report }: { report: OneOffReport }) {
     try {
       const created = await retryFailedReport(
         report.id,
-        retryRequest(report, requestIdRef.current, locale),
+        { kind: report.kind, subject: report.subject.trim(), request_id: requestIdRef.current, locale },
         { create: createReport, remove: deleteReport },
       )
       requestIdRef.current = null
@@ -720,8 +718,6 @@ function OneOff({ report }: { report: OneOffReport }) {
         forgetReports([{ id: report.id, runId: report.run_id }])
         forgetReportsFromCache(client, owner, userId, [report.id], report.run_id ? [report.run_id] : [])
       }
-      // Written in its conversation: read again when next opened, so its new card shows.
-      if (created.conversation_id) reloadConversation(created.conversation_id)
       if (!mountedRef.current) return
       if (created.id === report.id) {
         retryingRef.current = false
