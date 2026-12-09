@@ -213,3 +213,43 @@ test("the delete dialog waits for its fresh check, and deleting always reads the
   assert.match(history, /disabled=\{asker\.asking !== null \|\| deleting \|\| retrying\}/);
   assert.match(history, /askDisabled=\{asker\.asking !== null\}/);
 });
+
+test("retried in place: its row and detail turn to being written at once (polled from then on), the failed copy kept in this browser goes; deleting its conversation then stops it like any report being written", async () => {
+  const { showRetried } = await import("../lib/data/report-retry");
+  const { REPORT_DETAILS_CACHE_KEY } = await import("../lib/storageKeys");
+  const client = new QueryClient();
+  const owner = "user_1";
+  const failedRow = row({ id: "rpt_f", status: "failed", run_id: "run_old", conversation_id: "conv_1", headline: "old" });
+  client.setQueryData(workspaceKeys.reports(owner, "zh"), [failedRow, row({ id: "rpt_other" })]);
+  client.setQueryData(workspaceKeys.report(owner, "rpt_f", "zh"), { kind: "product", oneOff: { ...failedRow, kind: "product", subject: "obsidian", report: { id: "old body" } } });
+  const store = new Map<string, string>();
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
+  store.set(REPORT_DETAILS_CACHE_KEY, JSON.stringify({ owner, entries: { "rpt_f:zh": { savedAt: 1, data: {} }, "rpt_other:zh": { savedAt: 1, data: {} } } }));
+
+  showRetried(client, owner, { ...failedRow, kind: "product", subject: "obsidian", status: "generating", run_id: "run_new", queue_position: 2 }, storage);
+
+  const rows = client.getQueryData<ReportRow[]>(workspaceKeys.reports(owner, "zh"))!;
+  assert.deepEqual([rows[0].id, rows[0].status, rows[0].run_id, rows[0].queue_position, rows[0].headline], ["rpt_f", "generating", "run_new", 2, undefined]);
+  assert.equal(rows.length, 2);
+  const detail = client.getQueryData<{ oneOff: { status: string; report?: unknown } }>(workspaceKeys.report(owner, "rpt_f", "zh"))!;
+  assert.equal(detail.oneOff.status, "generating");
+  assert.equal(detail.oneOff.report, undefined);
+  assert.deepEqual(Object.keys(JSON.parse(store.get(REPORT_DETAILS_CACHE_KEY)!).entries), ["rpt_other:zh"]);
+
+  // Being written again in conv_1: deleting conv_1 stops it (no charge) and takes the row out.
+  assert.deepEqual(liveReportsOf("conv_1", [], cachedReportRows(client, owner)), [{ id: "rpt_f", runId: "run_new" }]);
+  assert.deepEqual(dropConversationReports(client, owner, "conv_1").map((r) => r.id), ["rpt_f"]);
+});
+
+test("both retry buttons go through /retry in live builds, retried rows stay in place, and its conversation is read again when opened", async () => {
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
+  const history = read("components/daily-reports/report-history.tsx");
+  assert.equal(history.match(/retry: DEMO_MODE \? undefined : retryReport/g)?.length, 2);
+  assert.equal(history.match(/showRetried\(client, owner, created\)/g)?.length, 2);
+  assert.equal(history.match(/if \(report\.conversation_id\) reloadConversation\(report\.conversation_id\)/g)?.length, 2);
+  assert.equal(history.match(/problem\.code === "REPORT_NOT_FAILED"/g)?.length, 2);
+  const store = read("components/workspace/chat-store.tsx");
+  assert.match(store, /\{ \.\.\.c, remote: true \}/);
+});

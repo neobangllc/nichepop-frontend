@@ -23,10 +23,11 @@ import { forgetReportsFromCache, useReport, type useReportHistory } from "@/hook
 import { ApiError } from "@/lib/api"
 import { refusedWhileGenerating } from "@/lib/api/client"
 import { SECTION_KEYS } from "@/lib/api/daily-reports"
-import { conversationForReport, createReport, deleteReport, reportFailure, type OneOffReport, type ReportFailure, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
+import { conversationForReport, createReport, deleteReport, reportFailure, retryReport, type OneOffReport, type ReportFailure, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
 import { askAboutReport, refreshChatList, showsAskAI } from "@/lib/data/ask-about-report"
 import { queuePlace } from "@/lib/data/chat"
 import { canAfford, canRetryReport, deleteEach, newReportError, newRequestId, reportPrice, retryFailedReport, type NewReportError, type NewReportKind } from "@/lib/data/new-report"
+import { showRetried } from "@/lib/data/report-retry"
 import { heldPoints } from "@/lib/data/run-error"
 import { workspaceKeys } from "@/lib/data/workspace-cache"
 import { DEMO_MODE } from "@/lib/demo"
@@ -84,7 +85,7 @@ function useAskAboutReport() {
       mounted.current = false
     }
   }, [])
-  const ask = async (report: { id: string; conversation_id?: string }, onGone?: () => void) => {
+  const ask = async (report: { id: string; conversation_id?: string }, onGone?: (stillHere: boolean) => void) => {
     if (DEMO_MODE) return router.push(demoChatOf(report))
     if (busy.current) return
     busy.current = true
@@ -106,11 +107,13 @@ function useAskAboutReport() {
       }
       await refreshChatList(client, CHAT_LIST_WAIT_MS)
       if (!mounted.current) return
+      // Checked again after the wait: another account may have signed in meanwhile.
+      if (readSession()?.user.id !== owner) return setAsking(null)
       setAsking(null)
       router.push(`/ask?c=${encodeURIComponent(outcome.conversationId)}`)
       return
     }
-    if (outcome.kind === "gone") onGone?.()
+    if (outcome.kind === "gone") onGone?.(mounted.current)
     if (!mounted.current) return
     setAsking(null)
     setProblem({ id: report.id, kind: outcome.kind })
@@ -333,7 +336,9 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
       mountedRef.current = false
     }
   }, [])
-  const { forgetReports } = useChatStore()
+  const { forgetReports, reloadConversation } = useChatStore()
+  const client = useQueryClient()
+  const { owner } = useWorkspaceOwner()
   const asker = useAskAboutReport()
 
   const retryRow = async (report: ReportRow) => {
@@ -357,19 +362,33 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
       const created = await retryFailedReport(
         report.id,
         { kind: report.kind, subject: report.subject.trim(), request_id: requestId, locale },
-        { create: createReport, remove: deleteReport },
+        { retry: DEMO_MODE ? undefined : retryReport, create: createReport, remove: deleteReport },
       )
       requestIdsRef.current.delete(report.id)
-      if (created.id !== report.id) {
-        forgetReports([{ id: report.id, runId: report.run_id }])
-        history.forget([report.id])
+      if (created.id === report.id) {
+        // Retried in place: its row turns to being written right here (and is polled); its card in
+        // Ask AI follows when that conversation is next opened.
+        showRetried(client, owner, created)
+        if (report.conversation_id) reloadConversation(report.conversation_id)
+        retryingRef.current = false
+        if (mountedRef.current) setRetryingId(null)
+        return
       }
+      // An older backend made a new report: the failed one goes, and the new one opens.
+      forgetReports([{ id: report.id, runId: report.run_id }])
+      history.forget([report.id])
       if (!mountedRef.current) return
       router.push(`/reports/${encodeURIComponent(created.id)}`)
     } catch (error) {
       retryingRef.current = false
+      const problem = newReportError(error)
+      // Not failed any more (retried in another tab, say): read again, nothing to say.
+      if (problem.code === "REPORT_NOT_FAILED") {
+        requestIdsRef.current.delete(report.id)
+        void history.refresh()
+      }
       if (!mountedRef.current) return
-      setRetryError({ error: newReportError(error), kind: report.kind })
+      if (problem.code !== "REPORT_NOT_FAILED") setRetryError({ error: problem, kind: report.kind })
       setRetryingId(null)
     }
   }
@@ -652,7 +671,7 @@ function OneOff({ report }: { report: OneOffReport }) {
   const [confirming, setConfirming] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [failure, setFailure] = useState<unknown>(null)
-  const { forgetReports } = useChatStore()
+  const { forgetReports, reloadConversation } = useChatStore()
   const generating = report.status === "generating"
   const [retrying, setRetrying] = useState(false)
   const [retryError, setRetryError] = useState<NewReportError | null>(null)
@@ -689,10 +708,11 @@ function OneOff({ report }: { report: OneOffReport }) {
     }
   }
   // "Ask AI" found it deleted meanwhile (another tab): forgotten here, and back to the list.
-  const forgetGone = () => {
+  const forgetGone = (stillHere: boolean) => {
     forgetReports([{ id: report.id, runId: report.run_id }])
     forgetReportsFromCache(client, owner, userId, [report.id], report.run_id ? [report.run_id] : [])
-    router.push("/reports")
+    // Only from this page: a reader who has gone elsewhere meanwhile stays there.
+    if (stillHere) router.push("/reports")
   }
   const retry = async () => {
     if (!retryable || retryingRef.current || deleting) return
@@ -711,23 +731,33 @@ function OneOff({ report }: { report: OneOffReport }) {
       const created = await retryFailedReport(
         report.id,
         { kind: report.kind, subject: report.subject.trim(), request_id: requestIdRef.current, locale },
-        { create: createReport, remove: deleteReport },
+        { retry: DEMO_MODE ? undefined : retryReport, create: createReport, remove: deleteReport },
       )
       requestIdRef.current = null
-      if (created.id !== report.id) {
-        forgetReports([{ id: report.id, runId: report.run_id }])
-        forgetReportsFromCache(client, owner, userId, [report.id], report.run_id ? [report.run_id] : [])
-      }
-      if (!mountedRef.current) return
       if (created.id === report.id) {
+        // Retried in place: this page turns to being written (and polls it); so does its row in the list,
+        // and its card in Ask AI when that conversation is next opened.
+        showRetried(client, owner, created)
+        if (report.conversation_id) reloadConversation(report.conversation_id)
         retryingRef.current = false
-        setRetrying(false)
+        if (mountedRef.current) setRetrying(false)
+        return
       }
+      // An older backend made a new report: the failed one goes, and the new one opens.
+      forgetReports([{ id: report.id, runId: report.run_id }])
+      forgetReportsFromCache(client, owner, userId, [report.id], report.run_id ? [report.run_id] : [])
+      if (!mountedRef.current) return
       router.replace(`/reports/${encodeURIComponent(created.id)}`)
     } catch (error) {
       retryingRef.current = false
+      const problem = newReportError(error)
+      // Not failed any more (retried in another tab, say): read again, nothing to say.
+      if (problem.code === "REPORT_NOT_FAILED") {
+        requestIdRef.current = null
+        void client.invalidateQueries({ queryKey: workspaceKeys.reportAnyLocale(owner, report.id) })
+      }
       if (!mountedRef.current) return
-      setRetryError(newReportError(error))
+      if (problem.code !== "REPORT_NOT_FAILED") setRetryError(problem)
       setRetrying(false)
     }
   }

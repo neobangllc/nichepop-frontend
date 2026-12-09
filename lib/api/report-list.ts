@@ -321,3 +321,16 @@ export function conversationForReport(id: string): Promise<{ conversation_id: st
     () => apiClient.post<{ conversation_id: string }>(`/reports/${segment(id)}/conversation`),
   )
 }
+
+/**
+ * Retries a failed report in place (`POST /reports/:id/retry`, 2026-12-09): same id, address and
+ * conversation (a new hidden one when its own was deleted); answered at once with the report being
+ * written again (`status: generating`). Sending the same `request_id` again, or asking while it is
+ * already being written again, returns it without starting another run. Refused with 409
+ * `REPORT_NOT_FAILED` when it is not failed (ready, say), 402 `INSUFFICIENT_CREDITS` like a new report
+ * (it stays failed). Charged only when delivered. An older backend has no such address (a bare 404):
+ * lib/data/new-report.ts `retryFailedReport` then makes a new report and deletes the failed one.
+ */
+export function retryReport(id: string, requestId: string): Promise<OneOffReport> {
+  return apiClient.post<OneOffReport>(`/reports/${segment(id)}/retry`, { request_id: requestId })
+}

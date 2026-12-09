@@ -1,5 +1,5 @@
 import { ApiError } from '../api'
-import { errorCode, refusedWhileGenerating } from '../api/client'
+import { errorCode, isRouteMissing, refusedWhileGenerating } from '../api/client'
 import type { Locale } from '../i18n'
 
 /**
@@ -33,6 +33,8 @@ export type NewReportError =
   | { code: 'INSUFFICIENT_CREDITS'; need?: number; balance?: number }
   /** 409: a reply or a report of this account is still being written. */
   | { code: 'BUSY'; conversationId?: string; runId?: string }
+  /** 409 on a retry: the report is not failed any more (another tab retried it, say); it is read again, nothing is shown. */
+  | { code: 'REPORT_NOT_FAILED' }
   /** No answer within NEW_REPORT_TIMEOUT_MS: it may or may not have started; trying again with the same request id makes it once. */
   | { code: 'TIMEOUT' }
   | { code: 'MODEL_UNAVAILABLE' | 'QUOTA_EXCEEDED' | 'generic' }
@@ -70,7 +72,7 @@ export function newReportError(error: unknown): NewReportError {
   const data = error instanceof ApiError ? (error.data as { need?: number; balance?: number; conversation_id?: string; run_id?: string } | null) : null
   if (code === 'INSUFFICIENT_CREDITS') return { code, need: data?.need, balance: data?.balance }
   if (code === 'BUSY') return { code, conversationId: data?.conversation_id || undefined, runId: data?.run_id || undefined }
-  if (code === 'MODEL_UNAVAILABLE' || code === 'QUOTA_EXCEEDED') return { code }
+  if (code === 'MODEL_UNAVAILABLE' || code === 'QUOTA_EXCEEDED' || code === 'REPORT_NOT_FAILED') return { code }
   // The backend answers a subject it cannot use with a plain 400 and no code.
   if (error instanceof ApiError && error.status === 400) return { code: 'INVALID' }
   return { code: 'generic' }
@@ -229,19 +231,29 @@ export function canRetryReport(report: { kind: unknown; subject?: unknown }): re
 }
 
 /**
- * Retries a failed report in place: starts a new report with the same kind and subject, and once
- * accepted silently deletes the old failed record (a failed delete never blocks opening the new
- * report). If creation fails, the old failed record is left untouched.
+ * Retries a failed report. With `retry` (`POST /reports/:id/retry`, 2026-12-09) it is retried in place:
+ * the same report, its id unchanged, being written again in its own conversation. An older backend
+ * without that address (a bare 404), and demo builds (no `retry`), do what was done before: start a new
+ * report with the same kind and subject and, once accepted, silently delete the old failed record (a
+ * failed delete never blocks opening the new report). Whatever is refused leaves the failed one as it is.
  */
 export async function retryFailedReport<T extends { id: string }>(
   oldId: string,
   request: NewReportRequest,
   deps: {
+    retry?: (id: string, requestId: string) => Promise<T>
     create: (request: NewReportRequest) => Promise<T>
     remove: (id: string) => Promise<void>
     timeoutMs?: number
   },
 ): Promise<T> {
+  if (deps.retry) {
+    try {
+      return await withTimeout(deps.retry(oldId, request.request_id), deps.timeoutMs)
+    } catch (error) {
+      if (!isRouteMissing(error)) throw error
+    }
+  }
   const created = await withTimeout(deps.create(request), deps.timeoutMs)
   if (created.id !== oldId) {
     try {

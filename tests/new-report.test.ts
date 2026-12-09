@@ -447,3 +447,87 @@ test("demo: retrying the failed report creates a generating report and silently 
   assert.equal(rows.some((r) => r.id === failed.id), false);
   assert.equal(rows.some((r) => r.id === created.id), true);
 });
+
+/* ---------- Retrying a failed report in place: POST /reports/:id/retry (2026-12-09) ---------- */
+
+test("retry in place: POST /reports/:id/retry with the request id; the same report comes back being written, nothing is created or deleted", async () => {
+  const { list, helpers } = load();
+  const calls = respond(202, { id: "rpt_failed", kind: "product", subject: "obsidian", status: "generating", run_id: "run_new", conversation_id: "conv_1", created_at: "2026-12-01T00:00:00Z" });
+  const touched: string[] = [];
+  const retried = await helpers.retryFailedReport(
+    "rpt_failed",
+    { kind: "product", subject: "obsidian", request_id: "req-1" },
+    { retry: list.retryReport, create: async () => { touched.push("create"); return { id: "x" } as never; }, remove: async () => { touched.push("remove"); } },
+  );
+  assert.equal(retried.id, "rpt_failed");
+  assert.equal(retried.status, "generating");
+  assert.equal(retried.run_id, "run_new");
+  assert.deepEqual(touched, []);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://api.example.com/api/v1/reports/rpt_failed/retry");
+  assert.equal(calls[0].init?.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0].init?.body)), { request_id: "req-1" });
+});
+
+test("retry in place: clicked twice (same request id), one run: the backend answers the same report both times", async () => {
+  const { helpers } = load();
+  const runs = new Map<string, { id: string; run_id: string }>();
+  const retry = async (id: string, requestId: string) => {
+    if (!runs.has(id)) runs.set(id, { id, run_id: `run_${requestId}` });
+    return runs.get(id)!;
+  };
+  const deps = { retry, create: async () => { throw new Error("never"); }, remove: async () => undefined };
+  const request = { kind: "product" as const, subject: "obsidian", request_id: "req-same" };
+  const [a, b] = await Promise.all([helpers.retryFailedReport("rpt_f", request, deps), helpers.retryFailedReport("rpt_f", request, deps)]);
+  assert.deepEqual(a, b);
+  assert.equal(runs.size, 1);
+});
+
+test("retry in place refused (402 not enough points, 409 not failed, 409 busy, another error, timeout): nothing else is tried, the failed report stays", async () => {
+  const { helpers, api } = load();
+  const touched: string[] = [];
+  const deps = (error: unknown) => ({
+    retry: async () => { throw error; },
+    create: async () => { touched.push("create"); return { id: "x" }; },
+    remove: async () => { touched.push("remove"); },
+  });
+  const credits = new api.ApiError("credits", 402, 402, { code: "INSUFFICIENT_CREDITS", need: 20, balance: 5 });
+  await assert.rejects(helpers.retryFailedReport("rpt_f", { kind: "product", subject: "x", request_id: "r" }, deps(credits)), (e) => {
+    assert.deepEqual(helpers.newReportError(e), { code: "INSUFFICIENT_CREDITS", need: 20, balance: 5 });
+    return true;
+  });
+  const notFailed = new api.ApiError("conflict", 409, 409, { code: "REPORT_NOT_FAILED" });
+  await assert.rejects(helpers.retryFailedReport("rpt_f", { kind: "product", subject: "x", request_id: "r" }, deps(notFailed)), (e) => {
+    assert.deepEqual(helpers.newReportError(e), { code: "REPORT_NOT_FAILED" });
+    return true;
+  });
+  // A 404 the backend wrote (no such report of this reader's) is not an older backend: no fallback.
+  for (const error of [new api.ApiError("busy", 409, 409, { code: "BUSY" }), new api.ApiError("not found", 404, 404, null), new Error("offline")]) {
+    await assert.rejects(helpers.retryFailedReport("rpt_f", { kind: "product", subject: "x", request_id: "r" }, deps(error)));
+  }
+  await assert.rejects(
+    helpers.retryFailedReport("rpt_f", { kind: "product", subject: "x", request_id: "r" }, { retry: () => new Promise<never>(() => undefined), create: async () => ({ id: "x" }), remove: async () => undefined, timeoutMs: 15 }),
+    (e) => e instanceof helpers.NewReportTimeout,
+  );
+  assert.deepEqual(touched, []);
+  // The copy for "not failed any more" exists in both languages (it is not shown, but typed).
+  const { getDictionary } = require("../lib/i18n") as typeof import("../lib/i18n");
+  for (const locale of ["zh", "en"] as const) assert.equal(typeof getDictionary(locale).dailyReports.create.errors.REPORT_NOT_FAILED, "string");
+});
+
+test("an older backend without /retry (a bare router 404): a new report is made and the failed one deleted, as before", async () => {
+  const { list, helpers } = load();
+  const order: string[] = [];
+  globalThis.fetch = (async () => new Response("404 page not found", { status: 404, headers: { "content-type": "text/plain" } })) as typeof fetch;
+  const created = await helpers.retryFailedReport(
+    "rpt_old",
+    { kind: "market", subject: "AI video", request_id: "req-old" },
+    {
+      retry: list.retryReport,
+      create: async (req) => { order.push(`create:${req.request_id}`); return { id: "rpt_new" } as never; },
+      remove: async (id) => { order.push(`delete:${id}`); },
+    },
+  );
+  assert.equal(created.id, "rpt_new");
+  assert.deepEqual(order, ["create:req-old", "delete:rpt_old"]);
+});

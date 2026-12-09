@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { ApiError } from '../api'
-import { errorCode } from '../api/client'
+import { errorCode, isRouteMissing } from '../api/client'
 import type { ReportRow } from '../api/report-list'
 import type { ChatMessage } from './chat'
 import { CHAT_LIST_ROOT } from './chat-list'
@@ -43,19 +43,12 @@ export async function askAboutReport(
   } catch (error) {
     if (errorCode(error) === 'REPORT_NOT_READY') return { kind: 'notReady' }
     if (error instanceof ApiError && error.status === 404) {
-      if (!routeMissing(error)) return { kind: 'gone' }
+      if (!isRouteMissing(error)) return { kind: 'gone' }
       if (report.conversation_id) return { kind: 'open', conversationId: report.conversation_id, created: false }
     }
     return { kind: 'error', error }
   }
 }
-
-/**
- * A 404 that is the router's own (an older backend without the address): no JSON envelope came back,
- * so lib/api.ts made up the message `http 404` and there is no data. One the backend wrote has an
- * envelope (its own message, maybe `data.code: NOT_FOUND`).
- */
-const routeMissing = (error: ApiError) => error.message === 'http 404' && error.data == null && !errorCode(error)
 
 /**
  * Whether a report shows 'Ask AI': always in live builds once it is done (ready or failed); not while it

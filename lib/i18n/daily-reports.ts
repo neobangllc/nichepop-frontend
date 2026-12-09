@@ -164,6 +164,7 @@ export const dailyReportsEn = {
           ? `Not enough points: this report takes ${need}. ${held} of your balance ${held === 1 ? 'is' : 'are'} held for replies and reports still being written or waiting, so ${balance} ${balance === 1 ? 'is' : 'are'} available now.`
           : `Not enough points: this report takes ${need}, and ${balance} ${balance === 1 ? 'is' : 'are'} available now.`,
       BUSY: 'Another report or answer is still being written. Wait for it to finish, then try again.',
+      REPORT_NOT_FAILED: 'This report is no longer failed (it is being generated again, or is done). It has been refreshed.',
       QUOTA_EXCEEDED: 'This month’s AI quota is used up.',
       MODEL_UNAVAILABLE: 'Reports are unavailable right now. Try again later.',
       TIMEOUT: 'No answer after 30 seconds. Try again: it will not be made twice.',
@@ -412,6 +413,7 @@ export const dailyReportsZh: DailyReportsDictionary = {
           ? `点数不够：这份报告需要 ${need} 点。你的余额里有 ${held} 点留给了正在生成或排队的任务，现在可用 ${balance} 点。`
           : `点数不够：这份报告需要 ${need} 点，你现在可用 ${balance} 点。`,
       BUSY: '还有一份报告或一个回答正在生成。等它完成后再试。',
+      REPORT_NOT_FAILED: '这份报告已经不是失败状态（正在重新生成或已经生成好），已刷新。',
       QUOTA_EXCEEDED: '本月的 AI 额度已经用完。',
       MODEL_UNAVAILABLE: '报告暂时生成不了，请稍后再试。',
       TIMEOUT: '等了 30 秒没有回应。可以再试一次，不会重复生成。',
