@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react"
 import { AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, ChevronDown, CheckCircle2, Database, Lightbulb, Lock, Map, Package, Search } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { sourceKey, type SourceKey } from "@/lib/data/sources"
+import { reportSources, sourceKey } from "@/lib/data/sources"
 import type { AskTool, CompetitorRow, IdeaReport, KeywordReport, MarketReport, ProductReport, RadarReport, ReportScore, ReportSource } from "@/lib/types"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { localizedHref } from "@/lib/i18n"
@@ -484,19 +484,11 @@ function MarketReportBody({ report, shared }: { report: MarketReport; shared: bo
   )
 }
 
-/** Calls per source as the page names them: two values it names the same (say, two it does not know) are one. */
-function bySource(sources: ReportSource[]): [SourceKey, number][] {
-  const calls: Partial<Record<SourceKey, number>> = {}
-  for (const source of sources) {
-    const key = sourceKey(source.tool)
-    calls[key] = (calls[key] ?? 0) + source.calls
-  }
-  return Object.entries(calls) as [SourceKey, number][]
-}
-
 /** The data calls behind a report, so every claim can be traced to where it came from. */
 function SourcesSection({ sources }: { sources: ReportSource[] }) {
   const t = useT()
+  const items = reportSources(sources)
+  if (items.length === 0) return null
   return (
     <section className="border-t border-border pt-5">
       <h3 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -504,7 +496,7 @@ function SourcesSection({ sources }: { sources: ReportSource[] }) {
         {t.report.sources}
       </h3>
       <div className="flex flex-wrap gap-1.5">
-        {bySource(sources).map(([key, calls]) => (
+        {items.map(([key, calls]) => (
           <span key={key} className="rounded-md border border-border bg-subtle px-2 py-1 text-xs text-body">
             {t.tools[key]} <span className="tabular-nums text-muted-foreground">{t.tools.calls(calls)}</span>
           </span>

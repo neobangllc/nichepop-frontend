@@ -221,6 +221,38 @@ export function readPending(key: string, userId: string, now = Date.now(), stora
   }
 }
 
+/* ---------- Retrying a failed report ---------- */
+
+/** Whether a failed report can be retried directly via `POST /reports` (product or market, with a valid subject). */
+export function canRetryReport(report: { kind: unknown; subject?: unknown }): report is { kind: NewReportKind; subject: string } {
+  return isNewReportKind(report.kind) && typeof report.subject === 'string' && subjectProblem(report.subject) === null
+}
+
+/**
+ * Retries a failed report in place: starts a new report with the same kind and subject, and once
+ * accepted silently deletes the old failed record (a failed delete never blocks opening the new
+ * report). If creation fails, the old failed record is left untouched.
+ */
+export async function retryFailedReport<T extends { id: string }>(
+  oldId: string,
+  request: NewReportRequest,
+  deps: {
+    create: (request: NewReportRequest) => Promise<T>
+    remove: (id: string) => Promise<void>
+    timeoutMs?: number
+  },
+): Promise<T> {
+  const created = await withTimeout(deps.create(request), deps.timeoutMs)
+  if (created.id !== oldId) {
+    try {
+      void Promise.resolve(deps.remove(oldId)).catch(() => undefined)
+    } catch {
+      // Silent delete failure must never block opening the new report.
+    }
+  }
+  return created
+}
+
 /* ---------- Deleting several ---------- */
 
 export interface DeleteOutcome {

@@ -45,12 +45,31 @@ const isSource = (value: unknown): value is SourceKey => typeof value === 'strin
  */
 export function sourceKey(tool: unknown, askTool?: (name: string) => string | undefined): SourceKey {
   if (typeof tool !== 'string') return 'lookup'
-  const name = tool.trim()
+  const raw = tool.trim()
+  const name = raw.toLowerCase()
   if (isSource(name)) return name
   const base = name.slice(name.lastIndexOf('.') + 1)
   if (isSource(base)) return base
   // The finer platform name wins over the pricing data type (main prices reddit_search as `community`).
   if (Object.hasOwn(ALIASES, base)) return ALIASES[base]
-  const priced = askTool?.(base)
+  const rawBase = raw.slice(raw.lastIndexOf('.') + 1)
+  const priced = askTool?.(rawBase) ?? askTool?.(base)
   return isSource(priced) ? priced : 'lookup'
+}
+
+/**
+ * Calls per source for a report's "Data sources" section: merges entries that resolve to the same
+ * display name and hides `ai` (old reports recorded `{"tool": "ai", "calls": 1}`, which is not a
+ * data source).
+ */
+export function reportSources(sources: readonly { tool: unknown; calls: number }[] | null | undefined): [SourceKey, number][] {
+  if (!sources || sources.length === 0) return []
+  const calls: Partial<Record<SourceKey, number>> = {}
+  for (const source of sources) {
+    if (!source || !Number.isFinite(source.calls) || source.calls <= 0) continue
+    const key = sourceKey(source.tool)
+    if (key === 'ai') continue
+    calls[key] = (calls[key] ?? 0) + source.calls
+  }
+  return Object.entries(calls) as [SourceKey, number][]
 }
