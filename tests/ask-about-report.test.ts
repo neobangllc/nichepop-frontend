@@ -5,7 +5,7 @@ import { ApiError } from "../lib/api";
 import type { ReportRow } from "../lib/api/report-list";
 import { newRun, type ChatMessage } from "../lib/data/chat";
 import { chatListKey } from "../lib/data/chat-list";
-import { askAboutReport, cachedReportRows, dropConversationReports, liveReportsOf, readLiveReports, refreshChatList } from "../lib/data/ask-about-report";
+import { askAboutReport, cachedReportRows, dropConversationReports, liveReportsOf, readLiveReports, refreshChatList, showsAskAI } from "../lib/data/ask-about-report";
 import { workspaceKeys } from "../lib/data/workspace-cache";
 import { getDictionary } from "../lib/i18n";
 
@@ -40,7 +40,7 @@ test("Ask AI: 409 REPORT_NOT_READY says the report did not come out (it can be g
 });
 
 test("Ask AI on an older backend (a bare 404 from its router, no such address): the report's own conversation opens as before", async () => {
-  // lib/api.ts writes `http 404` when no JSON envelope came back.
+  // lib/api/client.ts writes `http 404` when no JSON envelope came back.
   const notFound = async () => {
     throw new ApiError("http 404", 404, 404, undefined);
   };
@@ -99,6 +99,11 @@ test("a conversation's live reports are read afresh from the latest Reports page
   assert.deepEqual(await readLiveReports("conv_1", async () => [row({ id: "rpt_a", status: "ready", conversation_id: "conv_1" })]), []);
   // Unreadable: null, so what the visit knew stands.
   assert.equal(await readLiveReports("conv_1", async () => { throw new Error("offline"); }), null);
+  // No answer in time: null too, so Delete is not held up.
+  const never = () => new Promise<ReportRow[]>(() => undefined);
+  const started = Date.now();
+  assert.equal(await readLiveReports("conv_1", never, 20), null);
+  assert.ok(Date.now() - started < 1000);
 });
 
 test("deleting a conversation takes its generating reports out of every cached Reports list at once (no more polling), keeps ready and failed ones, and reads the list again", async () => {
@@ -141,11 +146,27 @@ test("deleting a conversation takes its generating reports out of every cached R
   assert.equal(cachedReportRows(client, owner).length, 3);
 });
 
-test("a new report or a new conversation for one: the Ask AI chat list is read again", async () => {
+test("Ask AI reads the chat list again before going there, waiting a few seconds at most", async () => {
   const client = new QueryClient();
   client.setQueryData(chatListKey("user_1"), []);
   await refreshChatList(client);
   assert.equal(client.getQueryState(chatListKey("user_1"))?.isInvalidated, true);
+  // A list read that does not answer does not hold the reader up past the wait.
+  const slow = new QueryClient();
+  slow.invalidateQueries = (() => new Promise<void>(() => undefined)) as typeof slow.invalidateQueries;
+  const started = Date.now();
+  await refreshChatList(slow, 20);
+  assert.ok(Date.now() - started < 1000);
+});
+
+test("Ask AI shows on a report once it is done (ready or failed), not while it is being written; demo builds unchanged", () => {
+  assert.equal(showsAskAI({ status: "ready" }, false), true);
+  assert.equal(showsAskAI({ status: "ready", conversation_id: "conv_1" }, false), true);
+  assert.equal(showsAskAI({ status: "failed" }, false), true);
+  assert.equal(showsAskAI({ status: "generating", conversation_id: "conv_1" }, false), false);
+  // Demo: only a row with a conversation of its own, as before.
+  assert.equal(showsAskAI({ status: "ready", conversation_id: "demo" }, true), false);
+  assert.equal(showsAskAI({ status: "ready", conversation_id: "conv_1" }, true), true);
 });
 
 test("product names are not asked to start with a capital letter any more", () => {
@@ -156,22 +177,23 @@ test("product names are not asked to start with a capital letter any more", () =
   }
 });
 
-test("the Reports page wires it up: Ask AI asks the backend, new reports and retries refresh the chat list", async () => {
+test("the Reports page wires it up: Ask AI asks the backend and reads the chat list before going; a new report does not touch the chat list (its conversation stays hidden)", async () => {
   const { readFileSync } = await import("node:fs");
   const path = await import("node:path");
   const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
   const history = read("components/daily-reports/report-history.tsx");
-  // Row menu and detail page both go through the same asker; the row's item no longer needs a conversation_id.
+  // Row menu and detail page both go through the same asker.
   assert.match(history, /askAboutReport\(report, conversationForReport\)/);
   assert.match(history, /onAsk=\{\(\) => \{/);
-  assert.match(history, /onClick=\{\(\) => void asker\.ask\(report\)\}/);
-  assert.match(history, /!DEMO_MODE \|\| \(report\.conversation_id && report\.conversation_id !== "demo"\)/);
+  assert.match(history, /onClick=\{\(\) => void asker\.ask\(report, forgetGone\)\}/);
+  assert.equal(history.match(/showsAskAI\(report\)/g)?.length, 2);
   assert.match(history, /t\.list\.openChatNotReady/);
-  // Retrying a failed report writes it in a new conversation: the chat list is read again (row and detail).
-  assert.equal(history.match(/void refreshChatList\(client\)/g)?.length, 3);
-  const pages = read("components/daily-reports/pages.tsx");
-  // A new report from the dialog, and one resent after a reload.
-  assert.equal(pages.match(/void refreshChatList\(client\)/g)?.length, 2);
+  // The list is read (and waited for) before going, every time, not only for a new conversation.
+  const ask = history.slice(history.indexOf("function useAskAboutReport"), history.indexOf("const CHAT_LIST_WAIT_MS"));
+  assert.ok(ask.indexOf("await refreshChatList(client, CHAT_LIST_WAIT_MS)") < ask.indexOf("router.push(`/ask?c="));
+  assert.equal(history.match(/refreshChatList\(/g)?.length, 1);
+  // Reports made on the Reports page (new, resent, retried) do not read the chat list: their conversation is hidden.
+  assert.doesNotMatch(read("components/daily-reports/pages.tsx"), /refreshChatList|CHAT_LIST_ROOT/);
 });
 
 test("the delete dialog waits for its fresh check, and deleting always reads the balance again", async () => {

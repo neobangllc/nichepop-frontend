@@ -24,7 +24,7 @@ import { ApiError } from "@/lib/api"
 import { refusedWhileGenerating } from "@/lib/api/client"
 import { SECTION_KEYS } from "@/lib/api/daily-reports"
 import { conversationForReport, createReport, deleteReport, reportFailure, type OneOffReport, type ReportFailure, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
-import { askAboutReport, refreshChatList } from "@/lib/data/ask-about-report"
+import { askAboutReport, refreshChatList, showsAskAI } from "@/lib/data/ask-about-report"
 import { queuePlace } from "@/lib/data/chat"
 import { canAfford, canRetryReport, deleteEach, newReportError, newRequestId, reportPrice, retryFailedReport, type NewReportError, type NewReportKind } from "@/lib/data/new-report"
 import { heldPoints } from "@/lib/data/run-error"
@@ -63,9 +63,12 @@ const demoChatOf = (report: { conversation_id?: string }) =>
   report.conversation_id && report.conversation_id !== "demo" ? `/ask?c=${encodeURIComponent(report.conversation_id)}` : "/ask"
 
 /**
- * "Ask AI" on a report: asks the backend for its conversation (`POST /reports/:id/conversation`; a new
- * one holding the report when its own is gone) and opens it. One request at a time, so clicking twice
- * makes one conversation. `problem`: why it could not open (the report did not come out, or an error).
+ * "Ask AI" on a report: asks the backend for its conversation (`POST /reports/:id/conversation`) and
+ * opens it. A report made on the Reports page is written in a conversation kept out of the Ask AI list
+ * until then (owner, 2026-12-09); asking shows it there, or makes a new one holding the report when its
+ * own is gone. So the Ask AI list is read again before going there, every time. One request at a time,
+ * so clicking twice makes one conversation. `problem`: why it could not open (the report did not come
+ * out, it is gone, or an error). `onGone`: the report no longer exists; it leaves the page.
  */
 function useAskAboutReport() {
   const router = useRouter()
@@ -81,7 +84,7 @@ function useAskAboutReport() {
       mounted.current = false
     }
   }, [])
-  const ask = async (report: { id: string; conversation_id?: string }) => {
+  const ask = async (report: { id: string; conversation_id?: string }, onGone?: () => void) => {
     if (DEMO_MODE) return router.push(demoChatOf(report))
     if (busy.current) return
     busy.current = true
@@ -94,23 +97,31 @@ function useAskAboutReport() {
       if (mounted.current) setAsking(null)
       return
     }
-    if (outcome.kind === "open" && outcome.created) {
-      // A new conversation: the Ask AI list shows it, and the report now points at it.
-      void refreshChatList(client)
-      if (owner) {
+    if (outcome.kind === "open") {
+      // It may have just been shown (or made): the Ask AI list is read before going there, so it is on
+      // it (waited for a few seconds at most). The report may point at a new conversation now.
+      if (outcome.created) {
         void client.invalidateQueries({ queryKey: workspaceKeys.reportsAll(owner) })
         void client.invalidateQueries({ queryKey: workspaceKeys.reportAnyLocale(owner, report.id) })
       }
+      await refreshChatList(client, CHAT_LIST_WAIT_MS)
+      if (!mounted.current) return
+      setAsking(null)
+      router.push(`/ask?c=${encodeURIComponent(outcome.conversationId)}`)
+      return
     }
+    if (outcome.kind === "gone") onGone?.()
     if (!mounted.current) return
     setAsking(null)
-    if (outcome.kind === "open") router.push(`/ask?c=${encodeURIComponent(outcome.conversationId)}`)
-    else setProblem({ id: report.id, kind: outcome.kind })
+    setProblem({ id: report.id, kind: outcome.kind })
   }
   const problemText = (t: { notFound: string; list: { openChatNotReady: string; openChatFailed: string } }) =>
     !problem ? "" : problem.kind === "notReady" ? t.list.openChatNotReady : problem.kind === "gone" ? t.notFound : t.list.openChatFailed
   return { ask, asking, problem, problemText, clearProblem: () => setProblem(null) }
 }
+
+/** How long "Ask AI" waits for the Ask AI list to be read again before going to the conversation anyway. */
+const CHAT_LIST_WAIT_MS = 3_000
 
 /** A `generating` report that is still waiting for a slot (backend #156): its place, else nothing. */
 const queuedAt = (report: { status: string; queue_position?: number }) => (report.status === "generating" ? queuePlace(report.queue_position) : undefined)
@@ -239,8 +250,7 @@ function HistoryRow({
                 {t.list.retry}
               </DropdownMenuItem>
             )}
-            {/* Always there (a new conversation is made when its own is gone); demo builds unchanged. */}
-            {(!DEMO_MODE || (report.conversation_id && report.conversation_id !== "demo")) && (
+            {showsAskAI(report) && (
               <DropdownMenuItem disabled={asking || askDisabled} className="cursor-pointer" onSelect={onAsk}>
                 {asking ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquare className="h-4 w-4" />}
                 {t.list.openChat}
@@ -324,7 +334,6 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
     }
   }, [])
   const { forgetReports } = useChatStore()
-  const client = useQueryClient()
   const asker = useAskAboutReport()
 
   const retryRow = async (report: ReportRow) => {
@@ -351,8 +360,6 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
         { create: createReport, remove: deleteReport },
       )
       requestIdsRef.current.delete(report.id)
-      // Written in a new conversation: Ask AI lists it.
-      void refreshChatList(client)
       if (created.id !== report.id) {
         forgetReports([{ id: report.id, runId: report.run_id }])
         history.forget([report.id])
@@ -541,7 +548,11 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
               askDisabled={asker.asking !== null}
               onAsk={() => {
                 setNotice(null)
-                void asker.ask(report)
+                // Deleted meanwhile (another tab): it leaves the list.
+                void asker.ask(report, () => {
+                  forgetReports([{ id: report.id, runId: report.run_id }])
+                  history.forget([report.id])
+                })
               }}
               onDelete={() => {
                 setNotice(null)
@@ -677,6 +688,12 @@ function OneOff({ report }: { report: OneOffReport }) {
       if (refusedWhileGenerating(error)) setConfirming(false)
     }
   }
+  // "Ask AI" found it deleted meanwhile (another tab): forgotten here, and back to the list.
+  const forgetGone = () => {
+    forgetReports([{ id: report.id, runId: report.run_id }])
+    forgetReportsFromCache(client, owner, userId, [report.id], report.run_id ? [report.run_id] : [])
+    router.push("/reports")
+  }
   const retry = async () => {
     if (!retryable || retryingRef.current || deleting) return
     setConfirming(false)
@@ -697,8 +714,6 @@ function OneOff({ report }: { report: OneOffReport }) {
         { create: createReport, remove: deleteReport },
       )
       requestIdRef.current = null
-      // Written in a new conversation: Ask AI lists it.
-      void refreshChatList(client)
       if (created.id !== report.id) {
         forgetReports([{ id: report.id, runId: report.run_id }])
         forgetReportsFromCache(client, owner, userId, [report.id], report.run_id ? [report.run_id] : [])
@@ -739,13 +754,13 @@ function OneOff({ report }: { report: OneOffReport }) {
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            {DEMO_MODE ? (
+            {!showsAskAI(report) ? null : DEMO_MODE ? (
               <Link href={demoChatOf(report)} className={cn(buttonStyles.secondary, "h-9")}>
                 <MessageSquare className="h-4 w-4" />
                 {t.list.openChat}
               </Link>
             ) : (
-              <button type="button" onClick={() => void asker.ask(report)} disabled={asker.asking !== null || deleting || retrying} className={cn(buttonStyles.secondary, "h-9")}>
+              <button type="button" onClick={() => void asker.ask(report, forgetGone)} disabled={asker.asking !== null || deleting || retrying} className={cn(buttonStyles.secondary, "h-9")}>
                 {asker.asking ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquare className="h-4 w-4" />}
                 {t.list.openChat}
               </button>

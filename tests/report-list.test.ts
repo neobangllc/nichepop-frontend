@@ -85,3 +85,12 @@ test("Ask AI on a report: 409 REPORT_NOT_READY comes through with its code", asy
   respondWith(409, { code: "REPORT_NOT_READY" });
   await assert.rejects(layer.conversationForReport("rpt_failed"), (error: unknown) => errorCode(error) === "REPORT_NOT_READY");
 });
+
+test("Ask AI through the real client: an older backend's bare router 404 falls back to the report's conversation; the new backend's JSON 404 is gone", async () => {
+  const layer = loadLayer();
+  const { askAboutReport } = require("../lib/data/ask-about-report") as typeof import("../lib/data/ask-about-report");
+  globalThis.fetch = (async () => new Response("404 page not found", { status: 404, headers: { "content-type": "text/plain" } })) as typeof fetch;
+  assert.deepEqual(await askAboutReport({ id: "rpt_1", conversation_id: "conv_1" }, layer.conversationForReport), { kind: "open", conversationId: "conv_1", created: false });
+  globalThis.fetch = (async () => new Response(JSON.stringify({ code: 404, msg: "not found" }), { status: 404, headers: { "content-type": "application/json" } })) as typeof fetch;
+  assert.deepEqual(await askAboutReport({ id: "rpt_1", conversation_id: "conv_1" }, layer.conversationForReport), { kind: "gone" });
+});

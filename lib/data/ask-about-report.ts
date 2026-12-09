@@ -5,6 +5,7 @@ import type { ReportRow } from '../api/report-list'
 import type { ChatMessage } from './chat'
 import { CHAT_LIST_ROOT } from './chat-list'
 import { workspaceKeys } from './workspace-cache'
+import { DEMO_MODE } from '../demo'
 
 /**
  * A report and the Ask AI conversation it was written in (owner's rule, 2026-12-09): while a report is
@@ -55,6 +56,14 @@ export async function askAboutReport(
  * envelope (its own message, maybe `data.code: NOT_FOUND`).
  */
 const routeMissing = (error: ApiError) => error.message === 'http 404' && error.data == null && !errorCode(error)
+
+/**
+ * Whether a report shows 'Ask AI': always in live builds once it is done (ready or failed); not while it
+ * is still being written, when there is nothing to ask about yet. Demo builds unchanged: only rows with
+ * a conversation of their own.
+ */
+export const showsAskAI = (report: { status: string; conversation_id?: string }, demo = DEMO_MODE) =>
+  demo ? Boolean(report.conversation_id && report.conversation_id !== 'demo') : report.status !== 'generating'
 
 /** A report still being written or waiting for a slot, by id and/or by its run. */
 export interface LiveReport {
@@ -118,19 +127,32 @@ export function dropConversationReports(client: QueryClient, owner: string, conv
   return live
 }
 
-/** Reads the Ask AI chat list again: the backend made a conversation (a new report, "Ask AI" on a report). */
-export function refreshChatList(client: QueryClient): Promise<void> {
-  return client.invalidateQueries({ queryKey: CHAT_LIST_ROOT })
+/**
+ * Reads the Ask AI chat list again ("Ask AI" on a report may have shown or made a conversation);
+ * resolves once it has been read, or after `waitMs` at most (the read goes on).
+ */
+export function refreshChatList(client: QueryClient, waitMs = Infinity): Promise<void> {
+  const read = client.invalidateQueries({ queryKey: CHAT_LIST_ROOT }).catch(() => undefined)
+  if (!Number.isFinite(waitMs)) return read
+  return Promise.race([read, new Promise<void>((resolve) => setTimeout(resolve, waitMs))])
 }
 
 /**
  * The reports of conversation `conversationId` still being written, read afresh from the latest page of
- * the Reports list (`list`): what this visit holds of that list may be old. Null when it cannot be read.
+ * the Reports list (`list`): what this visit holds of that list may be old. Null when it cannot be read,
+ * or has not answered after `waitMs`.
  */
-export async function readLiveReports(conversationId: string, list: () => Promise<ReportRow[]>): Promise<LiveReport[] | null> {
+export async function readLiveReports(conversationId: string, list: () => Promise<ReportRow[]>, waitMs = Infinity): Promise<LiveReport[] | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    return liveReportsOf(conversationId, [], await list())
+    const late = new Promise<null>((resolve) => {
+      if (Number.isFinite(waitMs)) timer = setTimeout(() => resolve(null), waitMs)
+    })
+    const rows = await Promise.race([list(), late])
+    return rows ? liveReportsOf(conversationId, [], rows) : null
   } catch {
     return null
+  } finally {
+    clearTimeout(timer)
   }
 }

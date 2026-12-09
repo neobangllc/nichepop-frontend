@@ -16,6 +16,9 @@ import { deleteFailureKind, deleteWaitsForServer } from "@/lib/data/chat-list"
 import { cn } from "@/lib/utils"
 import { useChatStore } from "./chat-store"
 
+/** How long the delete dialog waits for the Reports list to say whether a report is still being written. */
+const LIVE_CHECK_MS = 5_000
+
 /** A conversation's name: the one it was given, else its first question (in the reader's language for seeded starters). */
 export function conversationTitle(conversation: Conversation, starters: Record<string, string>, fallback: string) {
   if (conversation.title) return conversation.title
@@ -116,7 +119,8 @@ function ChatRow({
     setConfirming(true)
     if (streaming || DEMO_MODE) return setChecking(false)
     setChecking(true)
-    void readLiveReports(conversation.id, () => listAllReports({ limit: 30 }, locale)).then((found) => {
+    // A read that does not answer within a few seconds counts as unreadable: Delete is not held up for long.
+    void readLiveReports(conversation.id, () => listAllReports({ limit: 30 }, locale), LIVE_CHECK_MS).then((found) => {
       if (dialogTurn.current !== turn) return
       // Unreadable: what this visit knew stands.
       if (found) setLiveReport(found.length > 0)
