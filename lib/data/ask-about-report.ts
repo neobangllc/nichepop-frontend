@@ -5,14 +5,13 @@ import type { ReportRow } from '../api/report-list'
 import type { ChatMessage } from './chat'
 import { CHAT_LIST_ROOT } from './chat-list'
 import { workspaceKeys } from './workspace-cache'
-import { DEMO_MODE } from '../demo'
 
 /**
- * A report and the Ask AI conversation it was written in (owner's rule, 2026-12-09): while a report is
- * not done it belongs to its conversation, so deleting the conversation stops and deletes it too
- * (nothing is charged for it); once it is done it stands on its own, and deleting the conversation
- * leaves it. "Ask AI" on a report opens its conversation, or a new one holding the report when that
- * conversation is gone.
+ * A report and the Ask AI conversation it was written in (owner's skeleton, 2026-12-09): a report
+ * stands on its own from "Generate" until it is deleted. Deleting the conversation never touches it:
+ * one being written goes on, is charged when delivered, and stays on the Reports page, where it can
+ * be stopped. "Ask AI" on a report (when the backend allows it, `ask_ai`) opens its conversation, or a
+ * new one holding the report when that conversation is gone.
  */
 
 /** What "Ask AI" on a report leads to. */
@@ -53,14 +52,6 @@ export async function askAboutReport(
   }
 }
 
-/**
- * Whether a report shows 'Ask AI': always in live builds once it is done (ready or failed); not while it
- * is still being written, when there is nothing to ask about yet. Demo builds unchanged: only rows with
- * a conversation of their own.
- */
-export const showsAskAI = (report: { status: string; conversation_id?: string }, demo = DEMO_MODE) =>
-  demo ? Boolean(report.conversation_id && report.conversation_id !== 'demo') : report.status !== 'generating'
-
 /** A report still being written or waiting for a slot, by id and/or by its run. */
 export interface LiveReport {
   id?: string
@@ -69,10 +60,17 @@ export interface LiveReport {
 
 /**
  * The reports of conversation `conversationId` still being written or waiting for a slot, as far as
- * this visit knows: report cards still running in its messages (when it was opened), and `generating`
- * rows of the Reports list that name it. Deleting the conversation stops and deletes these.
+ * this visit knows: its report cards being written (a run this page follows, or the report as last
+ * read), and `generating` rows of the Reports list that name it. Deleting the conversation leaves
+ * them going; the dialog says so.
  */
-export function liveReportsOf(conversationId: string, messages: readonly ChatMessage[], rows: readonly ReportRow[]): LiveReport[] {
+export function liveReportsOf(
+  conversationId: string,
+  messages: readonly ChatMessage[],
+  rows: readonly ReportRow[],
+  /** The status of a report as this visit last read it by id, if it did. */
+  statusOf?: (id: string) => string | undefined,
+): LiveReport[] {
   const found: LiveReport[] = []
   const add = (r: LiveReport) => {
     const known = found.find((f) => (r.id && f.id === r.id) || (r.runId && f.runId === r.runId))
@@ -81,7 +79,9 @@ export function liveReportsOf(conversationId: string, messages: readonly ChatMes
     known.runId ??= r.runId
   }
   for (const m of messages) {
-    if (m.role === 'report' && m.status === 'running' && !m.deleted && (m.reportId || m.runId)) add({ id: m.reportId, runId: m.runId })
+    if (m.role !== 'report' || m.deleted || !(m.reportId || m.runId)) continue
+    const status = (m.reportId ? statusOf?.(m.reportId) : undefined) ?? m.snapshot?.status
+    if (status === 'generating' || (status === undefined && m.status === 'running')) add({ id: m.reportId, runId: m.runId })
   }
   for (const row of rows) {
     if (row.kind !== 'daily' && row.status === 'generating' && row.conversation_id === conversationId) add({ id: row.id, runId: row.run_id })
@@ -97,30 +97,6 @@ export function cachedReportRows(client: QueryClient, owner: string): ReportRow[
     for (const row of data ?? []) if (!rows.has(row.id)) rows.set(row.id, row)
   }
   return [...rows.values()]
-}
-
-/**
- * After conversation `conversationId` was deleted: its reports that were still being written are gone
- * with it (the backend stopped and deleted them, charging nothing). They leave the Reports list at once
- * (no more polling for them), their detail is forgotten, and the list is read again from the server,
- * which settles it either way (an older backend that let them run on lists them again).
- * Returns the reports taken out.
- */
-export function dropConversationReports(client: QueryClient, owner: string, conversationId: string, messages: readonly ChatMessage[] = []): LiveReport[] {
-  if (!owner) return []
-  const live = liveReportsOf(conversationId, messages, cachedReportRows(client, owner))
-  const ids = new Set(live.flatMap((r) => (r.id ? [r.id] : [])))
-  const runs = new Set(live.flatMap((r) => (r.runId ? [r.runId] : [])))
-  const gone = (row: ReportRow) => row.kind !== 'daily' && row.status === 'generating' && (ids.has(row.id) || (row.run_id !== undefined && runs.has(row.run_id)) || row.conversation_id === conversationId)
-  // A list read still on its way would bring them back.
-  void client.cancelQueries({ queryKey: workspaceKeys.reportsAll(owner) })
-  client.setQueriesData<ReportRow[]>({ queryKey: workspaceKeys.reportsAll(owner) }, (rows) => (rows && rows.some(gone) ? rows.filter((row) => !gone(row)) : rows))
-  for (const id of ids) {
-    void client.cancelQueries({ queryKey: workspaceKeys.reportAnyLocale(owner, id) })
-    client.removeQueries({ queryKey: workspaceKeys.reportAnyLocale(owner, id) })
-  }
-  void client.invalidateQueries({ queryKey: workspaceKeys.reportsAll(owner) })
-  return live
 }
 
 /**

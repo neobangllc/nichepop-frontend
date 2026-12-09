@@ -5,12 +5,13 @@ import { ApiError } from "../lib/api";
 import type { ReportRow } from "../lib/api/report-list";
 import { newRun, type ChatMessage } from "../lib/data/chat";
 import { chatListKey } from "../lib/data/chat-list";
-import { askAboutReport, cachedReportRows, dropConversationReports, liveReportsOf, readLiveReports, refreshChatList, showsAskAI } from "../lib/data/ask-about-report";
+import { askAboutReport, cachedReportRows, liveReportsOf, readLiveReports, refreshChatList } from "../lib/data/ask-about-report";
 import { workspaceKeys } from "../lib/data/workspace-cache";
 import { getDictionary } from "../lib/i18n";
 
-// Owner's rule (2026-12-09): a report not done yet belongs to its conversation (they stop and are
-// deleted together); a done one stands alone. "Ask AI" on a report opens its conversation, or a new one.
+// Owner's skeleton (2026-12-09): a report stands on its own from "Generate" until it is deleted;
+// deleting its conversation never touches it. "Ask AI" on a report (when the backend's `actions` allow
+// it) opens its conversation, or a new one holding the report.
 
 const refusal = (status: number, data: unknown) => new ApiError("refused", status, status, data);
 
@@ -103,6 +104,22 @@ test("a conversation's live reports: running report cards and generating Reports
   assert.deepEqual(liveReportsOf("conv_3", [], rows), []);
 });
 
+test("a card counts as live by the report as last read (its snapshot, or the report read by id), not by a run this page followed", () => {
+  const snap = (status: string) => ({ id: "x", status, actions: [] });
+  const messages: ChatMessage[] = [
+    // Read with the conversation: being written (no run followed here).
+    { id: "m1", role: "report", kind: "product", subject: "a", reportId: "rpt_a", runId: "run_a", ...newRun(), status: "done", snapshot: { ...snap("generating"), id: "rpt_a" } },
+    // Snapshot says stopped.
+    { id: "m2", role: "report", kind: "market", subject: "b", reportId: "rpt_b", runId: "run_b", ...newRun(), status: "done", snapshot: { ...snap("canceled"), id: "rpt_b" } },
+    // Snapshot says generating, but the report read by id since says ready.
+    { id: "m3", role: "report", kind: "market", subject: "c", reportId: "rpt_c", runId: "run_c", ...newRun(), status: "done", snapshot: { ...snap("generating"), id: "rpt_c" } },
+    // A run followed here, its report read by id as stopped (stopped on the Reports page).
+    { id: "m4", role: "report", kind: "market", subject: "d", reportId: "rpt_d", runId: "run_d", ...newRun() },
+  ];
+  const read: Record<string, string> = { rpt_c: "ready", rpt_d: "canceled" };
+  assert.deepEqual(liveReportsOf("conv_1", messages, [], (id) => read[id]), [{ id: "rpt_a", runId: "run_a" }]);
+});
+
 test("a conversation's live reports are read afresh from the latest Reports page; an unreadable list says so", async () => {
   const found = await readLiveReports("conv_1", async () => [row({ id: "rpt_a", status: "generating", conversation_id: "conv_1" })]);
   assert.deepEqual(found?.map((r) => r.id), ["rpt_a"]);
@@ -117,44 +134,23 @@ test("a conversation's live reports are read afresh from the latest Reports page
   assert.ok(Date.now() - started < 1000);
 });
 
-test("deleting a conversation takes its generating reports out of every cached Reports list at once (no more polling), keeps ready and failed ones, and reads the list again", async () => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const owner = "user_1";
-  const rows = [
-    row({ id: "rpt_gen", status: "generating", conversation_id: "conv_1", run_id: "run_gen" }),
-    row({ id: "rpt_ready", status: "ready", conversation_id: "conv_1" }),
-    row({ id: "rpt_failed", status: "failed", conversation_id: "conv_1" }),
-    row({ id: "rpt_else", status: "generating", conversation_id: "conv_2" }),
-  ];
-  client.setQueryData(workspaceKeys.reports(owner, "zh"), rows);
-  client.setQueryData(workspaceKeys.reports(owner, "en"), rows);
-  client.setQueryData(workspaceKeys.report(owner, "rpt_gen", "zh"), { kind: "product" });
-  client.setQueryData(workspaceKeys.report(owner, "rpt_ready", "zh"), { kind: "product" });
-  // Another account's list is never touched.
-  client.setQueryData(workspaceKeys.reports("user_2", "zh"), rows);
-  const invalidated: unknown[] = [];
-  const original = client.invalidateQueries.bind(client);
-  client.invalidateQueries = ((filters?: Parameters<typeof original>[0]) => {
-    invalidated.push(filters?.queryKey);
-    return original(filters);
-  }) as typeof client.invalidateQueries;
-
-  // A card in the open conversation that the list does not have yet (started a moment ago) counts too.
-  const messages: ChatMessage[] = [{ id: "m1", role: "report", kind: "market", subject: "x", reportId: "rpt_card", runId: "run_card", ...newRun() }];
-  const dropped = dropConversationReports(client, owner, "conv_1", messages);
-  assert.deepEqual(dropped.map((r) => r.id).sort(), ["rpt_card", "rpt_gen"]);
-  for (const locale of ["zh", "en"]) {
-    assert.deepEqual(client.getQueryData<ReportRow[]>(workspaceKeys.reports(owner, locale))?.map((r) => r.id), ["rpt_ready", "rpt_failed", "rpt_else"]);
+test("deleting a conversation leaves its reports: no row is taken out of the Reports list, nothing is stopped, the dialog says they go on", async () => {
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
+  const store = read("components/workspace/chat-store.tsx");
+  const removeBlock = store.slice(store.indexOf("const removeConversation"), store.indexOf("const renameConversation"));
+  assert.doesNotMatch(removeBlock, /dropConversationReports|reportsAll|forgetReports|markReportsDeleted/);
+  assert.doesNotMatch(read("lib/data/ask-about-report.ts"), /dropConversationReports/);
+  const chatList = read("components/workspace/chat-list.tsx");
+  assert.match(chatList, /tw\.deleteKeepsReports\(pricing\?\.report_analysis\)/);
+  assert.doesNotMatch(chatList, /deleteStopsReports/);
+  for (const locale of ["zh", "en"] as const) {
+    const copy = getDictionary(locale).workspace.deleteKeepsReports;
+    assert.match(copy(20), locale === "zh" ? /^里面的报告会继续生成，完成后扣 20 点，可以在报告页停止。$/ : /20 points[\s\S]*Reports page/);
+    // Price not known: it still says it is charged, without a number.
+    assert.doesNotMatch(copy(undefined), /undefined|\d/);
   }
-  assert.equal(client.getQueryData(workspaceKeys.report(owner, "rpt_gen", "zh")), undefined);
-  assert.notEqual(client.getQueryData(workspaceKeys.report(owner, "rpt_ready", "zh")), undefined);
-  assert.equal(client.getQueryData<ReportRow[]>(workspaceKeys.reports("user_2", "zh"))?.length, 4);
-  assert.deepEqual(invalidated, [workspaceKeys.reportsAll(owner)]);
-  // Nothing more to take out the second time.
-  assert.deepEqual(dropConversationReports(client, owner, "conv_1"), []);
-  // Signed out: nothing happens.
-  assert.deepEqual(dropConversationReports(client, "", "conv_2"), []);
-  assert.equal(cachedReportRows(client, owner).length, 3);
 });
 
 test("Ask AI reads the chat list again before going there, waiting a few seconds at most", async () => {
@@ -170,14 +166,14 @@ test("Ask AI reads the chat list again before going there, waiting a few seconds
   assert.ok(Date.now() - started < 1000);
 });
 
-test("Ask AI shows on a report once it is done (ready or failed), not while it is being written; demo builds unchanged", () => {
-  assert.equal(showsAskAI({ status: "ready" }, false), true);
-  assert.equal(showsAskAI({ status: "ready", conversation_id: "conv_1" }, false), true);
-  assert.equal(showsAskAI({ status: "failed" }, false), true);
-  assert.equal(showsAskAI({ status: "generating", conversation_id: "conv_1" }, false), false);
-  // Demo: only a row with a conversation of its own, as before.
-  assert.equal(showsAskAI({ status: "ready", conversation_id: "demo" }, true), false);
-  assert.equal(showsAskAI({ status: "ready", conversation_id: "conv_1" }, true), true);
+test("Ask AI, Stop, Generate again and Delete show only from the backend's actions, on rows and on the detail page", async () => {
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const history = readFileSync(path.join(process.cwd(), "components/daily-reports/report-history.tsx"), "utf8");
+  for (const action of ["stop", "retry", "ask_ai", "delete"]) assert.equal(history.match(new RegExp(`allows\\(report, "${action}"\\)`, "g"))?.length, 2, action);
+  assert.doesNotMatch(history, /showsAskAI|canRetryReport|report\.status === "failed" &&/);
+  // Choosing rows to delete offers only what may be deleted.
+  assert.match(history, /r\.kind !== "daily" && allows\(r, "delete"\)/);
 });
 
 test("product names are not asked to start with a capital letter any more", () => {
@@ -197,9 +193,8 @@ test("the Reports page wires it up: Ask AI asks the backend and reads the chat l
   assert.match(history, /askAboutReport\(report, conversationForReport\)/);
   assert.match(history, /onAsk=\{\(\) => \{/);
   assert.match(history, /onClick=\{\(\) => void asker\.ask\(report, forgetGone\)\}/);
-  assert.equal(history.match(/showsAskAI\(report\)/g)?.length, 2);
-  // The detail page in demo builds keeps its button as before (to /ask when it has no real conversation): the demo check comes first.
-  assert.match(history, /\{DEMO_MODE \? \(\s*<Link href=\{demoChatOf\(report\)\}[\s\S]*?\) : !showsAskAI\(report\) \? null : \(/);
+  // The detail page in demo builds keeps its link (to /ask when it has no real conversation) when Ask AI is allowed.
+  assert.match(history, /\{canAsk &&\s*\(DEMO_MODE \? \(\s*<Link href=\{demoChatOf\(report\)\}/);
   assert.match(history, /t\.list\.openChatNotReady/);
   // The list is read (and waited for) before going, every time, not only for a new conversation.
   const ask = history.slice(history.indexOf("function useAskAboutReport"), history.indexOf("const CHAT_LIST_WAIT_MS"));
@@ -223,7 +218,7 @@ test("the delete dialog waits for its fresh check, and deleting always reads the
   // Ask AI: nothing is opened for an account that signed in meanwhile; not while retrying either.
   const history = read("components/daily-reports/report-history.tsx");
   assert.match(history, /readSession\(\)\?\.user\.id !== owner/);
-  assert.match(history, /disabled=\{asker\.asking !== null \|\| deleting \|\| retrying\}/);
+  assert.match(history, /disabled=\{asker\.asking !== null \|\| deleting \|\| acting\}/);
   assert.match(history, /askDisabled=\{asker\.asking !== null\}/);
 });
 
@@ -251,39 +246,41 @@ test("retried in place: its row and detail turn to being written at once (polled
   assert.equal(detail.oneOff.report, undefined);
   assert.deepEqual(Object.keys(JSON.parse(store.get(REPORT_DETAILS_CACHE_KEY)!).entries), ["rpt_other:zh"]);
 
-  // Being written again in conv_1: deleting conv_1 stops it (no charge) and takes the row out.
+  // Being written again in conv_1: the delete dialog of conv_1 says it goes on.
   assert.deepEqual(liveReportsOf("conv_1", [], cachedReportRows(client, owner)), [{ id: "rpt_f", runId: "run_new" }]);
-  assert.deepEqual(dropConversationReports(client, owner, "conv_1").map((r) => r.id), ["rpt_f"]);
 });
 
-test("both retry buttons go through /retry in live builds, retried rows stay in place, and its conversation is read again when opened", async () => {
+test("stop and generate again go through the same hook on rows, the detail page and the chat card; what the backend answers shows everywhere at once", async () => {
   const { readFileSync } = await import("node:fs");
   const path = await import("node:path");
   const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
   const history = read("components/daily-reports/report-history.tsx");
-  assert.equal(history.match(/retry: DEMO_MODE \? undefined : retryReport/g)?.length, 2);
-  assert.equal(history.match(/showRetried\(client, owner, created\)/g)?.length, 2);
-  assert.equal(history.match(/if \(report\.conversation_id\) reloadConversation\(report\.conversation_id\)/g)?.length, 2);
-  assert.equal(history.match(/problem\.code === "REPORT_NOT_FAILED"/g)?.length, 2);
+  const page = read("app/(workspace)/ask/page.tsx");
+  const hook = read("hooks/use-report-actions.ts");
+  assert.equal(history.match(/useReportActions\(/g)?.length, 2);
+  assert.equal(page.match(/useReportActions\(/g)?.length, 1);
+  assert.match(hook, /showReport\(client, owner, outcome\)/);
+  assert.match(hook, /errorCode\(failure\) === "REPORT_NOT_RUNNING"/);
+  assert.match(hook, /problem\.code === "REPORT_NOT_FAILED"/);
+  assert.match(hook, /retryInPlace\(/);
+  // Nothing creates a new report and deletes the old one any more.
+  for (const file of [history, page, hook]) assert.doesNotMatch(file, /retryFailedReport|createReport\(/);
   // Gone meanwhile: the row is forgotten, the detail page leaves (only while it is still open).
-  assert.equal(history.match(/if \(retriedReportGone\(error\)\)/g)?.length, 2);
   assert.match(history, /forgetGone\(mountedRef\.current\)/);
   assert.match(history, /setNotice\(\{ tone: "bad", text: t\.notFound \}\)/);
-  const store = read("components/workspace/chat-store.tsx");
-  assert.match(store, /\{ \.\.\.c, remote: true \}/);
 });
 
-test("a retried report that fails again shows the new run's failure (its reason is read by the new run id), and can be retried again in place", async () => {
+test("a retried report that fails again shows the new failure, still one row, and can be generated again when the backend says so", async () => {
   const { showRetried } = await import("../lib/data/report-retry");
-  const { canRetryReport } = await import("../lib/data/new-report");
+  const { allows } = await import("../lib/api/report-list");
   const client = new QueryClient();
   const owner = "user_1";
   const failed = row({ id: "rpt_f", status: "failed", run_id: "run_1", conversation_id: "conv_1", subject: "obsidian" });
   client.setQueryData(workspaceKeys.reports(owner, "zh"), [failed]);
   showRetried(client, owner, { ...failed, kind: "product", subject: "obsidian", status: "generating", run_id: "run_2" }, undefined);
   // The next poll says it failed again: the row is failed with the new run, still one row, retryable again.
-  client.setQueryData(workspaceKeys.reports(owner, "zh"), [{ ...failed, status: "failed", run_id: "run_2" }]);
+  client.setQueryData(workspaceKeys.reports(owner, "zh"), [{ ...failed, status: "failed", run_id: "run_2", failure_code: "TIMEOUT", actions: ["retry", "delete"] }]);
   const rows = client.getQueryData<ReportRow[]>(workspaceKeys.reports(owner, "zh"))!;
-  assert.deepEqual(rows.map((r) => [r.id, r.status, r.run_id]), [["rpt_f", "failed", "run_2"]]);
-  assert.equal(canRetryReport(rows[0]), true);
+  assert.deepEqual(rows.map((r) => [r.id, r.status, r.run_id, r.failure_code]), [["rpt_f", "failed", "run_2", "TIMEOUT"]]);
+  assert.equal(allows(rows[0], "retry"), true);
 });

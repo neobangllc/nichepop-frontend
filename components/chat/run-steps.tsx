@@ -244,7 +244,11 @@ export function StopButton({ onStop, disabled }: { onStop: () => void; disabled?
  * A report while it runs: the calls the backend made so far and the points they spent. With a flat
  * `price` nothing is spent until it is delivered: the card says so instead of counting up to a cap.
  */
-export function RunCard({ message, title, cap, price, onStop }: { message: Extract<RunMessage, { role: "report" }>; title: string; cap: number | null; price?: number; onStop: () => void }) {
+/**
+ * A report being written: its lookups as they happen (while this page follows its run) or where it
+ * waits. `onStop`: the backend lets it be stopped now (`stop` of its actions); without it no Stop.
+ */
+export function RunCard({ message, title, cap, price, onStop, stopping = false }: { message: Extract<RunMessage, { role: "report" }>; title: string; cap: number | null; price?: number; onStop?: () => void; stopping?: boolean }) {
   const t = useT().ask
   const flat = price !== undefined
   return (
@@ -253,7 +257,7 @@ export function RunCard({ message, title, cap, price, onStop }: { message: Extra
         <p className="min-w-0 text-sm font-semibold text-foreground">
           {title} · <span className="break-words text-primary">{message.subject}</span>
         </p>
-        <StopButton onStop={onStop} disabled={!message.runId} />
+        {onStop && <StopButton onStop={onStop} disabled={stopping} />}
       </div>
       <div className="mt-4 space-y-3">
         {message.steps.length > 0 ? <RunSteps steps={message.steps} status={message.status} flat={flat} /> : <RunWaiting position={message.queuePosition} />}

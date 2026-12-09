@@ -10,8 +10,8 @@ import {
   type DailyReport,
   type ItemState,
 } from "@/lib/api/daily-reports"
-import { getAnyReport, listAllReports, type AnyReport, type ReportRow } from "@/lib/api/report-list"
-import { laterPagesAfter, mergePages } from "@/lib/data/report-pages"
+import { getAnyReport, listAllReports, type AnyReport, type OneOffReport, type ReportRow } from "@/lib/api/report-list"
+import { laterPagesAfter, mergePages, withReads } from "@/lib/data/report-pages"
 import { readSession } from "@/lib/auth"
 import {
   browserStorage,
@@ -236,11 +236,16 @@ export function useReportHistory() {
   const all = useMemo(() => mergePages(first.data, later), [first.data, later])
   const reports = useMemo(() => all.filter((r) => r.kind !== "daily" && !removed.has(r.id)), [all, removed])
   const exhausted = doneFor === keyText || (first.data !== null && first.data.length < HISTORY_PAGE)
-  // One deleted while it was being written is not waited for any more. A later page's row being written
-  // (retried there) is polled too: the first page is read again, and it moves up onto it.
+  // One deleted while it was being written is not waited for any more.
   const generatingIds = reports.filter((r) => r.status === "generating").map((r) => r.id)
-  // Asked again quietly while one is being written: a failed read keeps the list shown.
-  usePoll(generatingIds.length > 0, first.refresh, GENERATING_POLL_MS)
+  // The first page is asked again quietly while one of its rows is being written (a failed read keeps
+  // the list shown). A later page's row being written (generated again there: it keeps its place, or
+  // one that was being written when it was loaded) never comes back to the first page, so it is read by
+  // id instead and changed where it is. Each poll stops once none of its rows is being written.
+  const onFirst = useMemo(() => new Set((first.data ?? NO_ROWS).map((r) => r.id)), [first.data])
+  const firstGenerating = generatingIds.some((id) => onFirst.has(id))
+  const laterGenerating = generatingIds.filter((id) => !onFirst.has(id)).join(",")
+  usePoll(firstGenerating, first.refresh, GENERATING_POLL_MS)
   useBalanceAfter(generatingIds)
   const [loadingMore, setLoadingMore] = useState(false)
   const [moreError, setMoreError] = useState<unknown>(null)
@@ -272,6 +277,19 @@ export function useReportHistory() {
     },
     [all, client, owner, userId],
   )
+
+  const readLater = useCallback(async () => {
+    const ids = laterGenerating ? laterGenerating.split(",") : []
+    const key = moreKey
+    const results = await Promise.all(ids.map((id) => getAnyReport(id, locale).then((read) => ({ id, read }), () => ({ id, read: undefined }))))
+    const reads = new Map<string, OneOffReport>()
+    for (const { id, read } of results) if (read && read.kind !== "daily" && !isReportDeleted(owner, id)) reads.set(id, read.oneOff)
+    client.setQueryData<ReportRow[]>(key, (rows) => withReads(rows ?? NO_ROWS, reads))
+    // Gone on the server (404): off every page.
+    const gone = results.filter((r) => r.read === null).map((r) => r.id)
+    if (gone.length > 0) forget(gone)
+  }, [laterGenerating, moreKey, locale, client, owner, forget])
+  usePoll(laterGenerating.length > 0, readLater, GENERATING_POLL_MS)
 
   return { ...first, reports, exhausted, loadMore, loadingMore, moreError, forget }
 }

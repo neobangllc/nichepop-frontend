@@ -1,4 +1,5 @@
 import type { Message, MonitorOffer, ReportOffer, Run, RunEvent, SavedReplyPayload } from '../api/agent'
+import type { ReportSnapshot } from '../api/report-list'
 import type { Locale } from '../i18n'
 import { demoAnswer, demoReplySteps } from './ask-demo-answers'
 import { demoScheduleOffer } from './ask-demo-schedule'
@@ -95,12 +96,20 @@ export type ChatMessage =
    * The analyst suggests a report and what it costs; `kind` is the one picked. It follows the reply when
    * the question was about a product or a market, or stands alone when the reader asked for the report.
    */
-  | { id: string; role: 'ai'; type: 'offer'; offer: ReportOffer; kind: ReportKind }
   /**
-   * A report the run writes. `deleted`: the report was deleted (on the Reports page, or its body reads
-   * 404): the card says so instead of showing it or still being written.
+   * `reportId`: the report generated from this offer, as the backend says when the conversation is read
+   * (or as this visit started it); while there is one the offer cannot be taken again. `starting`: the
+   * reader just took it and the backend has not named the report yet.
    */
-  | ({ id: string; role: 'report'; kind: ReportKind; subject: string; reportId?: string; report?: RadarReport; deleted?: boolean } & RunState)
+  | { id: string; role: 'ai'; type: 'offer'; offer: ReportOffer; kind: ReportKind; reportId?: string; starting?: boolean }
+  /**
+   * A report card: a window on one report (owner's skeleton, 2026-12-09). It knows which report it
+   * shows (`reportId`) and shows the report as the backend has it: `snapshot` read with the
+   * conversation, then the report itself (lib/data/report-card.ts). Its own RunState is only the run
+   * this page is following, for the lookups as they happen; it never decides the report's state.
+   * `deleted`: the report was deleted (`report: null`, or deleted on the Reports page).
+   */
+  | ({ id: string; role: 'report'; kind: ReportKind; subject: string; reportId?: string; report?: RadarReport; snapshot?: ReportSnapshot; deleted?: boolean; /** The offer it was started from in this visit. */ offerId?: string } & RunState)
   /**
    * The analyst suggests a monitor (backend #46, frontend #45): under the reply when the question was
    * about what is new on something, or alone when the reader asked for something on a schedule.
@@ -123,6 +132,28 @@ export interface Conversation {
 }
 
 const done = (points = 0): RunState => ({ status: 'done', steps: [], notices: [], points, refunded: 0 })
+const idOf = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
+
+/**
+ * A report snapshot as the backend sent it (`report` of a report message), or undefined when it sent
+ * none or one the page cannot read (an id other than the card's own, no status).
+ */
+export function readSnapshot(value: unknown, reportId: string): ReportSnapshot | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const raw = value as Record<string, unknown>
+  if (typeof raw.status !== 'string' || !raw.status) return undefined
+  if (raw.id !== undefined && raw.id !== reportId) return undefined
+  return {
+    id: reportId,
+    status: raw.status,
+    ...(typeof raw.kind === 'string' ? { kind: raw.kind } : {}),
+    ...(typeof raw.subject === 'string' ? { subject: raw.subject } : {}),
+    ...(queuePlace(raw.queue_position) ? { queue_position: queuePlace(raw.queue_position) } : {}),
+    actions: Array.isArray(raw.actions) ? raw.actions.filter((a): a is string => typeof a === 'string') : [],
+    ...(typeof raw.failure_code === 'string' && raw.failure_code ? { failure_code: raw.failure_code } : {}),
+    ...(typeof raw.headline === 'string' && raw.headline ? { headline: raw.headline } : {}),
+  }
+}
 const payloadOf = (message: Message) => (message.payload && typeof message.payload === 'object' ? (message.payload as Record<string, unknown>) : {})
 const isKind = (value: unknown): value is ReportKind => value === 'keyword' || value === 'idea' || value === 'product' || value === 'market'
 
@@ -139,13 +170,27 @@ export function messagesFromServer(messages: Message[]): ChatMessage[] {
     if (message.type === 'report_request') continue
     if (message.type === 'report_offer' && isKind(payload.kind)) {
       const offer = payload as unknown as ReportOffer
-      out.push({ id: message.id, role: 'ai', type: 'offer', offer: { ...offer, kinds: offer.kinds ?? [] }, kind: offeredKind(offer.kind) })
+      const taken = idOf(message.report_id) ?? idOf(payload.report_id)
+      out.push({ id: message.id, role: 'ai', type: 'offer', offer: { ...offer, kinds: offer.kinds ?? [] }, kind: offeredKind(offer.kind), ...(taken ? { reportId: taken } : {}) })
     } else if (message.type === 'monitor_offer') {
       const offer = readMonitorOffer(payload)
       const at = Date.parse(message.created_at)
       if (offer) out.push({ id: message.id, role: 'ai', type: 'monitor_offer', offer, ...(Number.isFinite(at) ? { at } : {}) })
     } else if (message.type === 'report' && isKind(payload.kind) && typeof payload.report_id === 'string') {
-      out.push({ id: message.id, role: 'report', kind: payload.kind, subject: String(payload.subject ?? message.content), reportId: payload.report_id, runId: message.run_id, ...done() })
+      // The report as it is now: on the message (or, leniently, in its payload); null once deleted.
+      const raw = 'report' in message ? message.report : payload.report
+      const snapshot = readSnapshot(raw, payload.report_id)
+      out.push({
+        id: message.id,
+        role: 'report',
+        kind: payload.kind,
+        subject: String(payload.subject ?? message.content),
+        reportId: payload.report_id,
+        runId: message.run_id,
+        ...done(),
+        ...(snapshot ? { snapshot } : {}),
+        ...(raw === null ? { deleted: true } : {}),
+      })
     } else if (message.type === 'report_followup') {
       const report = [...out].reverse().find((m) => m.role === 'report')
       const followUps = Array.isArray(payload.follow_ups) ? payload.follow_ups.map(String) : message.content.split('\n').filter(Boolean)
@@ -229,6 +274,10 @@ export function activeRunMessage(run: Run | null | undefined, saved: Message[] =
   // The conversation and its messages are read side by side: a run that ended in between has its
   // reply (or report, or offer) saved already, and is not shown a second time.
   if (saved.some((message) => message.run_id === run.id && message.role !== 'user')) return null
+  // A report has its card from the moment it starts (owner's skeleton, 2026-12-09), and keeps it when it
+  // is generated again (a new run): the card shows it, no second one.
+  const writes = (message: Message) => (run.report_id ? payloadOf(message).report_id === run.report_id : message.report?.status === 'generating')
+  if (run.purpose === 'report' && saved.some((message) => message.type === 'report' && writes(message))) return null
   const id = `run-${run.id}`
   // Waiting for a slot (backend #156): shown as queued at once, before its events are read again.
   const queuePosition = run.status === 'queued' ? queuePlace(run.queue_position) : undefined
@@ -368,6 +417,9 @@ function leftQueue<T extends RunMessage>(message: T): T {
 const hasStarted = (message: RunMessage) => Boolean(message.started) || message.steps.length > 0 || message.points > 0 || (message.role === 'ai' && message.type === 'text' && message.text !== '')
 
 function foldRun(message: RunMessage, event: RunEvent): RunMessage {
+  // A report's run names its report (from run.created on): the card can stop it and show it from then on.
+  const reportId = message.role === 'report' && !message.reportId ? idOf((event.data as { report_id?: unknown } | undefined)?.report_id) : undefined
+  if (reportId && message.role === 'report') message = { ...message, reportId }
   switch (event.type) {
     case 'run.created':
       return { ...message, runId: event.data.run_id || message.runId }
@@ -483,17 +535,46 @@ export function applyRunEvent(messages: ChatMessage[], messageId: string, event:
     return [...messages.slice(0, index + 1), followUp, ...messages.slice(index + 1)]
   }
   const next = foldRun(message, event)
-  return next === message ? messages : messages.map((m, i) => (i === index ? next : m))
+  return next === message ? messages : withOffer(messages.map((m, i) => (i === index ? next : m)), next)
+}
+
+/**
+ * A report start that ended without a report id for a reason that is not a refusal (the stream was
+ * lost, the network or the service failed): the backend may have made the report all the same. The
+ * card says so and reads the conversation again; it never starts a second one on its own.
+ */
+export const LOST_START_CODES: readonly string[] = ['STREAM_LOST', 'OFFLINE', 'generic']
+export const startMayHaveHappened = (error: RunError | undefined, runId?: string) =>
+  // The backend made the run (run.created came): the report exists even if no event named it yet.
+  Boolean(runId) || !error || LOST_START_CODES.includes(error.code)
+
+/**
+ * The offer a report card was started from in this visit (`offerId`), kept in step with it: it names
+ * the report once the run does, and can be taken again when the start was refused before any report
+ * was made (no points, busy).
+ */
+function withOffer(messages: ChatMessage[], card: ChatMessage): ChatMessage[] {
+  if (card.role !== 'report' || !card.offerId) return messages
+  return messages.map((m) => {
+    if (m.id !== card.offerId || m.role !== 'ai' || m.type !== 'offer') return m
+    if (card.reportId) return m.reportId === card.reportId && !m.starting ? m : { ...m, reportId: card.reportId, starting: false }
+    // Refused: the offer can be taken again. Lost: it waits until the conversation is read again (its
+    // report_id then says whether the report was made).
+    if (card.status !== 'running' && m.starting && !(card.status === 'failed' && startMayHaveHappened(card.error, card.runId))) return { ...m, starting: false }
+    return m
+  })
 }
 
 /** Ends a run that never got going: refused (not enough points, busy) or its stream was lost. */
 export function failRun(messages: ChatMessage[], messageId: string, error: RunError): ChatMessage[] {
   // A lookup still going when the stream was lost is not left spinning: it ended without data.
-  return messages.map((m) =>
+  const next = messages.map((m) =>
     m.id === messageId && isRunMessage(m) && m.status === 'running'
-      ? { ...leftQueue(m), status: 'failed', error, steps: m.steps.map((step) => (step.status === 'running' ? { ...step, status: 'skipped' as const } : step)) }
+      ? { ...leftQueue(m), status: 'failed' as const, error, steps: m.steps.map((step) => (step.status === 'running' ? { ...step, status: 'skipped' as const } : step)) }
       : m,
   )
+  const card = next.find((m) => m.id === messageId)
+  return card ? withOffer(next, card) : next
 }
 
 /* ---------- Demo conversations ---------- */
@@ -593,6 +674,12 @@ export function markReportsDeleted(messages: ChatMessage[], reports: readonly { 
   const ids = new Set(reports.map((r) => r.id))
   const runs = new Set(reports.flatMap((r) => (r.runId ? [r.runId] : [])))
   const hit = (m: ChatMessage) => m.role === 'report' && !m.deleted && ((m.reportId !== undefined && ids.has(m.reportId)) || (m.runId !== undefined && runs.has(m.runId)))
-  if (!messages.some(hit)) return messages
-  return messages.map((m) => (m.role === 'report' && hit(m) ? { ...m, deleted: true, status: m.status === 'running' ? 'canceled' : m.status, queuePosition: undefined } : m))
+  // An offer whose report was deleted can be taken again, as the backend says once it is read again.
+  const offerHit = (m: ChatMessage) => m.role === 'ai' && m.type === 'offer' && m.reportId !== undefined && ids.has(m.reportId)
+  if (!messages.some((m) => hit(m) || offerHit(m))) return messages
+  return messages.map((m) => {
+    if (m.role === 'report' && hit(m)) return { ...m, deleted: true, status: m.status === 'running' ? 'canceled' : m.status, queuePosition: undefined }
+    if (m.role === 'ai' && m.type === 'offer' && offerHit(m)) return { ...m, reportId: undefined }
+    return m
+  })
 }

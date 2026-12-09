@@ -209,27 +209,27 @@ test("DELETE /reports/:id is called for each report", async () => {
   assert.equal(calls[0].init?.method, "DELETE");
 });
 
-test("why a report failed is read from its run's events, once", async () => {
+test("why a report failed and what may be done with it come from the report itself (failure_code, actions): no run events are read", async () => {
   const { list } = load();
-  let reads = 0;
-  globalThis.fetch = (async (url: string) => {
-    reads++;
-    assert.equal(String(url), "https://api.example.com/api/v1/agent/platform/runs/run_7/events");
-    const body = `id: 1\nevent: run.started\ndata: {}\n\nid: 2\nevent: run.failed\ndata: {"code":"TIMEOUT","credits_refunded":0}\n\n`;
-    return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
-  }) as typeof fetch;
-  assert.deepEqual(await list.reportFailure("run_7"), { code: "TIMEOUT", refunded: 0 });
-  assert.deepEqual(await list.reportFailure("run_7"), { code: "TIMEOUT", refunded: 0 });
-  assert.equal(reads, 1);
-});
-
-test("a report that timed out before it ever started waited too long in the queue (backend #156)", async () => {
-  const { list } = load();
-  globalThis.fetch = (async () => {
-    const body = `id: 1\nevent: run.created\ndata: {"run_id":"run_8"}\n\nid: 2\nevent: run.queued\ndata: {"run_id":"run_8","position":2}\n\nid: 3\nevent: run.failed\ndata: {"code":"TIMEOUT","credits_refunded":0}\n\n`;
-    return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
-  }) as typeof fetch;
-  assert.deepEqual(await list.reportFailure("run_8"), { code: "QUEUE_TIMEOUT", refunded: 0 });
+  const calls = respond(200, {
+    reports: [
+      { id: "rpt_f", kind: "product", status: "failed", failure_code: "QUEUE_TIMEOUT", actions: ["retry", "delete", "bogus"], created_at: "2026-12-07T00:00:00Z", subject: "raycast.com", run_id: "run_7" },
+      { id: "rpt_s", kind: "market", status: "canceled", actions: ["retry", "delete"], created_at: "2026-12-06T00:00:00Z", subject: "AI video" },
+      { id: "rpt_old", kind: "market", status: "failed", created_at: "2026-12-05T00:00:00Z", subject: "AI video" },
+    ],
+  });
+  const rows = await list.listAllReports();
+  assert.equal(calls.length, 1);
+  assert.equal(list.failureCode(rows[0]), "QUEUE_TIMEOUT");
+  // Only the actions the page knows; none when the backend sent none (old data is not guessed at).
+  assert.deepEqual(list.reportActions(rows[0]), ["retry", "delete"]);
+  assert.equal(list.allows(rows[1], "retry"), true);
+  assert.equal(list.allows(rows[1], "stop"), false);
+  assert.deepEqual(list.reportActions(rows[2]), []);
+  assert.equal(list.failureCode(rows[2]), "generic");
+  // A code only means something on a failed report.
+  assert.equal(list.failureCode({ status: "canceled", failure_code: "TIMEOUT" }), "generic");
+  assert.equal("reportFailure" in list, false);
 });
 
 test("the list and the detail keep a queued report's place", async () => {
@@ -263,11 +263,14 @@ test("demo: a new report is listed as generating at once, the same request id ma
   }
 });
 
-test("demo: the failed example says why", async () => {
+test("demo: the failed example says why, and every demo row carries what may be done with it", async () => {
   const { list } = load({ demo: true });
-  const failed = (await list.listAllReports({}, "en")).find((r) => r.status === "failed");
-  assert.ok(failed?.run_id);
-  assert.equal((await list.reportFailure(failed.run_id))?.code, "TIMEOUT");
+  const rows = await list.listAllReports({}, "en");
+  const failed = rows.find((r) => r.status === "failed");
+  assert.equal(failed && list.failureCode(failed), "TIMEOUT");
+  assert.deepEqual(list.reportActions(failed), ["retry", "delete"]);
+  assert.deepEqual(list.reportActions(rows.find((r) => r.status === "generating")), ["stop", "delete"]);
+  assert.deepEqual(list.reportActions(rows.find((r) => r.status === "ready")), ["delete", "ask_ai"]);
 });
 
 test("a request cut off by the page going away is kept for the next visit; one the reader saw end is not", () => {
@@ -308,233 +311,101 @@ test("the report a request made is found in the list by kind and subject, made s
   assert.equal(helpers.listedSince(rows, { kind: "market", subject: "AI video" }, sentAt), false);
 });
 
-test("only product and market reports with a valid subject can be retried directly", () => {
-  const { helpers } = load();
-  assert.equal(helpers.canRetryReport({ kind: "product", subject: "raycast.com" }), true);
-  assert.equal(helpers.canRetryReport({ kind: "market", subject: "AI video" }), true);
-  assert.equal(helpers.canRetryReport({ kind: "keyword", subject: "ai notes" }), false);
-  assert.equal(helpers.canRetryReport({ kind: "idea", subject: "receipt scanner" }), false);
-  assert.equal(helpers.canRetryReport({ kind: "daily", subject: "2026-12-01" }), false);
-  assert.equal(helpers.canRetryReport({ kind: "product", subject: "   " }), false);
-  assert.equal(helpers.canRetryReport({ kind: "product", subject: "a".repeat(201) }), false);
-  assert.equal(helpers.canRetryReport({ kind: "product" }), false);
-});
+/* ---------- Generating a failed or stopped report again, in place: POST /reports/:id/retry ---------- */
 
-test("retrying a failed report creates the new one, then silently deletes the old one without blocking", async () => {
-  const { helpers } = load();
-  const order: string[] = [];
-  const created = await helpers.retryFailedReport(
-    "rpt_old",
-    { kind: "product", subject: "raycast.com", request_id: "req-retry-1", locale: "zh" },
-    {
-      create: async (req) => {
-        order.push(`create:${req.kind}:${req.subject}:${req.request_id}:${req.locale}`);
-        return { id: "rpt_new", status: "generating" };
-      },
-      remove: async (id) => {
-        order.push(`delete:${id}`);
-      },
-    },
-  );
-  assert.deepEqual(created, { id: "rpt_new", status: "generating" });
-  assert.deepEqual(order, ["create:product:raycast.com:req-retry-1:zh", "delete:rpt_old"]);
-});
-
-test("silent delete failure or hang never blocks returning the new report", async () => {
-  const { helpers } = load();
-  // Async rejection on delete.
-  const first = await helpers.retryFailedReport(
-    "rpt_old_1",
-    { kind: "market", subject: "AI video", request_id: "req-1" },
-    {
-      create: async () => ({ id: "rpt_new_1" }),
-      remove: async () => {
-        throw new Error("delete failed");
-      },
-    },
-  );
-  assert.equal(first.id, "rpt_new_1");
-
-  // Synchronous throw on delete.
-  const second = await helpers.retryFailedReport(
-    "rpt_old_2",
-    { kind: "market", subject: "AI video", request_id: "req-2" },
-    {
-      create: async () => ({ id: "rpt_new_2" }),
-      remove: () => {
-        throw new Error("sync delete error");
-      },
-    },
-  );
-  assert.equal(second.id, "rpt_new_2");
-
-  // Hanging delete never delays resolving.
-  const third = await helpers.retryFailedReport(
-    "rpt_old_3",
-    { kind: "market", subject: "AI video", request_id: "req-3" },
-    {
-      create: async () => ({ id: "rpt_new_3" }),
-      remove: () => new Promise<void>(() => undefined),
-    },
-  );
-  assert.equal(third.id, "rpt_new_3");
-});
-
-test("when retrying fails (credits, quota, network, timeout), the old failed report is NOT deleted", async () => {
-  const { helpers, api } = load();
-  const deleted: string[] = [];
-  const remove = async (id: string) => {
-    deleted.push(id);
-  };
-  const errors = [
-    new api.ApiError("credits", 402, 402, { code: "INSUFFICIENT_CREDITS", need: 20, balance: 5 }),
-    new api.ApiError("quota", 429, 429, { code: "QUOTA_EXCEEDED" }),
-    new api.ApiError("busy", 409, 409, { code: "BUSY", conversation_id: "conv_1" }),
-    new Error("network down"),
-  ];
-  for (const err of errors) {
-    await assert.rejects(
-      helpers.retryFailedReport(
-        "rpt_old",
-        { kind: "product", subject: "raycast.com", request_id: "req-fail" },
-        { create: async () => { throw err; }, remove },
-      ),
-    );
-  }
-  await assert.rejects(
-    helpers.retryFailedReport(
-      "rpt_old",
-      { kind: "product", subject: "raycast.com", request_id: "req-timeout" },
-      { create: () => new Promise<never>(() => undefined), remove, timeoutMs: 15 },
-    ),
-    (error) => error instanceof helpers.NewReportTimeout,
-  );
-  assert.deepEqual(deleted, []);
-});
-
-test("retrying never deletes if the returned report has the same id as the old one", async () => {
-  const { helpers } = load();
-  const deleted: string[] = [];
-  const created = await helpers.retryFailedReport(
-    "rpt_same",
-    { kind: "product", subject: "raycast.com", request_id: "req-same" },
-    {
-      create: async () => ({ id: "rpt_same" }),
-      remove: async (id) => {
-        deleted.push(id);
-      },
-    },
-  );
-  assert.equal(created.id, "rpt_same");
-  assert.deepEqual(deleted, []);
-});
-
-test("demo: retrying the failed report creates a generating report and silently removes the old failed one", async () => {
-  const { list, helpers } = load({ demo: true });
-  const failed = (await list.listAllReports({}, "zh")).find((r) => r.status === "failed");
-  assert.ok(failed && helpers.canRetryReport(failed));
-  const created = await helpers.retryFailedReport(
-    failed.id,
-    { kind: failed.kind, subject: failed.subject.trim(), request_id: "demo-retry-1", locale: "zh" },
-    { create: list.createReport, remove: list.deleteReport },
-  );
-  assert.notEqual(created.id, failed.id);
-  assert.equal(created.status, "generating");
-  // Let microtask settle for demo deleteReport.
-  await Promise.resolve();
-  assert.equal(await list.getAnyReport(failed.id, "zh"), null);
-  const rows = await list.listAllReports({}, "zh");
-  assert.equal(rows.some((r) => r.id === failed.id), false);
-  assert.equal(rows.some((r) => r.id === created.id), true);
-});
-
-/* ---------- Retrying a failed report in place: POST /reports/:id/retry (2026-12-09) ---------- */
-
-test("retry in place: POST /reports/:id/retry with the request id; the same report comes back being written, nothing is created or deleted", async () => {
+test("retry in place: POST /reports/:id/retry with the request id; the same report comes back being written", async () => {
   const { list, helpers } = load();
-  const calls = respond(202, { id: "rpt_failed", kind: "product", subject: "obsidian", status: "generating", run_id: "run_new", conversation_id: "conv_1", created_at: "2026-12-01T00:00:00Z" });
-  const touched: string[] = [];
-  const retried = await helpers.retryFailedReport(
-    "rpt_failed",
-    { kind: "product", subject: "obsidian", request_id: "req-1" },
-    { retry: list.retryReport, create: async () => { touched.push("create"); return { id: "x" } as never; }, remove: async () => { touched.push("remove"); } },
-  );
+  const calls = respond(202, { id: "rpt_failed", kind: "product", subject: "obsidian", status: "generating", actions: ["stop", "delete"], run_id: "run_new", conversation_id: "conv_1", created_at: "2026-12-01T00:00:00Z" });
+  const retried = await helpers.retryInPlace("rpt_failed", "req-1", (id, request) => list.retryReport(id, request));
   assert.equal(retried.id, "rpt_failed");
   assert.equal(retried.status, "generating");
   assert.equal(retried.run_id, "run_new");
-  assert.deepEqual(touched, []);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, "https://api.example.com/api/v1/reports/rpt_failed/retry");
   assert.equal(calls[0].init?.method, "POST");
   assert.deepEqual(JSON.parse(String(calls[0].init?.body)), { request_id: "req-1" });
 });
 
-test("retry in place: clicked twice (same request id), one run: the backend answers the same report both times", async () => {
-  const { helpers } = load();
-  const runs = new Map<string, { id: string; run_id: string }>();
-  const retry = async (id: string, requestId: string) => {
-    if (!runs.has(id)) runs.set(id, { id, run_id: `run_${requestId}` });
-    return runs.get(id)!;
-  };
-  const deps = { retry, create: async () => { throw new Error("never"); }, remove: async () => undefined };
-  const request = { kind: "product" as const, subject: "obsidian", request_id: "req-same" };
-  const [a, b] = await Promise.all([helpers.retryFailedReport("rpt_f", request, deps), helpers.retryFailedReport("rpt_f", request, deps)]);
-  assert.deepEqual(a, b);
-  assert.equal(runs.size, 1);
-});
-
-test("retry in place refused (402 not enough points, 409 not failed, 409 busy, another error, timeout): nothing else is tried, the failed report stays", async () => {
-  const { helpers, api } = load();
-  const touched: string[] = [];
-  const deps = (error: unknown) => ({
-    retry: async () => { throw error; },
-    create: async () => { touched.push("create"); return { id: "x" }; },
-    remove: async () => { touched.push("remove"); },
-  });
-  const credits = new api.ApiError("credits", 402, 402, { code: "INSUFFICIENT_CREDITS", need: 20, balance: 5 });
-  await assert.rejects(helpers.retryFailedReport("rpt_f", { kind: "product", subject: "x", request_id: "r" }, deps(credits)), (e) => {
-    assert.deepEqual(helpers.newReportError(e), { code: "INSUFFICIENT_CREDITS", need: 20, balance: 5 });
-    return true;
-  });
-  const notFailed = new api.ApiError("conflict", 409, 409, { code: "REPORT_NOT_FAILED" });
-  await assert.rejects(helpers.retryFailedReport("rpt_f", { kind: "product", subject: "x", request_id: "r" }, deps(notFailed)), (e) => {
-    assert.deepEqual(helpers.newReportError(e), { code: "REPORT_NOT_FAILED" });
-    return true;
-  });
-  // A 404 the backend wrote (no such report of this reader's) is not an older backend: no fallback.
-  for (const error of [new api.ApiError("busy", 409, 409, { code: "BUSY" }), new api.ApiError("not found", 404, 404, null), new Error("offline")]) {
-    await assert.rejects(helpers.retryFailedReport("rpt_f", { kind: "product", subject: "x", request_id: "r" }, deps(error)));
+test("retry in place refused (402, 409 not failed, 409 busy, a bare 404, another error, timeout): it rejects and nothing else is made or deleted", async () => {
+  const { list, helpers, api } = load();
+  // Every refusal, an old router's bare 404 included, is one call to /retry and nothing more.
+  const errors = [
+    new api.ApiError("credits", 402, 402, { code: "INSUFFICIENT_CREDITS", need: 20, balance: 5 }),
+    new api.ApiError("conflict", 409, 409, { code: "REPORT_NOT_FAILED" }),
+    new api.ApiError("busy", 409, 409, { code: "BUSY" }),
+    new api.ApiError("http 404", 404, 404, undefined),
+    new Error("offline"),
+  ];
+  for (const error of errors) {
+    let calls = 0;
+    await assert.rejects(helpers.retryInPlace("rpt_f", "r", async () => { calls++; throw error; }), (e) => e === error);
+    assert.equal(calls, 1);
   }
-  await assert.rejects(
-    helpers.retryFailedReport("rpt_f", { kind: "product", subject: "x", request_id: "r" }, { retry: () => new Promise<never>(() => undefined), create: async () => ({ id: "x" }), remove: async () => undefined, timeoutMs: 15 }),
-    (e) => e instanceof helpers.NewReportTimeout,
-  );
-  assert.deepEqual(touched, []);
-  // The copy for "not failed any more" exists in both languages (it is not shown, but typed).
-  const { getDictionary } = require("../lib/i18n") as typeof import("../lib/i18n");
-  for (const locale of ["zh", "en"] as const) assert.equal(typeof getDictionary(locale).dailyReports.create.errors.REPORT_NOT_FAILED, "string");
+  const calls: Call[] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    calls.push({ url: String(url), init });
+    return new Response("404 page not found", { status: 404, headers: { "content-type": "text/plain" } });
+  }) as typeof fetch;
+  await assert.rejects(helpers.retryInPlace("rpt_old", "r", (id, request) => list.retryReport(id, request)));
+  assert.deepEqual(calls.map((c) => `${c.init?.method} ${c.url}`), ["POST https://api.example.com/api/v1/reports/rpt_old/retry"]);
+  await assert.rejects(helpers.retryInPlace("rpt_f", "r", () => new Promise<never>(() => undefined), 15), (e) => e instanceof helpers.NewReportTimeout);
+  assert.deepEqual(helpers.newReportError(errors[0]), { code: "INSUFFICIENT_CREDITS", need: 20, balance: 5 });
+  assert.deepEqual(helpers.newReportError(errors[1]), { code: "REPORT_NOT_FAILED" });
+  assert.equal("retryFailedReport" in helpers, false);
+  assert.equal("canRetryReport" in helpers, false);
 });
 
-test("an older backend without /retry (a bare router 404): a new report is made and the failed one deleted, as before", async () => {
-  const { list, helpers } = load();
-  const order: string[] = [];
-  globalThis.fetch = (async () => new Response("404 page not found", { status: 404, headers: { "content-type": "text/plain" } })) as typeof fetch;
-  const created = await helpers.retryFailedReport(
-    "rpt_old",
-    { kind: "market", subject: "AI video", request_id: "req-old" },
-    {
-      retry: list.retryReport,
-      create: async (req) => { order.push(`create:${req.request_id}`); return { id: "rpt_new" } as never; },
-      remove: async (id) => { order.push(`delete:${id}`); },
-    },
-  );
-  assert.equal(created.id, "rpt_new");
-  assert.deepEqual(order, ["create:req-old", "delete:rpt_old"]);
-});
-
-test("a retry refused with the backend's own 404 means the report is gone; an older backend's bare 404 does not", async () => {
+test("a retry or a stop refused with 404 means the report is gone", () => {
   const { helpers, api } = load();
-  assert.equal(helpers.retriedReportGone(new api.ApiError("not found", 404, 404, null)), true);
-  assert.equal(helpers.retriedReportGone(new api.ApiError("http 404", 404, 404, undefined)), false);
-  assert.equal(helpers.retriedReportGone(new api.ApiError("credits", 402, 402, { code: "INSUFFICIENT_CREDITS" })), false);
+  assert.equal(helpers.reportGone(new api.ApiError("not found", 404, 404, { code: "NOT_FOUND" })), true);
+  assert.equal(helpers.reportGone(new api.ApiError("http 404", 404, 404, undefined)), true);
+  assert.equal(helpers.reportGone(new api.ApiError("credits", 402, 402, { code: "INSUFFICIENT_CREDITS" })), false);
+});
+
+/* ---------- Stopping a report: POST /reports/:id/stop ---------- */
+
+test("stop: POST /reports/:id/stop, answered with the report stopped (canceled) and what may be done with it now", async () => {
+  const { list } = load();
+  const calls = respond(200, { id: "rpt_g", kind: "market", subject: "AI video", status: "canceled", actions: ["retry", "delete"], created_at: "2026-12-01T00:00:00Z" });
+  const stopped = await list.stopReport("rpt_g");
+  assert.equal(stopped.status, "canceled");
+  assert.deepEqual(list.reportActions(stopped), ["retry", "delete"]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://api.example.com/api/v1/reports/rpt_g/stop");
+  assert.equal(calls[0].init?.method, "POST");
+});
+
+test("stop refused with 409 REPORT_NOT_RUNNING keeps its code (the page reads the report again)", async () => {
+  const { list } = load();
+  const { errorCode } = require("../lib/api/client") as typeof import("../lib/api/client");
+  respond(409, { code: "REPORT_NOT_RUNNING" });
+  await assert.rejects(list.stopReport("rpt_r"), (e) => errorCode(e) === "REPORT_NOT_RUNNING");
+});
+
+test("demo: stop, then generate again in place, then ready; stopping or generating again in the wrong state is refused like the backend", async () => {
+  const { list } = load({ demo: true });
+  const { errorCode } = require("../lib/api/client") as typeof import("../lib/api/client");
+  const made = await list.createReport({ kind: "product", subject: "linear.app", request_id: "demo-stop-1", locale: "en" });
+  assert.equal(made.status, "generating");
+  const stopped = await list.stopReport(made.id, "en");
+  assert.equal(stopped.status, "canceled");
+  assert.deepEqual(list.reportActions(stopped), ["retry", "delete"]);
+  // Stopping again answers the same; the list shows it stopped, in its place.
+  assert.equal((await list.stopReport(made.id, "en")).status, "canceled");
+  assert.equal((await list.listAllReports({}, "en")).find((r) => r.id === made.id)?.status, "canceled");
+  const again = await list.retryReport(made.id, "req-x", "en");
+  assert.equal(again.id, made.id);
+  assert.equal(again.status, "generating");
+  const realNow = Date.now;
+  Date.now = () => realNow() + list.DEMO_WRITE_MS + 1;
+  try {
+    const ready = await list.getAnyReport(made.id, "en");
+    assert.ok(ready && ready.kind !== "daily");
+    assert.equal(ready.oneOff.status, "ready");
+    assert.ok(ready.oneOff.report);
+    await assert.rejects(list.stopReport(made.id, "en"), (e) => errorCode(e) === "REPORT_NOT_RUNNING");
+    await assert.rejects(list.retryReport(made.id, "req-y", "en"), (e) => errorCode(e) === "REPORT_NOT_FAILED");
+  } finally {
+    Date.now = realNow;
+  }
 });

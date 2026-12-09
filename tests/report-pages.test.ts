@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import type { ReportRow } from "../lib/api/report-list";
-import { dropConversationReports } from "../lib/data/ask-about-report";
-import { laterPagesAfter, mergePages } from "../lib/data/report-pages";
+import type { OneOffReport, ReportRow } from "../lib/api/report-list";
+import { laterPagesAfter, mergePages, withReads } from "../lib/data/report-pages";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { showRetried } from "../lib/data/report-retry";
 import { workspaceKeys } from "../lib/data/workspace-cache";
 
@@ -28,11 +29,14 @@ test("the first page read again keeps the later pages, and the rows new reports 
   assert.deepEqual(laterPagesAfter(first, later, rows(1, 3), PAGE).map((r) => r.id), ["r4", "r5", "r6"]);
 });
 
-test("a later row that moved onto the first page (retried: dated by its new run) shows only there; one deleted on the server goes", () => {
+test("a later row generated again keeps its place (the backend keeps created_at); a row on the new first page shows only there; one deleted on the server goes", () => {
   const first = rows(1, 3);
   const later = [row(4), row(5, { status: "generating" }), row(6)];
-  const next = [{ ...row(5), created_at: at(-10), status: "generating" }, row(1), row(2)];
-  assert.deepEqual(laterPagesAfter(first, later, next, PAGE).map((r) => r.id), ["r3", "r4", "r6"]);
+  // Generated again on page 2: the first page read again does not hold it, and it stays where it was.
+  assert.deepEqual(laterPagesAfter(first, later, rows(1, 3), PAGE).map((r) => [r.id, r.status]), [["r4", "ready"], ["r5", "generating"], ["r6", "ready"]]);
+  // A row that is on the new first page (a page shift) shows only there.
+  const next = [row(0), row(1), row(2)];
+  assert.deepEqual(laterPagesAfter(first, later, next, PAGE).map((r) => r.id), ["r3", "r4", "r5", "r6"]);
   // r2 deleted elsewhere: it would sort inside the new first page but is not on it.
   assert.deepEqual(laterPagesAfter(first, later, [row(1), row(3), row(4)], PAGE).map((r) => r.id), ["r5", "r6"]);
 });
@@ -43,7 +47,7 @@ test("nothing loaded with load more, or a short first page (the whole list): no 
   assert.deepEqual(laterPagesAfter(rows(1, 3), rows(4, 6), null, PAGE), []);
 });
 
-test("a failed row on a later page retried in place turns to being written there; a conversation deleted drops its rows there too", () => {
+test("a failed row on a later page retried in place turns to being written there; a conversation deleted leaves its rows", () => {
   const client = new QueryClient();
   const owner = "user_1";
   client.setQueryData(workspaceKeys.reports(owner, "zh"), rows(1, 3));
@@ -57,8 +61,9 @@ test("a failed row on a later page retried in place turns to being written there
   // The first page is untouched (same rows), so nothing loaded collapses.
   assert.deepEqual(client.getQueryData<ReportRow[]>(workspaceKeys.reports(owner, "zh"))!.map((r) => r.id), ["r1", "r2", "r3"]);
 
-  assert.deepEqual(dropConversationReports(client, owner, "conv_6").map((r) => r.id), ["r6"]);
-  assert.deepEqual(client.getQueryData<ReportRow[]>(workspaceKeys.reportsMore(owner, "zh"))!.map((r) => r.id), ["r4", "r5"]);
+  // Deleting conv_6 changes nothing here: its report goes on (owner's skeleton, 2026-12-09).
+  assert.equal(writing.status, "generating");
+  assert.deepEqual(client.getQueryData<ReportRow[]>(workspaceKeys.reportsMore(owner, "zh"))!.map((r) => r.id), ["r4", "r5", "r6"]);
 });
 
 test("the Reports list keeps later pages in the query cache and reconciles them when the first page changes", async () => {
@@ -69,4 +74,41 @@ test("the Reports list keeps later pages in the query cache and reconciles them 
   assert.match(hook, /laterPagesAfter\(previous\.data, rows \?\? NO_ROWS, first\.data, HISTORY_PAGE\)/);
   assert.match(hook, /mergePages\(first\.data, later\)/);
   assert.doesNotMatch(hook, /more\.after === first\.data/);
+});
+
+test("a later page's row being written is read by id and changed where it is: being written, then done; the read's state wins, its place does not", () => {
+  const later = [row(4), row(5, { status: "failed", failure_code: "TIMEOUT", actions: ["retry", "delete"] }), row(6)];
+  const generating = withReads(later, new Map<string, OneOffReport>([["r5", { ...row(5), subject: "s5", kind: "product", status: "generating", run_id: "run_2", queue_position: 2, actions: ["stop", "delete"], created_at: at(-60) }]]));
+  assert.deepEqual(generating.map((r) => [r.id, r.status, r.created_at]), [["r4", "ready", at(4)], ["r5", "generating", at(5)], ["r6", "ready", at(6)]]);
+  assert.deepEqual([generating[1].failure_code, generating[1].queue_position, generating[1].actions], [undefined, 2, ["stop", "delete"]]);
+  const done = withReads(generating, new Map<string, OneOffReport>([["r5", { ...row(5), subject: "s5", kind: "product", status: "ready", headline: "done", actions: ["delete", "ask_ai"], report: { id: "body" } as never }]]));
+  assert.deepEqual([done[1].status, done[1].headline, done[1].queue_position, (done[1] as { report?: unknown }).report], ["ready", "done", undefined, undefined]);
+  // Nothing read (the read failed): unchanged.
+  assert.equal(withReads(later, new Map()), later);
+});
+
+test("generated again on a later page, the answer dated by any time: the row keeps its created_at and its place", () => {
+  const client = new QueryClient();
+  const owner = "user_1";
+  client.setQueryData(workspaceKeys.reports(owner, "zh"), rows(1, 3));
+  client.setQueryData(workspaceKeys.reportsMore(owner, "zh"), [row(4), row(5, { status: "failed" }), row(6)]);
+  showRetried(client, owner, { ...row(5), subject: "s5", kind: "product", status: "generating", run_id: "run_new", created_at: at(-60) }, undefined);
+  const later = client.getQueryData<ReportRow[]>(workspaceKeys.reportsMore(owner, "zh"))!;
+  assert.deepEqual(later.map((r) => [r.id, r.status, r.created_at]), [["r4", "ready", at(4)], ["r5", "generating", at(5)], ["r6", "ready", at(6)]]);
+  assert.deepEqual(client.getQueryData<ReportRow[]>(workspaceKeys.reports(owner, "zh"))!.map((r) => r.id), ["r1", "r2", "r3"]);
+});
+
+test("the list polls the first page only while one of its rows is being written, and reads a later page's rows being written by id; both stop once none is", () => {
+  const hook = readFileSync(path.join(process.cwd(), "hooks/use-daily-reports.ts"), "utf8");
+  assert.match(hook, /const firstGenerating = generatingIds\.some\(\(id\) => onFirst\.has\(id\)\)/);
+  assert.match(hook, /const laterGenerating = generatingIds\.filter\(\(id\) => !onFirst\.has\(id\)\)\.join\(","\)/);
+  assert.match(hook, /usePoll\(firstGenerating, first\.refresh, GENERATING_POLL_MS\)/);
+  assert.match(hook, /usePoll\(laterGenerating\.length > 0, readLater, GENERATING_POLL_MS\)/);
+  assert.match(hook, /getAnyReport\(id, locale\)/);
+  assert.match(hook, /client\.setQueryData<ReportRow\[\]>\(key, \(rows\) => withReads\(rows \?\? NO_ROWS, reads\)\)/);
+  assert.match(hook, /if \(gone\.length > 0\) forget\(gone\)/);
+  assert.doesNotMatch(hook, /usePoll\(generatingIds\.length > 0, first\.refresh/);
+  const docs = readFileSync(path.join(process.cwd(), "docs/frontend-api.md"), "utf8");
+  assert.match(docs, /\*\*重跑后 `created_at` 不变\*\*/);
+  assert.doesNotMatch(docs, /`created_at` 是新运行的时间/);
 });
