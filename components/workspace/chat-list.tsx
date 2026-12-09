@@ -5,8 +5,10 @@ import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { CalendarClock, Hourglass, Lightbulb, Loader2, Map, MessageSquare, MoreHorizontal, Package, Pencil, Search, Trash2 } from "lucide-react"
 import { useT } from "@/components/i18n/locale-provider"
+import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { isRunMessage, type Conversation } from "@/lib/data/chat"
+import { isReplyRunMessage, isRunMessage, type Conversation } from "@/lib/data/chat"
+import { refusedWhileGenerating } from "@/lib/api/client"
 import { deleteFailureKind, deleteWaitsForServer } from "@/lib/data/chat-list"
 import { cn } from "@/lib/utils"
 import { useChatStore } from "./chat-store"
@@ -61,10 +63,9 @@ type Notice = { id: string; kind: "rename" | "delete" | "deleteBusy" }
 /**
  * One conversation, the way chat apps do it: the row is a link, a "more" button appears on hover
  * (always there on the open one and on touch) and opens a menu with Rename and Delete. Renaming
- * edits the name in the row: Enter or clicking away saves, Escape leaves it. Deleting deletes
- * directly without a confirmation dialog (stopping any running/queued reply; reports continue
- * independently). When the account refuses (including an older backend's 409 BUSY), the name or
- * the row stays/comes back and `onFailed` says so inline.
+ * edits the name in the row: Enter or clicking away saves, Escape leaves it. Deleting asks in a
+ * dialog (stopping any running/queued reply; reports continue independently). When the account
+ * refuses (including an older backend's 409 BUSY), the dialog or inline `onFailed` says so.
  */
 function ChatRow({
   conversation,
@@ -87,8 +88,16 @@ function ChatRow({
   const { removeConversation, renameConversation } = useChatStore()
   const [renaming, setRenaming] = useState(false)
   const [name, setName] = useState("")
-  // Deleting is in flight: prevents duplicate clicks and shows a spinner while waiting for the server.
+  const [confirming, setConfirming] = useState(false)
+  // Deleting the open chat, or one with an active run: the dialog waits for the server and says when
+  // it refused (`running`: an older backend's 409 BUSY, it is still writing).
   const [busy, setBusy] = useState(false)
+  const [refused, setRefused] = useState<"running" | "other" | null>(null)
+  // Deleting a conversation stops only its running/queued replies (backend #156/#190);
+  // generating/queued reports continue on their own and remain in the Reports list.
+  const liveReplies = conversation.messages.filter((m) => isReplyRunMessage(m) && m.status === "running")
+  const queuedReply = liveReplies.length > 0 && liveReplies.every((m) => isReplyRunMessage(m) && Boolean(m.queuePosition))
+  const hasLiveReport = conversation.messages.some((m) => m.role === "report" && m.status === "running")
   const title = conversationTitle(conversation, t.ask.starters, tw.newChat)
   const shape = "flex items-center gap-2 rounded-full py-1.5 pl-3 text-sm"
 
@@ -105,27 +114,24 @@ function ChatRow({
     if (busy) return
     const id = conversation.id
     onFailed(null)
-    setBusy(true)
     if (deleteWaitsForServer(conversation, active ? id : null)) {
       // The reader stays where they are until the server has deleted it (an older backend may refuse with 409 BUSY).
+      setBusy(true)
+      setRefused(null)
       try {
         await removeConversation(id, { waitForServer: true })
+        setConfirming(false)
         onDeleted(id)
       } catch (error) {
-        onFailed({ id, kind: deleteFailureKind(error) })
+        setRefused(refusedWhileGenerating(error) ? "running" : "other")
       } finally {
         setBusy(false)
       }
       return
     }
     // Any other: the row leaves at once and comes back if the account refuses.
-    try {
-      await removeConversation(id)
-    } catch (error) {
-      onFailed({ id, kind: deleteFailureKind(error) })
-    } finally {
-      setBusy(false)
-    }
+    setConfirming(false)
+    removeConversation(id).catch((error: unknown) => onFailed({ id, kind: deleteFailureKind(error) }))
   }
 
 
@@ -154,7 +160,7 @@ function ChatRow({
           <Link
             href={`/ask?c=${conversation.id}`}
             onClick={onNavigate}
-            className={cn(shape, "pr-9 transition-colors", active ? "bg-raised font-medium text-foreground ring-1 ring-rule" : "text-body hover:bg-paper-3 hover:text-foreground", busy && "opacity-60")}
+            className={cn(shape, "pr-9 transition-colors", active ? "bg-raised font-medium text-foreground ring-1 ring-rule" : "text-body hover:bg-paper-3 hover:text-foreground")}
           >
             <ChatIcon conversation={conversation} />
             <span className="min-w-0 flex-1 truncate">{title}</span>
@@ -164,19 +170,17 @@ function ChatRow({
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                disabled={busy}
                 aria-label={tw.chatOptions(title)}
                 className={cn(
-                  "absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-opacity hover:bg-paper-3 hover:text-foreground focus-visible:opacity-100 data-[state=open]:bg-paper-3 data-[state=open]:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 disabled:cursor-default disabled:opacity-100",
-                  active || busy ? "opacity-100" : "opacity-0",
+                  "absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-opacity hover:bg-paper-3 hover:text-foreground focus-visible:opacity-100 data-[state=open]:bg-paper-3 data-[state=open]:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100",
+                  active ? "opacity-100" : "opacity-0",
                 )}
               >
-                {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MoreHorizontal className="h-4 w-4" />}
+                <MoreHorizontal className="h-4 w-4" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" side="bottom" className="radar-theme min-w-36">
               <DropdownMenuItem
-                disabled={busy}
                 className="cursor-pointer"
                 onSelect={() => {
                   setName(title === tw.newChat ? "" : title)
@@ -187,10 +191,10 @@ function ChatRow({
                 {tw.rename}
               </DropdownMenuItem>
               <DropdownMenuItem
-                disabled={busy}
                 className="cursor-pointer text-destructive focus:text-destructive"
                 onSelect={() => {
-                  void remove()
+                  setRefused(null)
+                  setConfirming(true)
                 }}
               >
                 <Trash2 className="h-4 w-4 text-destructive" />
@@ -203,9 +207,38 @@ function ChatRow({
 
       {failed && (
         <p role="alert" className="px-3 pb-1 pt-0.5 text-xs text-destructive">
-          {failed === "rename" ? tw.renameFailed : failed === "deleteBusy" ? tw.deleteBusy : tw.deleteFailed}
+          {failed === "rename" ? tw.renameFailed : failed === "deleteBusy" ? tw.deleteBusyRestored : tw.deleteRestored}
         </p>
       )}
+
+      <AlertDialog open={confirming} onOpenChange={(open) => !busy && setConfirming(open)}>
+        <AlertDialogContent className="radar-theme max-w-md bg-paper">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{tw.deleteConfirm}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {refused === "running"
+                ? tw.deleteBusy
+                : refused
+                  ? tw.deleteFailed
+                  : queuedReply
+                    ? tw.deleteTextQueued(title)
+                    : liveReplies.length > 0
+                      ? tw.deleteTextRunning(title)
+                      : tw.deleteText(title)}
+              {!refused && hasLiveReport && <span className="mt-2 block">{tw.deleteReportContinues}</span>}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <button type="button" onClick={() => setConfirming(false)} disabled={busy} className="btn btn--soft h-9">
+              {tw.cancel}
+            </button>
+            <button type="button" onClick={() => void remove()} disabled={busy} className="btn btn--soft h-9 text-destructive">
+              {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {tw.delete}
+            </button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </li>
   )
 }

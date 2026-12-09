@@ -237,8 +237,13 @@ export function activeRunMessage(run: Run | null | undefined, saved: Message[] =
   return { id, role: 'ai', type: 'text', text: '', sources: [], ...state }
 }
 
-/** Matches both reply (`role: 'ai'`) and report (`role: 'report'`) run messages. Deleting a chat stops only replies; reports continue independently. */
+export type ReplyMessage = Extract<ChatMessage, { role: 'ai'; type: 'text' }>
+
+/** Matches both reply (`role: 'ai'`) and report (`role: 'report'`) run messages. */
 export const isRunMessage = (message: ChatMessage): message is RunMessage => 'status' in message
+
+/** Matches only a chat reply run (`role: 'ai'`, `type: 'text'`): deleting a chat stops replies, not reports. */
+export const isReplyRunMessage = (message: ChatMessage): message is ReplyMessage => message.role === 'ai' && message.type === 'text'
 
 /** How long no lookup may run before a run is taken to be writing up what it found. */
 export const WRITING_AFTER_MS = 8000

@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { ApiError } from "../lib/api";
+import { isReplyRunMessage, isRunMessage, newRun, type ChatMessage } from "../lib/data/chat";
 import {
   changeListFirst,
   deleteFailureKind,
@@ -318,16 +319,26 @@ test("deleteFailureKind maps older-backend 409 BUSY / bare 409 to inline deleteB
   assert.equal(deleteFailureKind(new Error("offline")), "delete");
 });
 
-test("sidebar chat delete is direct (no AlertDialog) with inline deleteBusy fallback, while report delete keeps confirmation", () => {
+test("isReplyRunMessage matches only reply runs, never report runs", () => {
+  const reply: ChatMessage = { id: "m1", role: "ai", type: "text", text: "", sources: [], ...newRun() };
+  const report: ChatMessage = { id: "m2", role: "report", kind: "product", subject: "x", ...newRun() };
+  const user: ChatMessage = { id: "m3", role: "user", text: "hi" };
+  assert.equal(isRunMessage(reply), true);
+  assert.equal(isRunMessage(report), true);
+  assert.equal(isReplyRunMessage(reply), true);
+  assert.equal(isReplyRunMessage(report), false);
+  assert.equal(isReplyRunMessage(user), false);
+});
+
+test("sidebar chat delete confirms in AlertDialog, stops only replies (not reports), and report delete keeps confirmation", () => {
   const root = process.cwd();
   const chatList = readFileSync(path.join(root, "components/workspace/chat-list.tsx"), "utf8");
-  assert.doesNotMatch(chatList, /AlertDialog/);
-  assert.match(chatList, /onSelect=\{\(\) => \{\s*void remove\(\)\s*\}\}/);
-  assert.match(chatList, /if \(busy\) return/);
-  assert.match(chatList, /disabled=\{busy\}/);
-  // Both waitForServer and optimistic branches must route 409 errors to inline deleteBusy via deleteFailureKind.
-  const failureCalls = chatList.match(/onFailed\(\{\s*id,\s*kind:\s*deleteFailureKind\(error\)\s*\}\)/g) ?? [];
-  assert.equal(failureCalls.length, 2);
+  assert.match(chatList, /<AlertDialog\b/);
+  assert.match(chatList, /setConfirming\(true\)/);
+  assert.match(chatList, /isReplyRunMessage\(m\)\s*&&\s*m\.status\s*===\s*"running"/);
+  assert.match(chatList, /tw\.deleteReportContinues/);
+  assert.match(chatList, /setRefused\(refusedWhileGenerating\(error\)\s*\?\s*"running"\s*:\s*"other"\)/);
+  assert.match(chatList, /onFailed\(\{\s*id,\s*kind:\s*deleteFailureKind\(error\)\s*\}\)/);
 
   // Reports still confirm before deleting (both list dialog and detail page inline confirmation).
   const reportHistory = readFileSync(path.join(root, "components/daily-reports/report-history.tsx"), "utf8");
@@ -341,15 +352,15 @@ test("sidebar chat delete is direct (no AlertDialog) with inline deleteBusy fall
   const removeBlock = chatStore.slice(chatStore.indexOf("const removeConversation"), chatStore.indexOf("const renameConversation"));
   assert.doesNotMatch(removeBlock, /forgetReports|markReportsDeleted/);
 
-  // Copy: no misleading chat delete confirmation strings, accurate inline deleteBusy, report confirm copy intact.
+  // Copy: chat delete dialog clarifies only replies stop and reports continue; report confirm copy intact.
   for (const locale of ["zh", "en"] as const) {
     const dict = getDictionary(locale);
-    const workspace = dict.workspace as Record<string, unknown>;
-    assert.equal("deleteConfirm" in workspace, false);
-    assert.equal("deleteTextRunning" in workspace, false);
-    assert.equal("deleteTextQueued" in workspace, false);
+    assert.equal(typeof dict.workspace.deleteConfirm, "string");
+    assert.match(dict.workspace.deleteTextRunning("X"), locale === "zh" ? /回答/ : /reply/i);
+    assert.match(dict.workspace.deleteTextQueued("X"), locale === "zh" ? /回答/ : /reply/i);
+    assert.match(dict.workspace.deleteReportContinues, locale === "zh" ? /报告.*不会停止/ : /report.*keep running/i);
     assert.equal(typeof dict.workspace.deleteBusy, "string");
-    assert.equal(typeof dict.workspace.deleteFailed, "string");
+    assert.equal(typeof dict.workspace.deleteBusyRestored, "string");
     assert.equal(typeof dict.dailyReports.list.deleteGenerating, "string");
     assert.equal(typeof dict.dailyReports.list.deleteConfirmGenerating, "string");
   }
