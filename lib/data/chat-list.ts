@@ -43,6 +43,15 @@ const isSummary = (value: unknown): value is ChatSummary => {
   return Boolean(c) && typeof c.id === 'string' && typeof c.updatedAt === 'number' && (c.title === undefined || typeof c.title === 'string')
 }
 
+function safeRemove(store: Store | undefined, key: string) {
+  if (!store) return
+  try {
+    store.removeItem(key)
+  } catch {
+    // Storage blocked or unavailable.
+  }
+}
+
 /**
  * The list this browser kept for `owner`, or nothing: when signed out, when nothing was kept, or when
  * what was kept is another account's (it is removed then).
@@ -54,12 +63,12 @@ export function readChatListCache(store: Store | undefined, owner: string): { it
     if (!raw) return undefined
     const stored = JSON.parse(raw) as Stored
     if (stored?.owner !== owner || !Array.isArray(stored.items) || !stored.items.every(isSummary)) {
-      store.removeItem(CHAT_LIST_KEY)
+      safeRemove(store, CHAT_LIST_KEY)
       return undefined
     }
     return { items: stored.items, savedAt: Number(stored.savedAt) || 0 }
   } catch {
-    store.removeItem(CHAT_LIST_KEY)
+    safeRemove(store, CHAT_LIST_KEY)
     return undefined
   }
 }
@@ -97,9 +106,9 @@ export function forgetChatLists(client: QueryClient, store: Store | undefined, k
   try {
     const raw = store.getItem(CHAT_LIST_KEY)
     const owner = raw ? (JSON.parse(raw) as Stored)?.owner : undefined
-    if (raw && (!keep || owner !== keep)) store.removeItem(CHAT_LIST_KEY)
+    if (raw && (!keep || owner !== keep)) safeRemove(store, CHAT_LIST_KEY)
   } catch {
-    store.removeItem(CHAT_LIST_KEY)
+    safeRemove(store, CHAT_LIST_KEY)
   }
 }
 

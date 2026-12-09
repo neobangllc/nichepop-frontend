@@ -31,18 +31,20 @@ export function usePlan() {
  * the plan's arrive only with the first payment. `trialing` says which.
  */
 export function usePoints(spent = 0) {
-  const { isAuthenticated, usage } = useAccount()
+  const { isAuthenticated, usage, usageFresh } = useAccount()
   const { plan, limits } = usePlan()
   if (usage) {
     const trialing = Boolean(usage.trialing)
     const balance = usage.credits.balance
     // granted_this_period during a trial is the trial's grant (#210); a backend without it: the balance fills the bar.
     const scale = Math.max(balance, trialing ? usage.credits.granted_this_period ?? 0 : usage.credits.monthly)
-    return { balance, monthly: usage.credits.monthly, scale, trialing }
+    // Display uses `balance` immediately; spending/gating checks must use `freshBalance` (null until live /usage returns).
+    return { balance, freshBalance: usageFresh ? balance : null, monthly: usage.credits.monthly, scale, trialing, fresh: usageFresh }
   }
-  if (isAuthenticated) return { balance: null, monthly: limits.points, scale: limits.points, trialing: false }
-  if (!DEMO_MODE) return { balance: limits.points, monthly: limits.points, scale: limits.points, trialing: false }
+  if (isAuthenticated) return { balance: null, freshBalance: null, monthly: limits.points, scale: limits.points, trialing: false, fresh: false }
+  if (!DEMO_MODE) return { balance: limits.points, freshBalance: limits.points, monthly: limits.points, scale: limits.points, trialing: false, fresh: true }
   // Demo without a plan: the signup bonus, so a report (a flat 20 points) can be tried.
   const start = plan === "free" ? Math.max(limits.points, DEMO_SIGNUP_POINTS) : limits.points
-  return { balance: start - DEMO_POINTS_USED[plan] - spent, monthly: start, scale: start, trialing: false }
+  const demoBalance = start - DEMO_POINTS_USED[plan] - spent
+  return { balance: demoBalance, freshBalance: demoBalance, monthly: start, scale: start, trialing: false, fresh: true }
 }

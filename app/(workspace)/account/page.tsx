@@ -17,7 +17,7 @@ export default function AccountProfilePage() {
   const planName = usePlanName()
   const formatDate = useAccountDate()
   const { session, user, signOut } = useAccount()
-  const membership = useAccountResource(session?.token || "", getMembership)
+  const membership = useAccountResource(session?.token || "", getMembership, undefined, ["membership"])
   usePageReturn(membership.revalidate)
   const [signingOut, setSigningOut] = useState(false)
   const paid = membership.data?.active && membership.data.plan !== "free"

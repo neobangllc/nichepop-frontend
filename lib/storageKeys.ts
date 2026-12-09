@@ -38,3 +38,38 @@ export const CHAT_LIST_KEY = createStorageKey('chat_list');
 export const DEMO_REPORTS_KEY = createStorageKey('demo_reports');
 // A new report sent from the Reports page whose answer has not come back yet (a reload in between sends it again with the same request id).
 export const PENDING_REPORT_KEY = createStorageKey('pending_report');
+
+/**
+ * Per-account workspace caches persisted in localStorage so reloads show the last known content
+ * immediately before fresh backend data arrives. Every key stores an `owner` user id and is
+ * cleared on sign-out, session expiry, and account switches (lib/auth.ts, lib/data/workspace-cache.ts).
+ */
+export const USAGE_CACHE_KEY = createStorageKey('usage_cache');
+export const REPORTS_LIST_CACHE_KEY = createStorageKey('reports_list_cache');
+export const REPORT_DETAILS_CACHE_KEY = createStorageKey('report_details_cache');
+export const MONITORS_LIST_CACHE_KEY = createStorageKey('monitors_list_cache');
+export const MONITOR_DETAILS_CACHE_KEY = createStorageKey('monitor_details_cache');
+export const MONITOR_RUNS_CACHE_KEY = createStorageKey('monitor_runs_cache');
+export const MONITOR_RUN_DETAILS_CACHE_KEY = createStorageKey('monitor_run_details_cache');
+export const CONVERSATIONS_CACHE_KEY = createStorageKey('conversations_cache');
+export const FEISHU_BINDING_CACHE_KEY = createStorageKey('feishu_binding_cache');
+
+/** All browser storage keys scoped to a signed-in workspace account (cleared on sign-out / account switch). */
+export const WORKSPACE_BROWSER_CACHE_KEYS = [
+  USAGE_CACHE_KEY,
+  REPORTS_LIST_CACHE_KEY,
+  REPORT_DETAILS_CACHE_KEY,
+  MONITORS_LIST_CACHE_KEY,
+  MONITOR_DETAILS_CACHE_KEY,
+  MONITOR_RUNS_CACHE_KEY,
+  MONITOR_RUN_DETAILS_CACHE_KEY,
+  CONVERSATIONS_CACHE_KEY,
+  FEISHU_BINDING_CACHE_KEY,
+] as const;
+
+/** Every account-scoped key cleared by lib/auth.ts when a session ends or changes hands. */
+export const ACCOUNT_DATA_KEYS = [
+  PENDING_REPORT_KEY,
+  CHAT_LIST_KEY,
+  ...WORKSPACE_BROWSER_CACHE_KEYS,
+] as const;

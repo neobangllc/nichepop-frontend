@@ -4,13 +4,16 @@
 // NichePop's style: purchases and Stripe invoices joined by invoice ID, the
 // loaded pages reloaded in the background when billing changes.
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { QueryClientContext } from "@tanstack/react-query"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { ApiErrorNotice, Notice, useAccountDate } from "@/components/account/ui"
+import { useAccount } from "@/hooks/use-account"
 import { listInvoices, listPurchases, type InvoiceItem, type PurchaseItem } from "@/lib/api"
 import { readSession } from "@/lib/auth"
 import { formatBillingAmount } from "@/lib/billing-money"
+import { workspaceKeys } from "@/lib/data/workspace-cache"
 import { formatCurrencyUSD } from "@/lib/format"
 import { invoiceDownloadURL, paymentRecords, reloadLoadedPaymentPages } from "@/lib/payment-history"
 import { invoiceAmountState } from "@/lib/billing-portal"
@@ -45,11 +48,29 @@ export function BillingHistory({ token, revision = 0, invoicesEnabled = true, un
   const t = useT().billing.history
   const locale = useLocale()
   const formatDate = useAccountDate()
-  const [state, setState] = useState<History>(initialHistory)
+  const client = useContext(QueryClientContext)
+  const { user } = useAccount()
+  const ownerId = user?.id || ""
+  const cacheKey = useMemo(
+    () => (ownerId ? workspaceKeys.accountResource(ownerId, "billing-history") : null),
+    [ownerId],
+  )
+  const [state, setState] = useState<History>(() => {
+    if (client && cacheKey) {
+      const cached = client.getQueryData<History>(cacheKey)
+      if (cached && cached.owner === token) return cached
+    }
+    return initialHistory()
+  })
+  // Payment-attention banner & portal button must wait for a live invoice response on this visit, never cached Stripe status.
+  const [freshInvoices, setFreshInvoices] = useState(false)
   const snapshot = useRef(state)
   useEffect(() => {
     snapshot.current = state
-  }, [state])
+    if (client && cacheKey && state.loaded && state.owner === token && readSession()?.user.id === ownerId) {
+      client.setQueryData<History>(cacheKey, state)
+    }
+  }, [state, client, cacheKey, token, ownerId])
   const generation = useRef(0)
   const busy = useRef(false)
 
@@ -65,6 +86,9 @@ export function BillingHistory({ token, revision = 0, invoicesEnabled = true, un
     ])
     if (generation.current !== request || readSession()?.token !== owner) return
     busy.current = false
+    if (invoicePage && invoices.status === "fulfilled" && invoices.value !== null) {
+      setFreshInvoices(true)
+    }
     setState((previous) => {
       const base = previous.owner === owner ? previous : initialHistory()
       const showFailure = (error: unknown) => !background || !describeRequestFailure(error, "Payments").retryable
@@ -111,7 +135,8 @@ export function BillingHistory({ token, revision = 0, invoicesEnabled = true, un
   const loadMore = () => void load(token, generation.current, history.nextPurchasePage, history.nextInvoicePage)
   const moneyLocale = locale === "zh" ? "zh-CN" : "en-US"
   // The invoice API reports what was paid (go-modules#46): an unpaid invoice would read $0.00.
-  const hasUnpaid = rows.some((row) => row.invoice && invoiceAmountState(row.invoice) === "unpaid")
+  // Never surface the unpaid-invoice notice or payment-portal CTA from cached invoice state.
+  const hasUnpaid = freshInvoices && rows.some((row) => row.invoice && invoiceAmountState(row.invoice) === "unpaid")
 
   function amount(row: (typeof rows)[number]) {
     if (row.purchase) return formatBillingAmount(row.purchase.amount, row.purchase.currency, moneyLocale)

@@ -11,7 +11,15 @@ import { activeRunMessage, applyRunEvent, failRun, fromStored, getSeedConversati
 import { changeListFirst, CHAT_LIST_ROOT, chatListKey, chatListQueryOptions, forgetChatLists, removeAfterServer, removeFromList, renameInList, summariesFromPage, withoutDeleted, writeChatListCache, type ChatSummary } from "@/lib/data/chat-list"
 import { loadSavedConversation, sameAccountAs } from "@/lib/data/open-conversation"
 import { RunFollowers, type RunKind } from "@/lib/data/run-followers"
+import {
+  deleteConversationCache,
+  readConversationCache,
+  renameConversationCache,
+  workspaceKeys,
+  writeConversationCache,
+} from "@/lib/data/workspace-cache"
 import { DEMO_MODE } from "@/lib/demo"
+import { ApiError } from "@/lib/api"
 import { CHAT_KEY, CHAT_REMOVED_KEY } from "@/lib/storageKeys"
 
 /** How many of the account's conversations the workspace lists. */
@@ -49,6 +57,8 @@ interface ChatStore {
   forgetReports: (reports: readonly { id: string; runId?: string }[]) => void
   /** Fetches a saved conversation's messages the first time it is opened. Rejects when it cannot be read. */
   openConversation: (id: string) => Promise<void>
+  /** Returns this account's browser-cached snapshot of a saved conversation (completed messages only) while fresh messages load. */
+  peekCachedConversation: (id: string) => Conversation | null
   /** The account's saved conversations are still being listed. */
   loadingHistory: boolean
   /** Demo builds: points spent in this session, on top of the plan's demo usage. */
@@ -157,6 +167,14 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
     if (DEMO_MODE) window.localStorage.setItem(CHAT_KEY, JSON.stringify(list))
   }, [])
 
+  const peekCachedConversation = useCallback(
+    (id: string): Conversation | null => {
+      if (DEMO_MODE || !owner || !id || deleted.current.has(id)) return null
+      return readConversationCache(browserStorage(), owner, id) ?? null
+    },
+    [owner],
+  )
+
   const updateConversation = useCallback(
     (id: string, update: (messages: ChatMessage[]) => ChatMessage[]) => {
       // A deleted conversation stays deleted: a late event, error or queue read of its run is dropped.
@@ -185,7 +203,15 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
       const load = (async () => {
         // Checked against the session in storage when the answer lands: another tab's sign-in is there before this page re-renders.
         const stillSameAccount = sameAccountAs(token, () => readSession()?.token, () => accountTurn.current === account)
-        const loaded = await loadSavedConversation(id, { getConversation, listMessages, getReport }, stillSameAccount)
+        let loaded: Awaited<ReturnType<typeof loadSavedConversation>>
+        try {
+          loaded = await loadSavedConversation(id, { getConversation, listMessages, getReport }, stillSameAccount)
+        } catch (error) {
+          if (error instanceof ApiError && (error.status === 404 || error.status === 400)) {
+            deleteConversationCache(browserStorage(), owner, id)
+          }
+          throw error
+        }
         // Deleted while its messages were on their way: it stays deleted.
         if (!loaded || deleted.current.has(id)) return
         const { detail, saved, messages: filled } = loaded
@@ -200,6 +226,7 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
           const title = base?.title ?? (summary ? summary.title : detail.conversation.title || undefined)
           const updatedAt = base?.updatedAt ?? summary?.updatedAt ?? (Date.parse(detail.conversation.updated_at) || Date.now())
           const next: Conversation = { id, title, updatedAt, messages: running ? [...filled, running] : filled, remote: false }
+          writeConversationCache(browserStorage(), owner, next, () => readSession()?.user.id === owner)
           return base ? prev.map((c) => (c.id === id ? next : c)) : [next, ...prev]
         })
       })().finally(() => opening.current.delete(id))
@@ -235,6 +262,7 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
       // A reply run it stopped may have held points: the balance is read again.
       if (runs.current.drop(id, "reply") && !DEMO_MODE) void refresh()
       if (!DEMO_MODE) setGone((prev) => (prev.includes(id) ? prev : [...prev, id]))
+      if (!DEMO_MODE && owner) deleteConversationCache(browserStorage(), owner, id)
       setCustom((prev) => {
         const list = prev.filter((c) => c.id !== id)
         persist(list)
@@ -267,6 +295,7 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
       if (DEMO_MODE) return
       try {
         await changeListFirst(client, owner, id, (list) => renameInList(list, id, name), () => renameOnAccount(id, name ?? ""))
+        if (owner) renameConversationCache(browserStorage(), owner, id, name, () => readSession()?.user.id === owner)
       } catch (error) {
         // The old name comes back, unless it has been renamed again since.
         if (before) setCustom((prev) => prev.map((c) => (c.id === id && c.title === name ? { ...c, title: before.title } : c)))
@@ -309,6 +338,7 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
       deleted.current.add(id)
       setGone((prev) => (prev.includes(id) ? prev : [...prev, id]))
       runs.current.close(id)
+      if (!DEMO_MODE && owner) deleteConversationCache(browserStorage(), owner, id)
       client.setQueryData<ChatSummary[]>(chatListKey(owner), (list) => list && removeFromList(list, id))
       setCustom((prev) => {
         const list = prev.filter((c) => c.id !== id)
@@ -345,6 +375,17 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
           },
           onEnd: (last) => {
             void refresh()
+            // Persist completed messages of this conversation so a reload shows the latest turn at once.
+            if (!DEMO_MODE && owner && !deleted.current.has(conversationId)) {
+              setCustom((prev) => {
+                const latest = prev.find((c) => c.id === conversationId)
+                if (latest && !deleted.current.has(conversationId)) {
+                  writeConversationCache(browserStorage(), owner, latest, () => readSession()?.user.id === owner)
+                }
+                return prev
+              })
+              void client.invalidateQueries({ queryKey: workspaceKeys.reportsAll(owner) })
+            }
             // The list again: a new conversation is on it now, with the name the backend gave it.
             void client.invalidateQueries({ queryKey: CHAT_LIST_ROOT })
             // A lookup still running when a run stops is charged and refunded after its last event; read the balance again.
@@ -353,7 +394,7 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
         },
         kind,
       ),
-    [client, forgetConversation, locale, refresh, spend, updateConversation],
+    [client, forgetConversation, locale, owner, refresh, spend, updateConversation],
   )
   const isFollowing = useCallback((messageId: string) => runs.current.isFollowing(messageId), [])
 
@@ -367,8 +408,8 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
   }, [custom, listed, seeds, removed, removing])
 
   const value = useMemo(
-    () => ({ conversations, updateConversation, removeConversation, renameConversation, forgetReports, openConversation, loadingHistory, spent, spend, followRun, isFollowing }),
-    [conversations, updateConversation, removeConversation, renameConversation, forgetReports, openConversation, loadingHistory, spent, spend, followRun, isFollowing],
+    () => ({ conversations, updateConversation, removeConversation, renameConversation, forgetReports, openConversation, peekCachedConversation, loadingHistory, spent, spend, followRun, isFollowing }),
+    [conversations, updateConversation, removeConversation, renameConversation, forgetReports, openConversation, peekCachedConversation, loadingHistory, spent, spend, followRun, isFollowing],
   )
   return <ChatStoreContext.Provider value={value}>{children}</ChatStoreContext.Provider>
 }

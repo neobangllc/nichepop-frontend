@@ -73,7 +73,7 @@ export default function BillingPage() {
   const locale = useLocale()
   const formatDate = useAccountDate()
   const planName = usePlanName()
-  const { session, usage, refresh: refreshAccount } = useAccount()
+  const { session, usage, usageFresh, refresh: refreshAccount } = useAccount()
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false)
   const [feedbackTarget, setFeedbackTarget] = useState<FeedbackTarget>("current")
   const [intentRequest, setIntentRequest] = useState<{ intent: BillingIntent | null } | null>(null)
@@ -120,18 +120,19 @@ export default function BillingPage() {
     ? capabilitiesState.failure
     : capabilitiesState.status === "ready" && !capabilitiesState.data.billing.enabled ? disabledFailure : null
   const sessionToken = session?.token || ""
-  const membership = useAccountResource(sessionToken, getMembership)
-  const credits = useAccountResource(sessionToken, getCreditBalance)
+  const membership = useAccountResource(sessionToken, getMembership, undefined, ["membership"])
+  const credits = useAccountResource(sessionToken, getCreditBalance, undefined, ["credit-balance"])
   // Plan and trial points still valid: /usage adds them together, so they are told apart from the grants (backend #210).
-  const grants = useAccountResource(sessionToken, getRecentGrants)
+  const grants = useAccountResource(sessionToken, getRecentGrants, undefined, ["recent-grants"])
   const refreshMembership = membership.refresh
   const refreshCredits = credits.refresh
   const revalidateMembership = membership.revalidate
   const revalidateCredits = credits.revalidate
   const revalidateGrants = grants.revalidate
-  const upgradeAction = billingPrimaryAction(membership.data?.plan, subscription)
+  // Payment/plan action buttons must wait for live membership & subscription responses, never cached values.
+  const upgradeAction = billingPrimaryAction(membership.fresh ? membership.data?.plan : undefined, subscription)
   const hasLifetime = upgradeAction === "lifetime"
-  const upgradeLoading = membership.loading || upgradeAction === "loading" || (!subscription && subscriptionState.status !== "error")
+  const upgradeLoading = !membership.fresh || membership.loading || upgradeAction === "loading" || (!subscription && subscriptionState.status !== "error")
   const pricingHref = localizedHref("/pricing", locale)
   const numberFormat = new Intl.NumberFormat(locale === "zh" ? "zh-CN" : "en-US")
   const intervalName = (value?: string) => (value ? t.intervals[value] ?? value : "—")
@@ -429,8 +430,8 @@ export default function BillingPage() {
   // Nor when it failed to load: a null subscription must mean "none" (an administrator's or lifetime plan), not "unknown".
   const subscriptionSettled = subscriptionState.status === "ready" || billingDisabled
   // Nor while the grants are loading; when they fail, the line says only what is certain.
-  const grantsSettled = Boolean(grants.data || grants.error)
-  const points = subscriptionSettled && grantsSettled && !membership.loading ? planPointsStatus(usage, subscription, grants.data, hasLifetime) : null
+  const grantsSettled = Boolean((grants.fresh && grants.data) || grants.error)
+  const points = subscriptionSettled && grantsSettled && membership.fresh && usageFresh ? planPointsStatus(usage, subscription, grants.data, hasLifetime) : null
   const pointsText = !points ? ""
     : points.kind === "trial" ? (points.canceling ? t.points.trialCanceling : t.points.trial(points.monthly))
       : points.kind === "payment_due" ? t.points.paymentDue

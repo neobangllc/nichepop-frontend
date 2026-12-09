@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useCallback, useEffect, useRef, useState } from "react"
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Sparkles, Square, Trash2, type LucideIcon } from "lucide-react"
@@ -17,12 +17,10 @@ import { ReportView } from "@/components/radar/report-view"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { EmptyState } from "@/components/workspace/resource-states"
 import { useAccount } from "@/hooks/use-account"
-import { getFeishuBinding } from "@/lib/api/channels"
 import { ApiError } from "@/lib/api"
 import { DEMO_MODE } from "@/lib/demo"
 import { useAuthGate } from "@/hooks/use-auth-gate"
-import { useReportMonitors } from "@/hooks/use-report-monitors"
-import { useResource } from "@/hooks/use-resource"
+import { useFeishuBinding, useReportMonitors } from "@/hooks/use-report-monitors"
 import { useChatStore } from "@/components/workspace/chat-store"
 import { cancelRun, createConversation, getConversation, resumeRun, streamMessage, type StreamOptions } from "@/lib/api/agent"
 import { shareReport, streamReport } from "@/lib/api/reports"
@@ -61,7 +59,7 @@ function ChatWorkspace() {
   const ta = t.ask
   const { ready, isAuthenticated } = useAccount()
   const { gate, dialog } = useAuthGate()
-  const { conversations, updateConversation, openConversation, spent, followRun, isFollowing } = useChatStore()
+  const { conversations, updateConversation, openConversation, peekCachedConversation, spent, followRun, isFollowing } = useChatStore()
   const pricing = usePricing()
 
   const [draft, setDraft] = useState("")
@@ -78,12 +76,23 @@ function ChatWorkspace() {
     activeRef.current = activeId
   }, [activeId])
   const found = conversations.find((c) => c.id === activeId) ?? null
-  // A saved conversation shows once its messages are here.
-  const active = found && !found.remote ? found : null
   // The conversation the link names that could not be read: `gone` when the backend says there is no
   // such conversation (404); otherwise the network or the service failed, and it is still there.
   const [missing, setMissing] = useState<{ id: string; gone: boolean } | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const failed = missing?.id === activeId ? missing : null
+  // A saved conversation shows once its messages are here, or immediately from this account's browser cache while refreshing.
+  const needsCachedActive = !DEMO_MODE && ready && isAuthenticated && Boolean(activeId) && (!found || Boolean(found.remote)) && !failed?.gone
+  const cachedActive = useMemo(
+    () => (needsCachedActive && activeId ? peekCachedConversation(activeId) : null),
+    [needsCachedActive, activeId, peekCachedConversation],
+  )
+  const liveActive = found && !found.remote ? found : null
+  const active = liveActive ?? (failed?.gone ? null : cachedActive)
+  // While showing browser-cached messages before live backend data arrives, the chat is strictly read-only:
+  // prevents acting on stale offers/buttons (which could duplicate charges) and prevents local mutations
+  // from masking the incoming live conversation snapshot.
+  const showingCached = Boolean(!liveActive && active)
   useEffect(() => {
     if (!activeId || DEMO_MODE || !ready || !isAuthenticated) return
     let stale = false
@@ -98,11 +107,11 @@ function ChatWorkspace() {
       stale = true
     }
   }, [activeId, ready, isAuthenticated, openConversation, attempt])
-  const failed = missing?.id === activeId ? missing : null
   // Opening: a saved conversation whose messages are on their way, or one the list has not brought yet.
   const opening = !DEMO_MODE && Boolean(activeId) && !active && !failed && isAuthenticated
   // The ledger balance from the server (GET /usage), the same number /credits shows.
-  const { balance } = usePoints(spent)
+  // Gating (OfferCard) uses `freshBalance` so cached balance never blocks or approves spending.
+  const { balance, freshBalance } = usePoints(spent)
   // A monitor offer is done once a monitor on its subject was made after it.
   const monitors = useReportMonitors().data?.monitors
   const runningMessage = active?.messages.find((m): m is RunMessage => isRunMessage(m) && m.status === "running")
@@ -269,7 +278,7 @@ function ChatWorkspace() {
                 messages={active.messages}
                 answered={offerTaken(active.messages, index)}
                 latestReport={message.id === [...active.messages].reverse().find((m) => m.role === "report")?.id}
-                balance={balance}
+                balance={freshBalance}
                 cap={cap}
                 flat={Boolean(pricing?.flat)}
                 reportPrice={pricing?.report_analysis}
@@ -280,6 +289,7 @@ function ChatWorkspace() {
                 monitors={monitors ?? NO_MONITORS}
                 onStop={stop}
                 onUpgrade={() => setShowPricing(true)}
+                readOnly={showingCached}
               />
             ))}
             <div ref={bottomRef} />
@@ -290,6 +300,7 @@ function ChatWorkspace() {
       <form
         onSubmit={(e) => {
           e.preventDefault()
+          if (showingCached) return
           ask(draft, active?.id ?? null)
         }}
         className="sticky bottom-14 z-30 -mx-4 bg-gradient-to-t from-radar-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 lg:bottom-0 lg:pb-6"
@@ -301,7 +312,7 @@ function ChatWorkspace() {
             placeholder={ta.placeholder}
             aria-label={ta.inputLabel}
             maxLength={MAX_QUESTION}
-            disabled={!!runningMessage}
+            disabled={!!runningMessage || showingCached}
             className="h-10 min-w-0 flex-1 bg-transparent px-3 text-[15px] text-foreground outline-none placeholder:text-faint"
           />
           {runningMessage ? (
@@ -316,7 +327,7 @@ function ChatWorkspace() {
               <Square className="h-3.5 w-3.5 fill-current" />
             </button>
           ) : (
-            <button type="submit" disabled={!draft.trim()} className={cn(buttonStyles.primary, "h-10 w-10 shrink-0 px-0")} aria-label={ta.send}>
+            <button type="submit" disabled={!draft.trim() || showingCached} className={cn(buttonStyles.primary, "h-10 w-10 shrink-0 px-0")} aria-label={ta.send}>
               <ArrowUp className="h-4 w-4" />
             </button>
           )}
@@ -396,9 +407,7 @@ function Welcome({ onSend }: { onSend: (text: string) => void }) {
 /** The same analyst answers in the team's Feishu group: where that is, or how to connect it. */
 function FeishuHint() {
   const t = useT().channels.feishu
-  const { isAuthenticated } = useAccount()
-  const load = useCallback(() => getFeishuBinding(), [])
-  const binding = useResource(DEMO_MODE || isAuthenticated ? load : null).data
+  const binding = useFeishuBinding().data
   if (!binding) return null
   const connected = binding.bound && binding.state === "active"
   return (
@@ -494,6 +503,8 @@ interface MessageViewProps {
   monitors: ReportMonitor[]
   onStop: (runId?: string) => void
   onUpgrade: () => void
+  /** True while displaying a browser-cached snapshot before fresh server messages arrive. */
+  readOnly?: boolean
 }
 
 function AiBubble({ children }: { children: React.ReactNode }) {
@@ -524,7 +535,7 @@ function MessageView(props: MessageViewProps) {
   }
   if (message.type === "followup") {
     const report = messages.find((m): m is ReportMessage => m.role === "report" && m.reportId === message.reportId)?.report
-    return <FollowUpView message={message} report={report} onAsk={props.onAsk} onUpgrade={props.onUpgrade} />
+    return <FollowUpView message={message} report={report} onAsk={props.onAsk} onUpgrade={props.onUpgrade} readOnly={props.readOnly} />
   }
   // A reply: retrying sends the question it answered again.
   const index = messages.indexOf(message)
@@ -532,7 +543,7 @@ function MessageView(props: MessageViewProps) {
   // ended with nothing (an offer the page could not read) is not shown as an empty bubble either.
   if (isHiddenReply(messages, index)) return null
   const question = messages.slice(0, index).reverse().find((m) => m.role === "user")
-  const retry = question && "text" in question ? () => props.onAsk(question.text) : undefined
+  const retry = !props.readOnly && question && "text" in question ? () => props.onAsk(question.text) : undefined
   return <ReplyView message={message} cap={props.cap} flat={props.flat} onRetry={retry} onStop={props.onStop} onUpgrade={props.onUpgrade} />
 }
 
@@ -542,7 +553,7 @@ function MessageView(props: MessageViewProps) {
  * then suggest) it carries on from the answer, lined up with its text as part of the same reply; on
  * its own (the reader asked for the report) it is the answer.
  */
-function OfferCard({ message, messages, answered, balance, cap, estimates, onSwitchKind, onGenerate, onUpgrade }: MessageViewProps & { message: OfferMessage }) {
+function OfferCard({ message, messages, answered, balance, cap, estimates, onSwitchKind, onGenerate, onUpgrade, readOnly }: MessageViewProps & { message: OfferMessage }) {
   const t = useT()
   const ta = t.ask
   const { offer, kind } = message
@@ -567,7 +578,7 @@ function OfferCard({ message, messages, answered, balance, cap, estimates, onSwi
               <p className="mt-0.5 text-xs text-muted-foreground">{costs}</p>
             </div>
             {enough ? (
-              <button onClick={() => onGenerate(kind, offer.subject)} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
+              <button disabled={readOnly} onClick={() => !readOnly && onGenerate(kind, offer.subject)} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
                 <Sparkles className="h-3.5 w-3.5" />
                 {ta.generate(kindCopy.label)}
               </button>
@@ -576,7 +587,7 @@ function OfferCard({ message, messages, answered, balance, cap, estimates, onSwi
                 <span className="text-xs text-warning">
                   {ta.notEnough} {ta.balance(balance ?? 0)}
                 </span>
-                <button onClick={onUpgrade} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
+                <button disabled={readOnly} onClick={() => !readOnly && onUpgrade()} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
                   {ta.getPoints}
                 </button>
               </div>
@@ -594,7 +605,7 @@ function OfferCard({ message, messages, answered, balance, cap, estimates, onSwi
             <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
               {ta.switchTo}
               {others.map((other) => (
-                <button key={other} onClick={() => onSwitchKind(other)} className="rounded-full border border-border bg-card px-2 py-0.5 text-body hover:border-primary/40 hover:text-primary cursor-pointer">
+                <button key={other} disabled={readOnly} onClick={() => !readOnly && onSwitchKind(other)} className="rounded-full border border-border bg-card px-2 py-0.5 text-body hover:border-primary/40 hover:text-primary disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
                   {t.reports.kinds[other].title}
                 </button>
               ))}
@@ -702,7 +713,7 @@ function hostOf(url: string) {
 }
 
 /** A report: the calls while it runs, then the report itself. */
-function ReportMessageView({ message, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade }: MessageViewProps & { message: ReportMessage }) {
+function ReportMessageView({ message, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade, readOnly }: MessageViewProps & { message: ReportMessage }) {
   const t = useT()
   // Deleted on the Reports page (while it was being written too): there is nothing left to show or stop.
   if (message.deleted) {
@@ -734,13 +745,13 @@ function ReportMessageView({ message, latestReport, cap, flat, reportPrice, onGe
       <p className="text-sm font-semibold text-foreground">
         {t.reports.kinds[message.kind].title} · <span className="text-primary">{message.subject}</span>
       </p>
-      <RunProblem message={message} onRetry={() => onGenerate(message.kind, message.subject)} onStop={onStop} onUpgrade={onUpgrade} />
+      <RunProblem message={message} onRetry={readOnly ? undefined : () => onGenerate(message.kind, message.subject)} onStop={onStop} onUpgrade={onUpgrade} />
     </div>
   )
 }
 
 /** After a report: offer to keep watching its subject (a new monitor with the sentence filled in), and the follow-ups the analyst suggests. */
-function FollowUpView({ message, report, onAsk }: { message: FollowUpMessage; report?: RadarReport; onAsk: (text: string) => void; onUpgrade: () => void }) {
+function FollowUpView({ message, report, onAsk, readOnly }: { message: FollowUpMessage; report?: RadarReport; onAsk: (text: string) => void; onUpgrade: () => void; readOnly?: boolean }) {
   const ta = useT().ask
   const watch = report ? (report.kind === "product" ? ta.watchPrompt.product(report.query) : ta.watchPrompt.market(report.query)) : ""
   return (
@@ -761,8 +772,9 @@ function FollowUpView({ message, report, onAsk }: { message: FollowUpMessage; re
             {message.followUps.map((question) => (
               <button
                 key={question}
-                onClick={() => onAsk(question)}
-                className="rounded-full border border-border bg-card px-3 py-1 text-left text-xs text-body transition-colors hover:border-primary/40 hover:text-primary cursor-pointer"
+                disabled={readOnly}
+                onClick={() => !readOnly && onAsk(question)}
+                className="rounded-full border border-border bg-card px-3 py-1 text-left text-xs text-body transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 {question}
               </button>

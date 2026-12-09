@@ -26,9 +26,9 @@ export default function CreditsPage() {
   const [page, setPage] = useState(1)
   useEffect(() => setPage(1), [token])
 
-  const balance = useAccountResource(token, getCreditBalance)
+  const balance = useAccountResource(token, getCreditBalance, undefined, ["credit-balance"])
   const loadHistory = useCallback((key: string) => listCreditTransactions(key, page), [page])
-  const history = useAccountResource(token, loadHistory)
+  const history = useAccountResource(token, loadHistory, undefined, ["credit-transactions", page])
   const { revalidate: revalidateHistory } = history
   const { revalidate: revalidateBalance } = balance
   const update = useCallback(async () => {
