@@ -118,8 +118,9 @@ export function deliveryLabel(d: Delivery, t: Words): string {
 /** Why a push did not go out, in a few words, for hovering a tag and for the run's page; "" when it went out or the page does not know why. */
 export function deliveryReason(d: Delivery, t: Words): string {
   if (d.status === "sent" || d.status === "pending") return ""
-  if (d.reason) return t.push.reasons[d.reason] ?? t.push.reasons.NOT_SENT
-  return d.status === "failed" ? t.push.reasons.SEND_FAILED : ""
+  const name = t.channelNames[d.channel] ?? d.channel
+  if (d.status === "failed") return t.push.reasons.SEND_FAILED(name)
+  return (d.reason && t.push.reasons[d.reason] ? t.push.reasons[d.reason] : t.push.reasons.NOT_SENT)(name)
 }
 
 /**
@@ -150,7 +151,7 @@ function Deliveries({ deliveries, reasons = false }: { deliveries: Delivery[]; r
       {reasons && why.length > 0 && (
         <ul className="space-y-0.5 text-xs text-muted-foreground">
           {why.map(({ d, reason }, index) => (
-            <li key={`${d.channel}-why-${index}`}>{t.push.reasonLine(t.channelNames[d.channel] ?? d.channel, reason)}</li>
+            <li key={`${d.channel}-why-${index}`}>{reason}</li>
           ))}
         </ul>
       )}
@@ -160,7 +161,7 @@ function Deliveries({ deliveries, reasons = false }: { deliveries: Delivery[]; r
 
 /** Why a run ended as it did, in a few words for the history line ("数据来源出错"); the label says the state. */
 export function runShortReason(run: MonitorRun, t: Words): string {
-  if (run.status === "failed") return t.failureShort[run.failure_code ?? ""] ?? ""
+  if (run.status === "failed") return t.failureShort[run.failure_code ?? ""] ?? t.failureShort.other
   if (run.status === "skipped") return t.skipShort[run.skip_reason ?? ""] ?? ""
   return ""
 }

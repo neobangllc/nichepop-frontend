@@ -158,9 +158,14 @@ function StatusTag({ status, queued }: { status: string; queued?: number }) {
   return null
 }
 
-/** Why a failed report failed (the backend's `failure_code`), and that nothing was charged. */
-export function failureText(t: { failedText: string; failedWith: (reason: string) => string; failure: Record<string, string> }, report: { status: string; failure_code?: string }) {
-  const reason = t.failure[failureCode(report)]
+/**
+ * Why a failed report failed (the backend's `failure_code`): what the reader can fix is named, a
+ * problem on our side is one sentence (owner, 2026-12-10). On the report's own page it also says
+ * that nothing was charged; a row in the list does not (`brief`).
+ */
+export function failureText(t: { failedText: string; failedWith: (reason: string) => string; failure: Record<string, string> }, report: { status: string; failure_code?: string }, brief = false) {
+  const reason = t.failure[failureCode(report)] ?? t.failure.generic
+  if (brief) return reason
   return reason && failureCode(report) !== "generic" ? t.failedWith(reason) : t.failedText
 }
 
@@ -213,7 +218,7 @@ function HistoryRow({
     : generating
       ? queued ? t.list.queuedText(queued) : t.list.generatingText
       : report.status === "failed"
-        ? failureText(t.list, report)
+        ? failureText(t.list, report, true)
         : report.status === "canceled"
           ? t.list.stoppedText
           : report.headline
