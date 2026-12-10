@@ -4,6 +4,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
+import { useQueryClient } from "@tanstack/react-query"
 import { ArrowUpRight, Bell, Check, CircleCheck, CircleHelp, CircleMinus, CircleX, Copy, ImageIcon, Loader2, Mail, MessageSquare, MousePointerClick, RefreshCw, Search, Send, SquareCheck, TriangleAlert } from "lucide-react"
 import { AccountGate, AccountPage, ApiErrorNotice } from "@/components/account/ui"
 import { useT } from "@/components/i18n/locale-provider"
@@ -940,6 +941,8 @@ function EmailPanel({ mail }: { mail: MailState }) {
   const tc = useT().channels
   const t = tc.email
   const { user } = useAccount()
+  const client = useQueryClient()
+  const { owner } = useWorkspaceOwner()
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<unknown>(null)
   const unsubscribed = mail.data?.subscribed === false
@@ -970,6 +973,11 @@ function EmailPanel({ mail }: { mail: MailState }) {
               setFailure(null)
               try {
                 mail.set(await resubscribeEmail())
+                // Monitors said "邮件已退订": read them again, so they say what the backend says now.
+                if (owner) {
+                  void client.invalidateQueries({ queryKey: workspaceKeys.monitorsAll(owner) })
+                  void client.invalidateQueries({ queryKey: ["workspace", owner, "monitor"] })
+                }
               } catch (error) {
                 setFailure(error)
               } finally {

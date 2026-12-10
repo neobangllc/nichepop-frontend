@@ -20,10 +20,12 @@ import {
   canRun,
   checkRuns,
   createMonitor,
+  creditsShort,
   deleteMonitor,
   foundNothing,
   getRun,
   isRunning,
+  isSettling,
   limitCode,
   MONITOR_LIMITS,
   pauseMonitor,
@@ -110,7 +112,8 @@ export function deliveryText(d: Delivery, t: Words, locale: string): string {
   const name = t.channelNames[d.channel] ?? d.channel
   const say = (t.push as Record<string, unknown>)[d.status]
   const head = typeof say === "function" ? (say as (c: string) => string)(name) : `${name}: ${d.status}`
-  const reason = d.reason && d.status !== "sent" ? (t.push.reasons[d.reason] ?? d.reason) : ""
+  // A reason this page does not know is left out: "没有推送到邮件" says enough.
+  const reason = d.reason && d.status !== "sent" ? (t.push.reasons[d.reason] ?? "") : ""
   if (!reason) return head
   return locale === "zh" ? `${head}（${reason}）` : `${head} (${reason})`
 }
@@ -172,7 +175,10 @@ function RunButtons({ monitorId, run, onChanged, size = "h-8" }: { monitorId: st
       onChanged(await call())
     } catch (error) {
       if (runRefused(error)) onChanged(undefined, true)
-      else if (limitCode(error) === "INSUFFICIENT_CREDITS") setProblem({ message: t.form.errors.noCredits, upgrade: true })
+      else if (limitCode(error) === "INSUFFICIENT_CREDITS") {
+        const short = creditsShort(error)
+        setProblem({ message: short ? t.form.errors.creditsShort(short.need, short.balance) : t.form.errors.noCredits, upgrade: true })
+      }
       else setProblem({ error })
     } finally {
       setBusy(false)
@@ -226,7 +232,10 @@ function MonitorActions({ monitor, running, minIntervalHours, onChanged, onDelet
   /** What a refusal says: the plan or the credits, with the way to fix it; anything else as an error. */
   const refused = (error: unknown) => {
     const code = limitCode(error)
-    if (code === "INSUFFICIENT_CREDITS") return { message: tf.errors.noCredits }
+    if (code === "INSUFFICIENT_CREDITS") {
+      const short = creditsShort(error)
+      return { message: short ? tf.errors.creditsShort(short.need, short.balance) : tf.errors.noCredits }
+    }
     if (code === "MONITOR_LIMIT") return { message: tf.errors.monitorLimit }
     if (code === "TOO_FREQUENT") return { message: tf.errors.tooFrequent(minIntervalHours ?? 24) }
     return { error }
@@ -354,8 +363,8 @@ function MonitorNotes({ monitor, compact = false }: { monitor: ReportMonitor; co
   if (monitor.credit_skip) notes.push({ key: "credits", text: t.creditSkip(monitor.credit_skip.count), href: "/pricing", fix: t.topUp })
   for (const issue of monitor.channel_issues) {
     const name = t.channelNames[issue.channel] ?? issue.channel
-    const say = issue.code === "NOT_CONNECTED" ? t.issue.NOT_CONNECTED : issue.code === "UNSUBSCRIBED" ? t.issue.UNSUBSCRIBED : t.issue.other
-    const fix = issue.code === "NOT_CONNECTED" ? t.issue.fixNOT_CONNECTED : issue.code === "UNSUBSCRIBED" ? t.issue.fixUNSUBSCRIBED : undefined
+    const say = issue.code === "NOT_CONNECTED" ? t.issue.NOT_CONNECTED : issue.code === "UNSUBSCRIBED" ? t.issue.UNSUBSCRIBED : issue.code === "NO_ADDRESS" ? t.issue.NO_ADDRESS : t.issue.other
+    const fix = issue.code === "NOT_CONNECTED" ? t.issue.fixNOT_CONNECTED : issue.code === "UNSUBSCRIBED" ? t.issue.fixUNSUBSCRIBED : issue.code === "NO_ADDRESS" ? t.issue.fixNO_ADDRESS : undefined
     notes.push({ key: `${issue.channel}-${issue.code}`, text: say(name), href: fixHref(issue.channel), fix })
   }
   for (const [index, notice] of monitor.notices.entries()) {
@@ -589,9 +598,9 @@ function PlanFacts({ settings }: { settings: MonitorSettings }) {
 /** Ready runs in a row that found nothing are one line: what matters is the runs that found something, and the ones that did not go well. */
 type TimelineEntry = { type: "found"; run: MonitorRun } | { type: "state"; run: MonitorRun } | { type: "quiet"; runs: MonitorRun[] }
 
-type RunKind = "found" | "quiet" | "running" | "failed" | "skipped"
+type RunKind = "found" | "quiet" | "running" | "failed" | "stopped" | "skipped"
 const kindOf = (run: MonitorRun): RunKind =>
-  isRunning(run) ? "running" : run.status === "skipped" ? "skipped" : run.status !== "ready" ? "failed" : foundNothing(run) ? "quiet" : "found"
+  isRunning(run) ? "running" : run.status === "skipped" ? "skipped" : run.status === "canceled" ? "stopped" : run.status !== "ready" ? "failed" : foundNothing(run) ? "quiet" : "found"
 
 export function timeline(runs: MonitorRun[], onlyFound: boolean): TimelineEntry[] {
   const entries: TimelineEntry[] = []
@@ -689,7 +698,7 @@ function History({ monitorId, history, runs, onChanged }: { monitorId: string; h
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p className="text-sm text-muted-foreground">
-          <span className="font-medium text-foreground">{t.statsOf(runs.length)}</span> · {t.stats(count("found"), count("quiet"), count("failed"), skipped)}
+          <span className="font-medium text-foreground">{t.statsOf(runs.length)}</span> · {t.stats(count("found"), count("quiet"), count("failed"), skipped, count("stopped"))}
         </p>
         <button
           type="button"
@@ -732,7 +741,7 @@ function History({ monitorId, history, runs, onChanged }: { monitorId: string; h
                 <span aria-hidden className="absolute -left-7 top-2 h-[15px] w-[15px] rounded-full border-2 border-rule bg-paper ring-4 ring-paper" />
                 <span className="tabular-nums">{span(entry.runs)}</span>
                 <span>{entry.runs.length === 1 ? t.nothingNew : t.quietRuns(entry.runs.length)}</span>
-                {entry.runs.some((r) => r.deliveries.length > 0) && <span className="text-xs">· {t.push.noNews}</span>}
+                {entry.runs.every((r) => r.deliveries.length > 0 && r.deliveries.every((d) => d.status === "not_sent" && d.reason === "NO_NEWS")) && <span className="text-xs">· {t.push.noNews}</span>}
               </li>
             ),
           )}
@@ -768,8 +777,10 @@ export function MonitorPage({ id }: { id: string }) {
   // A Stop or Run again that found the run already changed (409): said above the history, which now shows it as it is.
   const [runChanged, setRunChanged] = useState(false)
   const runs = started ? (history.runs.some((r) => r.id === started.id) ? history.runs.map((r) => (r.id === started.id ? started : r)) : [started, ...history.runs]) : history.runs
-  // `last_run` is the latest finished run: what is running shows in the history only.
-  const going = runs.filter(isRunning).map((r) => r.id)
+  // `last_run` is the latest finished run: what is running shows in the history only. A run done
+  // but still being pushed is read on too, so "正在推送…" turns into where it went.
+  const going = runs.filter(isSettling).map((r) => r.id)
+  const runningNow = runs.some(isRunning)
   const running = going.length > 0
   // A run finished but reading the history or the monitor again failed: the next read only does that.
   const [stale, setStale] = useState(false)
@@ -787,7 +798,7 @@ export function MonitorPage({ id }: { id: string }) {
   // While a run is queued or going, read it every 10 s or so; once one ends, read the history and the
   // monitor again, and the balance (a run is charged when it is done). A failed read leaves the page as it is.
   const wait = useWaitFor(running || stale, async () => {
-    const result = await checkRuns(going, (runId) => getRun(id, runId), async () => (await Promise.all([history.refresh(), monitor.refresh()])).every(Boolean), stale)
+    const result = await checkRuns(going, (runId) => getRun(id, runId), async () => (await Promise.all([history.refresh(), monitor.refresh()])).every(Boolean), stale, isSettling)
     setStale(result.stale)
     if (result.outcome === "done") {
       setStarted(null)
@@ -804,7 +815,7 @@ export function MonitorPage({ id }: { id: string }) {
         m ? (
           <MonitorActions
             monitor={m}
-            running={running}
+            running={runningNow}
             minIntervalHours={list.data?.limits.min_interval_hours}
             onChanged={() => {
               onMonitorUpdated(id)
@@ -894,7 +905,7 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
   const run = useMonitorRun(id, runId)
   const { onMonitorRan } = useMonitorCacheActions()
   // A run still going is read again until it is done; a failed read keeps "running" shown and the next one tries again.
-  const runGoing = isRunning(run.data)
+  const runGoing = isSettling(run.data)
   const wait = useWaitFor(runGoing, async () => ((await run.refresh()) ? "running" : "missed"))
   const sawRunning = useRef(false)
   useEffect(() => {

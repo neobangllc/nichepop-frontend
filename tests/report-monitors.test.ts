@@ -218,6 +218,34 @@ test("the new monitor fields (rules 2, 5, 8, 10, 12) are read as the backend sen
   assert.deepEqual(layer.readMonitor({ id: "m", settings: { channels: [] } }).settings.channels, []);
 });
 
+test("the backend's details (2026-12-10): schedule object, NO_ADDRESS, pushes still pending, 402 with need and balance", async () => {
+  const layer = loadLayer();
+  // `settings` without the minute: the monitor's `schedule` object has it.
+  const m = layer.readMonitor({ id: "m", status: "active", actions: [], schedule: { frequency: "daily", hour: 8, minute: 15, timezone: "Europe/Berlin" }, settings: { frequency: "daily", hour: 8 }, channel_issues: [{ channel: "email", code: "NO_ADDRESS" }] });
+  assert.deepEqual([m.settings.minute, m.settings.timezone, m.channel_issues[0].code], [15, "Europe/Berlin", "NO_ADDRESS"]);
+  assert.ok(reportMonitorsZh.issue.NO_ADDRESS("邮件").includes("邮箱") && reportMonitorsEn.issue.NO_ADDRESS("Email").length > 0);
+  for (const code of ["NO_ADDRESS", "DEMO", "PUSH_OFF"]) assert.ok(reportMonitorsZh.push.reasons[code] && reportMonitorsEn.push.reasons[code], code);
+  // A run done but still being pushed is read on until the push is done; one that is pushed is not.
+  const ready = { status: "ready", deliveries: [{ channel: "feishu", status: "pending" }] };
+  assert.deepEqual([layer.isRunning(ready), layer.isSettling(ready), layer.isSettling({ status: "ready", deliveries: [{ channel: "feishu", status: "sent" }] }), layer.isSettling({ status: "queued" })], [false, true, false, true]);
+  let refreshed = 0;
+  assert.deepEqual(await layer.checkRuns(["r"], async () => ready as never, async () => (refreshed++, true), false, layer.isSettling), { outcome: "running", stale: false });
+  assert.deepEqual(await layer.checkRuns(["r"], async () => ({ status: "ready", deliveries: [] }) as never, async () => (refreshed++, true), false, layer.isSettling), { outcome: "done", stale: false });
+  assert.equal(refreshed, 1);
+  // 402 says what a run needs and what is left.
+  globalThis.fetch = (async () => new Response(JSON.stringify({ code: 402, msg: "x", data: { code: "INSUFFICIENT_CREDITS", need: 5, balance: 3 } }), { status: 402, headers: { "content-type": "application/json" } })) as typeof fetch;
+  await assert.rejects(layer.runMonitorNow("m"), (error) => layer.limitCode(error) === "INSUFFICIENT_CREDITS" && JSON.stringify(layer.creditsShort(error)) === JSON.stringify({ need: 5, balance: 3 }));
+  assert.equal(reportMonitorsZh.form.errors.creditsShort(5, 3), "点数不够：运行一次要 5 点，现在剩 3 点。跑完才扣点。");
+  // History: a run names its monitor; scheduled and manual runs both count, another monitor's never.
+  recordFetch(() => ({ reports: [
+    { id: "a", kind: "scheduled", monitor_id: "m", status: "ready", created_at: "2026-12-10T02:00:00Z" },
+    { id: "b", kind: "manual", monitor_id: "m", status: "queued", created_at: "2026-12-10T01:00:00Z" },
+    { id: "c", kind: "manual", monitor_id: "other", status: "ready", created_at: "2026-12-10T00:30:00Z" },
+    { id: "d", kind: "market", status: "ready", created_at: "2026-12-10T00:00:00Z" },
+  ] }));
+  assert.deepEqual((await layer.listRuns("m")).map((r) => r.id), ["a", "b"]);
+});
+
 test("every run state reads as the backend sends it (rules 6, 7, 11)", () => {
   const layer = loadLayer();
   const base = { id: "rpt_1", created_at: "2026-12-10T01:00:00Z" };

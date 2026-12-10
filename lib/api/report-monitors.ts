@@ -220,6 +220,19 @@ const sum = (counts: MonitorRun['counts']) => Object.entries(counts).reduce((n, 
 /** A run waiting its turn or being written: it is read again until it ends. */
 export const isRunning = (run: Pick<MonitorRun, 'status'> | null | undefined) => run?.status === 'queued' || run?.status === 'generating'
 
+/** A run whose result is still being pushed somewhere: read again until the push is done (rule 11). */
+export const isPushing = (run: Pick<MonitorRun, 'deliveries'> | null | undefined) => Boolean(run?.deliveries?.some((d) => d.status === 'pending'))
+
+/** A run the page keeps reading: queued, being written, or its result still being pushed. */
+export const isSettling = (run: (Pick<MonitorRun, 'status'> & Partial<Pick<MonitorRun, 'deliveries'>>) | null | undefined) => isRunning(run) || isPushing(run as Pick<MonitorRun, 'deliveries'>)
+
+/** What a 402 says it needed and had (`data.need`, `data.balance`), when it says. */
+export function creditsShort(error: unknown): { need: number; balance: number } | null {
+  if (!(error instanceof ApiError)) return null
+  const data = error.data as { need?: unknown; balance?: unknown } | null | undefined
+  return typeof data?.need === 'number' && typeof data?.balance === 'number' ? { need: data.need, balance: data.balance } : null
+}
+
 /** Whether the monitor offers this action (the backend decides; rule 2). */
 export const can = (monitor: Pick<ReportMonitor, 'actions'>, action: MonitorAction) => monitor.actions.includes(action)
 export const canRun = (run: Pick<MonitorRun, 'actions'>, action: RunAction) => run.actions.includes(action)
@@ -247,12 +260,13 @@ export async function checkRuns(
   read: (id: string) => Promise<Pick<MonitorRun, 'status'> | null>,
   refresh: () => Promise<boolean>,
   stale = false,
+  going: (run: Pick<MonitorRun, 'status'> | null) => boolean = isRunning,
 ): Promise<PollOutcome> {
   let finished = stale
   if (!stale) {
     const now = await Promise.all(ids.map((id) => read(id).then((run) => ({ run }), () => null)))
     if (ids.length > 0 && now.every((r) => r === null)) return { outcome: 'missed', stale: false }
-    finished = now.some((r) => r !== null && !isRunning(r.run))
+    finished = now.some((r) => r !== null && !going(r.run))
   }
   if (!finished) return { outcome: 'running', stale: false }
   return (await refresh()) ? { outcome: 'done', stale: false } : { outcome: 'missed', stale: true }
@@ -334,6 +348,7 @@ function readSchedule(raw: Record<string, unknown>): MonitorSchedule {
 /** A monitor as the backend sends it (`GET /reports/monitors`, `GET /reports/monitors/:id`, and every change). */
 export function readMonitor(row: ApiMonitor): ReportMonitor {
   const s = row.settings ?? {}
+  const schedule = row.schedule && typeof row.schedule === 'object' ? (row.schedule as Record<string, unknown>) : {}
   const targets = (s.targets?.length ? s.targets : [s.brand, ...(s.competitors ?? [])]).filter((t): t is MonitorTarget => Boolean(t?.name?.trim())).map((t) => ({ name: t.name, domain: t.domain || undefined }))
   const settings: MonitorSettings = {
     name: str(s.name) ?? '',
@@ -342,8 +357,9 @@ export function readMonitor(row: ApiMonitor): ReportMonitor {
     keywords: Array.isArray(s.keywords) ? s.keywords.filter((k): k is string => typeof k === 'string') : [],
     platforms: listOf(s.platforms, REPORT_PLATFORMS),
     locale: s.locale === 'zh' ? 'zh' : 'en',
-    ...readSchedule(s),
-    timezone: str(s.timezone) ?? 'UTC',
+    // The monitor's `schedule` object has the same fields; `settings` wins where both have one.
+    ...readSchedule({ ...schedule, ...s }),
+    timezone: str(s.timezone) ?? str(schedule.timezone) ?? 'UTC',
     // A monitor saved before channels were chosen has none: it keeps going by email (docs, section 3).
     channels: Array.isArray(s.channels) ? listOf(s.channels, MONITOR_CHANNELS) : ['email'],
   }
@@ -854,8 +870,9 @@ export function listRuns(monitorId: string, params: { limit?: number; before?: s
     async () => {
       const data = await apiClient.get<{ reports: Record<string, unknown>[] | null }>('/reports', { limit, before: params.before, monitor_id: monitorId })
       return (data.reports ?? [])
-        // An older backend lists other things here too: only this monitor's runs.
-        .filter((row) => (!row.kind || row.kind === 'daily' || row.kind === 'scheduled' || row.kind === 'manual') && (!row.monitor_id || row.monitor_id === monitorId))
+        // A monitor's run always names its monitor (`kind` is scheduled or manual); an older backend
+        // lists other things here too, so a row without monitor_id counts only as an old `daily` run.
+        .filter((row) => (row.monitor_id ? row.monitor_id === monitorId : !row.kind || row.kind === 'daily'))
         .map((row) => readRun(row, monitorId))
     },
   )

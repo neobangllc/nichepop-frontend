@@ -161,7 +161,8 @@ export function readOfferMonitor(value: unknown): OfferMonitor | null {
   if (isInt(s.hour, 0, 23)) schedule.hour = s.hour
   if (isInt(s.minute, 0, 59)) schedule.minute = s.minute
   if (Array.isArray(s.weekdays)) schedule.weekdays = s.weekdays.filter((d): d is number => isInt(d, 0, 6))
-  if (isEvery(s.every_hours)) schedule.every_hours = s.every_hours
+  // The monitor's own interval, as it is (an old one may be outside today's choices): shown, not changed.
+  if (typeof s.every_hours === 'number' && Number.isInteger(s.every_hours) && s.every_hours > 0) schedule.every_hours = s.every_hours
   return {
     id,
     name: typeof raw.name === 'string' ? raw.name : '',

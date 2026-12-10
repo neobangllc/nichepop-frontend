@@ -167,6 +167,9 @@ test("the card shows the monitor made from it as the backend says, never a guess
   assert.deepEqual(gone.monitor, { id: "rcfg_2", deleted: true });
   assert.equal(odd.monitor, null);
   assert.equal(readOfferMonitor(undefined), null);
+  // The monitor's own interval is shown as it is, even one outside today's choices (an old monitor).
+  const old = readOfferMonitor({ id: "m", name: "n", schedule: { frequency: "hourly", every_hours: 5 }, status: "active" });
+  assert.ok(old && !old.deleted && old.schedule.every_hours === 5);
 
   // A fresh list says how the monitor is now, or that it is gone; a cached one changes nothing.
   const now = { id: "rcfg_1", name: "Raycast 动态", status: "active", settings: { frequency: "hourly", hour: 9, minute: 0, every_hours: 6 } } as unknown as ReportMonitor;

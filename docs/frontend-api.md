@@ -455,10 +455,11 @@
 
 - **`status`**（规则 2）：只有 `active`（正常）和 `paused`（已暂停）。**`paused_reason`**（`paused` 时给）：`user`（用户自己停的）或 `over_plan`（超出套餐）。`paused` 时 **`next_run_at` 为 `null`**，前端不显示"下次运行"。旧字段 `paused`、`settings.paused` 前端只在没有 `status` 时兜底读；旧的 `paused_reason: "customer"` 按 `user` 显示，其他旧值（比如 `credits`）只显示"已暂停"。
 - **`actions`**（规则 2）：取值 `run_now`、`pause`、`resume`、`edit`、`delete`。**前端只按它显示按钮**（立即运行、暂停、恢复、修改、删除），不认识的值忽略；**没有这个字段时一个按钮都不显示**（旧数据由后端现算）。`over_plan` 暂停的监控给 `resume`，恢复时后端照常检查个数和频率（403 `MONITOR_LIMIT` / `TOO_FREQUENT`，前端提示并给升级）。
+- **`schedule`**（后端 2026-12-10 定）：监控对象另给一个 `{ frequency, hour?, minute, weekdays?, every_hours?, timezone }`，和问 AI 卡片 `monitor` 快照里的 `schedule` 同一结构。前端以 `settings` 为准，`settings` 缺的字段（比如老数据没有 `minute`）从它补。
 - **`settings.minute`**（规则 3）：0–59。`daily`、`weekly` 在 `hour:minute` 运行；`hourly` 从零点起每 `every_hours` 小时（1、2、3、4、6、8、12），前端存 `minute: 0`。**`timezone`** 是 IANA 时区，新建时前端填浏览器时区，用户可以改。
 - **`credit_skip`**（规则 8）：到点点数不够被跳过时给 `{ count, since }`：最近连续跳过的次数和第一次的时间；够了跑成功一次后为 `null`。前端在监控上写"点数不够，最近 N 次没有运行，点数够了会自动接着跑"，给「获取点数」链接。**不改监控状态，不暂停。**
-- **`channel_issues`**（规则 10、12）：选了但发不出去的渠道，`{ channel, code }`。`code`：`NOT_CONNECTED`（飞书没连上）、`UNSUBSCRIBED`（邮件已退订）；不认识的 code 写"现在发不出去"。前端在监控上提示"飞书没连上，结果不会推送到飞书""邮件已退订，结果不会发到邮箱"，链到连接与推送页（`/channels?tab=feishu` / `?tab=email`），渠道名划掉。
-- **`notices`**（规则 5，前端定的字段）：后端自己改了监控、需要告诉用户的事。目前只有 `{ code: "SCHEDULE_SLOWED", from, at }`：套餐到期或降级后，频率超过新套餐的被自动放慢到允许的最快频率；`from` 是放慢前的时间设置（字段同 `settings` 的 `frequency`/`hour`/`minute`/`weekdays`/`every_hours`），前端写"套餐变了，已自动放慢到套餐允许的最快频率：每 6 小时（原来是每小时）"。用户下次保存（`PUT`）这个监控后清掉。超出个数的暂停不进 `notices`，只靠 `status` + `paused_reason: "over_plan"`。
+- **`channel_issues`**（规则 10、12）：选了但发不出去的渠道，`{ channel, code }`。`code`：`NOT_CONNECTED`（飞书没连上）、`UNSUBSCRIBED`（邮件已退订）、`NO_ADDRESS`（账号没有邮箱地址）；不认识的 code 写"现在发不出去"。前端在监控上提示"飞书没连上，结果不会推送到飞书""邮件已退订，结果不会发到邮箱"，链到连接与推送页（`/channels?tab=feishu` / `?tab=email`），渠道名划掉。
+- **`notices`**（规则 5，前端定的字段）：后端自己改了监控、需要告诉用户的事。目前只有 `{ code: "SCHEDULE_SLOWED", from, at }`：套餐到期或降级后，频率超过新套餐的被自动放慢到允许的最快频率；`from` 是放慢前的时间设置（字段同 `schedule`，含 `timezone`；前端只用来写频率），前端写"套餐变了，已自动放慢到套餐允许的最快频率：每 6 小时（原来是每小时）"。用户下次保存（`PUT`）这个监控后清掉。超出个数的暂停不进 `notices`，只靠 `status` + `paused_reason: "over_plan"`。
 - **`settings.channels`**：只发选了的，都选都发，没选的不发；飞书没连上、邮件退订、发送失败都**不改发**另一个渠道（规则 10）。老配置没有 `channels` 时按 `["email"]`（只发邮件）读和发；`[]` 是只在网页看。
 - `limits`：`{ plan, monitors, used, min_interval_hours, run_credits, balance }`。**`used` 只算 `active` 的监控**（用户暂停的、超出套餐暂停的都不占名额，规则 5）。`monitors` 为 `-1` 表示不限。
 - `targets` 后端已支持；保存时前端仍同时带 `brand`（第一个对象）和 `competitors`（其余），读取时没有 `targets` 才用它们拼。`last_report` 前端也认。
@@ -492,8 +493,8 @@
 - **`failure_code`**（`failed` 时）：`TIMEOUT`（超过约 10 分钟）、`QUEUE_TIMEOUT`、`INTERRUPTED`（服务重启后恢复成失败）、`PROVIDER_ERROR`、`MODEL_UNAVAILABLE`、`INSUFFICIENT_CREDITS`（轮到它时点数不够）。前端按它写原因，后面跟"没有扣点"；没有或不认识的码写"这次运行没有完成，没有扣点"。
 - **`skip_reason`**（`skipped` 时）：`NO_CREDITS`（点数不够）、`PREVIOUS_RUNNING`（上一次还没跑完）、`OVER_PLAN`（超出套餐）。**连续跳过合成一条**时带 `skipped_count`、`skipped_from`、`skipped_to`，前端写"跳过 · 连续 N 次"和时间段。
 - **`actions`**（规则 7）：`stop`（`queued`、`generating`）、`retry`（`failed`、`canceled`）。前端只按它显示「停止」「重新运行」，没有就不显示。
-- **`deliveries`**（规则 11）：每个选了的渠道一项 `{ channel, status, reason? }`。`status`：`sent`（已推送）、`failed`（推送失败）、`not_sent`（没推送）、`pending`（还在推送队列里）。`reason`：`NO_NEWS`（没有新内容）、`NOT_CONNECTED`、`UNSUBSCRIBED`、`SEND_FAILED` 等，前端写在括号里；全部是 `not_sent(NO_NEWS)` 时只写"没有新内容，没有推送"。没跑完的运行给 `[]`。**暂停中的监控点立即运行，结果也推送。**
-- **`kind`**：`scheduled`（到点）或 `manual`（立即运行），前端在手动的旁边写"手动运行"。历史接口返回的 `kind` 只会是这两个（旧数据的 `daily` 也认）；前端过滤掉其他 kind（旧后端混进来的报告）。
+- **`deliveries`**（规则 11）：每个选了的渠道一项 `{ channel, status, reason? }`，**只在 `ready` 的运行上有值，其他状态是 `[]`**。`status`：`sent`（已推送）、`failed`（推送失败，`reason: SEND_FAILED`）、`not_sent`（没推送）、`pending`（还在推送队列里）。`not_sent` 的 `reason`：`NO_NEWS`（没有新内容）、`NOT_CONNECTED`、`UNSUBSCRIBED`、`NO_ADDRESS`（账号没邮箱）、`DEMO`（示例数据）、`PUSH_OFF`（推送功能关着）。前端把认识的原因写在括号里，不认识的只写"没有推送到…"；全部是 `not_sent(NO_NEWS)` 时只写"没有新内容，没有推送"。有 `pending` 的运行前端每 10 秒接着读，直到推送有结果。**暂停中的监控点立即运行，结果也推送。**
+- **`kind`**：`scheduled`（到点）或 `manual`（立即运行），不再是 `daily`；前端在手动的旁边写"手动运行"。**监控运行一定有 `monitor_id`**，前端按它认这是不是这个监控的运行（没有 `monitor_id` 的行只当旧的 `kind: "daily"` 运行认，其他的过滤掉）。
 - `highlights`：这次运行最重要的发现，一行一条，前端取前 3 条。
 - `last_run` 是**最近一次跑完的运行**（`ready` 或 `failed`），跑的过程中它还是上一次的。
 - 没有新内容的 `ready` 运行（`counts` 全 0）前端显示"没有新情况"，连续几条合成一行。
@@ -505,9 +506,9 @@
 
 | 状态码 | 意思 |
 |---|---|
-| 202 | 开始了一次新运行，返回这次运行（`queued` 或 `generating`）。**开始前查点数，跑完才扣 5 点**（规则 8），停止、失败、跳过都不扣 |
+| 202 | 开始了一次新运行，返回这次运行（`queued`，带 `queue_position`）。**开始前查点数，跑完才扣 5 点**（规则 8），停止、失败、跳过都不扣 |
 | 200 | 这个监控已经有一次在排队或在跑，返回的就是那一次 |
-| 402 `INSUFFICIENT_CREDITS` | 点数不够，什么都没开始 |
+| 402 `INSUFFICIENT_CREDITS` | 点数不够，什么都没开始。`data` 带 `need` 和 `balance`，前端写"点数不够：运行一次要 5 点，现在剩 3 点。跑完才扣点。"（没带时写"剩余点数不够运行一次"）。重跑的 402 同样 |
 | 403 `MONITOR_LIMIT` | 没有套餐（也不在试用） |
 | 404 | 不是这个用户的监控 |
 
@@ -570,7 +571,7 @@
 | 方法 | 地址 | 用途 | 状态 |
 |---|---|---|---|
 | GET | `/push/settings` | 前端只读 `email` 和 `subscribed.daily_report`（监控邮件的类别，后端 `CategoryDailyReport`）。`false` = 已退订；没有这个键按已订阅 | 已有，**要改**：`subscribed` 里要带上 `daily_report` |
-| PUT | `/push/settings` | 重新订阅：入参 `{ "subscribed": { "daily_report": true } }`，返回同 GET | 已有 |
+| PUT | `/push/settings` | 重新订阅：入参 `{ "subscribed": { "daily_report": true } }`，返回同 GET。后端按类别逐个改（现有行为），不影响其他类别；`daily_report` 要在后端的 `Categories` 里，否则会回 400 `unknown category` | 已有 |
 
 - 退订后后端在选了邮件的监控上给 `channel_issues: [{ channel: "email", code: "UNSUBSCRIBED" }]`，重新订阅后去掉。
 - 邮件底部「通知设置」链接改到前端的连接与推送页 `${WebURL}/channels?tab=email`（现在指向不存在的 `/settings`，后端改）。
