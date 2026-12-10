@@ -55,6 +55,12 @@ export interface Message {
    * when none was, or when that report was deleted (the offer can then be taken again).
    */
   report_id?: string
+  /**
+   * `monitor_offer` messages: the monitor made from this card (rule 1, 2026-12-10), read with the
+   * conversation: `{ id, name, schedule, status, paused_reason? }`, `{ id, deleted: true }` once it
+   * was deleted, null when none was made (lib/data/ask-intents.ts readOfferMonitor).
+   */
+  monitor?: unknown
 }
 
 /**

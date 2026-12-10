@@ -1,8 +1,9 @@
 "use client"
 /* Hallmark · genre: playful · macrostructure: workbench · design-system: design.md · designed-as-app */
 
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
+import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import Link from "next/link"
+import { useSearchParams } from "next/navigation"
 import { ArrowUpRight, Bell, Check, CircleCheck, CircleHelp, CircleMinus, CircleX, Copy, ImageIcon, Loader2, Mail, MessageSquare, MousePointerClick, RefreshCw, Search, Send, SquareCheck, TriangleAlert } from "lucide-react"
 import { AccountGate, AccountPage, ApiErrorNotice } from "@/components/account/ui"
 import { useT } from "@/components/i18n/locale-provider"
@@ -18,14 +19,17 @@ import { workspaceKeys } from "@/lib/data/workspace-cache"
 import {
   chooseFeishuChat,
   feishuErrorCode,
+  getEmailSubscription,
   getFeishuSetupGuide,
   isBoundChat,
   listFeishuChats,
   recheckFeishu,
   refusedChecks,
+  resubscribeEmail,
   saveFeishuApp,
   testFeishu,
   unbindFeishu,
+  type EmailSubscription,
   type FeishuBinding,
   type FeishuChat,
   type FeishuCheck,
@@ -913,16 +917,74 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
   )
 }
 
-function EmailPanel() {
+/** Monitor emails as the backend has them: subscribed or not (rule 12), read once per visit to the page. */
+function useEmailSubscription() {
+  const [state, setState] = useState<{ data?: EmailSubscription; error?: unknown; loading: boolean }>({ loading: true })
+  const fetchIt = useCallback(() => {
+    getEmailSubscription().then(
+      (data) => setState({ data, loading: false }),
+      (error: unknown) => setState({ error, loading: false }),
+    )
+  }, [])
+  useEffect(fetchIt, [fetchIt])
+  const load = useCallback(() => {
+    setState((prev) => ({ ...prev, error: undefined, loading: true }))
+    fetchIt()
+  }, [fetchIt])
+  return { ...state, reload: load, set: (data: EmailSubscription) => setState({ data, loading: false }) }
+}
+
+type MailState = ReturnType<typeof useEmailSubscription>
+
+function EmailPanel({ mail }: { mail: MailState }) {
   const tc = useT().channels
   const t = tc.email
   const { user } = useAccount()
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<unknown>(null)
+  const unsubscribed = mail.data?.subscribed === false
+  const status = mail.data ? <Status tone={unsubscribed ? "off" : "on"}>{unsubscribed ? t.unsubscribed : t.subscribed}</Status> : null
   return (
     <div className="space-y-6">
-      <PanelHead title={t.title} text={t.text} status={<Status tone="on">{tc.connected}</Status>} />
-      <dl className="rounded-lg bg-paper-2 px-4 py-3.5 ring-1 ring-rule">
-        <Row label={t.address}>{user?.email ?? (DEMO_MODE ? "you@example.com" : t.signedOut)}</Row>
+      <PanelHead title={t.title} text={t.text} status={status} />
+      <dl className="space-y-2 rounded-lg bg-paper-2 px-4 py-3.5 ring-1 ring-rule">
+        <Row label={t.address}>{mail.data?.email || user?.email || (DEMO_MODE ? "you@example.com" : t.signedOut)}</Row>
       </dl>
+      {mail.error != null && !mail.data ? (
+        <div className="space-y-2">
+          <p className="text-sm text-body">{t.readFailed}</p>
+          <Button variant="secondary" onClick={mail.reload}>
+            <RefreshCw className="h-4 w-4" />
+            {t.retry}
+          </Button>
+        </div>
+      ) : !mail.data ? (
+        <LoadingState />
+      ) : unsubscribed ? (
+        <div className="space-y-3 rounded-lg bg-warning-soft px-4 py-3.5">
+          <p className="text-sm leading-relaxed text-body">{t.unsubscribedText}</p>
+          <Button
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true)
+              setFailure(null)
+              try {
+                mail.set(await resubscribeEmail())
+              } catch (error) {
+                setFailure(error)
+              } finally {
+                setBusy(false)
+              }
+            }}
+          >
+            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+            {t.resubscribe}
+          </Button>
+          {failure != null && <ApiErrorNotice error={failure} />}
+        </div>
+      ) : (
+        <p className="text-sm text-muted-foreground">{t.subscribedText}</p>
+      )}
     </div>
   )
 }
@@ -948,12 +1010,15 @@ function Channels() {
     },
     [owner, updateBindingCache],
   )
-  const [tab, setTab] = useState<ChannelId>("feishu")
+  // `?tab=email` opens the email tab: monitors link here to subscribe again or to connect (rules 10, 12).
+  const params = useSearchParams()
+  const [tab, setTab] = useState<ChannelId>(() => (params.get("tab") === "email" ? "email" : "feishu"))
+  const mail = useEmailSubscription()
   // The same state as the panel's label (lib/feishu-checks.ts); a group not chosen yet is one step short.
   const feishuTone: Tone = feishuStatus(feishu, false).tone
   const tabs: { id: ChannelId; label: string; icon: typeof Mail; tone: Tone }[] = [
     { id: "feishu", label: t.tabNames.feishu, icon: Send, tone: feishuTone },
-    { id: "email", label: t.tabNames.email, icon: Mail, tone: "on" },
+    { id: "email", label: t.tabNames.email, icon: Mail, tone: mail.data?.subscribed === false ? "off" : "on" },
   ]
 
   return (
@@ -985,7 +1050,7 @@ function Channels() {
 
       <section role="tabpanel" id={`channel-panel-${tab}`} aria-labelledby={`channel-tab-${tab}`} className={cn(cardStyles, "p-5 sm:p-7")}>
         {tab === "email" ? (
-          <EmailPanel />
+          <EmailPanel mail={mail} />
         ) : loaded.error && !feishu ? (
           <ErrorState error={loaded.error} onRetry={() => void loaded.reload()} />
         ) : !feishu ? (
@@ -1010,13 +1075,15 @@ export function ChannelsPage() {
   const t = useT().channels
   return (
     <AccountPage title={t.title} intro={t.intro}>
-      {DEMO_MODE ? (
-        <Channels />
-      ) : (
-        <AccountGate>
+      <Suspense>
+        {DEMO_MODE ? (
           <Channels />
-        </AccountGate>
-      )}
+        ) : (
+          <AccountGate>
+            <Channels />
+          </AccountGate>
+        )}
+      </Suspense>
     </AccountPage>
   )
 }

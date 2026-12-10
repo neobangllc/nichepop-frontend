@@ -93,7 +93,8 @@ test("an answer followed by its monitor offer loads in that order; an offer alon
   const offer = messages[4];
   assert.ok(offer.role === "ai" && offer.type === "monitor_offer");
   assert.deepEqual(offer.offer, { subject: "Linear", prompt: "Linear 的新讨论", schedule: "daily", hour: 9, minute: 0 });
-  assert.equal(offer.at, Date.parse(base.created_at));
+  // The saved message is what a monitor made from the card names (offer_message_id); none was made yet.
+  assert.deepEqual([offer.offerMessageId, offer.monitor], [messages[4].id, null]);
 });
 
 test("demo chats saved before #45 keep their monitor offers in the new shape", () => {
@@ -109,14 +110,14 @@ test("demo chats saved before #45 keep their monitor offers in the new shape", (
     },
   ]);
   assert.deepEqual(chat.messages.map((m) => m.id), ["u", "o"]);
-  assert.deepEqual(chat.messages[1], { id: "o", role: "ai", type: "monitor_offer", offer: { subject: "看看 HN", prompt: "看看 HN", schedule: "daily" } });
+  assert.deepEqual(chat.messages[1], { id: "o", role: "ai", type: "monitor_offer", offer: { subject: "看看 HN", prompt: "看看 HN", schedule: "daily" }, monitor: null });
   assert.deepEqual(fromStored(null as unknown as []), []);
-  // A new-shape offer keeps when it was shown; a broken entry is dropped on its own.
+  // A new-shape offer keeps its saved message and the monitor made from it (an old `at` is dropped); a broken entry is dropped on its own.
   const [kept] = fromStored([
-    { id: "c-2", updatedAt: 1, messages: [null, { id: "n", role: "ai", type: "monitor_offer", offer: { subject: "Raycast", prompt: "p" }, at: 5 }] as unknown as ChatMessage[] },
+    { id: "c-2", updatedAt: 1, messages: [null, { id: "n", role: "ai", type: "monitor_offer", offer: { subject: "Raycast", prompt: "p" }, at: 5, offerMessageId: "msg_1", monitor: { id: "rcfg_1", deleted: true } }] as unknown as ChatMessage[] },
     null as unknown as never,
   ]);
-  assert.deepEqual(kept.messages, [{ id: "n", role: "ai", type: "monitor_offer", offer: { subject: "Raycast", prompt: "p" }, at: 5 }]);
+  assert.deepEqual(kept.messages, [{ id: "n", role: "ai", type: "monitor_offer", offer: { subject: "Raycast", prompt: "p" }, offerMessageId: "msg_1", monitor: { id: "rcfg_1", deleted: true } }]);
 });
 
 test("a run still going when the conversation is opened becomes the message it is writing", () => {

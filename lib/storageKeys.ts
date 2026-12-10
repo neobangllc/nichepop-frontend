@@ -47,12 +47,17 @@ export const PENDING_REPORT_KEY = createStorageKey('pending_report');
 export const USAGE_CACHE_KEY = createStorageKey('usage_cache');
 export const REPORTS_LIST_CACHE_KEY = createStorageKey('reports_list_cache');
 export const REPORT_DETAILS_CACHE_KEY = createStorageKey('report_details_cache');
-export const MONITORS_LIST_CACHE_KEY = createStorageKey('monitors_list_cache');
-export const MONITOR_DETAILS_CACHE_KEY = createStorageKey('monitor_details_cache');
-export const MONITOR_RUNS_CACHE_KEY = createStorageKey('monitor_runs_cache');
-export const MONITOR_RUN_DETAILS_CACHE_KEY = createStorageKey('monitor_run_details_cache');
+export const MONITORS_LIST_CACHE_KEY = createStorageKey('monitors_list_cache_v2');
+export const MONITOR_DETAILS_CACHE_KEY = createStorageKey('monitor_details_cache_v2');
+export const MONITOR_RUNS_CACHE_KEY = createStorageKey('monitor_runs_cache_v2');
+export const MONITOR_RUN_DETAILS_CACHE_KEY = createStorageKey('monitor_run_details_cache_v2');
 export const CONVERSATIONS_CACHE_KEY = createStorageKey('conversations_cache');
 export const FEISHU_BINDING_CACHE_KEY = createStorageKey('feishu_binding_cache');
+/**
+ * Monitor caches written before the monitor rules of 2026-12-10 (no `status`, `actions`, run
+ * `deliveries`): never read again (the keys above are `_v2`), only cleared with the account's data.
+ */
+export const LEGACY_MONITOR_CACHE_KEYS = ['monitors_list_cache', 'monitor_details_cache', 'monitor_runs_cache', 'monitor_run_details_cache'].map(createStorageKey);
 
 /** All browser storage keys scoped to a signed-in workspace account (cleared on sign-out / account switch). */
 export const WORKSPACE_BROWSER_CACHE_KEYS = [
@@ -72,4 +77,5 @@ export const ACCOUNT_DATA_KEYS = [
   PENDING_REPORT_KEY,
   CHAT_LIST_KEY,
   ...WORKSPACE_BROWSER_CACHE_KEYS,
+  ...LEGACY_MONITOR_CACHE_KEYS,
 ] as const;

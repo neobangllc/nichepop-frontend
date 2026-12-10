@@ -1,8 +1,8 @@
 /**
  * Which push channels a monitor can use (#57). A channel that cannot deliver is not offered: Feishu
- * until a group is connected on the channels page, email without an address on the account. The
- * backend saves any channel and, for Feishu without a group, sends by email instead, so this is
- * where the reader learns it.
+ * until a group is connected on the channels page, email without an address on the account. Only the
+ * chosen channels are ever pushed to (rule 10): one that cannot deliver is not replaced by another,
+ * and the monitor says so (`channel_issues`).
  */
 
 import type { FeishuBinding } from './api/channels'
@@ -37,10 +37,7 @@ export function missingChosen(channels: MonitorChannel[], states: Record<Monitor
   return channels.filter((c) => states[c] === 'missing')
 }
 
-/** A new monitor's channels once it is known which can deliver: those that cannot are dropped, and email stands in when none is left. */
+/** A new monitor's channels once it is known which can deliver: those that cannot are dropped; nothing takes their place (rule 10). */
 export function withoutMissing(channels: MonitorChannel[], states: Record<MonitorChannel, ChannelState>): MonitorChannel[] {
-  const usable = channels.filter((c) => states[c] !== 'missing')
-  // The reader asked for a push (Feishu only, say): with nothing left, email takes its place when it can deliver.
-  if (channels.length > 0 && usable.length === 0 && states.email === 'ready') return ['email']
-  return usable
+  return channels.filter((c) => states[c] !== 'missing')
 }

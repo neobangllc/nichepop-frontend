@@ -186,6 +186,7 @@ export function demoScheduleOffer(text: string): MonitorOffer | null {
   if (found.hour !== undefined) offer.hour = found.hour
   if (found.minute !== undefined) offer.minute = found.minute
   if (found.weekdays) offer.weekdays = found.weekdays
-  if (found.every) offer.every = found.every
+  // As the backend (rule 3): only an interval monitors run at is offered.
+  if (found.every && [1, 2, 3, 4, 6, 8, 12].includes(found.every)) offer.every = found.every
   return offer
 }

@@ -225,10 +225,11 @@ test("a monitor offer goes under its reply like a report offer, once, and asked 
   assert.ok(reply.role === "ai" && reply.type === "text");
   assert.deepEqual([reply.text, reply.status, reply.points, isEmptyReply(reply)], ["有几条新帖子。", "done", 1, false]);
   assert.ok(card.role === "ai" && card.type === "monitor_offer");
-  const { at, ...shown } = card;
-  assert.deepEqual(shown, { id: "m1-offer-monitor:Raycast", role: "ai", type: "monitor_offer", offer });
-  // When it was shown, so only a monitor made after it closes the card.
-  assert.ok(typeof at === "number" && Math.abs(at - Date.now()) < 5000);
+  // No monitor made from it yet; the event named no saved message, so none is sent on create.
+  assert.deepEqual(card, { id: "m1-offer-monitor:Raycast", role: "ai", type: "monitor_offer", offer, monitor: null });
+  // The live event names the message it was saved as: that is what a monitor made from the card sends (rule 1).
+  const named = applyRunEvent([{ id: "m2", role: "ai", type: "text", text: "", sources: [], ...newRun() }], "m2", ev("monitor.offer", { ...offer, message_id: "msg_42" } as never));
+  assert.ok(named[1].role === "ai" && named[1].type === "monitor_offer" && named[1].offerMessageId === "msg_42");
   assert.ok(isOffer(card));
 
   // An offer without its subject or prompt is not shown; the reply goes on.

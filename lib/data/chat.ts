@@ -3,7 +3,7 @@ import type { ReportSnapshot } from '../api/report-list'
 import type { Locale } from '../i18n'
 import { demoAnswer, demoReplySteps } from './ask-demo-answers'
 import { demoScheduleOffer } from './ask-demo-schedule'
-import { readMonitorOffer } from './ask-intents'
+import { readMonitorOffer, readOfferMonitor, type OfferMonitor } from './ask-intents'
 import type { RadarReport, ReportKind } from '../types'
 import { OFFERED_KINDS, REPORT_PLANS, REPORT_PRICE, getFollowUps, offeredKind, reportFor } from './reports'
 
@@ -114,7 +114,12 @@ export type ChatMessage =
    * The analyst suggests a monitor (backend #46, frontend #45): under the reply when the question was
    * about what is new on something, or alone when the reader asked for something on a schedule.
    */
-  | { id: string; role: 'ai'; type: 'monitor_offer'; offer: MonitorOffer; /** When it was suggested (ms): only a monitor made after it closes the card. */ at?: number }
+  /**
+   * `offerMessageId`: the saved monitor_offer message (its id, or `message_id` of the live event),
+   * sent when a monitor is made from the card. `monitor`: the monitor made from it, as the backend
+   * says (rule 1: the card remembers it); null or absent when none was made.
+   */
+  | { id: string; role: 'ai'; type: 'monitor_offer'; offer: MonitorOffer; offerMessageId?: string; monitor?: OfferMonitor | null }
   /** After a report: follow-up questions and the offer to add it to monitors. */
   | { id: string; role: 'ai'; type: 'followup'; kind: ReportKind; reportId: string; followUps: string[] }
 
@@ -174,8 +179,7 @@ export function messagesFromServer(messages: Message[]): ChatMessage[] {
       out.push({ id: message.id, role: 'ai', type: 'offer', offer: { ...offer, kinds: offer.kinds ?? [] }, kind: offeredKind(offer.kind), ...(taken ? { reportId: taken } : {}) })
     } else if (message.type === 'monitor_offer') {
       const offer = readMonitorOffer(payload)
-      const at = Date.parse(message.created_at)
-      if (offer) out.push({ id: message.id, role: 'ai', type: 'monitor_offer', offer, ...(Number.isFinite(at) ? { at } : {}) })
+      if (offer) out.push({ id: message.id, role: 'ai', type: 'monitor_offer', offer, offerMessageId: message.id, monitor: readOfferMonitor(message.monitor) })
     } else if (message.type === 'report' && isKind(payload.kind) && typeof payload.report_id === 'string') {
       // The report as it is now: on the message (or, leniently, in its payload); null once deleted.
       const raw = 'report' in message ? message.report : payload.report
@@ -521,7 +525,9 @@ export function applyRunEvent(messages: ChatMessage[], messageId: string, event:
     } else {
       const monitor = readMonitorOffer(event.data)
       if (!monitor) return messages
-      offer = { id: monitorOfferIdOf(message.id, monitor), role: 'ai', type: 'monitor_offer', offer: monitor, at: Date.now() }
+      // The live event names the message it was saved as (`message_id`), as a report offer's does.
+      const saved = (event.data as { message_id?: unknown }).message_id
+      offer = { id: monitorOfferIdOf(message.id, monitor), role: 'ai', type: 'monitor_offer', offer: monitor, ...(typeof saved === 'string' && saved ? { offerMessageId: saved } : {}), monitor: null }
     }
     if (messages.some((m) => m.id === offer.id)) return messages
     let at = index + 1
@@ -679,12 +685,21 @@ export function fromStored(conversations: Conversation[]): Conversation[] {
         // A broken entry is dropped on its own, not the whole list with it.
         if (!m || typeof m !== 'object') return []
         if (m.role !== 'ai' || m.type !== 'monitor_offer') return [m]
-        const old = m as unknown as { offer?: unknown; at?: unknown; prefill?: { prompt?: unknown } & Record<string, unknown> }
+        const old = m as unknown as { offer?: unknown; offerMessageId?: unknown; monitor?: unknown; prefill?: { prompt?: unknown } & Record<string, unknown> }
         const offer = readMonitorOffer(old.offer ?? (old.prefill && { ...old.prefill, subject: old.prefill.prompt }))
         if (!offer) return []
-        return [{ id: m.id, role: 'ai', type: 'monitor_offer', offer, ...(typeof old.at === 'number' ? { at: old.at } : {}) }]
+        return [{ id: m.id, role: 'ai', type: 'monitor_offer', offer, ...(typeof old.offerMessageId === 'string' && old.offerMessageId ? { offerMessageId: old.offerMessageId } : {}), monitor: readOfferMonitor(old.monitor) }]
       }),
     }))
+}
+
+/**
+ * A monitor was made from the card saved as `offerMessageId`: the card shows it from now on, as the
+ * backend will say when the conversation is read again. The same messages when no card matches.
+ */
+export function linkMonitorOffer(messages: ChatMessage[], offerMessageId: string, monitor: OfferMonitor): ChatMessage[] {
+  if (!messages.some((m) => m.role === 'ai' && m.type === 'monitor_offer' && m.offerMessageId === offerMessageId)) return messages
+  return messages.map((m) => (m.role === 'ai' && m.type === 'monitor_offer' && m.offerMessageId === offerMessageId ? { ...m, monitor } : m))
 }
 
 /**

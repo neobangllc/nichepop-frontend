@@ -6,7 +6,6 @@ import { useLocale } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
 import { useCachedQuery, useWorkspaceOwner, type PersistAdapter } from "@/hooks/use-cached-query"
 import { getFeishuBinding, type FeishuBinding } from "@/lib/api/channels"
-import type { DailyReport } from "@/lib/api/daily-reports"
 import { readSession } from "@/lib/auth"
 import { channelStates } from "@/lib/monitor-channels"
 import {
@@ -20,6 +19,7 @@ import {
   RUN_POLL_MS,
   type MonitorList,
   type MonitorRun,
+  type MonitorRunDetail,
   type PollOutcome,
   type ReportMonitor,
 } from "@/lib/api/report-monitors"
@@ -243,10 +243,10 @@ export function useMonitorRun(monitorId: string, runId: string) {
   const itemKey = `${monitorId}:${runId}`
 
   const queryFn = useCallback(() => getRun(monitorId, runId), [monitorId, runId])
-  const persist = useMemo<PersistAdapter<DailyReport | null> | undefined>(() => {
+  const persist = useMemo<PersistAdapter<MonitorRunDetail | null> | undefined>(() => {
     if (!userId || !monitorId || !runId) return undefined
     return {
-      read: () => readAccountLruCache<DailyReport | null>(browserStorage(), MONITOR_RUN_DETAILS_CACHE_KEY, userId, itemKey),
+      read: () => readAccountLruCache<MonitorRunDetail | null>(browserStorage(), MONITOR_RUN_DETAILS_CACHE_KEY, userId, itemKey),
       write: (data, canWrite) => {
         if (!canWrite()) return
         // Never persist 404/deleted or in-flight running runs to browser storage.
@@ -263,7 +263,7 @@ export function useMonitorRun(monitorId: string, runId: string) {
     }
   }, [userId, monitorId, runId, itemKey])
 
-  return useCachedQuery<DailyReport | null>({
+  return useCachedQuery<MonitorRunDetail | null>({
     queryKey: workspaceKeys.monitorRun(owner, monitorId, runId),
     queryFn,
     enabled: signedIn && Boolean(monitorId) && Boolean(runId),

@@ -1,5 +1,5 @@
 import type { MonitorOffer } from '../api/agent'
-import { EVERY_HOURS, type ReportMonitor } from '../api/report-monitors'
+import { EVERY_HOURS, type MonitorFrequency, type MonitorSchedule, type ReportMonitor } from '../api/report-monitors'
 import type { Dictionary } from '../i18n/en'
 
 /**
@@ -17,8 +17,10 @@ import type { Dictionary } from '../i18n/en'
  *   schedule  `daily` | `weekly` | `hourly`
  *   hour      0–23, with `minute` 0–59, for daily and weekly
  *   weekdays  for weekly: comma-separated 0–6, 0 = Sunday (as `weekday` in backend docs/daily-reports.md)
- *   every     for hourly: run every N hours, 1–23
+ *   every     for hourly: run every N hours, one of 1, 2, 3, 4, 6, 8, 12 (others are dropped)
  *   channels  comma-separated `feishu`, `email`
+ *   offer     the id of the monitor_offer message the link came from: sent on create as
+ *             `offer_message_id`, so the card shows the monitor made from it (rule 1)
  *
  * A parameter left out was not in the request: the form keeps its own default. The time is in
  * the reader's time zone, which the form already knows. A monitor offer with no schedule is
@@ -38,6 +40,8 @@ export interface MonitorPrefill {
   /** Hourly only. */
   every?: number
   channels: MonitorChannel[]
+  /** The Ask AI card (monitor_offer message) it came from. */
+  offerMessageId?: string
 }
 
 /** The link to /monitors/new carrying the prefill (contract above). */
@@ -52,6 +56,7 @@ export function monitorPrefillHref(prefill: MonitorPrefill): string {
   if (prefill.weekdays?.length) params.set('weekdays', prefill.weekdays.join(','))
   if (prefill.every) params.set('every', String(prefill.every))
   if (prefill.channels.length) params.set('channels', prefill.channels.join(','))
+  if (prefill.offerMessageId) params.set('offer', prefill.offerMessageId)
   return `/monitors/new?${params.toString()}`
 }
 
@@ -78,11 +83,15 @@ export function parseMonitorPrefill(params: URLSearchParams): MonitorPrefill | n
   const weekdays = (params.get('weekdays') ?? '').split(',').map((d) => intIn(d, 0, 6)).filter((d): d is number => d !== undefined)
   if (weekdays.length) prefill.weekdays = [...new Set(weekdays)]
   const every = intIn(params.get('every'), 1, 23)
-  if (every !== undefined) prefill.every = every
+  if (every !== undefined && isEvery(every)) prefill.every = every
+  const offer = (params.get('offer') ?? '').trim()
+  if (offer) prefill.offerMessageId = offer
   return prefill
 }
 
 const isInt = (value: unknown, min: number, max: number): value is number => typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
+/** An interval monitors run at (rule 3): 1, 2, 3, 4, 6, 8 or 12 hours. */
+const isEvery = (value: unknown): value is number => (EVERY_HOURS as readonly number[]).includes(value as number)
 
 /**
  * A `monitor.offer` event or a saved `monitor_offer` message as the page keeps it, or null without
@@ -105,54 +114,80 @@ export function readMonitorOffer(data: unknown): MonitorOffer | null {
     const days = [...new Set(raw.weekdays.filter((d): d is number => isInt(d, 0, 6)))]
     if (days.length) offer.weekdays = days
   }
-  if (offer.schedule === 'hourly' && isInt(raw.every, 1, 23)) offer.every = raw.every
+  // Only an interval monitors run at; another one is dropped (the card then says "every few hours"), never changed.
+  if (offer.schedule === 'hourly' && isEvery(raw.every)) offer.every = raw.every
   return offer
 }
 
 /**
  * What a monitor offer prefills on /monitors/new, and what its card shows. Without a schedule it is
  * every day at 09:00; a daily or weekly one without a time runs at 09:00, a weekly one without days
- * on Monday. Runs are on the hour: a minute is dropped. Channels are picked on the form.
+ * on Monday. The minute is kept (rule 3). Channels are picked on the form.
  */
-export function monitorOfferPrefill(offer: MonitorOffer): MonitorPrefill {
+export function monitorOfferPrefill(offer: MonitorOffer, offerMessageId?: string): MonitorPrefill {
   // What the form would otherwise pick on its own is set here, so the card says what the form will show.
   const schedule = offer.schedule ?? 'daily'
-  const prefill: MonitorPrefill = { prompt: offer.prompt, schedule, channels: [] }
+  const prefill: MonitorPrefill = { prompt: offer.prompt, schedule, channels: [], ...(offerMessageId ? { offerMessageId } : {}) }
   if (schedule === 'hourly') {
     // Without an interval the form keeps its own; the card says "every few hours" (scheduleText).
-    // An interval the backend does not run (5 hours) becomes the next one it does (6), as the form does.
-    if (offer.every) prefill.every = EVERY_HOURS.find((h) => h >= (offer.every as number)) ?? 12
+    if (offer.every) prefill.every = offer.every
     return prefill
   }
-  // Monitors run on the hour (backend docs: "只按整点运行"), so the minute is not carried: the card,
-  // the form and the saved monitor all say 15:00 for "下午 3 点半", rather than the card saying 15:30.
   prefill.hour = offer.hour ?? 9
-  prefill.minute = 0
+  prefill.minute = offer.hour === undefined ? 0 : (offer.minute ?? 0)
   // Weekly without days: Monday, as the form would.
   if (schedule === 'weekly') prefill.weekdays = offer.weekdays?.length ? offer.weekdays : [1]
   return prefill
 }
 
-const CLOCK_SLACK_MS = 5 * 60_000
-const norm = (text: string) => text.toLowerCase().replace(/\s+/g, '')
+/**
+ * The monitor made from a card, as the backend says when the conversation is read (`monitor` of a
+ * monitor_offer message): its name, schedule and state, or that it was deleted. Null: none was made.
+ */
+export type OfferMonitor =
+  | { id: string; deleted?: false; name: string; schedule: Partial<MonitorSchedule> & { frequency: MonitorFrequency }; status: string; paused_reason?: string }
+  | { id: string; deleted: true }
+
+/** The `monitor` of a monitor_offer message, or null when none was made (or it cannot be read). */
+export function readOfferMonitor(value: unknown): OfferMonitor | null {
+  if (!value || typeof value !== 'object') return null
+  const raw = value as Record<string, unknown>
+  const id = typeof raw.id === 'string' ? raw.id : ''
+  if (!id) return null
+  if (raw.deleted === true) return { id, deleted: true }
+  const s = raw.schedule && typeof raw.schedule === 'object' ? (raw.schedule as Record<string, unknown>) : {}
+  const frequency: MonitorFrequency = s.frequency === 'weekly' || s.frequency === 'hourly' ? s.frequency : 'daily'
+  const schedule: Partial<MonitorSchedule> & { frequency: MonitorFrequency } = { frequency }
+  if (isInt(s.hour, 0, 23)) schedule.hour = s.hour
+  if (isInt(s.minute, 0, 59)) schedule.minute = s.minute
+  if (Array.isArray(s.weekdays)) schedule.weekdays = s.weekdays.filter((d): d is number => isInt(d, 0, 6))
+  if (isEvery(s.every_hours)) schedule.every_hours = s.every_hours
+  return {
+    id,
+    name: typeof raw.name === 'string' ? raw.name : '',
+    schedule,
+    status: typeof raw.status === 'string' ? raw.status : '',
+    ...(typeof raw.paused_reason === 'string' && raw.paused_reason ? { paused_reason: raw.paused_reason } : {}),
+  }
+}
 
 /**
- * The monitor the reader made from an offer: created after the offer was shown (`shownAt`, ms) and
- * watching exactly its subject (each of "Pingward / StatusCake"), by a target's name or site or by
- * the monitor's name. Once there is one the card has done its job and its button goes, as a report
- * offer's does once its report is made in the chat. A monitor that existed before the offer never
- * counts, so asking again for a new time or angle still gets the button.
+ * What the card shows of the monitor made from it. The snapshot read with the conversation, unless
+ * the monitor list fresh from the backend says more: the monitor as it is now there, or deleted when
+ * it is no longer in that list. A cached list never decides anything.
  */
-export function monitorFor(offer: MonitorOffer, monitors: ReportMonitor[], shownAt: number | undefined): ReportMonitor | undefined {
-  if (shownAt === undefined || !Number.isFinite(shownAt)) return undefined
-  const parts = offer.subject.split(/\s*(?:\/|、|,|，|&)\s*/).map(norm).filter(Boolean)
-  if (!parts.length) return undefined
-  return monitors.find((m) => {
-    // A few minutes of slack: `shownAt` may come from the browser's clock and `created_at` from the server's.
-    if (!(Date.parse(m.created_at) >= shownAt - CLOCK_SLACK_MS)) return false
-    const names = new Set([m.name, ...(m.settings?.targets ?? []).flatMap((t) => [t.name, t.domain])].filter((s): s is string => typeof s === 'string').map(norm))
-    return names.has(norm(offer.subject)) || parts.every((part) => names.has(part))
-  })
+export function offerMonitorView(snapshot: OfferMonitor | null | undefined, list?: { monitors: ReportMonitor[]; fresh: boolean }): OfferMonitor | null {
+  if (!snapshot) return null
+  if (snapshot.deleted || !list?.fresh) return snapshot
+  const now = list.monitors.find((m) => m.id === snapshot.id)
+  if (!now) return { id: snapshot.id, deleted: true }
+  const { frequency, hour, minute, weekdays, every_hours } = now.settings
+  return { id: now.id, name: now.name, schedule: { frequency, hour, minute, weekdays, every_hours }, status: now.status, ...(now.paused_reason ? { paused_reason: now.paused_reason } : {}) }
+}
+
+/** A just-created monitor as a card's snapshot. */
+export function offerMonitorOf(monitor: ReportMonitor): OfferMonitor {
+  return offerMonitorView({ id: monitor.id, name: '', schedule: { frequency: 'daily' }, status: '' }, { monitors: [monitor], fresh: true }) as OfferMonitor
 }
 
 type ScheduleCopy = Dictionary['ask']['monitorOffer']

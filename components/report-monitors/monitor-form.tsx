@@ -13,17 +13,20 @@ import { isNetworkError } from "@/lib/api/client"
 import { REPORT_PLATFORMS } from "@/lib/api/daily-reports"
 import { EVERY_HOURS, intervalHours, limitCode, MONITOR_CHANNELS, MONITOR_LIMITS, planMonitor, type MonitorSettings } from "@/lib/api/report-monitors"
 import type { Locale } from "@/lib/i18n"
-import { canChoose, missingChosen, withoutMissing } from "@/lib/monitor-channels"
+import { canChoose, withoutMissing } from "@/lib/monitor-channels"
 import { cn } from "@/lib/utils"
 import { browserZone, timeZones } from "@/lib/utils/timezones"
 
-const HOURS = Array.from({ length: 24 }, (_, h) => h)
+const pad = (n: number) => String(n).padStart(2, "0")
 type ErrorKey = "question" | "plan" | "platforms" | "time" | "channels" | "name"
 const ERROR_ORDER: ErrorKey[] = ["question", "plan", "platforms", "time", "channels", "name"]
 
-/** A new monitor: every day at 9 in the reader's time zone, by email. Every time field has a value, so switching frequency keeps them. */
+/**
+ * A new monitor: every day at 09:00 in the browser's time zone, by email. Every time field has a
+ * value, so switching frequency keeps them.
+ */
 export function newMonitorSettings(locale: Locale, prefill: Partial<MonitorSettings> = {}): MonitorSettings {
-  return {
+  const settings: MonitorSettings = {
     name: "",
     question: "",
     targets: [],
@@ -32,12 +35,16 @@ export function newMonitorSettings(locale: Locale, prefill: Partial<MonitorSetti
     locale,
     frequency: "daily",
     hour: 9,
+    minute: 0,
     weekdays: [1],
     every_hours: 6,
     timezone: browserZone(),
     channels: ["email"],
-    ...prefill,
   }
+  for (const [key, value] of Object.entries(prefill)) if (value !== undefined) (settings as unknown as Record<string, unknown>)[key] = value
+  // A saved monitor's interval that monitors no longer run at keeps the form's default; the reader sees it before saving.
+  if (!(EVERY_HOURS as readonly number[]).includes(settings.every_hours ?? 0)) settings.every_hours = 6
+  return settings
 }
 
 /** What is saved: trimmed, and only the chosen frequency's fields. */
@@ -48,6 +55,8 @@ function cleaned(s: MonitorSettings): MonitorSettings {
     question: s.question.trim(),
     weekdays: s.frequency === "weekly" ? s.weekdays : undefined,
     every_hours: s.frequency === "hourly" ? s.every_hours : undefined,
+    // Every few hours runs on the hour, counted from midnight: no minute is kept from another frequency.
+    minute: s.frequency === "hourly" ? 0 : s.minute,
   }
 }
 
@@ -165,8 +174,8 @@ export function MonitorForm({
   // A channel that cannot deliver is not offered (#57): Feishu without a connected group, email without an address.
   const channelStates = useMonitorChannelStates()
   const missingChannels = MONITOR_CHANNELS.filter((channel) => channelStates[channel] === "missing")
-  // A new monitor (or one prefilled by Ask AI) drops the channels that cannot deliver, once that is known.
-  // An existing one keeps what it has, and saving asks the reader to turn those off.
+  // A new monitor (or one prefilled by Ask AI) drops the channels that cannot deliver, once that is known;
+  // nothing takes their place (rule 10). An existing one keeps what it has and says what will not be pushed.
   const [settled, setSettled] = useState(!isNew)
   if (!settled && !Object.values(channelStates).includes("checking")) {
     setSettled(true)
@@ -210,8 +219,6 @@ export function MonitorForm({
     if (s.platforms.length === 0) found.platforms = tf.errors.platforms
     if (s.frequency === "weekly" && !s.weekdays?.length) found.time = tf.errors.weekdays
     else if (intervalHours(s) < minIntervalHours) found.time = tf.errors.tooFrequent(minIntervalHours)
-    const missing = missingChosen(s.channels, channelStates)
-    if (missing.length > 0) found.channels = tf.errors.channelMissing(missing.map((c) => t.channelNames[c]).join(" / "))
     if ((s.name ?? "").trim().length > MONITOR_LIMITS.name) found.name = tf.errors.name(MONITOR_LIMITS.name)
     return found
   }
@@ -387,7 +394,7 @@ export function MonitorForm({
 
       {/* When and where. */}
       <div className={cn(cardStyles, "divide-y divide-border")}>
-        <Group id="monitor-field-time" required title={tf.time} hint={minIntervalHours > 1 ? t.fastest(minIntervalHours) : undefined} error={errors.time}>
+        <Group id="monitor-field-time" required title={tf.time} hint={[tf.timeHint, minIntervalHours > 1 ? t.fastest(minIntervalHours) : ""].filter(Boolean).join(" ")} error={errors.time}>
           <div className="flex flex-wrap gap-2">
             {(["daily", "weekly", "hourly"] as const).map((frequency) => (
               <Chip key={frequency} on={s.frequency === frequency} onClick={() => update({ frequency })}>
@@ -422,13 +429,17 @@ export function MonitorForm({
             ) : (
               <label className="block space-y-1.5">
                 <span className="block text-xs text-muted-foreground">{tf.at}</span>
-                <select className={cn(inputStyles, "pr-8")} value={s.hour} onChange={(e) => update({ hour: Number(e.target.value) })}>
-                  {HOURS.map((h) => (
-                    <option key={h} value={h}>
-                      {tf.hour(h)}
-                    </option>
-                  ))}
-                </select>
+                <input
+                  type="time"
+                  step={60}
+                  required
+                  className={cn(inputStyles, "tabular-nums")}
+                  value={`${pad(s.hour)}:${pad(s.minute)}`}
+                  onChange={(e) => {
+                    const [h, m] = e.target.value.split(":").map(Number)
+                    if (Number.isInteger(h) && Number.isInteger(m)) update({ hour: h, minute: m })
+                  }}
+                />
               </label>
             )}
             <label className="block space-y-1.5">
@@ -457,11 +468,11 @@ export function MonitorForm({
           </div>
           {s.channels.length === 0 && <p className="text-xs text-muted-foreground">{t.channelsNone}</p>}
           {missingChannels.map((channel) => {
-            const [before, after] = tf.channelMissing[channel]
+            const [before, after] = (s.channels.includes(channel) ? tf.channelKept : tf.channelMissing)[channel]
             return (
               <p key={channel} className="text-xs leading-relaxed text-muted-foreground">
                 {before}
-                <Link href="/channels" className="mx-0.5 font-medium text-sky-ink underline decoration-sky/40 underline-offset-4 hover:decoration-sky">
+                <Link href={`/channels?tab=${channel}`} className="mx-0.5 font-medium text-sky-ink underline decoration-sky/40 underline-offset-4 hover:decoration-sky">
                   {dict.channels.nav}
                 </Link>
                 {after}

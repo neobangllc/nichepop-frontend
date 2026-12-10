@@ -8,6 +8,7 @@
 import { ApiError } from '../api'
 import { DEMO_MODE, demoOr } from '../demo'
 import { apiClient, errorCode } from './client'
+import { demoChannelFixed } from './report-monitors'
 import { DEMO_NEXT, FEISHU_DEMO_EXAMPLES, FEISHU_DEMO_GUIDE, demoScenario, type FeishuDemoStage } from '../data/feishu-setup'
 
 export interface FeishuBinding {
@@ -243,4 +244,42 @@ export function unbindFeishu(): Promise<void> {
     }, 200)
   }
   return apiClient.delete('/feishu/binding').then(() => undefined)
+}
+
+/* ---------- Email (rule 12) ---------- */
+
+/** The push category monitor emails go out under; unsubscribing from a monitor email turns it off. */
+export const MONITOR_EMAIL_CATEGORY = 'daily_report'
+
+/** Monitor emails: the address they go to, and whether the reader unsubscribed from them. */
+export interface EmailSubscription {
+  email: string
+  subscribed: boolean
+}
+
+type PushSettings = { email?: string; subscribed?: Record<string, boolean> | null }
+
+/** A category the backend does not list is received: only `false` is an unsubscribe. */
+const readSubscription = (data: PushSettings): EmailSubscription => ({ email: data.email ?? '', subscribed: data.subscribed?.[MONITOR_EMAIL_CATEGORY] !== false })
+
+// The demo reader has unsubscribed, so the page shows how to subscribe again.
+let demoSubscribed = false
+const demoSubscription = (): EmailSubscription => ({ email: 'you@example.com', subscribed: demoSubscribed })
+
+/** GET /push/settings: whether monitor emails reach the reader (`subscribed.daily_report`). */
+export function getEmailSubscription(): Promise<EmailSubscription> {
+  if (DEMO_MODE) return later(demoSubscription, 200)
+  return apiClient.get<PushSettings>('/push/settings').then(readSubscription)
+}
+
+/** PUT /push/settings `{ subscribed: { daily_report: true } }`: monitor emails are sent again. */
+export function resubscribeEmail(): Promise<EmailSubscription> {
+  if (DEMO_MODE) {
+    return later(() => {
+      demoSubscribed = true
+      demoChannelFixed('email', 'UNSUBSCRIBED')
+      return demoSubscription()
+    }, 300)
+  }
+  return apiClient.put<PushSettings>('/push/settings', { subscribed: { [MONITOR_EMAIL_CATEGORY]: true } }).then(readSubscription)
 }

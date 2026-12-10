@@ -1,18 +1,13 @@
 /**
  * Monitors: everything that runs on a schedule. A monitor is one sentence saying what to watch,
- * when it runs and where the result goes (email, Feishu). Every run leaves one result, kept in
- * the monitor's own history and not in Reports.
+ * when it runs and where the result goes (email, Feishu). Every time a run is due it leaves one
+ * record in the monitor's own history (not in Reports): done, failed (and why), stopped, or skipped
+ * (and why), with what was pushed where.
  *
- * The calls follow backend #152 (docs/report-monitors.md): /reports/monitors, with the sentence
- * in `question`. Four things this page is designed for are not in that backend yet:
- *  - reading the sentence into a plan (`POST /reports/monitors/plan`): what to watch, what to look
- *    out for and where, which the reader confirms before the monitor starts,
- *  - `targets`: what is watched can be a product, a competitor, a person or a topic, so it is one
- *    list and not "a brand and its competitors". Until the backend takes `targets`, a save also
- *    sends the first target as `brand` and the others as `competitors`,
- *  - a monitor's own history (`GET /reports?monitor_id=`; until then rows are filtered here),
- *  - `highlights` on a run (until then the page shows the counts of each section).
- * The lead monitors of lib/api/monitors.ts are another, older thing.
+ * The owner's twelve rules (2026-12-10, docs/frontend-api.md section 3) decide how this page reads
+ * the backend: a monitor's state, why it is paused, what can be done with it (`actions`) and each
+ * run's state are the backend's; this page only shows them. Nothing here guesses a state from
+ * another field. Field names and codes are read in this file only (`readMonitor`, `readRun`).
  */
 
 import { ApiError } from '../api'
@@ -25,9 +20,9 @@ import { REPORT_PLATFORMS, type DailyReport, type ReportPlatform, type SectionKe
 export type MonitorChannel = 'email' | 'feishu'
 export const MONITOR_CHANNELS: MonitorChannel[] = ['email', 'feishu']
 
-/** daily and weekly run at `hour`; hourly runs every `every_hours`, from midnight. */
+/** daily and weekly run at `hour`:`minute`; hourly runs every `every_hours`, from midnight. */
 export type MonitorFrequency = 'daily' | 'weekly' | 'hourly'
-/** The intervals the backend runs: divisors of 24, so the hours are the same every day. */
+/** The only intervals a monitor runs at (rule 3): divisors of 24, so the hours are the same every day. */
 export const EVERY_HOURS = [1, 2, 3, 4, 6, 8, 12] as const
 
 export const MONITOR_LIMITS = { name: 80, question: 1000, targets: 6, target: 80, keywords: 10, keyword: 60 } as const
@@ -54,51 +49,125 @@ export interface PlanSuggestion extends MonitorPlan {
   summary: string
 }
 
+/** When a monitor runs. */
+export interface MonitorSchedule {
+  frequency: MonitorFrequency
+  /** 0–23, in `timezone`. */
+  hour: number
+  /** 0–59 (rule 3: down to the minute). */
+  minute: number
+  /** weekly: 0 = Sunday. */
+  weekdays?: number[]
+  every_hours?: number
+}
+
 /** What the reader sets: the sentence and what it comes down to, the time and the channels. */
-export interface MonitorSettings extends MonitorPlan {
+export interface MonitorSettings extends MonitorPlan, MonitorSchedule {
   /** Shown in the list; the start of the sentence when empty. */
   name?: string
   /** What to watch, in the reader's words. */
   question: string
   /** The language results are written in. */
   locale: Locale
-  frequency: MonitorFrequency
-  /** 0–23, in `timezone`. */
-  hour: number
-  /** weekly: 0 = Sunday. */
-  weekdays?: number[]
-  every_hours?: number
-  /** IANA name. */
+  /** IANA name; a new monitor takes the browser's. */
   timezone: string
-  /** [] sends nothing: results stay on the web. */
+  /** [] sends nothing: results stay on the web. Only these are pushed (rule 10). */
   channels: MonitorChannel[]
 }
 
-/** `generating`: started and not done yet (a run takes a minute or two); it becomes `ready` or `failed`. */
-export type RunStatus = 'generating' | 'ready' | 'failed' | 'no_credits' | 'over_limit'
+/** Rule 2: a monitor is running on schedule (`active`) or `paused`. */
+export type MonitorStatus = 'active' | 'paused'
+/** Why it is paused: the reader paused it, or it is beyond what the plan includes (rule 5). */
+export type PausedReason = 'user' | 'over_plan'
+export type MonitorAction = 'run_now' | 'pause' | 'resume' | 'edit' | 'delete'
+const MONITOR_ACTIONS: MonitorAction[] = ['run_now', 'pause', 'resume', 'edit', 'delete']
 
-/** One run of a monitor: when, how it ended, and what it found. */
+/** A chosen channel that will not deliver: Feishu not connected, email unsubscribed (rules 10, 12). */
+export interface ChannelIssue {
+  channel: MonitorChannel | (string & {})
+  code: 'NOT_CONNECTED' | 'UNSUBSCRIBED' | (string & {})
+}
+
+/**
+ * Something the backend changed on its own that the reader should hear about. `SCHEDULE_SLOWED`
+ * (rule 5): the plan changed and the monitor now runs at the fastest the plan allows; `from` is how
+ * it ran before. Gone once the reader saves the monitor.
+ */
+export interface MonitorNotice {
+  code: 'SCHEDULE_SLOWED' | (string & {})
+  from?: Partial<MonitorSchedule>
+  at?: string
+}
+
+/** Runs skipped in a row for want of credits (rule 8): how many, since when. */
+export interface CreditSkip {
+  count: number
+  since: string
+}
+
+/**
+ * A run (rules 6, 7): `queued` (waiting its turn, `queue_position`), `generating`, `ready`, `failed`
+ * (`failure_code`), `canceled` (stopped), `skipped` (`skip_reason`). The state is the run's own.
+ */
+export type RunStatus = 'queued' | 'generating' | 'ready' | 'failed' | 'canceled' | 'skipped'
+export type RunAction = 'stop' | 'retry'
+const RUN_ACTIONS: RunAction[] = ['stop', 'retry']
+export type SkipReason = 'NO_CREDITS' | 'PREVIOUS_RUNNING' | 'OVER_PLAN'
+
+/** Where a run's result went (rule 11), one per chosen channel. */
+export interface Delivery {
+  channel: MonitorChannel | (string & {})
+  /** `pending`: still in the push queue. */
+  status: 'sent' | 'failed' | 'not_sent' | 'pending' | (string & {})
+  /** NO_NEWS, NOT_CONNECTED, UNSUBSCRIBED, SEND_FAILED… */
+  reason?: string
+}
+
+/** One run of a monitor: when, how it ended, what it found and where it was pushed. */
 export interface MonitorRun {
   id: string
   monitor_id: string
   status: RunStatus | (string & {})
+  /** `scheduled` (its time came) or `manual` (Run now). */
+  kind?: 'scheduled' | 'manual' | (string & {})
   created_at: string
   /** Items found per section; all zero when nothing was new. */
   counts: Partial<Record<SectionKey, number>>
   /** The findings in a line each, most important first. */
   highlights?: string[]
+  /** queued: 1 = next to start. */
+  queue_position?: number
+  failure_code?: string
+  skip_reason?: SkipReason | (string & {})
+  /** Skipped runs in a row, as one record: how many and from when to when. */
+  skipped_count?: number
+  skipped_from?: string
+  skipped_to?: string
+  /** What the reader can do with it; the page shows nothing else. */
+  actions: RunAction[]
+  deliveries: Delivery[]
 }
+
+/** A run with what it found, section by section (`report`, once it is ready). */
+export type MonitorRunDetail = MonitorRun & { report?: DailyReport }
 
 export interface ReportMonitor {
   id: string
   name: string
   settings: MonitorSettings
-  paused: boolean
-  /** `customer`, or `credits` when a run found the credits used up. */
-  paused_reason?: 'customer' | 'credits' | (string & {})
-  next_run_at?: string
+  status: MonitorStatus
+  /** When paused. Another value (older data) is shown as paused without a reason. */
+  paused_reason?: PausedReason | (string & {})
+  /** What the reader can do with it; the page shows these buttons and no others. */
+  actions: MonitorAction[]
+  /** Null when the last due run had the credits (or ran since). */
+  credit_skip: CreditSkip | null
+  channel_issues: ChannelIssue[]
+  notices: MonitorNotice[]
+  /** Null while paused. */
+  next_run_at: string | null
   last_run_at?: string
-  /** The latest run, null before the first. */
+  /** The latest finished run, null before the first. */
   last_run: MonitorRun | null
   created_at: string
   updated_at: string
@@ -108,6 +177,7 @@ export interface MonitorLimits {
   plan?: string
   /** -1: no limit. */
   monitors: number
+  /** Active monitors: the ones the reader paused do not count (rule 5). */
   used: number
   /** The plan's fastest schedule. */
   min_interval_hours: number
@@ -125,7 +195,9 @@ export type LimitCode = 'MONITOR_LIMIT' | 'TOO_FREQUENT' | 'INSUFFICIENT_CREDITS
 
 export function limitCode(error: unknown): LimitCode | null {
   const code = errorCode(error)
-  return code === 'MONITOR_LIMIT' || code === 'TOO_FREQUENT' || code === 'INSUFFICIENT_CREDITS' ? code : null
+  if (code === 'MONITOR_LIMIT' || code === 'TOO_FREQUENT' || code === 'INSUFFICIENT_CREDITS') return code
+  // A 402 without a code is the balance all the same.
+  return error instanceof ApiError && error.status === 402 ? 'INSUFFICIENT_CREDITS' : null
 }
 
 /** The shortest time between two runs, in hours. */
@@ -145,8 +217,12 @@ export function monitorName(settings: Pick<MonitorSettings, 'name' | 'question'>
 
 const sum = (counts: MonitorRun['counts']) => Object.entries(counts).reduce((n, [key, value]) => (key === 'actions' ? n : n + (value ?? 0)), 0)
 
-/** A run that has started and is not done yet. */
-export const isRunning = (run: Pick<MonitorRun, 'status'> | null | undefined) => run?.status === 'generating'
+/** A run waiting its turn or being written: it is read again until it ends. */
+export const isRunning = (run: Pick<MonitorRun, 'status'> | null | undefined) => run?.status === 'queued' || run?.status === 'generating'
+
+/** Whether the monitor offers this action (the backend decides; rule 2). */
+export const can = (monitor: Pick<ReportMonitor, 'actions'>, action: MonitorAction) => monitor.actions.includes(action)
+export const canRun = (run: Pick<MonitorRun, 'actions'>, action: RunAction) => run.actions.includes(action)
 
 /** How often a page reads a run again while it is running. */
 export const RUN_POLL_MS = 10_000
@@ -186,7 +262,126 @@ export async function checkRuns(
 export const countMisses = (misses: number, outcome: PollOutcome['outcome']) => (outcome === 'missed' ? misses + 1 : 0)
 
 /** A run that ended well and found nothing new. */
-export const foundNothing = (run: MonitorRun) => run.status === 'ready' && sum(run.counts) === 0
+export const foundNothing = (run: Pick<MonitorRun, 'status' | 'counts'>) => run.status === 'ready' && sum(run.counts) === 0
+
+/* ---------- Reading the backend ---------- */
+
+const str = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
+const posInt = (value: unknown) => (typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined)
+const intIn = (value: unknown, min: number, max: number) => (typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : undefined)
+const listOf = <T extends string>(value: unknown, known: readonly T[]): T[] => (Array.isArray(value) ? [...new Set(value.filter((v): v is T => known.includes(v as T)))] : [])
+
+/** Older runs' states, before the run kept its own: credits and plan refusals were states of their own. */
+const OLD_SKIPS: Record<string, SkipReason> = { no_credits: 'NO_CREDITS', over_limit: 'OVER_PLAN' }
+
+/** A run as the backend sends it (history rows, `GET /reports/:id`, Run now, stop and retry). */
+export function readRun(raw: unknown, monitorId: string): MonitorRun {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const oldSkip = typeof r.status === 'string' ? OLD_SKIPS[r.status] : undefined
+  const status = oldSkip ? 'skipped' : str(r.status) ?? 'failed'
+  const deliveries = (Array.isArray(r.deliveries) ? r.deliveries : []).flatMap((d): Delivery[] => {
+    if (!d || typeof d !== 'object') return []
+    const row = d as Record<string, unknown>
+    const channel = str(row.channel)
+    const state = str(row.status)
+    return channel && state ? [{ channel, status: state, ...(str(row.reason) ? { reason: str(row.reason) } : {}) }] : []
+  })
+  const run: MonitorRun = {
+    id: String(r.id ?? ''),
+    monitor_id: str(r.monitor_id) ?? str(r.config_id) ?? monitorId,
+    status,
+    created_at: str(r.created_at) ?? '',
+    counts: r.counts && typeof r.counts === 'object' ? (r.counts as MonitorRun['counts']) : {},
+    actions: listOf(r.actions, RUN_ACTIONS),
+    deliveries,
+  }
+  if (str(r.kind) && r.kind !== 'daily') run.kind = str(r.kind)
+  if (Array.isArray(r.highlights)) run.highlights = r.highlights.filter((h): h is string => typeof h === 'string')
+  if (status === 'queued' && posInt(r.queue_position)) run.queue_position = posInt(r.queue_position)
+  if (status === 'failed' && str(r.failure_code)) run.failure_code = str(r.failure_code)
+  if (status === 'skipped') {
+    const reason = str(r.skip_reason) ?? oldSkip
+    if (reason) run.skip_reason = reason
+    if (posInt(r.skipped_count)) run.skipped_count = posInt(r.skipped_count)
+    if (str(r.skipped_from)) run.skipped_from = str(r.skipped_from)
+    if (str(r.skipped_to)) run.skipped_to = str(r.skipped_to)
+  }
+  return run
+}
+
+/** The backend's monitor: its settings carry more than this page sets, and older ones name things differently. */
+type ApiMonitor = Record<string, unknown> & {
+  id: string
+  name?: string
+  settings?: Record<string, unknown> & { brand?: MonitorTarget | null; competitors?: MonitorTarget[] | null; targets?: MonitorTarget[] | null }
+}
+
+/** Older monitors' pause reasons (before rule 2): the reader's is `user`; any other is shown without a reason. */
+const OLD_REASONS: Record<string, PausedReason> = { customer: 'user' }
+
+function readSchedule(raw: Record<string, unknown>): MonitorSchedule {
+  const frequency = raw.frequency === 'weekly' || raw.frequency === 'hourly' ? raw.frequency : 'daily'
+  const weekdays = Array.isArray(raw.weekdays) ? [...new Set(raw.weekdays.filter((d): d is number => intIn(d, 0, 6) !== undefined))].sort((a, b) => a - b) : undefined
+  return {
+    frequency,
+    hour: intIn(raw.hour, 0, 23) ?? 9,
+    minute: intIn(raw.minute, 0, 59) ?? 0,
+    weekdays: weekdays?.length ? weekdays : undefined,
+    every_hours: posInt(raw.every_hours),
+  }
+}
+
+/** A monitor as the backend sends it (`GET /reports/monitors`, `GET /reports/monitors/:id`, and every change). */
+export function readMonitor(row: ApiMonitor): ReportMonitor {
+  const s = row.settings ?? {}
+  const targets = (s.targets?.length ? s.targets : [s.brand, ...(s.competitors ?? [])]).filter((t): t is MonitorTarget => Boolean(t?.name?.trim())).map((t) => ({ name: t.name, domain: t.domain || undefined }))
+  const settings: MonitorSettings = {
+    name: str(s.name) ?? '',
+    question: str(s.question) ?? '',
+    targets,
+    keywords: Array.isArray(s.keywords) ? s.keywords.filter((k): k is string => typeof k === 'string') : [],
+    platforms: listOf(s.platforms, REPORT_PLATFORMS),
+    locale: s.locale === 'zh' ? 'zh' : 'en',
+    ...readSchedule(s),
+    timezone: str(s.timezone) ?? 'UTC',
+    // A monitor saved before channels were chosen has none: it keeps going by email (docs, section 3).
+    channels: Array.isArray(s.channels) ? listOf(s.channels, MONITOR_CHANNELS) : ['email'],
+  }
+  const paused = row.status === 'paused' || (row.status === undefined && (row.paused === true || s.paused === true))
+  const rawReason = str(row.paused_reason)
+  const reason = rawReason ? OLD_REASONS[rawReason] ?? rawReason : undefined
+  const skip = row.credit_skip && typeof row.credit_skip === 'object' ? (row.credit_skip as Record<string, unknown>) : null
+  const issues = (Array.isArray(row.channel_issues) ? row.channel_issues : []).flatMap((i): ChannelIssue[] => {
+    const issue = i && typeof i === 'object' ? (i as Record<string, unknown>) : {}
+    return str(issue.channel) && str(issue.code) ? [{ channel: str(issue.channel)!, code: str(issue.code)! }] : []
+  })
+  const notices = (Array.isArray(row.notices) ? row.notices : []).flatMap((n): MonitorNotice[] => {
+    const notice = n && typeof n === 'object' ? (n as Record<string, unknown>) : {}
+    if (!str(notice.code)) return []
+    const from = notice.from && typeof notice.from === 'object' ? readSchedule(notice.from as Record<string, unknown>) : undefined
+    return [{ code: str(notice.code)!, ...(from ? { from } : {}), ...(str(notice.at) ? { at: str(notice.at) } : {}) }]
+  })
+  const last = row.last_run ?? row.last_report
+  return {
+    id: row.id,
+    name: str(row.name) ?? monitorName(settings),
+    settings,
+    status: paused ? 'paused' : 'active',
+    ...(paused && reason ? { paused_reason: reason } : {}),
+    actions: listOf(row.actions, MONITOR_ACTIONS),
+    credit_skip: skip && posInt(skip.count) ? { count: posInt(skip.count)!, since: str(skip.since) ?? '' } : null,
+    channel_issues: issues,
+    notices,
+    next_run_at: paused ? null : str(row.next_run_at) ?? null,
+    ...(str(row.last_run_at) ? { last_run_at: str(row.last_run_at) } : {}),
+    last_run: last && typeof last === 'object' ? readRun(last, row.id) : null,
+    created_at: str(row.created_at) ?? '',
+    updated_at: str(row.updated_at) ?? '',
+  }
+}
+
+/** The issue a chosen channel has, if any. */
+export const issueOf = (monitor: Pick<ReportMonitor, 'channel_issues'>, channel: string) => monitor.channel_issues.find((i) => i.channel === channel)
 
 /* ---------- Demo ---------- */
 
@@ -202,51 +397,55 @@ function demoNextRun(hours: number[]): string {
   return next.toISOString()
 }
 
-type Variant = Parameters<typeof demoRunReport>[3]
+/** One demo run: how long ago, and how it went. */
+type DemoSpec =
+  | { hours: number; found: 'full' | 'leads' | 'empty'; failedPush?: MonitorChannel }
+  | { hours: number; failed: string }
+  | { hours: number; canceled: true }
+  | { hours: number; skipped: SkipReason; count?: number; spanHours?: number }
 
-/** Each demo monitor's runs, newest first: how long ago, and what the run found. */
-const DEMO_RUNS: Record<string, [number, Variant][]> = {
-  rmon_demo_1: [[3, 'full'], [27, 'leads'], [51, 'empty'], [75, 'full'], [99, 'failed'], [123, 'leads'], [147, 'full']],
-  rmon_demo_2: [[4, 'empty'], [10, 'leads'], [16, 'empty'], [22, 'empty'], [28, 'full'], [34, 'empty']],
-  rmon_demo_3: [[26, 'full'], [194, 'leads'], [362, 'full']],
+/** Each demo monitor's runs, newest first: every state a run can end in shows somewhere. */
+const DEMO_RUNS: Record<string, DemoSpec[]> = {
+  rmon_demo_1: [
+    { hours: 3, found: 'full' },
+    { hours: 27, found: 'leads', failedPush: 'feishu' },
+    { hours: 51, found: 'empty' },
+    { hours: 75, skipped: 'PREVIOUS_RUNNING' },
+    { hours: 99, failed: 'TIMEOUT' },
+    { hours: 123, canceled: true },
+    { hours: 147, found: 'full' },
+  ],
+  rmon_demo_2: [
+    { hours: 2, skipped: 'NO_CREDITS', count: 3, spanHours: 12 },
+    { hours: 20, found: 'empty' },
+    { hours: 26, found: 'leads' },
+    { hours: 32, found: 'empty' },
+    { hours: 38, found: 'empty' },
+    { hours: 44, found: 'full' },
+  ],
+  rmon_demo_3: [
+    { hours: 26, skipped: 'OVER_PLAN' },
+    { hours: 194, found: 'leads' },
+    { hours: 362, found: 'full' },
+  ],
 }
 
-const demoReports = new Map<string, DailyReport>()
-/** How long a demo run started by hand stays running before its result is there. */
+/** How long a demo run started by hand waits its turn, and when its result is there. */
+export const DEMO_QUEUE_MS = 4_000
 export const DEMO_RUN_MS = 15_000
-// Runs the reader started by hand in this visit, newest first, and when each is done.
-const demoManualRuns = new Map<string, { report: DailyReport; doneAt: number }[]>()
 
-/** A run started by hand: running, sections empty, until its time is up. */
-function demoManual({ report, doneAt }: { report: DailyReport; doneAt: number }): DailyReport {
-  if (Date.now() >= doneAt) return report
-  const none = { summary: '', items: [] }
-  return { ...report, status: 'generating', counts: {}, content: { sentiment: none, competitors: none, launches: none, trends: none, leads: none, actions: { items: [] } } }
-}
+type DemoManual = { id: string; startedAt: number; canceled: boolean; variant: 'leads' | 'empty' }
+// Runs the reader started by hand in this visit, newest first.
+const demoManualRuns = new Map<string, DemoManual[]>()
+const demoReports = new Map<string, DailyReport>()
 
-function demoReportsOf(monitorId: string): DailyReport[] {
-  return [...(demoManualRuns.get(monitorId) ?? []).map(demoManual), ...demoScheduledRuns(monitorId)]
-}
-
-/**
- * The monitor with its latest finished run, as the backend answers `last_run`: a run still going
- * is not it (it shows in the history), and one started by hand may have finished since.
- */
-function demoFresh(monitor: ReportMonitor): ReportMonitor {
-  const latest = demoReportsOf(monitor.id).find((report) => !isRunning(report))
-  return latest ? { ...monitor, last_run: runOf(latest, monitor.id), last_run_at: latest.created_at } : monitor
-}
-
-function demoScheduledRuns(monitorId: string): DailyReport[] {
-  return (DEMO_RUNS[monitorId] ?? []).map(([hours, variant], i) => {
-    const id = `${monitorId}_run_${i}`
-    let report = demoReports.get(id)
-    if (!report) {
-      report = demoRunReport(id, monitorId, hours, variant)
-      demoReports.set(id, report)
-    }
-    return report
-  })
+function demoReport(id: string, monitorId: string, hours: number, variant: 'full' | 'leads' | 'empty' | 'failed'): DailyReport {
+  let report = demoReports.get(id)
+  if (!report) {
+    report = demoRunReport(id, monitorId, hours, variant)
+    demoReports.set(id, report)
+  }
+  return report
 }
 
 /** A run's findings in a line each: what to do first, then what each section says. */
@@ -255,9 +454,63 @@ function highlightsOf(report: DailyReport): string[] {
   return [...c.actions.items.map((a) => a.title), c.leads.summary, c.competitors.summary, c.sentiment.summary, c.trends.summary, c.launches.summary].filter(Boolean).slice(0, 3)
 }
 
-function runOf(report: DailyReport, monitorId: string): MonitorRun {
-  const highlights = report.status === 'ready' ? highlightsOf(report) : []
-  return { id: report.id, monitor_id: monitorId, status: report.status, created_at: report.created_at, counts: report.counts, highlights }
+/** Where a demo run's result went: each chosen channel, unless it has an issue or nothing was new. */
+function demoDeliveries(monitor: ReportMonitor | undefined, nothingNew: boolean, failedPush?: MonitorChannel): Delivery[] {
+  return (monitor?.settings.channels ?? []).map((channel) => {
+    const issue = monitor ? issueOf(monitor, channel) : undefined
+    if (nothingNew) return { channel, status: 'not_sent', reason: 'NO_NEWS' }
+    if (issue) return { channel, status: 'not_sent', reason: issue.code }
+    if (channel === failedPush) return { channel, status: 'failed', reason: 'SEND_FAILED' }
+    return { channel, status: 'sent' }
+  })
+}
+
+function demoScheduled(monitorId: string): MonitorRunDetail[] {
+  const monitor = demoMonitors?.find((m) => m.id === monitorId)
+  return (DEMO_RUNS[monitorId] ?? []).map((spec, i): MonitorRunDetail => {
+    const id = `${monitorId}_run_${i}`
+    const base = { id, monitor_id: monitorId, kind: 'scheduled', created_at: ago(spec.hours), counts: {}, actions: [] as RunAction[], deliveries: [] as Delivery[] }
+    if ('found' in spec) {
+      const report = demoReport(id, monitorId, spec.hours, spec.found)
+      const run = { ...base, status: 'ready', counts: report.counts, highlights: highlightsOf(report) }
+      return { ...run, deliveries: demoDeliveries(monitor, foundNothing(run), spec.failedPush), report }
+    }
+    if ('failed' in spec) return { ...base, status: 'failed', failure_code: spec.failed, actions: ['retry'] }
+    if ('canceled' in spec) return { ...base, status: 'canceled', actions: ['retry'] }
+    const merged = spec.count && spec.count > 1 ? { skipped_count: spec.count, skipped_from: ago(spec.hours + (spec.spanHours ?? 0)), skipped_to: ago(spec.hours) } : {}
+    return { ...base, status: 'skipped', skip_reason: spec.skipped, ...merged }
+  })
+}
+
+/** A run started by hand as it is now: waiting its turn, then being written, then done (or stopped). */
+function demoManual(monitorId: string, entry: DemoManual): MonitorRunDetail {
+  const base = { id: entry.id, monitor_id: monitorId, kind: 'manual', created_at: new Date(entry.startedAt).toISOString(), counts: {}, deliveries: [] as Delivery[] }
+  if (entry.canceled) return { ...base, status: 'canceled', actions: ['retry'] }
+  const age = Date.now() - entry.startedAt
+  if (age < DEMO_QUEUE_MS) return { ...base, status: 'queued', queue_position: 1, actions: ['stop'] }
+  if (age < DEMO_RUN_MS) return { ...base, status: 'generating', actions: ['stop'] }
+  const report = { ...demoReport(entry.id, monitorId, 0, entry.variant), created_at: base.created_at }
+  const run = { ...base, status: 'ready', counts: report.counts, highlights: highlightsOf(report), actions: [] as RunAction[] }
+  // A paused monitor run by hand is pushed too (rule 11).
+  return { ...run, deliveries: demoDeliveries(demoMonitors?.find((m) => m.id === monitorId), foundNothing(run)), report }
+}
+
+function demoRunsOf(monitorId: string): MonitorRunDetail[] {
+  return [...(demoManualRuns.get(monitorId) ?? []).map((entry) => demoManual(monitorId, entry)), ...demoScheduled(monitorId)]
+}
+
+function withoutReport(detail: MonitorRunDetail): MonitorRun {
+  const run = { ...detail }
+  delete run.report
+  return run
+}
+
+const demoActions = (status: MonitorStatus): MonitorAction[] => (status === 'paused' ? ['run_now', 'resume', 'edit', 'delete'] : ['run_now', 'pause', 'edit', 'delete'])
+
+/** The monitor with its latest finished run, as the backend answers `last_run`: one still going is not it. */
+function demoFresh(monitor: ReportMonitor): ReportMonitor {
+  const latest = demoRunsOf(monitor.id).find((run) => run.status === 'ready' || run.status === 'failed')
+  return { ...monitor, actions: demoActions(monitor.status), last_run: latest ? withoutReport(latest) : null, last_run_at: latest?.created_at }
 }
 
 // Demo builds keep their monitors in memory, in the shape the API answers.
@@ -266,34 +519,36 @@ let demoMonitors: ReportMonitor[] | null = null
 function demoList(locale: Locale): ReportMonitor[] {
   if (!demoMonitors) {
     const zh = locale === 'zh'
-    const base = { locale, timezone: 'Asia/Shanghai', hour: 9, platforms: ['x', 'reddit', 'linkedin'] as ReportPlatform[] }
-    const make = (id: string, settings: MonitorSettings, rest: Partial<ReportMonitor>): ReportMonitor => {
-      const runs = demoReportsOf(id)
-      return {
-        id,
-        name: monitorName(settings),
-        settings,
-        paused: false,
-        last_run_at: runs[0]?.created_at,
-        last_run: runs[0] ? runOf(runs[0], id) : null,
-        created_at: ago(20 * 24),
-        updated_at: ago(2 * 24),
-        ...rest,
-      }
-    }
+    const base = { locale, timezone: 'Asia/Shanghai', hour: 9, minute: 0, platforms: ['x', 'reddit', 'linkedin'] as ReportPlatform[] }
+    const make = (id: string, settings: MonitorSettings, rest: Partial<ReportMonitor>): ReportMonitor => ({
+      id,
+      name: monitorName(settings),
+      settings,
+      status: 'active',
+      actions: [],
+      credit_skip: null,
+      channel_issues: [],
+      notices: [],
+      next_run_at: null,
+      last_run: null,
+      created_at: ago(20 * 24),
+      updated_at: ago(2 * 24),
+      ...rest,
+    })
     demoMonitors = [
       make(
         'rmon_demo_1',
         {
           ...base,
           name: 'PagePulse',
+          minute: 30,
           question: zh ? '每天看看海外有谁在讨论 PagePulse，有没有人在找这类监控工具，竞品有什么新动作' : 'Every day, who is talking about PagePulse, who is looking for a tool like it, and what its competitors are up to',
           targets: [{ name: 'PagePulse', domain: 'pagepulse.dev' }, { name: 'Pingward', domain: 'pingward.com' }, { name: 'StatusCake', domain: 'statuscake.com' }],
           keywords: zh ? ['找替代品', '求推荐'] : ['alternative', 'recommendation'],
           frequency: 'daily',
           channels: ['email', 'feishu'],
         },
-        { next_run_at: demoNextRun([1]) },
+        { next_run_at: demoNextRun([1]), created_at: ago(30 * 24) },
       ),
       make(
         'rmon_demo_2',
@@ -308,7 +563,12 @@ function demoList(locale: Locale): ReportMonitor[] {
           every_hours: 6,
           channels: ['feishu'],
         },
-        { next_run_at: demoNextRun([0, 6, 12, 18]) },
+        {
+          next_run_at: demoNextRun([0, 6, 12, 18]),
+          credit_skip: { count: 3, since: ago(14) },
+          channel_issues: [{ channel: 'feishu', code: 'NOT_CONNECTED' }],
+          notices: [{ code: 'SCHEDULE_SLOWED', from: { frequency: 'hourly', hour: 9, minute: 0, every_hours: 2 }, at: ago(48) }],
+        },
       ),
       make(
         'rmon_demo_3',
@@ -324,7 +584,7 @@ function demoList(locale: Locale): ReportMonitor[] {
           hour: 10,
           channels: ['email'],
         },
-        { paused: true, paused_reason: 'credits', next_run_at: undefined },
+        { status: 'paused', paused_reason: 'over_plan', channel_issues: [{ channel: 'email', code: 'UNSUBSCRIBED' }], created_at: ago(10 * 24) },
       ),
     ]
   }
@@ -335,59 +595,35 @@ function demoSave(id: string | null, settings: MonitorSettings, locale: Locale):
   const list = demoList(locale)
   const now = new Date().toISOString()
   const existing = id ? list.find((m) => m.id === id) : undefined
+  const fresh: ReportMonitor = { id: `rmon_demo_new_${list.length + 1}`, name: '', settings, status: 'active', actions: [], credit_skip: null, channel_issues: [], notices: [], next_run_at: null, last_run: null, created_at: now, updated_at: now }
+  const kept = existing ?? fresh
   const monitor: ReportMonitor = {
-    ...(existing ?? { id: `rmon_demo_new_${list.length + 1}`, paused: false, last_run: null, created_at: now }),
+    ...kept,
     name: monitorName(settings),
     settings,
-    next_run_at: new Date(Date.now() + HOUR).toISOString(),
+    // Saving clears what the plan change said; a channel issue stays with the channel.
+    notices: [],
+    channel_issues: kept.channel_issues.filter((issue) => settings.channels.includes(issue.channel as MonitorChannel)),
+    next_run_at: kept.status === 'paused' ? null : new Date(Date.now() + HOUR).toISOString(),
     updated_at: now,
   }
   demoMonitors = existing ? list.map((m) => (m.id === id ? monitor : m)) : [...list, monitor]
-  return monitor
+  return demoFresh(monitor)
 }
 
 function demoPatch(id: string, patch: Partial<ReportMonitor>, locale: Locale): ReportMonitor {
   const monitor = { ...demoList(locale).find((m) => m.id === id)!, ...patch }
   demoMonitors = demoList(locale).map((m) => (m.id === id ? monitor : m))
-  return monitor
+  return demoFresh(monitor)
 }
 
-/* ---------- Calls ---------- */
-
-const notFound = (error: unknown) => (error instanceof ApiError && error.status === 404) || errorCode(error) === 'NOT_FOUND'
-
-/** The backend's monitor: its settings carry more than this page sets, and its latest run is `last_report`. */
-type ApiMonitor = Omit<ReportMonitor, 'last_run' | 'settings'> & {
-  settings: Partial<Omit<MonitorSettings, 'platforms'>> & { frequency?: string; channels?: string[] | null; platforms?: string[] | null; brand?: MonitorTarget | null; competitors?: MonitorTarget[] | null }
-  last_report?: { id: string; status: string; created_at: string; counts?: MonitorRun['counts']; highlights?: string[] } | null
-  last_run?: MonitorRun | null
+function demoFind(monitorId: string, runId: string): DemoManual | undefined {
+  return demoManualRuns.get(monitorId)?.find((entry) => entry.id === runId)
 }
 
-/** What is sent on a save: the settings, with the targets also as the backend's `brand` and `competitors`. */
-function toApi(settings: MonitorSettings) {
-  const [first, ...rest] = settings.targets
-  return { ...settings, brand: first ?? { name: '' }, competitors: rest }
-}
-
-function fromApi(row: ApiMonitor): ReportMonitor {
-  const s = row.settings
-  const settings: MonitorSettings = {
-    name: s.name ?? '',
-    question: s.question ?? '',
-    // A backend that does not know `targets` yet: its brand and competitors are the targets.
-    targets: (s.targets?.length ? s.targets : [s.brand, ...(s.competitors ?? [])]).filter((t): t is MonitorTarget => Boolean(t?.name?.trim())).map((t) => ({ name: t.name, domain: t.domain || undefined })),
-    keywords: s.keywords ?? [],
-    platforms: (s.platforms ?? []).filter((p): p is ReportPlatform => (REPORT_PLATFORMS as string[]).includes(p)),
-    locale: s.locale === 'zh' ? 'zh' : 'en',
-    frequency: s.frequency === 'weekly' || s.frequency === 'hourly' ? s.frequency : 'daily',
-    hour: s.hour ?? 9,
-    weekdays: s.weekdays,
-    every_hours: s.every_hours,
-    timezone: s.timezone || 'UTC',
-    channels: (s.channels ?? ['email']).filter((c): c is MonitorChannel => c === 'email' || c === 'feishu'),
-  }
-  const last = row.last_run ?? (row.last_report ? { id: row.last_report.id, monitor_id: row.id, status: row.last_report.status, created_at: row.last_report.created_at, counts: row.last_report.counts ?? {}, highlights: row.last_report.highlights } : null)
-  return { ...row, name: row.name || monitorName(settings), settings, last_run: last }
+/** A refusal shaped as the backend's: `{ code }` in the data. */
+function demoRefuse(status: number, code: string): never {
+  throw new ApiError(code, status, status, { code })
 }
 
 /* ---------- Reading the sentence ---------- */
@@ -458,18 +694,25 @@ export function planMonitor(question: string, locale: Locale): Promise<PlanSugge
   return apiClient.post<PlanSuggestion>('/reports/monitors/plan', { question, locale })
 }
 
+/* ---------- Calls ---------- */
+
 /** GET /reports/monitors: the reader's monitors, oldest first, and their plan's limits. */
 export function listMonitors(locale: Locale = 'en'): Promise<MonitorList> {
   return demoOr<MonitorList>(
-    () => ({ monitors: demoList(locale).map(demoFresh), limits: { plan: 'growth', monitors: 10, used: demoList(locale).length, min_interval_hours: 6, run_credits: 5, balance: 480 } }),
+    () => {
+      const monitors = demoList(locale).map(demoFresh)
+      return { monitors, limits: { plan: 'growth', monitors: 10, used: monitors.filter((m) => m.status === 'active').length, min_interval_hours: 6, run_credits: 5, balance: 480 } }
+    },
     async () => {
       const data = await apiClient.get<{ monitors: ApiMonitor[] | null; limits: MonitorLimits }>('/reports/monitors')
-      return { monitors: (data.monitors ?? []).map(fromApi), limits: data.limits }
+      return { monitors: (data.monitors ?? []).map(readMonitor), limits: data.limits }
     },
   )
 }
 
-/** One monitor; null when the reader has no such monitor. */
+const notFound = (error: unknown) => (error instanceof ApiError && error.status === 404) || errorCode(error) === 'NOT_FOUND'
+
+/** One monitor; null when the reader has no such monitor (or it was deleted). */
 export function getMonitor(id: string, locale: Locale = 'en'): Promise<ReportMonitor | null> {
   return demoOr(
     () => {
@@ -478,7 +721,7 @@ export function getMonitor(id: string, locale: Locale = 'en'): Promise<ReportMon
     },
     async () => {
       try {
-        return fromApi(await apiClient.get<ApiMonitor>(`/reports/monitors/${segment(id)}`))
+        return readMonitor(await apiClient.get<ApiMonitor>(`/reports/monitors/${segment(id)}`))
       } catch (error) {
         if (notFound(error)) return null
         throw error
@@ -487,11 +730,20 @@ export function getMonitor(id: string, locale: Locale = 'en'): Promise<ReportMon
   )
 }
 
-/** POST /reports/monitors (201). It first runs at its next time. */
-export function createMonitor(settings: MonitorSettings): Promise<ReportMonitor> {
+/** What is sent on a save: the settings, with the targets also as the older backend's `brand` and `competitors`. */
+function toApi(settings: MonitorSettings) {
+  const [first, ...rest] = settings.targets
+  return { ...settings, brand: first ?? { name: '' }, competitors: rest }
+}
+
+/**
+ * POST /reports/monitors (201). It first runs at its next time. `offerMessageId`: the Ask AI card
+ * (monitor_offer message) it was made from, so the card shows this monitor from then on (rule 1).
+ */
+export function createMonitor(settings: MonitorSettings, from: { offerMessageId?: string } = {}): Promise<ReportMonitor> {
   return demoOr(
     () => demoSave(null, settings, settings.locale),
-    async () => fromApi(await apiClient.post<ApiMonitor>('/reports/monitors', toApi(settings))),
+    async () => readMonitor(await apiClient.post<ApiMonitor>('/reports/monitors', { ...toApi(settings), ...(from.offerMessageId ? { offer_message_id: from.offerMessageId } : {}) })),
   )
 }
 
@@ -499,30 +751,39 @@ export function createMonitor(settings: MonitorSettings): Promise<ReportMonitor>
 export function updateMonitor(id: string, settings: MonitorSettings): Promise<ReportMonitor> {
   return demoOr(
     () => demoSave(id, settings, settings.locale),
-    async () => fromApi(await apiClient.put<ApiMonitor>(`/reports/monitors/${segment(id)}`, toApi(settings))),
+    async () => readMonitor(await apiClient.put<ApiMonitor>(`/reports/monitors/${segment(id)}`, toApi(settings))),
   )
 }
 
 export function pauseMonitor(id: string, locale: Locale = 'en'): Promise<ReportMonitor> {
   return demoOr(
-    () => demoPatch(id, { paused: true, paused_reason: 'customer', next_run_at: undefined }, locale),
-    async () => fromApi(await apiClient.post<ApiMonitor>(`/reports/monitors/${segment(id)}/pause`)),
+    () => demoPatch(id, { status: 'paused', paused_reason: 'user', next_run_at: null }, locale),
+    async () => readMonitor(await apiClient.post<ApiMonitor>(`/reports/monitors/${segment(id)}/pause`)),
   )
 }
 
-/** Runs again from its next time; 402 INSUFFICIENT_CREDITS when the balance does not cover a run. */
+/**
+ * Runs again from its next time. One paused for being beyond the plan is checked like a new one:
+ * 403 MONITOR_LIMIT when the plan's monitors are in use, 403 TOO_FREQUENT when it runs faster than the plan.
+ */
 export function resumeMonitor(id: string, locale: Locale = 'en'): Promise<ReportMonitor> {
   return demoOr(
-    () => demoPatch(id, { paused: false, paused_reason: undefined, next_run_at: new Date(Date.now() + HOUR).toISOString() }, locale),
-    async () => fromApi(await apiClient.post<ApiMonitor>(`/reports/monitors/${segment(id)}/resume`)),
+    () => {
+      const resumed: ReportMonitor = { ...demoList(locale).find((m) => m.id === id)!, status: 'active', next_run_at: new Date(Date.now() + HOUR).toISOString() }
+      delete resumed.paused_reason
+      demoMonitors = demoList(locale).map((m) => (m.id === id ? resumed : m))
+      return demoFresh(demoMonitors.find((m) => m.id === id)!)
+    },
+    async () => readMonitor(await apiClient.post<ApiMonitor>(`/reports/monitors/${segment(id)}/resume`)),
   )
 }
 
-/** Deletes the monitor; what it found so far goes with it from this page. */
+/** Deletes the monitor and every run of it (rule 4); a run going is stopped first and charges nothing. */
 export function deleteMonitor(id: string, locale: Locale = 'en'): Promise<void> {
   return demoOr(
     () => {
       demoMonitors = demoList(locale).filter((m) => m.id !== id)
+      demoManualRuns.delete(id)
     },
     async () => {
       await apiClient.delete(`/reports/monitors/${segment(id)}`)
@@ -531,52 +792,93 @@ export function deleteMonitor(id: string, locale: Locale = 'en'): Promise<void> 
 }
 
 /**
- * Runs a monitor once now, without waiting for its time (`POST /reports/monitors/:id/run`, backend
- * #157). It answers at once with the run, `generating`; the result is there a minute or two later,
- * when the run in the history (or `GET /reports/:id`) is `ready` or `failed`. While a run is going,
- * asking again answers that same run and charges nothing. 402 INSUFFICIENT_CREDITS when the balance
- * does not pay a run, 403 MONITOR_LIMIT without a plan. A paused monitor can be run by hand too.
+ * Runs a monitor once now (`POST /reports/monitors/:id/run`). It answers at once with the run,
+ * queued or generating; 200 with the run already going when there is one. The credits are checked
+ * first (402 INSUFFICIENT_CREDITS) and charged only once it is done (rule 8). A paused monitor can be
+ * run by hand too, and its result is pushed (rule 11).
  */
 export async function runMonitorNow(id: string): Promise<MonitorRun> {
   if (DEMO_MODE) {
     await new Promise((resolve) => setTimeout(resolve, 600))
     const manual = demoManualRuns.get(id) ?? []
-    const going = manual.find((entry) => Date.now() < entry.doneAt)
-    if (going) return runOf(demoManual(going), id)
-    const entry = { report: demoRunReport(`${id}_manual_${manual.length}`, id, 0, manual.length % 2 === 0 ? 'leads' : 'empty'), doneAt: Date.now() + DEMO_RUN_MS }
+    const going = manual.find((entry) => isRunning(demoManual(id, entry)))
+    if (going) return withoutReport(demoManual(id, going))
+    const entry: DemoManual = { id: `${id}_manual_${manual.length}`, startedAt: Date.now(), canceled: false, variant: manual.length % 2 === 0 ? 'leads' : 'empty' }
     demoManualRuns.set(id, [entry, ...manual])
-    return runOf(demoManual(entry), id)
+    return withoutReport(demoManual(id, entry))
   }
-  const row = await apiClient.post<Partial<MonitorRun> & { id: string; status: string; created_at: string }>(`/reports/monitors/${segment(id)}/run`)
-  return { id: row.id, monitor_id: row.monitor_id || id, status: row.status, created_at: row.created_at, counts: row.counts ?? {}, highlights: row.highlights }
+  return readRun(await apiClient.post<unknown>(`/reports/monitors/${segment(id)}/run`), id)
+}
+
+/** The run refuses what was asked: it is no longer going (stop) or cannot be run again (retry). */
+export const runRefused = (error: unknown) => errorCode(error) === 'RUN_NOT_RUNNING' || errorCode(error) === 'RUN_NOT_RETRYABLE'
+
+/** Stops a queued or generating run (rule 7): it becomes `canceled` and charges nothing. 409 RUN_NOT_RUNNING when it already ended. */
+export async function stopRun(monitorId: string, runId: string): Promise<MonitorRun> {
+  if (DEMO_MODE) {
+    const entry = demoFind(monitorId, runId)
+    if (!entry || !isRunning(demoManual(monitorId, entry))) demoRefuse(409, 'RUN_NOT_RUNNING')
+    entry.canceled = true
+    return withoutReport(demoManual(monitorId, entry))
+  }
+  return readRun(await apiClient.post<unknown>(`/reports/monitors/${segment(monitorId)}/runs/${segment(runId)}/stop`), monitorId)
+}
+
+/** Runs a failed or stopped run again, in place (rule 7). 409 RUN_NOT_RETRYABLE otherwise; 402 when the credits are short. */
+export async function retryRun(monitorId: string, runId: string): Promise<MonitorRun> {
+  if (DEMO_MODE) {
+    const entry = demoFind(monitorId, runId)
+    if (!entry) {
+      // A scheduled demo run: started again by hand, in its place.
+      const scheduled = demoScheduled(monitorId).find((run) => run.id === runId)
+      if (!scheduled || !canRun(scheduled, 'retry')) demoRefuse(409, 'RUN_NOT_RETRYABLE')
+      const fresh: DemoManual = { id: runId, startedAt: Date.now(), canceled: false, variant: 'leads' }
+      demoManualRuns.set(monitorId, [fresh, ...(demoManualRuns.get(monitorId) ?? [])])
+      const index = DEMO_RUNS[monitorId].findIndex((_, i) => `${monitorId}_run_${i}` === runId)
+      DEMO_RUNS[monitorId] = DEMO_RUNS[monitorId].filter((_, i) => i !== index)
+      return withoutReport(demoManual(monitorId, fresh))
+    }
+    if (!canRun(demoManual(monitorId, entry), 'retry')) demoRefuse(409, 'RUN_NOT_RETRYABLE')
+    entry.canceled = false
+    entry.startedAt = Date.now()
+    return withoutReport(demoManual(monitorId, entry))
+  }
+  return readRun(await apiClient.post<unknown>(`/reports/monitors/${segment(monitorId)}/runs/${segment(runId)}/retry`), monitorId)
 }
 
 /** A monitor's runs, newest first; `before` is the last row's `created_at`. */
 export function listRuns(monitorId: string, params: { limit?: number; before?: string } = {}): Promise<MonitorRun[]> {
   const limit = params.limit ?? 30
   return demoOr(
-    () => demoReportsOf(monitorId).map((report) => runOf(report, monitorId)).filter((run) => !params.before || run.created_at < params.before).slice(0, limit),
+    () => demoRunsOf(monitorId).map(withoutReport).filter((run) => !params.before || run.created_at < params.before).slice(0, limit),
     async () => {
-      type Row = { id: string; kind?: string; monitor_id?: string; status: string; created_at: string; counts?: MonitorRun['counts']; highlights?: string[] }
-      const data = await apiClient.get<{ reports: Row[] | null }>('/reports', { limit, before: params.before, monitor_id: monitorId })
+      const data = await apiClient.get<{ reports: Record<string, unknown>[] | null }>('/reports', { limit, before: params.before, monitor_id: monitorId })
       return (data.reports ?? [])
-        .filter((row) => (!row.kind || row.kind === 'daily') && (!row.monitor_id || row.monitor_id === monitorId))
-        .map((row) => ({ id: row.id, monitor_id: monitorId, status: row.status, created_at: row.created_at, counts: row.counts ?? {}, highlights: row.highlights }))
+        // An older backend lists other things here too: only this monitor's runs.
+        .filter((row) => (!row.kind || row.kind === 'daily' || row.kind === 'scheduled' || row.kind === 'manual') && (!row.monitor_id || row.monitor_id === monitorId))
+        .map((row) => readRun(row, monitorId))
     },
   )
 }
 
-/** What one run found, section by section; null when there is no such run. */
-export function getRun(monitorId: string, runId: string): Promise<DailyReport | null> {
+/** One run, with what it found once it is ready; null when there is no such run (or its monitor was deleted). */
+export function getRun(monitorId: string, runId: string): Promise<MonitorRunDetail | null> {
   return demoOr(
-    () => demoReportsOf(monitorId).find((report) => report.id === runId) ?? null,
+    () => demoRunsOf(monitorId).find((run) => run.id === runId) ?? null,
     async () => {
       try {
-        return await apiClient.get<DailyReport>(`/reports/${segment(runId)}`)
+        const raw = await apiClient.get<DailyReport & Record<string, unknown>>(`/reports/${segment(runId)}`)
+        const run = readRun(raw, monitorId)
+        return run.status === 'ready' && raw.content ? { ...run, report: raw } : run
       } catch (error) {
         if (notFound(error)) return null
         throw error
       }
     },
   )
+}
+
+/** Demo: a channel issue fixed on Connections & push (email subscribed again) is gone from the demo monitors, as the backend would say. */
+export function demoChannelFixed(channel: MonitorChannel, code: string): void {
+  if (demoMonitors) demoMonitors = demoMonitors.map((m) => ({ ...m, channel_issues: m.channel_issues.filter((i) => !(i.channel === channel && i.code === code)) }))
 }

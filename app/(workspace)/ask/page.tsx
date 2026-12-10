@@ -33,7 +33,7 @@ import { failureCode } from "@/lib/api/report-list"
 import { askBlockedBy, currentRunId, offerOpen, type CardView } from "@/lib/data/report-card"
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { heldPoints, runError } from "@/lib/data/run-error"
-import { monitorFor } from "@/lib/data/ask-intents"
+import { offerMonitorView } from "@/lib/data/ask-intents"
 import { SCHEDULE_EXAMPLE, applyRunEvent, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import type { RunKind } from "@/lib/data/run-followers"
 import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
@@ -120,8 +120,9 @@ function ChatWorkspace() {
   // The ledger balance from the server (GET /usage), the same number /credits shows.
   // Gating (OfferCard) uses `freshBalance` so cached balance never blocks or approves spending.
   const { balance, freshBalance } = usePoints(spent)
-  // A monitor offer is done once a monitor on its subject was made after it.
-  const monitors = useReportMonitors().data?.monitors
+  // A monitor card shows the monitor made from it as the backend has it; a fresh list says how it is now.
+  const monitorQuery = useReportMonitors()
+  const monitorList = useMemo(() => ({ monitors: monitorQuery.data?.monitors ?? NO_MONITORS, fresh: monitorQuery.fresh }), [monitorQuery.data, monitorQuery.fresh])
   // Each report card shows its report as the backend has it (lib/data/report-card.ts).
   const cards = useReportCards(active?.messages)
   // Step two of the skeleton: a report being written runs on its own and takes nothing from the
@@ -364,7 +365,7 @@ function ChatWorkspace() {
                 onSwitchKind={(kind) => switchKind(active.id, message.id, kind)}
                 onGenerate={(kind, subject, from) => generate(active.id, kind, subject, from)}
                 onAsk={(text) => ask(text, active.id)}
-                monitors={monitors ?? NO_MONITORS}
+                monitorList={monitorList}
                 onStop={stop}
                 onUpgrade={() => setShowPricing(true)}
                 readOnly={showingCached}
@@ -580,8 +581,8 @@ interface MessageViewProps {
   onSwitchKind: (kind: ReportKind) => void
   onGenerate: (kind: ReportKind, subject: string, from?: { offerId?: string; cardId?: string }) => void
   onAsk: (text: string) => void
-  /** The reader's monitors: a monitor offer is done once one was made on its subject after it. */
-  monitors: ReportMonitor[]
+  /** The reader's monitors, and whether the list is fresh from the backend (lib/data/ask-intents.ts offerMonitorView). */
+  monitorList: { monitors: ReportMonitor[]; fresh: boolean }
   onStop: (runId?: string) => void
   onUpgrade: () => void
   /** True while displaying a browser-cached snapshot before fresh server messages arrive. */
@@ -610,7 +611,7 @@ function MessageView(props: MessageViewProps) {
   if (message.type === "offer") return <OfferCard {...props} message={message} />
   if (message.type === "monitor_offer") {
     const under = followsReply(messages, message)
-    const card = <MonitorOfferCard offer={message.offer} followsReply={under} taken={monitorFor(message.offer, props.monitors, message.at)} />
+    const card = <MonitorOfferCard offer={message.offer} followsReply={under} offerMessageId={message.offerMessageId} monitor={offerMonitorView(message.monitor, props.monitorList)} />
     // Under a reply: lined up with its text, as the rest of that reply (as a report offer is).
     return under ? <div className="-mt-2 space-y-3 pl-10">{card}</div> : <AiBubble>{card}</AiBubble>
   }
