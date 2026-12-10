@@ -108,41 +108,64 @@ function Findings({ run, max = 3 }: { run: MonitorRun; max?: number }) {
   )
 }
 
-/** One push result in words: "已推送到飞书", "推送到飞书失败（发送失败）", "没有推送到邮件（已退订）". */
-export function deliveryText(d: Delivery, t: Words, locale: string): string {
+/** One push result as a tag: "飞书 · 已推送", "邮件 · 未推送". The tag says only the state (owner, 2026-12-10). */
+export function deliveryLabel(d: Delivery, t: Words): string {
   const name = t.channelNames[d.channel] ?? d.channel
-  const say = (t.push as Record<string, unknown>)[d.status]
-  const head = typeof say === "function" ? (say as (c: string) => string)(name) : `${name}: ${d.status}`
-  // A reason this page does not know is left out: "没有推送到邮件" says enough.
-  const reason = d.reason && d.status !== "sent" ? (t.push.reasons[d.reason] ?? "") : ""
-  if (!reason) return head
-  return locale === "zh" ? `${head}（${reason}）` : `${head} (${reason})`
+  const state = t.push.state[d.status] ?? t.push.state.not_sent
+  return `${name} · ${state}`
 }
 
-/** Where a run's result went (rule 11): one chip per chosen channel; "nothing new, nothing pushed" once when that is all it says. */
-function Deliveries({ deliveries }: { deliveries: Delivery[] }) {
+/** Why a push did not go out, in a few words, for hovering a tag and for the run's page; "" when it went out or the page does not know why. */
+export function deliveryReason(d: Delivery, t: Words): string {
+  if (d.status === "sent" || d.status === "pending") return ""
+  if (d.reason) return t.push.reasons[d.reason] ?? t.push.reasons.NOT_SENT
+  return d.status === "failed" ? t.push.reasons.SEND_FAILED : ""
+}
+
+/**
+ * Where a run's result went (rule 11): one tag per chosen channel, the state only; why a push did not
+ * go out is on hover and, with `reasons`, a line under the tags (the run's page). "Nothing new, so
+ * nothing was pushed" once when that is all there is to say.
+ */
+function Deliveries({ deliveries, reasons = false }: { deliveries: Delivery[]; reasons?: boolean }) {
   const t = useT().reportMonitors
-  const locale = useLocale()
   if (deliveries.length === 0) return null
   if (deliveries.every((d) => d.status === "not_sent" && d.reason === "NO_NEWS")) return <p className="text-xs text-muted-foreground">{t.push.noNews}</p>
+  const why = deliveries.map((d) => ({ d, reason: deliveryReason(d, t) })).filter((x) => x.reason)
   return (
-    <ul className="flex flex-wrap gap-1.5" aria-label={t.push.title}>
-      {deliveries.map((d, index) => {
-        const Icon = CHANNEL_ICONS[d.channel] ?? Send
-        const tone = d.status === "sent" ? "text-success ring-mint" : d.status === "failed" ? "text-destructive ring-destructive/30" : "text-muted-foreground ring-rule"
-        const text = deliveryText(d, t, locale)
-        return (
-          <li key={`${d.channel}-${index}`} className={cn("inline-flex h-6 items-center gap-1 rounded-full bg-raised px-2 text-[11px] ring-1", tone)}>
-            <Icon className="h-3 w-3" />
-            {text}
-          </li>
-        )
-      })}
-    </ul>
+    <div className="space-y-1">
+      <ul className="flex flex-wrap gap-1.5" aria-label={t.push.title}>
+        {deliveries.map((d, index) => {
+          const Icon = CHANNEL_ICONS[d.channel] ?? Send
+          const tone = d.status === "sent" ? "text-success ring-mint" : d.status === "failed" ? "text-destructive ring-destructive/30" : "text-muted-foreground ring-rule"
+          const reason = deliveryReason(d, t)
+          return (
+            <li key={`${d.channel}-${index}`} title={reason || undefined} className={cn("inline-flex h-6 items-center gap-1 rounded-full bg-raised px-2 text-[11px] ring-1", tone)}>
+              <Icon className="h-3 w-3" />
+              {deliveryLabel(d, t)}
+            </li>
+          )
+        })}
+      </ul>
+      {reasons && why.length > 0 && (
+        <ul className="space-y-0.5 text-xs text-muted-foreground">
+          {why.map(({ d, reason }, index) => (
+            <li key={`${d.channel}-why-${index}`}>{t.push.reasonLine(t.channelNames[d.channel] ?? d.channel, reason)}</li>
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }
 
-/** Why a run ended as it did, in a sentence: failed and why, stopped, skipped and why. */
+/** Why a run ended as it did, in a few words for the history line ("数据来源出错"); the label says the state. */
+export function runShortReason(run: MonitorRun, t: Words): string {
+  if (run.status === "failed") return t.failureShort[run.failure_code ?? ""] ?? ""
+  if (run.status === "skipped") return t.skipShort[run.skip_reason ?? ""] ?? ""
+  return ""
+}
+
+/** Why a run ended as it did, in a sentence for the run's page, with what was charged where it matters. */
 export function runReason(run: MonitorRun, t: Words): string {
   if (run.status === "failed") return `${t.failure[run.failure_code ?? ""] ?? t.failure.other}${t.notCharged}`
   if (run.status === "canceled") return t.canceledText
@@ -346,10 +369,9 @@ function QuotaBar({ label, used, max }: { label: string; used: number; max: numb
 /** The monitor's state as a badge: 正常, or paused and why (rule 2). */
 function StatusBadge({ monitor, className }: { monitor: ReportMonitor; className?: string }) {
   const t = useT().reportMonitors
+  // The tag says the state only; why it is paused is one sentence on the monitor's page (MonitorNotes).
   if (monitor.status !== "paused") return <span className={cn("rounded-md bg-mint-soft px-1.5 py-0.5 font-medium text-success", className)}>{t.status.active}</span>
-  const overPlan = monitor.paused_reason === "over_plan"
-  const label = (monitor.paused_reason && t.pausedReason[monitor.paused_reason]) || t.status.paused
-  return <span className={cn("rounded-md px-1.5 py-0.5 font-medium", overPlan ? "bg-warning-soft text-warning" : "bg-muted text-muted-foreground", className)}>{label}</span>
+  return <span className={cn("rounded-md bg-muted px-1.5 py-0.5 font-medium text-muted-foreground", className)}>{t.status.paused}</span>
 }
 
 /**
@@ -359,21 +381,12 @@ function StatusBadge({ monitor, className }: { monitor: ReportMonitor; className
  */
 function MonitorNotes({ monitor, compact = false }: { monitor: ReportMonitor; compact?: boolean }) {
   const t = useT().reportMonitors
-  const feishuDown = feishuDownFor(monitor, useFeishuBinding().data)
   const notes: { key: string; text: string; href?: string; fix?: string }[] = []
-  if (monitor.status === "paused" && monitor.paused_reason === "over_plan") notes.push({ key: "over_plan", text: t.overPlanText, href: "/pricing", fix: t.upgrade })
   if (monitor.credit_skip) notes.push({ key: "credits", text: t.creditSkip(monitor.credit_skip.count), href: "/pricing", fix: t.topUp })
-  for (const issue of monitor.channel_issues) {
-    const name = t.channelNames[issue.channel] ?? issue.channel
-    const say = issue.code === "NOT_CONNECTED" ? t.issue.NOT_CONNECTED : issue.code === "UNSUBSCRIBED" ? t.issue.UNSUBSCRIBED : issue.code === "NO_ADDRESS" ? t.issue.NO_ADDRESS : t.issue.other
-    const fix = issue.code === "NOT_CONNECTED" ? t.issue.fixNOT_CONNECTED : issue.code === "UNSUBSCRIBED" ? t.issue.fixUNSUBSCRIBED : issue.code === "NO_ADDRESS" ? t.issue.fixNO_ADDRESS : undefined
-    notes.push({ key: `${issue.channel}-${issue.code}`, text: say(name), href: fixHref(issue.channel), fix })
-  }
-  // The backend's health check found the connected group broken (rules 1–2): say it on every monitor that sends to Feishu, unless the monitor already says Feishu cannot deliver.
-  if (feishuDown) {
-    notes.push({ key: "feishu-problem", text: t.issue.FEISHU_PROBLEM, href: fixHref("feishu"), fix: t.issue.fixFEISHU_PROBLEM })
-  }
-  for (const [index, notice] of monitor.notices.entries()) {
+  // The list's card keeps to the credits (rule 8); the reasons are on the monitor's page. A channel
+  // that will not deliver is its tag ("飞书 · 未连接", ChannelList), not a line here.
+  if (!compact && monitor.status === "paused" && monitor.paused_reason === "over_plan") notes.push({ key: "over_plan", text: t.overPlanText, href: "/pricing", fix: t.upgrade })
+  for (const [index, notice] of compact ? [] : monitor.notices.entries()) {
     if (notice.code !== "SCHEDULE_SLOWED" || !notice.from?.frequency) continue
     const from = describeSchedule({ ...notice.from, frequency: notice.from.frequency }, t.schedule)
     notes.push({ key: `slowed-${index}`, text: t.slowed(from, describeSchedule(monitor.settings, t.schedule)), href: "/pricing", fix: t.upgrade })
@@ -407,11 +420,28 @@ function ChannelList({ monitor, chip }: { monitor: ReportMonitor; chip: boolean 
     <>
       {s.channels.map((channel: MonitorChannel, index) => {
         const Icon = CHANNEL_ICONS[channel]
-        const broken = monitor.channel_issues.some((issue) => issue.channel === channel) || (channel === "feishu" && feishuDown)
-        return (
-          <span key={`${channel}-${index}`} className={cn("inline-flex items-center gap-1", chip && "rounded-full border border-border px-2 py-0.5 text-[11px] text-body", broken && "text-warning line-through decoration-warning/60")}>
+        // A channel that will not deliver says so in its tag: "飞书 · 未连接"; the sentence is on hover,
+        // and on the monitor's page the tag opens where to fix it.
+        // The backend's health check found the connected group broken (rules 1–2): the same "飞书 · 未连接" tag, unless the monitor already says so.
+        const healthDown = channel === "feishu" && feishuDown
+        const issue = monitor.channel_issues.find((i) => i.channel === channel) ?? (healthDown ? { channel, code: "NOT_CONNECTED" } : undefined)
+        const name = t.channelNames[channel] ?? channel
+        const label = issue ? `${name} · ${t.issueState[issue.code] ?? t.issueState.other}` : name
+        const hint = healthDown ? t.issue.FEISHU_PROBLEM : issue ? (issue.code === "NOT_CONNECTED" ? t.issue.NOT_CONNECTED : issue.code === "UNSUBSCRIBED" ? t.issue.UNSUBSCRIBED : issue.code === "NO_ADDRESS" ? t.issue.NO_ADDRESS : t.issue.other)(name) : undefined
+        const className = cn("inline-flex items-center gap-1", chip && "rounded-full border border-border px-2 py-0.5 text-[11px] text-body", issue && "text-warning", issue && chip && "border-warning/40")
+        const body = (
+          <>
             <Icon className={chip ? "h-3 w-3" : "h-3.5 w-3.5"} />
-            {t.channelNames[channel]}
+            {label}
+          </>
+        )
+        return issue && !chip ? (
+          <Link key={`${channel}-${index}`} href={fixHref(channel)} title={hint} className={cn(className, "underline decoration-warning/40 underline-offset-4 hover:decoration-warning")}>
+            {body}
+          </Link>
+        ) : (
+          <span key={`${channel}-${index}`} title={hint} className={className}>
+            {body}
           </span>
         )
       })}
@@ -657,7 +687,8 @@ function StateLine({ monitorId, run, onChanged }: { monitorId: string; run: Moni
     run.status === "skipped" && run.skipped_from && run.skipped_to && (run.skipped_count ?? 1) > 1
       ? `${formatMoment(run.skipped_from, locale)} – ${formatMoment(run.skipped_to, locale)}`
       : formatMoment(run.created_at, locale)
-  const reason = isRunning(run) ? "" : runReason(run, t)
+  // The label says the state; a few words say why (no state name again, no charge note: those are on the run's page).
+  const reason = isRunning(run) ? "" : runShortReason(run, t)
   return (
     <li className="relative flex flex-wrap items-center gap-x-3 gap-y-1 py-1 text-sm">
       <Dot run={run} />
@@ -961,7 +992,7 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
                 {t.runChanged}
               </p>
             )}
-            <Deliveries deliveries={r.deliveries} />
+            <Deliveries deliveries={r.deliveries} reasons />
           </div>
           {r.status === "ready" && r.report ? (
             <ReportView report={r.report} />

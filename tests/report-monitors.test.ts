@@ -392,3 +392,38 @@ test("waiting for runs: a failed read keeps waiting, a finished run reads the pa
   assert.equal(layer.POLL_MISS_LIMIT, 5);
   assert.equal(layer.countMisses(misses, "done"), 0);
 });
+
+test("a run whose items have no post behind them opens (a Google Trends reading: no author, excerpt or link)", async () => {
+  const layer = loadLayer();
+  // The shape of rpt_1913b1784dd7972f4e155210 on the local backend, which crashed the run's page.
+  const raw = {
+    id: "rpt_1", monitor_id: "m", kind: "manual", status: "ready", actions: [], deliveries: [{ channel: "email", status: "sent" }],
+    counts: { trends: 1 }, created_at: "2026-12-10T08:46:08Z",
+    content: {
+      sentiment: { summary: "", items: [] }, competitors: { summary: "", items: [] }, launches: { summary: "", items: [] },
+      trends: { summary: "Sketch 89", items: [{ id: "itm_1", platform: "google", url: "", summary: "平均值", topic: "搜索热度对比", angle: "可以发起讨论" }] },
+      leads: { summary: "", items: null }, actions: { items: [] },
+    },
+  };
+  recordFetch(() => raw);
+  const detail = await layer.getRun("m", "rpt_1");
+  const item = detail?.report?.content.trends.items[0] as unknown as Record<string, unknown>;
+  assert.deepEqual([item.excerpt, item.author, item.url, item.topic, item.platform], ["", "", "", "搜索热度对比", "google"]);
+  assert.deepEqual(detail?.report?.content.leads.items, []);
+  // A section the backend left out is there, empty.
+  assert.deepEqual(layer.readContent({}).actions, { summary: "", items: [] });
+  assert.deepEqual(layer.readContent({ actions: { items: [{ title: "t", urls: "https://x.test" }] } }).actions.items[0].urls, undefined);
+});
+
+test("tags say the state only; the reason is a few words for hover and the run's page (owner, 2026-12-10)", () => {
+  assert.equal(reportMonitorsZh.status.paused, "已暂停");
+  assert.deepEqual([reportMonitorsZh.push.state.sent, reportMonitorsZh.push.state.not_sent, reportMonitorsZh.push.state.failed], ["已推送", "未推送", "推送失败"]);
+  assert.equal(reportMonitorsZh.issueState.NOT_CONNECTED, "未连接");
+  assert.equal(reportMonitorsZh.push.reasons.NOT_SENT, "没有推送");
+  // The history line does not say the state twice.
+  assert.ok(!reportMonitorsZh.canceledText.startsWith("已停止"));
+  for (const words of [reportMonitorsZh, reportMonitorsEn]) {
+    for (const code of ["NO_CREDITS", "PREVIOUS_RUNNING", "OVER_PLAN"]) assert.ok(words.skipShort[code] && !words.skipShort[code].includes("跳过"), code);
+    for (const code of ["TIMEOUT", "INTERRUPTED", "PROVIDER_ERROR"]) assert.ok(words.failureShort[code] && !words.failureShort[code].includes("扣点"), code);
+  }
+});
