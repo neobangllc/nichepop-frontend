@@ -27,7 +27,8 @@ export function MonitorOfferCard({ offer, followsReply, offerMessageId, monitor 
 
   if (monitor && !monitor.deleted) {
     const paused = monitor.status === "paused"
-    const state = paused ? (monitor.paused_reason && tm.pausedReason[monitor.paused_reason]) || tm.status.paused : tm.status.active
+    // The tag says the state only; why it is paused is on the monitor's page.
+    const state = paused ? tm.status.paused : tm.status.active
     return (
       <>
         {intro}

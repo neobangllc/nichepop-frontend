@@ -878,6 +878,28 @@ export function listRuns(monitorId: string, params: { limit?: number; before?: s
   )
 }
 
+const TEXT_FIELDS = ['id', 'platform', 'url', 'author', 'excerpt', 'summary'] as const
+
+/**
+ * A run's sections as the page can always draw them: every section with its items (none when the
+ * backend left it out), every item with its text fields (an item may have no post behind it: a
+ * Google Trends reading has no author, excerpt or link).
+ */
+export function readContent(raw: unknown): DailyReport['content'] {
+  const c = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  const section = (key: string) => {
+    const s = c[key] && typeof c[key] === 'object' ? (c[key] as Record<string, unknown>) : {}
+    const items = (Array.isArray(s.items) ? s.items : []).filter((i): i is Record<string, unknown> => Boolean(i) && typeof i === 'object')
+    return { ...s, summary: typeof s.summary === 'string' ? s.summary : '', items }
+  }
+  const out = Object.fromEntries(['sentiment', 'competitors', 'launches', 'trends', 'leads'].map((key) => {
+    const s = section(key)
+    return [key, { ...s, items: s.items.map((item, i) => ({ ...item, ...Object.fromEntries(TEXT_FIELDS.map((f) => [f, typeof item[f] === 'string' ? item[f] : f === 'id' ? `${key}-${i}` : ''])) })) }]
+  }))
+  const actions = section('actions')
+  return { ...out, actions: { ...actions, items: actions.items.map((a) => ({ ...a, title: typeof a.title === 'string' ? a.title : '', detail: typeof a.detail === 'string' ? a.detail : '' })) } } as unknown as DailyReport['content']
+}
+
 /** One run, with what it found once it is ready; null when there is no such run (or its monitor was deleted). */
 export function getRun(monitorId: string, runId: string): Promise<MonitorRunDetail | null> {
   return demoOr(
@@ -886,7 +908,7 @@ export function getRun(monitorId: string, runId: string): Promise<MonitorRunDeta
       try {
         const raw = await apiClient.get<DailyReport & Record<string, unknown>>(`/reports/${segment(runId)}`)
         const run = readRun(raw, monitorId)
-        return run.status === 'ready' && raw.content ? { ...run, report: raw } : run
+        return run.status === 'ready' && raw.content ? { ...run, report: { ...raw, counts: run.counts, content: readContent(raw.content) } } : run
       } catch (error) {
         if (notFound(error)) return null
         throw error
