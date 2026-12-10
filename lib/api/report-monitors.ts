@@ -897,7 +897,7 @@ export function readContent(raw: unknown): DailyReport['content'] {
     return [key, { ...s, items: s.items.map((item, i) => ({ ...item, ...Object.fromEntries(TEXT_FIELDS.map((f) => [f, typeof item[f] === 'string' ? item[f] : f === 'id' ? `${key}-${i}` : ''])) })) }]
   }))
   const actions = section('actions')
-  return { ...out, actions: { ...actions, items: actions.items.map((a) => ({ ...a, title: typeof a.title === 'string' ? a.title : '', detail: typeof a.detail === 'string' ? a.detail : '' })) } } as unknown as DailyReport['content']
+  return { ...out, actions: { ...actions, items: actions.items.map((a) => ({ ...a, title: typeof a.title === 'string' ? a.title : '', detail: typeof a.detail === 'string' ? a.detail : '', urls: Array.isArray(a.urls) ? a.urls.filter((u): u is string => typeof u === 'string') : undefined })) } } as unknown as DailyReport['content']
 }
 
 /** One run, with what it found once it is ready; null when there is no such run (or its monitor was deleted). */

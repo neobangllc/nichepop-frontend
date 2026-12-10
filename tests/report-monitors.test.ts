@@ -412,6 +412,7 @@ test("a run whose items have no post behind them opens (a Google Trends reading:
   assert.deepEqual(detail?.report?.content.leads.items, []);
   // A section the backend left out is there, empty.
   assert.deepEqual(layer.readContent({}).actions, { summary: "", items: [] });
+  assert.deepEqual(layer.readContent({ actions: { items: [{ title: "t", urls: "https://x.test" }] } }).actions.items[0].urls, undefined);
 });
 
 test("tags say the state only; the reason is a few words for hover and the run's page (owner, 2026-12-10)", () => {
