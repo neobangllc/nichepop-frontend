@@ -87,7 +87,7 @@ export function ReportItem({ item, tags, children, actions, state = "" }: ItemPr
   const now = useNow()
   const [open, setOpen] = useState(false)
   const published = item.published_at ? Date.parse(item.published_at) : NaN
-  const excerptLong = item.excerpt.length > 160
+  const excerptLong = (item.excerpt ?? "").length > 160
 
   return (
     <li className={cn("px-4 py-4 transition-opacity sm:px-5", state === "handled" && "opacity-60")}>

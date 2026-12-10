@@ -14,10 +14,15 @@ import { REPORT_PLATFORMS } from "@/lib/api/daily-reports"
 import { EVERY_HOURS, intervalHours, limitCode, MONITOR_CHANNELS, MONITOR_LIMITS, planMonitor, type MonitorSettings } from "@/lib/api/report-monitors"
 import type { Locale } from "@/lib/i18n"
 import { canChoose, withoutMissing } from "@/lib/monitor-channels"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 import { browserZone, timeZones } from "@/lib/utils/timezones"
 
 const pad = (n: number) => String(n).padStart(2, "0")
+const HOURS = Array.from({ length: 24 }, (_, h) => h)
+const MINUTES = Array.from({ length: 60 }, (_, m) => m)
+/** The pickers look like the form's other fields (inputStyles): same height, border and focus ring. */
+const TRIGGER = "h-10 w-full rounded-lg border-radar-border-strong bg-radar-surface text-radar-text shadow-none focus-visible:border-radar-primary focus-visible:ring-3 focus-visible:ring-radar-primary/15"
 type ErrorKey = "question" | "plan" | "platforms" | "time" | "channels" | "name"
 const ERROR_ORDER: ErrorKey[] = ["question", "plan", "platforms", "time", "channels", "name"]
 
@@ -414,44 +419,73 @@ export function MonitorForm({
               </div>
             </div>
           )}
-          <div className="grid gap-4 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)]">
+          <div className="grid gap-4 sm:grid-cols-[minmax(0,13rem)_minmax(0,1fr)]">
             {s.frequency === "hourly" ? (
-              <label className="block space-y-1.5">
-                <span className="block text-xs text-muted-foreground">{tf.every}</span>
-                <select className={cn(inputStyles, "pr-8")} value={s.every_hours ?? 6} onChange={(e) => update({ every_hours: Number(e.target.value) })}>
-                  {EVERY_HOURS.map((n) => (
-                    <option key={n} value={n} disabled={n < minIntervalHours}>
-                      {tf.everyHours(n)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <div className="space-y-1.5">
+                <span id="monitor-every-label" className="block text-xs text-muted-foreground">{tf.every}</span>
+                <Select value={String(s.every_hours ?? 6)} onValueChange={(v) => update({ every_hours: Number(v) })}>
+                  <SelectTrigger aria-labelledby="monitor-every-label" className={TRIGGER}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {EVERY_HOURS.map((n) => (
+                      <SelectItem key={n} value={String(n)} disabled={n < minIntervalHours}>
+                        {tf.everyHours(n)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             ) : (
-              <label className="block space-y-1.5">
-                <span className="block text-xs text-muted-foreground">{tf.at}</span>
-                <input
-                  type="time"
-                  step={60}
-                  required
-                  className={cn(inputStyles, "tabular-nums")}
-                  value={`${pad(s.hour)}:${pad(s.minute)}`}
-                  onChange={(e) => {
-                    const [h, m] = e.target.value.split(":").map(Number)
-                    if (Number.isInteger(h) && Number.isInteger(m)) update({ hour: h, minute: m })
-                  }}
-                />
-              </label>
+              <div className="space-y-1.5">
+                <span id="monitor-at-label" className="block text-xs text-muted-foreground">{tf.at}</span>
+                {/* Hour and minute as two pickers in the form's own style (rule 3: to the minute). */}
+                <div className="flex items-center gap-1.5">
+                  <Select value={String(s.hour)} onValueChange={(v) => update({ hour: Number(v) })}>
+                    <SelectTrigger aria-labelledby="monitor-at-label" aria-label={tf.hourLabel} className={cn(TRIGGER, "tabular-nums")}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-72">
+                      {HOURS.map((h) => (
+                        <SelectItem key={h} value={String(h)} className="tabular-nums">
+                          {pad(h)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <span aria-hidden className="text-sm font-semibold text-muted-foreground">
+                    :
+                  </span>
+                  <Select value={String(s.minute)} onValueChange={(v) => update({ minute: Number(v) })}>
+                    <SelectTrigger aria-label={tf.minuteLabel} className={cn(TRIGGER, "tabular-nums")}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-72">
+                      {MINUTES.map((m) => (
+                        <SelectItem key={m} value={String(m)} className="tabular-nums">
+                          {pad(m)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
             )}
-            <label className="block space-y-1.5">
-              <span className="block text-xs text-muted-foreground">{tf.timezone}</span>
-              <select className={cn(inputStyles, "pr-8")} value={s.timezone} onChange={(e) => update({ timezone: e.target.value })}>
-                {zones.map((zone) => (
-                  <option key={zone} value={zone}>
-                    {zone}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="space-y-1.5">
+              <span id="monitor-zone-label" className="block text-xs text-muted-foreground">{tf.timezone}</span>
+              <Select value={s.timezone} onValueChange={(v) => update({ timezone: v })}>
+                <SelectTrigger aria-labelledby="monitor-zone-label" className={TRIGGER}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="max-h-72">
+                  {zones.map((zone) => (
+                    <SelectItem key={zone} value={zone}>
+                      {zone}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
         </Group>
 
