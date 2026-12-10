@@ -83,6 +83,15 @@ test("every health reason has its own sentence in both languages, says where to 
   assert.equal(other.step, null);
 });
 
+test("an unreadable secret on check again brings the Secret form back", () => {
+  const { checks } = loadLayer();
+  const { ApiError } = require("../lib/api") as typeof import("../lib/api");
+  assert.equal(checks.needsSecretAgain(new ApiError("SECRET_UNREADABLE", 400, 400, { code: "SECRET_UNREADABLE" })), true);
+  assert.equal(checks.needsSecretAgain(new ApiError("NOT_BOUND", 404, 404, { code: "NOT_BOUND" })), false);
+  assert.equal(checks.needsSecretAgain(new Error("offline")), false);
+  assert.match(channelsZh.feishu.errors.SECRET_UNREADABLE, /重新填一次 App Secret/);
+});
+
 test("the diagnostics carry the health and Feishu's detail (scrubbed); the page does not", () => {
   const { checks } = loadLayer();
   const text = checks.feishuDiagnostics({ appId: "cli_a1", status: "problem", health: { status: "problem", reason: "chat_dissolved", detail: "feishu_code=232009 https://x.example/?token=abc", checked_at: "2026-12-10T08:00:00Z" }, checks: [] });
@@ -128,7 +137,7 @@ test("the guide has no screenshot placeholders, and disconnecting no longer prom
   assert.doesNotMatch(channelsEn.feishu.unbindConfirm, /email/i);
   assert.match(channelsZh.feishu.changeGroupNote, /正在生成的报告照常生成、结果在网页上/);
   // "Try it now": a private chat only points back to the group, and the report is confirmed on the card.
-  assert.match(channelsZh.feishu.tryNote, /私聊机器人只会回一句/);
+  assert.match(channelsZh.feishu.tryNote, /私聊机器人不会回答问题/);
   assert.doesNotMatch(channelsZh.feishu.tryNote, /需要到网页上确认/);
   assert.match(channelsEn.feishu.tryNote, /private chat/);
   assert.ok(channelsEn.feishu.permissionWhy["im:message.p2p_msg:readonly"]);

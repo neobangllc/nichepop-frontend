@@ -38,7 +38,7 @@ import {
   type FeishuSetupResult,
 } from "@/lib/api/channels"
 import { DEMO_MODE } from "@/lib/demo"
-import { FEISHU_STEP, describeCheck, describeHealth, checkContext, feishuConsoleUrl, feishuDiagnostics, feishuErrorMessage, feishuStatus, firstProblem, isForReader, presentChecks, stepStates, toDo, type CheckView, type StepState } from "@/lib/feishu-checks"
+import { FEISHU_STEP, describeCheck, describeHealth, checkContext, feishuConsoleUrl, feishuDiagnostics, feishuErrorMessage, feishuStatus, firstProblem, isForReader, needsSecretAgain, presentChecks, stepStates, toDo, type CheckView, type StepState } from "@/lib/feishu-checks"
 import { formatMoment } from "@/components/daily-reports/report-frame"
 import { cn } from "@/lib/utils"
 
@@ -113,7 +113,7 @@ function FeishuTry() {
 }
 
 /**
- * One step of the guide. The steps are a real order (Feishu refuses step 5 before step 4), so they
+ * One step of the guide. The steps are a real order (Feishu only saves step 4 once step 2 connected NichePop), so they
  * are numbered; a finished step turns its numeral into a tick, a step the check found not done is
  * marked, and the rail joins them. The id lets the check's "see step n" jump here.
  */
@@ -188,7 +188,7 @@ function GuideFailed({ guide }: { guide: Resource<FeishuSetupGuide> }) {
   )
 }
 
-/** Step 2: the permissions as Feishu's batch import takes them, a copy button, and what each one is for. */
+/** Step 3: the permissions as Feishu's batch import takes them, a copy button, and what each one is for. */
 function ImportPermissions({ guide }: { guide: Resource<FeishuSetupGuide> }) {
   const t = useT().channels.feishu
   const [copied, setCopied] = useState<"" | "ok" | "failed">("")
@@ -243,7 +243,7 @@ function ImportPermissions({ guide }: { guide: Resource<FeishuSetupGuide> }) {
   )
 }
 
-/** Step 5: the event and callback to add, by the names the Feishu console shows. */
+/** Step 4: the event and callback to add, by the names the Feishu console shows. */
 function EventsTable({ guide }: { guide: Resource<FeishuSetupGuide> }) {
   const t = useT().channels.feishu
   if (!guide.data) return guide.error ? <GuideFailed guide={guide} /> : <LoadingState />
@@ -541,6 +541,8 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
   const [setup, setSetup] = useState<SetupState | null>(() => (lastSetup ? { appId: lastSetup.binding.app_id ?? "", checks: lastSetup.checks, chats: lastSetup.chats, ready: lastSetup.ready } : null))
   // The credentials check of a refused save (BAD_CREDENTIALS): nothing was saved, the form stays.
   const [refused, setRefused] = useState<FeishuCheck[]>([])
+  // The app whose saved secret "check again" found unreadable (SECRET_UNREADABLE): its form comes back.
+  const [secretLost, setSecretLost] = useState("")
   const [appId, setAppId] = useState(() => (lastSetup?.checks.some((c) => c.id === "credentials" && c.status === "fail") ? (lastSetup.binding.app_id ?? "") : ""))
   const [secret, setSecret] = useState("")
   const [busy, setBusy] = useState<"" | "save" | "check" | "choose" | "test" | "unbind">("")
@@ -614,6 +616,8 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
             onChange({ bound: false })
             if (alive.current) setSetup(null)
           }
+          // The saved secret can no longer be read: the form comes back for it, whatever the last binding said.
+          if (needsSecretAgain(error) && alive.current) setSecretLost(b.app_id ?? "")
           throw error
         }
       },
@@ -664,6 +668,7 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
           applySetup(result, true)
           if (!alive.current) return
           setSecret("")
+          setSecretLost("")
           // This app was just checked: opening it again later checks it then.
           autoChecked.current = result.binding.app_id ?? ""
         } catch (error) {
@@ -696,6 +701,7 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
       if (!alive.current) return
       setSetup(null)
       setRefused([])
+      setSecretLost("")
       autoChecked.current = ""
       setPicking(false)
       setConfirming(false)
@@ -716,8 +722,10 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
   // The saved secret stopped working (reset in Feishu): the form comes back, with the App ID filled in.
   // Connected, the backend's health says the same (rule 1): the secret no longer works or can no longer be read.
   const health = describeHealth(b.health, t.health.reasons)
-  const reenter = active && b.status === "problem" && health.reenter
-  const credentialsFailed = Boolean(shown?.checks.some((c) => c.id === "credentials" && c.status === "fail")) || reenter
+  // "Check again" answered SECRET_UNREADABLE for this app.
+  const lost = Boolean(b.app_id) && secretLost === b.app_id
+  const reenter = active && ((b.status === "problem" && health.reenter) || lost)
+  const credentialsFailed = Boolean(shown?.checks.some((c) => c.id === "credentials" && c.status === "fail")) || reenter || lost
   // The form comes back with the App ID of the saved app filled in.
   const [filledFor, setFilledFor] = useState("")
   if (credentialsFailed && b.app_id && filledFor !== b.app_id) {

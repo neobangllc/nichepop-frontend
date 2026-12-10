@@ -130,6 +130,9 @@ export function feishuStatus(binding: Pick<FeishuBinding, 'bound' | 'state' | 's
   return { tone: 'half', label: ready ? 'pickGroup' : 'unfinished' }
 }
 
+/** "Check again" found the saved App Secret unreadable (400 SECRET_UNREADABLE): it has to be entered again. */
+export const needsSecretAgain = (error: unknown) => feishuErrorCode(error) === 'SECRET_UNREADABLE'
+
 /** A group is chosen and the backend's last check found it broken: the page and the monitors say "Feishu is not connected". */
 export function feishuBroken(binding: Pick<FeishuBinding, 'bound' | 'state' | 'status'> | null | undefined): boolean {
   return Boolean(binding?.bound && binding.state === 'active' && binding.status === 'problem')
