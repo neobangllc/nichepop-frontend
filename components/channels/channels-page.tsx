@@ -814,7 +814,7 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
           {shown.checks.length > 0 && <CopyDiagnostics binding={b} checks={shown.checks} />}
         </>
       )}
-      {problem}
+      {!lost && problem}
     </section>
   )
 
