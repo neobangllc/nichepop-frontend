@@ -38,13 +38,20 @@
 
 | 消息的 `type` | 前端读的 `payload` | 显示成 |
 |---|---|---|
-| `text`，`role: user` | — | 用户的提问 |
+| `text`，`role: user` | `requested_by`（2026-12-10 飞书重整，见下面"来自飞书"） | 用户的提问；来自飞书群时上方显示「飞书 · 名字」 |
 | `text`，其他 role | `status`、`error`、`credits_charged`、`credits_refunded`、`sources`、`steps`、`notices`（见下面"历史里的回答"，后端 #169） | AI 的回答（`content`），连同查询步骤、来源、扣点和结束状态 |
 | `report_offer` | `kind`、`subject`、`estimate_credits`、`kinds`；**只放在消息顶层** `report_id`（字符串，没生成过或报告已删时是空字符串 `""`） | 建议生成报告的卡片（排在它跟着的回答后面）。`report_id` 有值 = 从它生成过、那份报告还在，按钮收起；空 = 没生成过或那份报告已删，按钮可点 |
 | `monitor_offer` | `subject`、`prompt`、`schedule`、`hour`、`minute`、`weekdays`、`every`（见下面"报告和监控都由 AI 判断"）；**只放在消息顶层** `monitor`（从这张卡片建的监控，2026-12-10 新增，见下面） | 建议设成监控的卡片（排在它跟着的回答后面）；缺 `subject` 或 `prompt` 时不显示 |
 | `report_request` | — | 不显示 |
 | `report` | `report_id`、`kind`、`subject`；**只放在消息顶层** `report`（读取时的报告状态，见下面"报告骨架"；不放进 `payload`） | 报告卡片：按 `report` 显示状态和按钮；状态和正文再用 `GET /reports/:report_id` 读 |
 | `report_followup` | `follow_ups`（没有时按换行拆 `content`） | 追问建议 |
+
+**来自飞书**（2026-12-10 飞书重整，规则 4）：群里所有人都能问，扣 owner 的点数，网页上显示是谁问的。字段 `requested_by = { "channel": "feishu", "name": "张三" }`；网页上发起的没有这个字段或为 `null`；`name` 可能为空，空时只显示「飞书」。出现在：
+
+- 对话列表（`GET /agent/platform/conversations` 的每一项）和 `GET /agent/platform/conversations/:id` 的 `conversation`：这串里第一个提问的人。前端在左侧"最近"的对话名后面显示「飞书 · 名字」。
+- 消息：用户提问（`type: text`、`role: user`）和 `report_request` 的 `payload.requested_by`。前端在提问气泡上方显示（`report_request` 不显示，见上表）。
+- 报告：`GET /reports` 的每一行、`GET /reports/:id`。报告页的行上多一个「飞书 · 名字」标签，详情页标题上方的"类型 · 时间"后面跟「· 飞书 · 名字」。
+- 前端读法集中在 `lib/requested-by.ts`：`channel` 不是非空字符串、或是 `web` 时当作网页发起。
 
 **界面语言**（后端 #168）：发问和确认生成报告时，请求体带 `locale`（`zh` 或 `en`，当前界面语言）。报告的语言先看提问那句话，判断不出来才看它。Reports 页直接生成报告的 `POST /reports` 前端目前没有调用（报告都从问 AI 里生成），以后接上时同样带 `locale`。
 
@@ -241,6 +248,8 @@
 - 详情页按钮按 `actions`：`stop` → 「停止」，`retry` → 「重新生成」（失败、已停止时），`ask_ai` → 「问 AI」，`delete` → 删除。
 - 对话里的报告卡片也读这个地址（正文、最新状态），不再读 `GET /agent/platform/reports/:id`。
 - 这个地址也要能读监控某次运行的六节结果（见 3.4），飞书卡片上的"看全文"链接指向的是它。
+- `requested_by`（列表和详情都有，2026-12-10）：群里要的报告带 `{ channel: "feishu", name }`，见 1 节"来自飞书"。
+- 群里发过的报告卡片链接是分享链接（`/r/<share_id>`，后端发卡片时自动开分享），所以这些报告在报告页会显示已分享；网页上取消分享后群里的链接打不开。前端不用另做。
 
 ### `POST /reports`（报告页「新建报告」，前端 #55）
 
@@ -541,15 +550,38 @@
 | 方法 | 地址 | 用途 | 状态 |
 |---|---|---|---|
 | GET | `/feishu/setup` | 引导页内容：权限批量导入 JSON（`scopes_import`）、权限表、事件、回调 | 新增（后端 #193，PR #199） |
-| GET | `/feishu/binding` | 飞书连接状态 | 已有 |
-| PUT | `/feishu/binding` | 保存应用，入参 `{ app_id, app_secret }`；返回 `{ binding, chats, checks, ready }` | 返回改了（#193） |
-| POST | `/feishu/binding/check` | 重新检查（不用 Secret），返回同上 | 新增（#193） |
+| GET | `/feishu/binding` | 飞书连接状态，**多了 `status` 和 `health`**（见下面"连接状态"） | 已有，**加字段**（2026-12-10 飞书重整） |
+| PUT | `/feishu/binding` | 保存应用，入参 `{ app_id, app_secret }`；返回 `{ binding, chats, checks, ready }`。已选群后重新填同一个 App ID 的 Secret（密钥失效时），群不变 | 返回改了（#193） |
+| POST | `/feishu/binding/check` | 重新检查（不用 Secret），返回同上；**选好群以后也能用**（会多查机器人是否还在群里、群是否还在），`binding` 里带最新 `status` / `health`；Secret 解不开时 400 `SECRET_UNREADABLE` | 新增（#193），**选群后也可用**（2026-12-10） |
 | GET | `/feishu/chats` | 机器人所在的群（只在「换一个群」时用） | 已有 |
-| PUT | `/feishu/binding/chat` | 选群，入参 `{ chat_id }` | 已有 |
+| PUT | `/feishu/binding/chat` | 选群，入参 `{ chat_id }`；选完后端立即检查，返回最新 `status` | 已有 |
 | POST | `/feishu/binding/test` | 发一张测试卡片 | 已有 |
 | DELETE | `/feishu/binding` | 断开 | 已有 |
 
-前端读的字段：`bound`、`app_id`、`state`（`pending` / `active`）、`chat_id`、`chat_name`、`connected`、`connection_error`。按后端 `docs/feishu.md` 写，接口调用和字段名都集中在 `lib/api/channels.ts`，字段改名只改那里。
+前端读的字段：`bound`、`app_id`、`state`（`pending` / `active`）、`chat_id`、`chat_name`、`status`、`health`；`connected`、`connection_error` 后端保留，前端只放进「复制诊断信息」，不再用来判断状态。按后端 `docs/feishu.md` 写，接口调用和字段名都集中在 `lib/api/channels.ts`，字段改名只改那里。
+
+**连接状态（2026-12-10 飞书重整，规则 1、2）**：状态只在后端存一份，不再是每台服务器内存里的 `connected`。
+
+```json
+{ "bound": true, "app_id": "cli_…", "state": "active", "chat_id": "oc_…", "chat_name": "增长群",
+  "status": "problem",
+  "health": { "status": "problem", "reason": "missing_scopes", "missing_scopes": ["im:chat:readonly"],
+              "detail": "feishu_code=99991672", "checked_at": "2026-12-10T08:00:00Z" } }
+```
+
+- `status`：`unbound` 未连接 / `choose_chat` 待选群 / `ok` 正常 / `problem` 有问题 / `unknown` 还没检查出结果（前端按正常显示）。没绑定时 `{ bound: false, status: "unbound", health: { status: "unbound" } }`。没有 `status` 的旧后端按 `bound` + `state` 显示。
+- `health.reason`（`problem` 时）：`bad_credentials`（密钥失效或应用停用）、`secret_unreadable`（要重新填 Secret）、`app_disabled`、`not_published`、`pending_approval`、`no_bot`（没开机器人能力）、`missing_scopes`（列在 `missing_scopes`）、`connection_failed`（长连接连不上）、`bot_not_in_chat`（机器人被移出绑定的群）、`chat_dissolved`（群已解散）。事件、回调配没配好查不到，不会出现在这里。不认识的 reason 显示通用说明。
+- `health.detail` 是飞书的错误码等，**只放进「复制诊断信息」**，页面上不显示。
+- 后端每 10 分钟自动检查，推送或回复被飞书拒绝时立即检查；页面上随时可以点「重新检查」（`POST /feishu/binding/check`）。
+- 前端（`lib/feishu-checks.ts` 的 `feishuStatus`、`describeHealth`）：标签和标签页圆点显示 未连接 / 还差一步 / 已连接 / 有问题；已选群时显示一个状态框：正常（带上次检查时间）或「飞书没连上」+ 原因 + 去哪一步修（「看第 N 步」展开步骤并跳过去，能在飞书后台修的给链接）+「重新检查」+「复制诊断信息」。`bad_credentials`、`secret_unreadable` 时状态框里直接出现 Secret 表单（App ID 已填好），保存后群不变。
+- 监控：已选群且 `status: problem` 时，选了飞书的监控上渠道标签显示「飞书 · 未连接」（和 `channel_issues` 的 `NOT_CONNECTED` 同一个标签，不另加一行提示；鼠标悬停说明"最近一次检查发现有问题"，监控详情页上点标签去 `/channels?tab=feishu`）；监控自己的 `channel_issues` 已经有飞书时以它为准。
+
+**接入引导（2026-12-10 飞书重整）**：
+
+- 顺序改成只发布一次版本：1 创建应用、加机器人 → 2 在这里填 App ID / Secret（NichePop 马上连上长连接）→ 3 导入权限 → 4 事件和回调（长连接在线才能保存）→ 5 创建版本并发布（只这一次）→ 6 拉机器人进群 → 7 重新检查、选群。以前要先发布一次让权限生效、配完事件再发布一次。
+- 保存 App ID 后，步骤里给直达飞书后台的链接：权限管理 `https://open.feishu.cn/app/<app_id>/auth`、凭证与基础信息 `https://open.feishu.cn/app/<app_id>/baseinfo`。事件与回调、版本管理与发布的网址格式没能确认，只链到 `https://open.feishu.cn/app`，步骤里写清在哪点。
+- 截图占位全部去掉。
+- `/feishu/setup` 的权限清单多一项可选权限 `im:message.p2p_msg:readonly`（私聊机器人时回"请在绑定的群里 @我 使用"），前端照后端给的显示，用途文案已加。
 
 **接入检查（#193）**：保存和重新检查都返回 `checks`（每项 `{id, status, reason?, missing_scopes?, feishu_code?}`，顺序 credentials → bot → scopes → published → connection → events → callbacks → chats）和 `ready`。
 
@@ -575,7 +607,7 @@
 
 - 退订后后端在选了邮件的监控上给 `channel_issues: [{ channel: "email", code: "UNSUBSCRIBED" }]`，重新订阅后去掉。
 - 邮件底部「通知设置」链接改到前端的连接与推送页 `${WebURL}/channels?tab=email`（现在指向不存在的 `/settings`，后端改）。
-- 断开飞书的确认文案改为"选了飞书的监控在重新连接前不会推送到飞书，也不会改发邮件"（规则 10）。
+- 断开飞书的确认文案（2026-12-10 飞书重整规则 13）："断开飞书？正在生成的报告照常生成、结果在网页上；之后飞书不再推送。"换群时也说明"正在生成的报告照常生成、结果在网页上；之后的推送和回答都到新群"。不再提邮件（没发出的推送本来就不改发邮件）。
 
 ---
 

@@ -77,6 +77,8 @@ export interface ReportRow {
   actions?: string[]
   /** `failed` only: why (see failureCode). */
   failure_code?: string
+  /** Asked for in the Feishu group: `{ channel: 'feishu', name }`, read with lib/requested-by.ts. Absent or null from the web. */
+  requested_by?: unknown
 }
 
 /**

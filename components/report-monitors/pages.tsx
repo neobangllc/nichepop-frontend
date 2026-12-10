@@ -13,7 +13,7 @@ import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { useChatStore } from "@/components/workspace/chat-store"
 import { EmptyState, ErrorState, LoadingState } from "@/components/workspace/resource-states"
 import { useAccount } from "@/hooks/use-account"
-import { useMonitorCacheActions, useMonitorRun, useMonitorRuns, useReportMonitor, useReportMonitors, useWaitFor } from "@/hooks/use-report-monitors"
+import { useFeishuBinding, useMonitorCacheActions, useMonitorRun, useMonitorRuns, useReportMonitor, useReportMonitors, useWaitFor } from "@/hooks/use-report-monitors"
 import type { SectionKey } from "@/lib/api/daily-reports"
 import {
   can,
@@ -44,6 +44,7 @@ import {
 import { offerMonitorOf, parseMonitorPrefill } from "@/lib/data/ask-intents"
 import { linkMonitorOffer } from "@/lib/data/chat"
 import { DEMO_MODE } from "@/lib/demo"
+import { feishuDownFor } from "@/lib/monitor-channels"
 import { LIMIT_CHECK_MS, limitsJustTimedOut, monitorRoom } from "@/lib/monitor-limit"
 import type { Dictionary } from "@/lib/i18n/en"
 import { cn } from "@/lib/utils"
@@ -412,6 +413,7 @@ function MonitorNotes({ monitor, compact = false }: { monitor: ReportMonitor; co
 
 function ChannelList({ monitor, chip }: { monitor: ReportMonitor; chip: boolean }) {
   const t = useT().reportMonitors
+  const feishuDown = feishuDownFor(monitor, useFeishuBinding().data)
   const s = monitor.settings
   if (s.channels.length === 0) return <span className={chip ? "rounded-full border border-border px-2 py-0.5 text-[11px] text-body" : undefined}>{t.channelsNone}</span>
   return (
@@ -420,10 +422,12 @@ function ChannelList({ monitor, chip }: { monitor: ReportMonitor; chip: boolean 
         const Icon = CHANNEL_ICONS[channel]
         // A channel that will not deliver says so in its tag: "飞书 · 未连接"; the sentence is on hover,
         // and on the monitor's page the tag opens where to fix it.
-        const issue = monitor.channel_issues.find((i) => i.channel === channel)
+        // The backend's health check found the connected group broken (rules 1–2): the same "飞书 · 未连接" tag, unless the monitor already says so.
+        const healthDown = channel === "feishu" && feishuDown
+        const issue = monitor.channel_issues.find((i) => i.channel === channel) ?? (healthDown ? { channel, code: "NOT_CONNECTED" } : undefined)
         const name = t.channelNames[channel] ?? channel
         const label = issue ? `${name} · ${t.issueState[issue.code] ?? t.issueState.other}` : name
-        const hint = issue ? (issue.code === "NOT_CONNECTED" ? t.issue.NOT_CONNECTED : issue.code === "UNSUBSCRIBED" ? t.issue.UNSUBSCRIBED : issue.code === "NO_ADDRESS" ? t.issue.NO_ADDRESS : t.issue.other)(name) : undefined
+        const hint = healthDown ? t.issue.FEISHU_PROBLEM : issue ? (issue.code === "NOT_CONNECTED" ? t.issue.NOT_CONNECTED : issue.code === "UNSUBSCRIBED" ? t.issue.UNSUBSCRIBED : issue.code === "NO_ADDRESS" ? t.issue.NO_ADDRESS : t.issue.other)(name) : undefined
         const className = cn("inline-flex items-center gap-1", chip && "rounded-full border border-border px-2 py-0.5 text-[11px] text-body", issue && "text-warning", issue && chip && "border-warning/40")
         const body = (
           <>

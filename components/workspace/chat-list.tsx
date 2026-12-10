@@ -12,6 +12,7 @@ import { refusedWhileGenerating } from "@/lib/api/client"
 import { listAllReports } from "@/lib/api/report-list"
 import { readLiveReports } from "@/lib/data/ask-about-report"
 import { DEMO_MODE } from "@/lib/demo"
+import { requestedByLabel } from "@/lib/requested-by"
 import { deleteFailureKind, deleteWaitsForServer } from "@/lib/data/chat-list"
 import { cn } from "@/lib/utils"
 import { useChatStore } from "./chat-store"
@@ -132,6 +133,8 @@ function ChatRow({
     })
   }
   const title = conversationTitle(conversation, t.ask.starters, tw.newChat)
+  // Started in the Feishu group: who asked (rule 4).
+  const from = requestedByLabel(conversation.requestedBy, t.reportMonitors.channelNames)
   const shape = "flex items-center gap-2 rounded-full py-1.5 pl-3 text-sm"
 
   const saveName = async () => {
@@ -197,6 +200,11 @@ function ChatRow({
           >
             <ChatIcon conversation={conversation} />
             <span className="min-w-0 flex-1 truncate">{title}</span>
+            {from && (
+              <span className="max-w-[40%] shrink-0 truncate text-[11px] text-muted-foreground" title={from}>
+                {from}
+              </span>
+            )}
             <RunMark conversation={conversation} />
           </Link>
           <DropdownMenu modal={false}>

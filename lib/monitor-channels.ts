@@ -6,6 +6,7 @@
  */
 
 import type { FeishuBinding } from './api/channels'
+import { feishuBroken } from './feishu-checks'
 import type { MonitorChannel } from './api/report-monitors'
 
 /** `ready`: it can deliver. `missing`: it cannot yet. `checking`: not known yet. `unknown`: could not be checked, so it is not held back. */
@@ -40,4 +41,13 @@ export function missingChosen(channels: MonitorChannel[], states: Record<Monitor
 /** A new monitor's channels once it is known which can deliver: those that cannot are dropped; nothing takes their place (rule 10). */
 export function withoutMissing(channels: MonitorChannel[], states: Record<MonitorChannel, ChannelState>): MonitorChannel[] {
   return channels.filter((c) => states[c] !== 'missing')
+}
+
+/**
+ * A monitor that sends to Feishu while the backend's last health check found the connected group
+ * broken (rules 1–2): the monitor says "Feishu is not connected", unless it already says Feishu cannot
+ * deliver (its own `channel_issues`).
+ */
+export function feishuDownFor(monitor: { settings: { channels: string[] }; channel_issues: { channel: string }[] }, binding: FeishuBinding | null | undefined): boolean {
+  return feishuBroken(binding) && monitor.settings.channels.includes('feishu') && !monitor.channel_issues.some((issue) => issue.channel === 'feishu')
 }

@@ -146,12 +146,13 @@ export function demoScenario(appId: string, secret: string): FeishuDemoScenario 
 
 /** GET /feishu/setup as the backend answers it (backend docs/feishu.md, PR #199). */
 export const FEISHU_DEMO_GUIDE: FeishuSetupGuide = {
-  scopes_import: '{\n  "scopes": {\n    "tenant": [\n      "im:message:send_as_bot",\n      "im:message.group_at_msg:readonly",\n      "im:chat:readonly",\n      "cardkit:card:write"\n    ],\n    "user": []\n  }\n}',
+  scopes_import: '{\n  "scopes": {\n    "tenant": [\n      "im:message:send_as_bot",\n      "im:message.group_at_msg:readonly",\n      "im:chat:readonly",\n      "cardkit:card:write",\n      "im:message.p2p_msg:readonly"\n    ],\n    "user": []\n  }\n}',
   permissions: [
     { scope: 'im:message:send_as_bot', name: '以应用的身份发消息', optional: false, why: '往群里发推送卡片、回答问题' },
     { scope: 'im:message.group_at_msg:readonly', name: '获取群组中用户@机器人消息', optional: false, why: '收到群里 @机器人 的提问（不读群里其他消息）' },
     { scope: 'im:chat:readonly', name: '获取群组信息', optional: false, why: '列出机器人所在的群，供选择' },
     { scope: 'cardkit:card:write', name: '创建与更新卡片', optional: true, why: '回答逐字显示；没有时回答在最后一次显示' },
+    { scope: 'im:message.p2p_msg:readonly', name: '读取用户发给机器人的单聊消息', optional: true, why: '有人私聊机器人时，回一句“请在绑定的群里 @我 使用”' },
   ],
   events: [{ key: 'im.message.receive_v1', name: '接收消息 v2.0', why: '收到群里 @机器人 的提问' }],
   callbacks: [{ key: 'card.action.trigger', name: '卡片回传交互', why: '卡片上的「忽略 / 已处理」按钮' }],

@@ -6,6 +6,7 @@ import { demoScheduleOffer } from './ask-demo-schedule'
 import { readMonitorOffer, readOfferMonitor, type OfferMonitor } from './ask-intents'
 import type { RadarReport, ReportKind } from '../types'
 import { OFFERED_KINDS, REPORT_PLANS, REPORT_PRICE, getFollowUps, offeredKind, reportFor } from './reports'
+import { readRequestedBy, type RequestedBy } from '../requested-by'
 
 // A conversation as the Ask AI page shows it. Replies and reports are runs on the backend:
 // their events (lib/api/agent.ts) are folded into the message they belong to by applyRunEvent.
@@ -87,7 +88,8 @@ export const isQueueTimeout = (code: string, message: unknown, started: boolean)
 export const queuePlace = (value: unknown): number | undefined => (typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : undefined)
 
 export type ChatMessage =
-  | { id: string; role: 'user'; text: string }
+  /** `requestedBy`: asked in a Feishu group, by whom (lib/requested-by.ts); absent when asked on the web. */
+  | { id: string; role: 'user'; text: string; requestedBy?: RequestedBy }
   /** A user message taken from the starter prompts (seeded conversations). */
   | { id: string; role: 'user'; starter: ReportKind }
   /** The analyst's reply, written as it streams in. */
@@ -134,6 +136,8 @@ export interface Conversation {
   demo?: boolean
   /** Saved on the account and not opened in this visit yet: its messages are fetched when it is opened. */
   remote?: boolean
+  /** Started from a Feishu group: who asked first (「飞书 · 名字」 in the list). */
+  requestedBy?: RequestedBy
 }
 
 const done = (points = 0): RunState => ({ status: 'done', steps: [], notices: [], points, refunded: 0 })
@@ -200,7 +204,8 @@ export function messagesFromServer(messages: Message[]): ChatMessage[] {
       const followUps = Array.isArray(payload.follow_ups) ? payload.follow_ups.map(String) : message.content.split('\n').filter(Boolean)
       if (report && report.role === 'report' && report.reportId) out.push({ id: message.id, role: 'ai', type: 'followup', kind: report.kind, reportId: report.reportId, followUps })
     } else if (message.role === 'user') {
-      out.push({ id: message.id, role: 'user', text: message.content })
+      const requestedBy = readRequestedBy(payload.requested_by)
+      out.push({ id: message.id, role: 'user', text: message.content, ...(requestedBy ? { requestedBy } : {}) })
     } else {
       // A reply saved since backend #169 brings its run; one saved before it only its text.
       const saved = savedReply(payload)

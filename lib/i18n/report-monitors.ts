@@ -51,7 +51,8 @@ export const reportMonitorsEn = {
     fixNOT_CONNECTED: 'Connect',
     fixUNSUBSCRIBED: 'Subscribe again',
     fixNO_ADDRESS: 'See',
-  } as { NOT_CONNECTED: (c: string) => string; UNSUBSCRIBED: (c: string) => string; NO_ADDRESS: (c: string) => string; other: (c: string) => string; fixNOT_CONNECTED: string; fixUNSUBSCRIBED: string; fixNO_ADDRESS: string },
+    FEISHU_PROBLEM: 'Feishu is not connected: the last check found a problem, so results are not pushed there until it is fixed. Click to see what is wrong.',
+  } as { NOT_CONNECTED: (c: string) => string; UNSUBSCRIBED: (c: string) => string; NO_ADDRESS: (c: string) => string; other: (c: string) => string; fixNOT_CONNECTED: string; fixUNSUBSCRIBED: string; fixNO_ADDRESS: string; FEISHU_PROBLEM: string },
   slowed: (from: string, to: string) => `Your plan changed, so this monitor now runs at the fastest your plan allows: ${to} (it was ${from}). Upgrade to run it more often.`,
   runStatus: {
     queued: (n?: number) => (n === 1 ? 'Queued: next to start' : n ? `Queued: about ${n - 1} ahead` : 'Queued'),
@@ -275,6 +276,7 @@ export const reportMonitorsZh: typeof reportMonitorsEn = {
     fixNOT_CONNECTED: '去连接',
     fixUNSUBSCRIBED: '重新订阅',
     fixNO_ADDRESS: '查看',
+    FEISHU_PROBLEM: '飞书没连上：最近一次检查发现有问题，修好之前结果推送不到飞书。点开看原因。',
   },
   slowed: (from: string, to: string) => `套餐变了，这个监控已自动放慢到套餐允许的最快频率：${to}（原来是${from}）。升级套餐可以跑得更勤。`,
   runStatus: {

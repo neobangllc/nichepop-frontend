@@ -20,6 +20,8 @@ export interface Conversation {
   status: string
   created_at: string
   updated_at: string
+  /** Asked from a Feishu group: who asked first in this thread, `{ channel: 'feishu', name }` (lib/requested-by.ts). Absent or null from the web. */
+  requested_by?: unknown
 }
 
 /** GET .../conversations/:id, with the reply in progress so a reloaded page can follow it. */

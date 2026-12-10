@@ -11,10 +11,15 @@ import { scrubDiagnostics } from './diagnostics'
  */
 
 import { ApiError } from './api'
-import { feishuErrorCode, feishuErrorReason, type FeishuCheck } from './api/channels'
+import { feishuErrorCode, feishuErrorReason, type FeishuBinding, type FeishuCheck, type FeishuHealth } from './api/channels'
 
-/** The guide's steps (components/channels/channels-page.tsx), numbered as the page shows them. */
-export const FEISHU_STEP = { app: 1, scopes: 2, publish: 3, credentials: 4, events: 5, group: 6, pick: 7 } as const
+/**
+ * The guide's steps (components/channels/channels-page.tsx), numbered as the page shows them. The App ID
+ * is saved second, so NichePop is connected before the events are set (Feishu only saves the
+ * persistent-connection settings while a connection is online), and one version published at the end
+ * carries the bot, the permissions, the event and the callback: one publish instead of two.
+ */
+export const FEISHU_STEP = { app: 1, credentials: 2, scopes: 3, events: 4, publish: 5, group: 6, pick: 7 } as const
 
 export interface FeishuCheckWords {
   /** What each check is about, by id. */
@@ -111,16 +116,78 @@ export function describeCheck(check: FeishuCheck, words: FeishuCheckWords, conte
   }
 }
 
-export type FeishuTone = 'on' | 'half' | 'off'
+export type FeishuTone = 'on' | 'half' | 'off' | 'bad'
 
 /**
- * The connection's state at a glance, the same in the panel's label and the tab's dot. Only a chosen
- * group gets pushes: until then it is one step short, even when every check passed.
+ * The connection's state at a glance, the same in the panel's label and the tab's dot, as the backend
+ * keeps it (`status`, rule 1): not connected, a group to pick, connected, or a problem. Only a chosen
+ * group gets pushes: until then it is one step short, even when every check passed. `unknown` (not
+ * checked yet) reads as connected. A backend without `status` is read from `bound` and `state`.
  */
-export function feishuStatus(binding: { bound?: boolean; state?: string } | null | undefined, ready: boolean): { tone: FeishuTone; label: 'connected' | 'pickGroup' | 'unfinished' | 'notConnected' } {
-  if (!binding?.bound) return { tone: 'off', label: 'notConnected' }
-  if (binding.state === 'active') return { tone: 'on', label: 'connected' }
+export function feishuStatus(binding: Pick<FeishuBinding, 'bound' | 'state' | 'status'> | null | undefined, ready: boolean): { tone: FeishuTone; label: 'connected' | 'pickGroup' | 'unfinished' | 'notConnected' | 'problem' } {
+  if (!binding?.bound || binding.status === 'unbound') return { tone: 'off', label: 'notConnected' }
+  if (binding.state === 'active') return binding.status === 'problem' ? { tone: 'bad', label: 'problem' } : { tone: 'on', label: 'connected' }
   return { tone: 'half', label: ready ? 'pickGroup' : 'unfinished' }
+}
+
+/** "Check again" found the saved App Secret unreadable (400 SECRET_UNREADABLE): it has to be entered again. */
+export const needsSecretAgain = (error: unknown) => feishuErrorCode(error) === 'SECRET_UNREADABLE'
+
+/** A group is chosen and the backend's last check found it broken: the page and the monitors say "Feishu is not connected". */
+export function feishuBroken(binding: Pick<FeishuBinding, 'bound' | 'state' | 'status'> | null | undefined): boolean {
+  return Boolean(binding?.bound && binding.state === 'active' && binding.status === 'problem')
+}
+
+/** What a health problem means for the reader: the sentence's key, the guide step to redo, and whether the App Secret has to be entered again. */
+export interface HealthView {
+  reason: string
+  /** The sentence in `health` words; `{scopes}` filled in. */
+  text: string
+  step: number | null
+  /** The fix is in the Feishu developer console. */
+  console: boolean
+  /** The secret no longer works or can no longer be read: the form comes back, with the App ID filled in. */
+  reenter: boolean
+}
+
+const HEALTH_STEP: Record<string, number> = {
+  bad_credentials: FEISHU_STEP.credentials,
+  secret_unreadable: FEISHU_STEP.credentials,
+  not_published: FEISHU_STEP.publish,
+  no_bot: FEISHU_STEP.app,
+  missing_scopes: FEISHU_STEP.scopes,
+  bot_not_in_chat: FEISHU_STEP.group,
+}
+
+/** The reasons whose fix is on the Open Platform (not the admin console, not this page). */
+const HEALTH_CONSOLE = new Set(['not_published', 'no_bot', 'missing_scopes'])
+
+/** A problem as the page tells it; a reason it does not know yet gets the general sentence, never an error. */
+export function describeHealth(health: Pick<FeishuHealth, 'reason' | 'missing_scopes'> | null | undefined, words: Record<string, string>): HealthView {
+  const reason = health?.reason ?? ''
+  const known = Boolean(reason && words[reason])
+  const text = (known ? words[reason] : words.other).replaceAll('{scopes}', (health?.missing_scopes ?? []).join(', ') || '—')
+  return {
+    reason: known ? reason : 'other',
+    text,
+    step: known ? HEALTH_STEP[reason] ?? null : null,
+    console: known && HEALTH_CONSOLE.has(reason),
+    reenter: reason === 'bad_credentials' || reason === 'secret_unreadable',
+  }
+}
+
+const SECTIONS = { auth: 'auth', baseinfo: 'baseinfo' } as const
+
+/**
+ * A page of the app in the Feishu developer console, for the steps once the App ID is known. Only the
+ * pages whose address is confirmed are linked (PR notes): 权限管理 `/app/<id>/auth` (Feishu's own API
+ * error responses link it) and 凭证与基础信息 `/app/<id>/baseinfo`. The others (events, versions)
+ * open the console's app list, and the step says where to click.
+ */
+export function feishuConsoleUrl(appId: string | undefined, page?: keyof typeof SECTIONS): string {
+  const id = (appId ?? '').trim()
+  if (!page || !/^cli_[A-Za-z0-9]+$/.test(id)) return 'https://open.feishu.cn/app'
+  return `https://open.feishu.cn/app/${id}/${SECTIONS[page]}`
 }
 
 /**
@@ -156,8 +223,18 @@ export function toDo(checks: FeishuCheck[]): FeishuCheck[] {
  * What the page knows about the last check, as plain text the reader can copy for support: Feishu's own
  * codes and connection error, which the page itself does not show. No secret is in it (the backend never returns one).
  */
-export function feishuDiagnostics(input: { appId?: string; connected?: boolean; connectionError?: string; checks: FeishuCheck[]; at?: Date }): string {
-  const lines = [`NichePop Feishu setup check · ${(input.at ?? new Date()).toISOString()}`, `app_id: ${input.appId || '-'}`, `connected: ${input.connected ?? '-'}`]
+export function feishuDiagnostics(input: { appId?: string; connected?: boolean; connectionError?: string; status?: string; health?: FeishuHealth; checks: FeishuCheck[]; at?: Date }): string {
+  const lines = [`NichePop Feishu setup check · ${(input.at ?? new Date()).toISOString()}`, `app_id: ${input.appId || '-'}`, `status: ${input.status || '-'}`, `connected: ${input.connected ?? '-'}`]
+  const h = input.health
+  if (h) {
+    const parts = [`health: ${h.status || '-'}`]
+    if (h.reason) parts.push(`reason=${h.reason}`)
+    if (h.missing_scopes?.length) parts.push(`missing=${h.missing_scopes.join(',')}`)
+    if (h.checked_at) parts.push(`checked_at=${h.checked_at}`)
+    lines.push(parts.join(' '))
+    // Feishu's code or error: copied for support, never shown on the page; any URL query or token in it stays out.
+    if (h.detail) lines.push(`health_detail: ${scrubDiagnostics(h.detail)}`)
+  }
   // The connection error is Feishu's text: any URL query or token in it stays out of what is copied.
   if (input.connectionError) lines.push(`connection_error: ${scrubDiagnostics(input.connectionError)}`)
   for (const c of input.checks) {
