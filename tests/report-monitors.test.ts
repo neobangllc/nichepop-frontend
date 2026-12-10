@@ -223,6 +223,8 @@ test("the backend's details (2026-12-10): schedule object, NO_ADDRESS, pushes st
   // `settings` without the minute: the monitor's `schedule` object has it.
   const m = layer.readMonitor({ id: "m", status: "active", actions: [], schedule: { frequency: "daily", hour: 8, minute: 15, timezone: "Europe/Berlin" }, settings: { frequency: "daily", hour: 8 }, channel_issues: [{ channel: "email", code: "NO_ADDRESS" }] });
   assert.deepEqual([m.settings.minute, m.settings.timezone, m.channel_issues[0].code], [15, "Europe/Berlin", "NO_ADDRESS"]);
+  // A null in settings does not hide the schedule's value.
+  assert.equal(layer.readMonitor({ id: "m", schedule: { frequency: "daily", minute: 45 }, settings: { minute: null } }).settings.minute, 45);
   assert.ok(reportMonitorsZh.issue.NO_ADDRESS("邮件").includes("邮箱") && reportMonitorsEn.issue.NO_ADDRESS("Email").length > 0);
   for (const code of ["NO_ADDRESS", "DEMO", "PUSH_OFF"]) assert.ok(reportMonitorsZh.push.reasons[code] && reportMonitorsEn.push.reasons[code], code);
   // A run done but still being pushed is read on until the push is done; one that is pushed is not.

@@ -358,7 +358,7 @@ export function readMonitor(row: ApiMonitor): ReportMonitor {
     platforms: listOf(s.platforms, REPORT_PLATFORMS),
     locale: s.locale === 'zh' ? 'zh' : 'en',
     // The monitor's `schedule` object has the same fields; `settings` wins where both have one.
-    ...readSchedule({ ...schedule, ...s }),
+    ...readSchedule({ ...schedule, ...Object.fromEntries(Object.entries(s).filter(([, v]) => v !== null && v !== undefined)) }),
     timezone: str(s.timezone) ?? str(schedule.timezone) ?? 'UTC',
     // A monitor saved before channels were chosen has none: it keeps going by email (docs, section 3).
     channels: Array.isArray(s.channels) ? listOf(s.channels, MONITOR_CHANNELS) : ['email'],
