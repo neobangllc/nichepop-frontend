@@ -487,6 +487,7 @@ export function sanitizeConversationForCache(conversation: Conversation, owner =
     updatedAt: conversation.updatedAt,
     messages,
     remote: false,
+    ...(conversation.requestedBy ? { requestedBy: conversation.requestedBy } : {}),
   }
 }
 

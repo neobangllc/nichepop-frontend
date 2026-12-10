@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { refusedWhileGenerating } from '../api/client'
 import { CHAT_LIST_KEY } from '../storageKeys'
+import { readRequestedBy, type RequestedBy } from '../requested-by'
 import { isRunMessage, type Conversation } from './chat'
 
 /**
@@ -17,6 +18,8 @@ export interface ChatSummary {
   id: string
   title?: string
   updatedAt: number
+  /** Asked from Feishu: who asked (shown as 「飞书 · 名字」). */
+  requestedBy?: RequestedBy
 }
 
 /** The list of one signed-in account (its user id). */
@@ -26,8 +29,11 @@ export const chatListKey = (owner: string) => ['chat-list', owner] as const
 export const CHAT_LIST_ROOT = ['chat-list'] as const
 
 /** A page of the API's conversations as the list keeps them. */
-export function summariesFromPage(items: { id: string; title?: string | null; updated_at: string }[] | null | undefined): ChatSummary[] {
-  return (items ?? []).map((c) => ({ id: c.id, title: c.title || undefined, updatedAt: Date.parse(c.updated_at) || Date.now() }))
+export function summariesFromPage(items: { id: string; title?: string | null; updated_at: string; requested_by?: unknown }[] | null | undefined): ChatSummary[] {
+  return (items ?? []).map((c) => {
+    const requestedBy = readRequestedBy(c.requested_by)
+    return { id: c.id, title: c.title || undefined, updatedAt: Date.parse(c.updated_at) || Date.now(), ...(requestedBy ? { requestedBy } : {}) }
+  })
 }
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
@@ -40,7 +46,7 @@ interface Stored {
 
 const isSummary = (value: unknown): value is ChatSummary => {
   const c = value as ChatSummary
-  return Boolean(c) && typeof c.id === 'string' && typeof c.updatedAt === 'number' && (c.title === undefined || typeof c.title === 'string')
+  return Boolean(c) && typeof c.id === 'string' && typeof c.updatedAt === 'number' && (c.title === undefined || typeof c.title === 'string') && (c.requestedBy === undefined || readRequestedBy(c.requestedBy) !== undefined)
 }
 
 function safeRemove(store: Store | undefined, key: string) {

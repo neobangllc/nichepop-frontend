@@ -20,6 +20,7 @@ import { useAccount } from "@/hooks/use-account"
 import { ApiError } from "@/lib/api"
 import { DEMO_MODE } from "@/lib/demo"
 import { useAuthGate } from "@/hooks/use-auth-gate"
+import { requestedByLabel } from "@/lib/requested-by"
 import { useFeishuBinding, useReportMonitors } from "@/hooks/use-report-monitors"
 import { useChatStore } from "@/components/workspace/chat-store"
 import { cancelRun, createConversation, getConversation, resumeRun, streamMessage, type StreamOptions } from "@/lib/api/agent"
@@ -602,10 +603,20 @@ function AiBubble({ children }: { children: React.ReactNode }) {
 
 function MessageView(props: MessageViewProps) {
   const { message, messages } = props
-  const ta = useT().ask
+  const t = useT()
+  const ta = t.ask
 
   if (message.role === "user") {
-    return <p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm text-white">{"starter" in message ? ta.starters[message.starter] : message.text}</p>
+    const bubble = <p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm text-white">{"starter" in message ? ta.starters[message.starter] : message.text}</p>
+    // Asked in the Feishu group: who asked (rule 4).
+    const from = "requestedBy" in message ? requestedByLabel(message.requestedBy, t.reportMonitors.channelNames) : null
+    if (!from) return bubble
+    return (
+      <div className="space-y-1">
+        <p className="text-right text-xs text-muted-foreground">{from}</p>
+        {bubble}
+      </div>
+    )
   }
   if (message.role === "report") return <ReportMessageView {...props} message={message} />
   if (message.type === "offer") return <OfferCard {...props} message={message} />

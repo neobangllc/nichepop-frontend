@@ -177,7 +177,7 @@ test("a check fills in what is missing, and says where to fix it", () => {
   assert.equal(scopes.console, true);
   // The connection's own error from Feishu is not shown: the sentence says what to do.
   const connection = checks.describeCheck({ id: "connection", status: "fail", reason: "error" }, words, { chatCount: 0 });
-  assert.match(connection.text, /发布后（第 3 步）点「重新检查」/);
+  assert.match(connection.text, /先做完到发布（第 5 步）再检查/);
   const noChats = checks.describeCheck({ id: "chats", status: "fail", reason: "no_chats" }, words, { chatCount: 0 });
   assert.match(noChats.text, /把机器人拉进一个群，然后点「重新检查」/);
   assert.equal(noChats.step, checks.FEISHU_STEP.group);
@@ -274,7 +274,7 @@ test("only the connection failed: the groups are not offered yet, and the connec
   // Not published yet: the connection still points at publishing.
   const unpublished = FEISHU_DEMO_EXAMPLES.unpublished.checks;
   const before = checks.describeCheck(unpublished.find((c) => c.id === "connection")!, words, checks.checkContext(unpublished, false, 0));
-  assert.match(before.text, /还没发布版本/);
+  assert.match(before.text, /还没发布过版本/);
   assert.equal(before.step, checks.FEISHU_STEP.publish);
   // Ready: the groups are right below.
   assert.match(checks.describeCheck({ id: "chats", status: "ok" }, words, checks.checkContext(FEISHU_DEMO_EXAMPLES.ready.checks, true, 3)).text, /在下面选一个/);

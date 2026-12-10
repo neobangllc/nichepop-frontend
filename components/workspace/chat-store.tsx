@@ -21,6 +21,7 @@ import {
   writeConversationCache,
 } from "@/lib/data/workspace-cache"
 import { DEMO_MODE } from "@/lib/demo"
+import { readRequestedBy } from "@/lib/requested-by"
 import { ApiError } from "@/lib/api"
 import { CHAT_KEY, CHAT_REMOVED_KEY } from "@/lib/storageKeys"
 
@@ -241,7 +242,8 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
           const summary = client.getQueryData<ChatSummary[]>(chatListKey(owner))?.find((c) => c.id === id)
           const title = base?.title ?? (summary ? summary.title : detail.conversation.title || undefined)
           const updatedAt = base?.updatedAt ?? summary?.updatedAt ?? (Date.parse(detail.conversation.updated_at) || Date.now())
-          const next: Conversation = { id, title, updatedAt, messages: running ? [...filled, running] : filled, remote: false }
+          const requestedBy = base?.requestedBy ?? summary?.requestedBy ?? readRequestedBy(detail.conversation.requested_by)
+          const next: Conversation = { id, title, updatedAt, messages: running ? [...filled, running] : filled, remote: false, ...(requestedBy ? { requestedBy } : {}) }
           writeConversationCache(browserStorage(), owner, next, () => readSession()?.user.id === owner)
           return base ? prev.map((c) => (c.id === id ? next : c)) : [next, ...prev]
         })

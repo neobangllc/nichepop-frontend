@@ -13,7 +13,7 @@ import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { useChatStore } from "@/components/workspace/chat-store"
 import { EmptyState, ErrorState, LoadingState } from "@/components/workspace/resource-states"
 import { useAccount } from "@/hooks/use-account"
-import { useMonitorCacheActions, useMonitorRun, useMonitorRuns, useReportMonitor, useReportMonitors, useWaitFor } from "@/hooks/use-report-monitors"
+import { useFeishuBinding, useMonitorCacheActions, useMonitorRun, useMonitorRuns, useReportMonitor, useReportMonitors, useWaitFor } from "@/hooks/use-report-monitors"
 import type { SectionKey } from "@/lib/api/daily-reports"
 import {
   can,
@@ -44,6 +44,7 @@ import {
 import { offerMonitorOf, parseMonitorPrefill } from "@/lib/data/ask-intents"
 import { linkMonitorOffer } from "@/lib/data/chat"
 import { DEMO_MODE } from "@/lib/demo"
+import { feishuDownFor } from "@/lib/monitor-channels"
 import { LIMIT_CHECK_MS, limitsJustTimedOut, monitorRoom } from "@/lib/monitor-limit"
 import type { Dictionary } from "@/lib/i18n/en"
 import { cn } from "@/lib/utils"
@@ -358,6 +359,7 @@ function StatusBadge({ monitor, className }: { monitor: ReportMonitor; className
  */
 function MonitorNotes({ monitor, compact = false }: { monitor: ReportMonitor; compact?: boolean }) {
   const t = useT().reportMonitors
+  const feishuDown = feishuDownFor(monitor, useFeishuBinding().data)
   const notes: { key: string; text: string; href?: string; fix?: string }[] = []
   if (monitor.status === "paused" && monitor.paused_reason === "over_plan") notes.push({ key: "over_plan", text: t.overPlanText, href: "/pricing", fix: t.upgrade })
   if (monitor.credit_skip) notes.push({ key: "credits", text: t.creditSkip(monitor.credit_skip.count), href: "/pricing", fix: t.topUp })
@@ -366,6 +368,10 @@ function MonitorNotes({ monitor, compact = false }: { monitor: ReportMonitor; co
     const say = issue.code === "NOT_CONNECTED" ? t.issue.NOT_CONNECTED : issue.code === "UNSUBSCRIBED" ? t.issue.UNSUBSCRIBED : issue.code === "NO_ADDRESS" ? t.issue.NO_ADDRESS : t.issue.other
     const fix = issue.code === "NOT_CONNECTED" ? t.issue.fixNOT_CONNECTED : issue.code === "UNSUBSCRIBED" ? t.issue.fixUNSUBSCRIBED : issue.code === "NO_ADDRESS" ? t.issue.fixNO_ADDRESS : undefined
     notes.push({ key: `${issue.channel}-${issue.code}`, text: say(name), href: fixHref(issue.channel), fix })
+  }
+  // The backend's health check found the connected group broken (rules 1–2): say it on every monitor that sends to Feishu, unless the monitor already says Feishu cannot deliver.
+  if (feishuDown) {
+    notes.push({ key: "feishu-problem", text: t.issue.FEISHU_PROBLEM, href: fixHref("feishu"), fix: t.issue.fixFEISHU_PROBLEM })
   }
   for (const [index, notice] of monitor.notices.entries()) {
     if (notice.code !== "SCHEDULE_SLOWED" || !notice.from?.frequency) continue
@@ -394,13 +400,14 @@ function MonitorNotes({ monitor, compact = false }: { monitor: ReportMonitor; co
 
 function ChannelList({ monitor, chip }: { monitor: ReportMonitor; chip: boolean }) {
   const t = useT().reportMonitors
+  const feishuDown = feishuDownFor(monitor, useFeishuBinding().data)
   const s = monitor.settings
   if (s.channels.length === 0) return <span className={chip ? "rounded-full border border-border px-2 py-0.5 text-[11px] text-body" : undefined}>{t.channelsNone}</span>
   return (
     <>
       {s.channels.map((channel: MonitorChannel, index) => {
         const Icon = CHANNEL_ICONS[channel]
-        const broken = monitor.channel_issues.some((issue) => issue.channel === channel)
+        const broken = monitor.channel_issues.some((issue) => issue.channel === channel) || (channel === "feishu" && feishuDown)
         return (
           <span key={`${channel}-${index}`} className={cn("inline-flex items-center gap-1", chip && "rounded-full border border-border px-2 py-0.5 text-[11px] text-body", broken && "text-warning line-through decoration-warning/60")}>
             <Icon className={chip ? "h-3 w-3" : "h-3.5 w-3.5"} />

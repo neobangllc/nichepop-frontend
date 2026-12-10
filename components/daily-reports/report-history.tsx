@@ -23,6 +23,7 @@ import { forgetReportsFromCache, useReport, type useReportHistory } from "@/hook
 import { ApiError } from "@/lib/api"
 import { refusedWhileGenerating } from "@/lib/api/client"
 import { SECTION_KEYS } from "@/lib/api/daily-reports"
+import { readRequestedBy, requestedByLabel } from "@/lib/requested-by"
 import { allows, conversationForReport, deleteReport, failureCode, type OneOffReport, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
 import { askAboutReport, refreshChatList } from "@/lib/data/ask-about-report"
 import { queuePlace } from "@/lib/data/chat"
@@ -203,6 +204,8 @@ function HistoryRow({
   const daily = report.kind === "daily"
   const counts = daily ? SECTION_KEYS.filter((key) => key !== "actions" && (report.counts?.[key] ?? 0) > 0) : []
   const title = daily ? (report.date ? formatReportDate(report.date, locale) : formatMoment(report.created_at, locale)) : report.subject ?? ""
+  // Asked for in the Feishu group: who asked (rule 4).
+  const from = requestedByLabel(readRequestedBy(report.requested_by), dict.reportMonitors.channelNames)
   const generating = report.status === "generating"
   const queued = queuedAt(report)
   const detail = daily
@@ -242,6 +245,7 @@ function HistoryRow({
             <Tag>{daily ? t.list.daily : dict.reports.kinds[report.kind as Exclude<ReportRow["kind"], "daily">]?.title ?? report.kind}</Tag>
             <span className="min-w-0 truncate text-sm font-semibold text-foreground">{title}</span>
             <StatusTag status={report.status} queued={queued} />
+            {from && <Tag>{from}</Tag>}
             {report.demo && <Tag>{t.history.demo}</Tag>}
           </div>
           {detail && <p className={cn("mt-1 truncate text-xs", report.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{detail}</p>}
@@ -643,6 +647,8 @@ function Notice({ notice, onClose }: { notice: { tone: "good" | "bad"; text: str
 function OneOff({ report }: { report: OneOffReport }) {
   const dict = useT()
   const t = dict.dailyReports
+  // Asked for in the Feishu group: who asked (rule 4).
+  const from = requestedByLabel(readRequestedBy(report.requested_by), dict.reportMonitors.channelNames)
   const locale = useLocale()
   const router = useRouter()
   const asker = useAskAboutReport()
@@ -719,6 +725,7 @@ function OneOff({ report }: { report: OneOffReport }) {
         <div className="min-w-0">
           <p className="text-xs text-muted-foreground">
             {dict.reports.kinds[report.kind]?.title ?? report.kind} · {formatMoment(report.created_at, locale)}
+            {from && ` · ${from}`}
           </p>
           <h2 className="mt-1 truncate text-lg font-semibold text-foreground">{report.subject}</h2>
         </div>

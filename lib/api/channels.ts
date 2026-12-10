@@ -18,10 +18,38 @@ export interface FeishuBinding {
   state?: 'pending' | 'active' | (string & {})
   chat_id?: string
   chat_name?: string
-  /** Whether NichePop holds a live connection to the app. */
+  /**
+   * The connection's state, kept once on the backend for every server (rule 1): `unbound` no app,
+   * `choose_chat` app saved and no group yet, `ok`, `problem` (health.reason says what), `unknown`
+   * not checked yet (shown as ok). A backend from before it leaves it out: see feishuStatus.
+   */
+  status?: FeishuConnStatus
+  health?: FeishuHealth
+  /** Old: whether the server that answered holds a live connection. Kept by the backend, not read any more (status/health say it). */
   connected?: boolean
   connection_error?: string
   updated_at?: string
+}
+
+export type FeishuConnStatus = 'unbound' | 'choose_chat' | 'ok' | 'problem' | 'unknown' | (string & {})
+
+/**
+ * The last health check of the binding (backend docs/feishu.md): checked every 10 minutes, at once
+ * when Feishu refuses a reply or a push, and on "check again". Events and callbacks cannot be checked,
+ * so they are never a reason.
+ */
+export interface FeishuHealth {
+  status: FeishuConnStatus
+  /**
+   * When status is problem: bad_credentials, secret_unreadable, app_disabled, not_published,
+   * pending_approval, no_bot, missing_scopes (listed in missing_scopes), connection_failed,
+   * bot_not_in_chat, chat_dissolved. Another one reads as a general problem.
+   */
+  reason?: string
+  missing_scopes?: string[]
+  /** Feishu's code or error: only in the diagnostics the reader can copy, never on the page. */
+  detail?: string
+  checked_at?: string
 }
 
 export interface FeishuChat {
@@ -134,7 +162,8 @@ function toGuide(data: Partial<FeishuSetupGuide> | null | undefined): FeishuSetu
 }
 
 // Demo builds keep the binding in memory, and pick what Feishu answers from the App ID (lib/data/feishu-setup.ts).
-let demoBinding: FeishuBinding = { bound: false }
+const DEMO_UNBOUND: FeishuBinding = { bound: false, status: 'unbound', health: { status: 'unbound' } }
+let demoBinding: FeishuBinding = DEMO_UNBOUND
 let demoStage: FeishuDemoStage = 'ready'
 const later = <T,>(value: () => T, ms = 500) => new Promise<T>((resolve, reject) => setTimeout(() => { try { resolve(value()) } catch (error) { reject(error) } }, ms))
 const refuse = (code: FeishuErrorCode, status = 400, data: Record<string, unknown> = {}): never => {
@@ -166,7 +195,7 @@ export function saveFeishuApp(appId: string, appSecret: string): Promise<FeishuS
       if (scenario === 'bad_credentials') return refuse('BAD_CREDENTIALS', 400, { checks: FEISHU_DEMO_EXAMPLES.bad_credentials.checks })
       if (scenario === 'unavailable') return refuse('FEISHU_UNAVAILABLE', 502)
       demoStage = scenario
-      demoBinding = { bound: true, app_id: appId, state: 'pending', connected: FEISHU_DEMO_EXAMPLES[scenario].connected, connection_error: FEISHU_DEMO_EXAMPLES[scenario].connectionError ?? '', updated_at: new Date().toISOString() }
+      demoBinding = { bound: true, app_id: appId, state: 'pending', status: 'choose_chat', health: { status: 'choose_chat', checked_at: new Date().toISOString() }, connected: FEISHU_DEMO_EXAMPLES[scenario].connected, connection_error: FEISHU_DEMO_EXAMPLES[scenario].connectionError ?? '', updated_at: new Date().toISOString() }
       return demoAnswer()
     }, 1200)
   }
@@ -175,12 +204,18 @@ export function saveFeishuApp(appId: string, appSecret: string): Promise<FeishuS
 
 /**
  * POST /feishu/binding/check: checks the saved app again, without the secret, after the reader did a
- * step in Feishu. Answers like saveFeishuApp; NOT_BOUND when there is no app. Can take up to about 20 seconds.
+ * step in Feishu, or at any time once a group is chosen (it then also checks the bot is still in the
+ * group). Answers like saveFeishuApp, the binding with its new status/health; NOT_BOUND when there is no
+ * app, SECRET_UNREADABLE (400) when the saved secret can no longer be read. Can take up to about 20 seconds.
  */
 export function recheckFeishu(): Promise<FeishuSetupResult> {
   if (DEMO_MODE) {
     return later(() => {
       if (!demoBinding.bound) refuse('NOT_BOUND', 404)
+      if (demoBinding.state === 'active') {
+        demoBinding = { ...demoBinding, status: 'ok', health: { status: 'ok', checked_at: new Date().toISOString() } }
+        return { binding: demoBinding, chats: FEISHU_DEMO_EXAMPLES.ready.chats, checks: FEISHU_DEMO_EXAMPLES.ready.checks, ready: true }
+      }
       // The demo walks on as if the reader did the missing step.
       demoStage = DEMO_NEXT[demoStage] ?? demoStage
       demoBinding = { ...demoBinding, connected: FEISHU_DEMO_EXAMPLES[demoStage].connected, connection_error: FEISHU_DEMO_EXAMPLES[demoStage].connectionError ?? '' }
@@ -218,12 +253,12 @@ export function listFeishuChats(): Promise<FeishuChat[]> {
   )
 }
 
-/** PUT /feishu/binding/chat: binds the group and sends it a welcome card. */
+/** PUT /feishu/binding/chat: binds the group, sends it a welcome card, and checks the connection at once (the answer has the new status). */
 export function chooseFeishuChat(chatId: string): Promise<FeishuBinding> {
   if (DEMO_MODE) {
     return later(() => {
       const chat = FEISHU_DEMO_EXAMPLES.ready.chats.find((c) => c.chat_id === chatId) ?? refuse('CHAT_NOT_FOUND')
-      demoBinding = { ...demoBinding, state: 'active', chat_id: chat.chat_id, chat_name: chat.name, updated_at: new Date().toISOString() }
+      demoBinding = { ...demoBinding, state: 'active', status: 'ok', health: { status: 'ok', checked_at: new Date().toISOString() }, chat_id: chat.chat_id, chat_name: chat.name, updated_at: new Date().toISOString() }
       return demoBinding
     })
   }
@@ -240,7 +275,7 @@ export function testFeishu(): Promise<void> {
 export function unbindFeishu(): Promise<void> {
   if (DEMO_MODE) {
     return later(() => {
-      demoBinding = { bound: false }
+      demoBinding = DEMO_UNBOUND
     }, 200)
   }
   return apiClient.delete('/feishu/binding').then(() => undefined)
