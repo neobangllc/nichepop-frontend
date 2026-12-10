@@ -688,8 +688,8 @@ function OfferCard({ message, messages, balance, cap, estimates, onSwitchKind, o
           {others.length > 0 && (
             <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
               {ta.switchTo}
-              {others.map((other) => (
-                <button key={other} disabled={readOnly} onClick={() => !readOnly && onSwitchKind(other)} className="rounded-full border border-border bg-card px-2 py-0.5 text-body hover:border-primary/40 hover:text-primary disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
+              {others.map((other, index) => (
+                <button key={`${other}-${index}`} disabled={readOnly} onClick={() => !readOnly && onSwitchKind(other)} className="rounded-full border border-border bg-card px-2 py-0.5 text-body hover:border-primary/40 hover:text-primary disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
                   {t.reports.kinds[other].title}
                 </button>
               ))}
@@ -777,8 +777,8 @@ function ReplyView({ message, cap, flat, onRetry, onStop, onUpgrade }: { message
       {message.sources.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           {ta.replySources}
-          {message.sources.map((url) => (
-            <a key={url} href={url} target="_blank" rel="noreferrer noopener" className="inline-flex max-w-[16rem] items-center gap-1 truncate rounded-md border border-border bg-card px-2 py-0.5 text-body hover:text-foreground">
+          {message.sources.map((url, index) => (
+            <a key={`${url}-${index}`} href={url} target="_blank" rel="noreferrer noopener" className="inline-flex max-w-[16rem] items-center gap-1 truncate rounded-md border border-border bg-card px-2 py-0.5 text-body hover:text-foreground">
               <ExternalLink className="h-3 w-3 shrink-0" />
               <span className="truncate">{hostOf(url)}</span>
             </a>
@@ -992,9 +992,9 @@ function FollowUpView({ message, report, onAsk, readOnly }: { message: FollowUpM
             {ta.followUps} · {ta.followUpCost}
           </p>
           <div className="flex flex-wrap gap-2">
-            {message.followUps.map((question) => (
+            {message.followUps.map((question, index) => (
               <button
-                key={question}
+                key={`${question}-${index}`}
                 disabled={readOnly}
                 onClick={() => !readOnly && onAsk(question)}
                 className="rounded-full border border-border bg-card px-3 py-1 text-left text-xs text-body transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"

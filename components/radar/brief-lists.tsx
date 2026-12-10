@@ -20,10 +20,10 @@ export function CompetitorMovesList({ moves }: { moves: RadarCompetitorMove[] })
   const t = useT()
   return (
     <ListSection title={t.report.competitorMoves}>
-      {moves.map((move) => {
+      {moves.map((move, index) => {
         const Arrow = move.direction === "up" ? ArrowUpRight : ArrowDownRight
         return (
-          <li key={move.domain} className="flex items-start gap-3 px-4 py-3.5">
+          <li key={`${move.domain}-${index}`} className="flex items-start gap-3 px-4 py-3.5">
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-radar-text">{move.domain}</p>
               <p className="mt-0.5 text-xs text-radar-text-3">{move.change}</p>

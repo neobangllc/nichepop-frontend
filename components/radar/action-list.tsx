@@ -53,8 +53,8 @@ function Brief({ brief }: { brief: RadarBrief }) {
           <p className="text-sm font-semibold text-radar-text">{brief.workingTitle}</p>
           <div className="mt-2 flex flex-wrap gap-1.5">
             {brief.targetKeyword && <span className="rounded-md bg-radar-primary-soft px-2 py-0.5 text-xs font-medium text-radar-primary">{brief.targetKeyword}</span>}
-            {brief.secondaryKeywords.map((keyword) => (
-              <span key={keyword} className="rounded-md border border-radar-border bg-radar-surface px-2 py-0.5 text-xs text-radar-text-2">
+            {brief.secondaryKeywords.map((keyword, index) => (
+              <span key={`${keyword}-${index}`} className="rounded-md border border-radar-border bg-radar-surface px-2 py-0.5 text-xs text-radar-text-2">
                 {keyword}
               </span>
             ))}
@@ -67,7 +67,7 @@ function Brief({ brief }: { brief: RadarBrief }) {
       </div>
       <ol className="mt-4 space-y-2 border-t border-radar-border pt-4">
         {brief.outline.map((item, index) => (
-          <li key={item} className="flex gap-3 text-sm text-radar-text-2">
+          <li key={`${item}-${index}`} className="flex gap-3 text-sm text-radar-text-2">
             <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-radar-surface text-[11px] font-medium tabular-nums text-radar-text-3 ring-1 ring-radar-border">
               {index + 1}
             </span>
@@ -87,6 +87,12 @@ interface ActionListProps {
   readOnly?: boolean
 }
 
+/**
+ * An action's own name in the list: its place and its id. Ids come from the report body, written by
+ * the model, and can repeat; each action still opens, closes and is marked on its own.
+ */
+const actionKey = (action: RadarAction, index: number) => `${index}:${action.id}`
+
 export function ActionList({ actions, locked, onUpgrade, readOnly = false }: ActionListProps) {
   const t = useT().actions
   const [statuses, setStatuses] = useState<Record<string, ActionStatus>>({})
@@ -96,14 +102,15 @@ export function ActionList({ actions, locked, onUpgrade, readOnly = false }: Act
     <AccordionPrimitive.Root
       type="single"
       collapsible
-      defaultValue={actions[0]?.id}
+      defaultValue={actions[0] ? actionKey(actions[0], 0) : undefined}
       className={cn(cardStyles, "divide-y divide-radar-border overflow-hidden")}
     >
       {actions.map((action, index) => {
-        const status = statuses[action.id] ?? "open"
+        const own = actionKey(action, index)
+        const status = statuses[own] ?? "open"
 
         return (
-          <AccordionPrimitive.Item key={action.id} value={action.id}>
+          <AccordionPrimitive.Item key={own} value={own}>
             <AccordionPrimitive.Header>
               <AccordionPrimitive.Trigger
                 className={cn(
@@ -152,11 +159,11 @@ export function ActionList({ actions, locked, onUpgrade, readOnly = false }: Act
                 <div>
                   <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-radar-text-3">{t.whyNow}</p>
                   <ul className="divide-y divide-radar-border rounded-lg border border-radar-border">
-                    {action.signals.map((signal) => {
+                    {action.signals.map((signal, i) => {
                       const Icon = SIGNAL_ICONS[signal.source]
                       const label = t.sources[signal.source]
                       return (
-                        <li key={signal.source} className="flex items-start gap-3 px-3 py-2.5 text-sm">
+                        <li key={`${signal.source}-${i}`} className="flex items-start gap-3 px-3 py-2.5 text-sm">
                           <Icon className="mt-0.5 h-4 w-4 shrink-0 text-radar-text-4" />
                           <div className="min-w-0 sm:flex sm:gap-3">
                             <span className="block text-xs leading-5 text-radar-text-3 sm:w-28 sm:shrink-0 sm:text-sm">{label}</span>
@@ -187,11 +194,11 @@ export function ActionList({ actions, locked, onUpgrade, readOnly = false }: Act
 
                 {status === "open" && !readOnly && (
                   <div className="flex gap-2">
-                    <button onClick={() => setStatus(action.id, "done")} className={cn(buttonStyles.secondary, "h-9")}>
+                    <button onClick={() => setStatus(own, "done")} className={cn(buttonStyles.secondary, "h-9")}>
                       <Check className="h-4 w-4 text-radar-success" />
                       {t.markDone}
                     </button>
-                    <button onClick={() => setStatus(action.id, "dismissed")} className={cn(buttonStyles.ghost, "h-9")}>
+                    <button onClick={() => setStatus(own, "dismissed")} className={cn(buttonStyles.ghost, "h-9")}>
                       {t.notRelevant}
                     </button>
                   </div>
