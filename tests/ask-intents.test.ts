@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { ReportMonitor } from "../lib/api/report-monitors";
+import { linkMonitorOffer, messagesFromServer } from "../lib/data/chat";
 import { demoScheduleOffer, detectSchedule } from "../lib/data/ask-demo-schedule";
-import { monitorFor, monitorOfferPrefill, monitorPrefillHref, parseMonitorPrefill, readMonitorOffer, scheduleText } from "../lib/data/ask-intents";
+import { monitorOfferPrefill, offerMonitorOf, offerMonitorView, readOfferMonitor, monitorPrefillHref, parseMonitorPrefill, readMonitorOffer, scheduleText } from "../lib/data/ask-intents";
 import { zh } from "../lib/i18n/zh";
 import { en } from "../lib/i18n/en";
 
@@ -126,39 +127,61 @@ test("a monitor offer keeps the contract's fields and drops the rest", () => {
 test("a monitor offer prefills the form: every day at 09:00 without a schedule", () => {
   assert.deepEqual(monitorOfferPrefill({ subject: "Raycast", prompt: "Raycast 有什么新讨论" }), { prompt: "Raycast 有什么新讨论", schedule: "daily", hour: 9, minute: 0, channels: [] });
   assert.deepEqual(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "weekly", weekdays: [1] }), { prompt: "p", schedule: "weekly", hour: 9, minute: 0, weekdays: [1], channels: [] });
-  assert.deepEqual(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "daily", hour: 20, minute: 30 }), { prompt: "p", schedule: "daily", hour: 20, minute: 0, channels: [] });
+  // The minute is kept (rule 3).
+  assert.deepEqual(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "daily", hour: 20, minute: 30 }), { prompt: "p", schedule: "daily", hour: 20, minute: 30, channels: [] });
   assert.deepEqual(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "hourly", every: 6 }), { prompt: "p", schedule: "hourly", every: 6, channels: [] });
   // What the form would pick on its own is set, so the card says what the form shows: Monday for a weekly one;
   // an hourly one without an interval keeps the form's (the card says "every few hours").
   assert.deepEqual(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "weekly" }).weekdays, [1]);
-  assert.equal(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "hourly", every: 5 }).every, 6);
-  assert.equal(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "hourly", every: 23 }).every, 12);
   assert.deepEqual(monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "hourly" }), { prompt: "p", schedule: "hourly", channels: [] });
   const href = monitorPrefillHref(monitorOfferPrefill({ subject: "Raycast", prompt: "Raycast 有什么新讨论" }));
   assert.deepEqual(Object.fromEntries(new URL(href, "https://x.test").searchParams), { from: "ask", prompt: "Raycast 有什么新讨论", schedule: "daily", hour: "9", minute: "0" });
+  // The card it came from goes along, and comes back on the form (sent as offer_message_id).
+  const fromCard = monitorPrefillHref(monitorOfferPrefill({ subject: "Raycast", prompt: "p" }, "msg_7"));
+  assert.equal(new URL(fromCard, "https://x.test").searchParams.get("offer"), "msg_7");
+  assert.equal(parseMonitorPrefill(new URL(fromCard, "https://x.test").searchParams)?.offerMessageId, "msg_7");
 });
 
-test("a monitor offer is done only once a monitor on exactly its subject is made after it", () => {
-  const shown = Date.parse("2026-12-03T10:00:00Z");
-  const monitor = (id: string, created: string, name: string, targets: string[] = [], question = "") =>
-    ({ id, name, created_at: created, settings: { question, targets: targets.map((t) => ({ name: t })) } }) as unknown as ReportMonitor;
-  const before = monitor("old", "2026-12-01T00:00:00Z", "竞品", ["Pingward", "StatusCake"]);
-  const after = monitor("new", "2026-12-03T10:05:00Z", "竞品调价", ["Pingward", "StatusCake"]);
-  const raycast = monitor("ray", "2026-12-03T10:05:00Z", "Raycast 有什么新讨论", ["Raycast"]);
-  const offer = { subject: "Pingward / StatusCake", prompt: "p" };
-  // A monitor that was already there does not close a new offer: asking again still gets the button.
-  assert.equal(monitorFor(offer, [before], shown), undefined);
-  assert.equal(monitorFor(offer, [before, after], shown)?.id, "new");
-  // Every part of the subject is needed, matched exactly, not as part of other words.
-  assert.equal(monitorFor({ subject: "Pingward / UptimeRobot", prompt: "p" }, [after], shown), undefined);
-  assert.equal(monitorFor({ subject: "Ray", prompt: "p" }, [raycast], shown), undefined);
-  assert.equal(monitorFor({ subject: "X", prompt: "p" }, [monitor("x", "2026-12-03T11:00:00Z", "x 上的讨论", [], "x 上有人在聊吗")], shown), undefined);
-  assert.equal(monitorFor({ subject: "raycast", prompt: "p" }, [raycast], shown)?.id, "ray");
-  // The browser's clock may be a little ahead of the server's: a few minutes of slack.
-  assert.equal(monitorFor({ subject: "Raycast", prompt: "p" }, [raycast], Date.parse("2026-12-03T10:08:00Z"))?.id, "ray");
-  assert.equal(monitorFor({ subject: "Raycast", prompt: "p" }, [raycast], Date.parse("2026-12-03T10:30:00Z")), undefined);
-  // Without the time it was shown (a chat saved before), never closed.
-  assert.equal(monitorFor({ subject: "Raycast", prompt: "p" }, [raycast], undefined), undefined);
+test("only the intervals monitors run at are offered: another is dropped, never changed (rule 3)", () => {
+  for (const every of [1, 2, 3, 4, 6, 8, 12]) assert.equal(readMonitorOffer({ subject: "x", prompt: "p", schedule: "hourly", every })?.every, every);
+  for (const every of [5, 7, 10, 23, 24]) assert.equal(readMonitorOffer({ subject: "x", prompt: "p", schedule: "hourly", every })?.every, undefined, String(every));
+  assert.equal(parseMonitorPrefill(new URLSearchParams("prompt=x&schedule=hourly&every=5"))?.every, undefined);
+  assert.equal(parseMonitorPrefill(new URLSearchParams("prompt=x&schedule=hourly&every=8"))?.every, 8);
+  assert.equal(demoScheduleOffer("每 5 小时提醒我 Linear 的新讨论")?.every, undefined);
+});
+
+test("the card shows the monitor made from it as the backend says, never a guess (rule 1)", () => {
+  const msg = (seq: number, monitor: unknown) => ({ id: `msg_${seq}`, conversation_id: "c", role: "assistant", sequence: seq, status: "done", type: "monitor_offer", content: "", payload: { subject: "Raycast", prompt: "Raycast 有什么新讨论" }, created_at: "2026-12-10T00:00:00Z", monitor }) as never;
+  const [none, made, gone, odd] = messagesFromServer([
+    msg(1, null),
+    msg(2, { id: "rcfg_1", name: "Raycast", schedule: { frequency: "daily", hour: 9, minute: 30 }, status: "paused", paused_reason: "user" }),
+    msg(3, { id: "rcfg_2", deleted: true }),
+    msg(4, { name: "no id" }),
+  ]);
+  for (const m of [none, made, gone, odd]) assert.ok(m.role === "ai" && m.type === "monitor_offer");
+  if (none.role !== "ai" || none.type !== "monitor_offer" || made.role !== "ai" || made.type !== "monitor_offer" || gone.role !== "ai" || gone.type !== "monitor_offer" || odd.role !== "ai" || odd.type !== "monitor_offer") return;
+  // The saved message is the card's id to send on create.
+  assert.equal(made.offerMessageId, "msg_2");
+  assert.equal(none.monitor, null);
+  assert.deepEqual(made.monitor, { id: "rcfg_1", name: "Raycast", schedule: { frequency: "daily", hour: 9, minute: 30 }, status: "paused", paused_reason: "user" });
+  assert.deepEqual(gone.monitor, { id: "rcfg_2", deleted: true });
+  assert.equal(odd.monitor, null);
+  assert.equal(readOfferMonitor(undefined), null);
+  // The monitor's own interval is shown as it is, even one outside today's choices (an old monitor).
+  const old = readOfferMonitor({ id: "m", name: "n", schedule: { frequency: "hourly", every_hours: 5 }, status: "active" });
+  assert.ok(old && !old.deleted && old.schedule.every_hours === 5);
+
+  // A fresh list says how the monitor is now, or that it is gone; a cached one changes nothing.
+  const now = { id: "rcfg_1", name: "Raycast 动态", status: "active", settings: { frequency: "hourly", hour: 9, minute: 0, every_hours: 6 } } as unknown as ReportMonitor;
+  assert.deepEqual(offerMonitorView(made.monitor, { monitors: [now], fresh: true }), { id: "rcfg_1", name: "Raycast 动态", schedule: { frequency: "hourly", hour: 9, minute: 0, weekdays: undefined, every_hours: 6 }, status: "active" });
+  assert.deepEqual(offerMonitorView(made.monitor, { monitors: [], fresh: true }), { id: "rcfg_1", deleted: true });
+  assert.deepEqual(offerMonitorView(made.monitor, { monitors: [], fresh: false }), made.monitor);
+  assert.equal(offerMonitorView(none.monitor, { monitors: [now], fresh: true }), null);
+
+  // Made from the card in this visit: the card shows it at once.
+  const linked = linkMonitorOffer([made, none], "msg_1", offerMonitorOf(now));
+  assert.ok(linked[1].role === "ai" && linked[1].type === "monitor_offer" && linked[1].monitor && !linked[1].monitor.deleted && linked[1].monitor.id === "rcfg_1");
+  assert.equal(linkMonitorOffer([made], "msg_9", offerMonitorOf(now))[0], made);
 });
 
 test("demo: an explicit request on a schedule is offered as the backend's rule would", () => {
@@ -184,16 +207,16 @@ test("demo: what a message names, without the words that start a sentence", asyn
   assert.equal(demoNamed("最近有什么好做的方向"), undefined);
 });
 
-test("monitors run on the hour: the card, the link to the form and the form all say 15:00 for 下午 3 点半", () => {
+test("the minute goes from the card to the form: 下午 3 点半 is 15:30 everywhere (rule 3)", () => {
   const offer = readMonitorOffer({ subject: "Linear", prompt: "Linear 的新动态", schedule: "weekly", hour: 15, minute: 30, weekdays: [1] })!;
   assert.equal(offer.minute, 30);
   const prefill = monitorOfferPrefill(offer);
-  assert.equal(scheduleText(zh.ask.monitorOffer, prefill), "每周一 15:00");
-  assert.equal(scheduleText(en.ask.monitorOffer, prefill), "Every Mon at 15:00");
+  assert.equal(scheduleText(zh.ask.monitorOffer, prefill), "每周一 15:30");
+  assert.equal(scheduleText(en.ask.monitorOffer, prefill), "Every Mon at 15:30");
   const link = parseMonitorPrefill(new URL(monitorPrefillHref(prefill), "https://x.test").searchParams);
-  assert.deepEqual([link?.schedule, link?.hour, link?.minute, link?.weekdays], ["weekly", 15, 0, [1]]);
+  assert.deepEqual([link?.schedule, link?.hour, link?.minute, link?.weekdays], ["weekly", 15, 30, [1]]);
   // The other shapes, as the card says them.
   assert.equal(scheduleText(zh.ask.monitorOffer, monitorOfferPrefill({ subject: "x", prompt: "p" })), "每天 09:00");
   assert.equal(scheduleText(zh.ask.monitorOffer, monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "hourly" })), "每隔几小时（下一步选）");
-  assert.equal(scheduleText(zh.ask.monitorOffer, monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "hourly", every: 5 })), "每 6 小时");
+  assert.equal(scheduleText(zh.ask.monitorOffer, monitorOfferPrefill({ subject: "x", prompt: "p", schedule: "hourly", every: 8 })), "每 8 小时");
 });

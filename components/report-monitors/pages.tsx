@@ -4,56 +4,61 @@
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { ArrowLeft, Check, ChevronRight, Clock, Loader2, Mail, MessageSquare, Pause, Pencil, Play, Plus, Send, Trash2, Zap } from "lucide-react"
+import { AlertTriangle, ArrowLeft, Check, ChevronRight, CircleSlash, Clock, Loader2, Mail, MessageSquare, Pause, Pencil, Play, Plus, RotateCcw, Send, Square, Trash2, Zap } from "lucide-react"
 import { AccountGate, ApiErrorNotice } from "@/components/account/ui"
 import { ReportFrame, formatMoment } from "@/components/daily-reports/report-frame"
 import { ReportView } from "@/components/daily-reports/report-view"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
+import { useChatStore } from "@/components/workspace/chat-store"
 import { EmptyState, ErrorState, LoadingState } from "@/components/workspace/resource-states"
 import { useAccount } from "@/hooks/use-account"
 import { useMonitorCacheActions, useMonitorRun, useMonitorRuns, useReportMonitor, useReportMonitors, useWaitFor } from "@/hooks/use-report-monitors"
 import type { SectionKey } from "@/lib/api/daily-reports"
 import {
-  createMonitor,
-  deleteMonitor,
-  EVERY_HOURS,
-  MONITOR_LIMITS,
+  can,
+  canRun,
   checkRuns,
+  createMonitor,
+  creditsShort,
+  deleteMonitor,
   foundNothing,
   getRun,
   isRunning,
+  isSettling,
   limitCode,
+  MONITOR_LIMITS,
   pauseMonitor,
   resumeMonitor,
+  retryRun,
   runMonitorNow,
+  runRefused,
+  stopRun,
   updateMonitor,
+  type Delivery,
   type MonitorChannel,
   type MonitorRun,
   type MonitorSettings,
   type ReportMonitor,
 } from "@/lib/api/report-monitors"
-import { parseMonitorPrefill } from "@/lib/data/ask-intents"
+import { offerMonitorOf, parseMonitorPrefill } from "@/lib/data/ask-intents"
+import { linkMonitorOffer } from "@/lib/data/chat"
 import { DEMO_MODE } from "@/lib/demo"
 import { LIMIT_CHECK_MS, limitsJustTimedOut, monitorRoom } from "@/lib/monitor-limit"
 import type { Dictionary } from "@/lib/i18n/en"
 import { cn } from "@/lib/utils"
 import { MonitorForm, newMonitorSettings } from "./monitor-form"
 import { MonitorLimitPanel, NewMonitorLink } from "./monitor-limit"
+import { describeSchedule } from "./schedule"
+
+export { describeSchedule } from "./schedule"
 
 type Words = Dictionary["reportMonitors"]
 
-/** The schedule in a few words: "每天 09:00", "每周一 10:00", "每 6 小时". */
-export function describeSchedule(s: Pick<MonitorSettings, "frequency" | "hour" | "weekdays" | "every_hours">, w: Words["schedule"]): string {
-  if (s.frequency === "hourly") return w.hourly(s.every_hours ?? 24)
-  if (s.frequency === "weekly") {
-    const days = [...(s.weekdays?.length ? s.weekdays : [1])].sort((a, b) => a - b).map((d) => w.weekdaysShort[d])
-    return w.weekly(days.join(w.listJoin), s.hour)
-  }
-  return w.daily(s.hour)
-}
+const CHANNEL_ICONS: Record<string, typeof Mail> = { email: Mail, feishu: Send }
 
-const CHANNEL_ICONS: Record<MonitorChannel, typeof Mail> = { email: Mail, feishu: Send }
+/** Where to fix a channel that will not deliver: the tab on Connections & push. */
+const fixHref = (channel: string) => `/channels?tab=${channel === "email" ? "email" : "feishu"}`
 
 function Frame({ title, intro, action, children }: { title: string; intro?: ReactNode; action?: ReactNode; children: ReactNode }) {
   const t = useT().reportMonitors
@@ -102,19 +107,139 @@ function Findings({ run, max = 3 }: { run: MonitorRun; max?: number }) {
   )
 }
 
-type RunKind = "found" | "quiet" | "running" | "failed"
-/** A run still going is running, not failed; one that ended in anything but ready (failed, no credits) did not work. */
-const kindOf = (run: MonitorRun): RunKind => (isRunning(run) ? "running" : run.status !== "ready" ? "failed" : foundNothing(run) ? "quiet" : "found")
+/** One push result in words: "已推送到飞书", "推送到飞书失败（发送失败）", "没有推送到邮件（已退订）". */
+export function deliveryText(d: Delivery, t: Words, locale: string): string {
+  const name = t.channelNames[d.channel] ?? d.channel
+  const say = (t.push as Record<string, unknown>)[d.status]
+  const head = typeof say === "function" ? (say as (c: string) => string)(name) : `${name}: ${d.status}`
+  // A reason this page does not know is left out: "没有推送到邮件" says enough.
+  const reason = d.reason && d.status !== "sent" ? (t.push.reasons[d.reason] ?? "") : ""
+  if (!reason) return head
+  return locale === "zh" ? `${head}（${reason}）` : `${head} (${reason})`
+}
 
-/** "Run now", pause or resume, edit and delete; delete asks once more in place. "Run now" waits while a run is going. */
-function MonitorActions({ monitor, running, onChanged, onDeleted, onRan }: { monitor: ReportMonitor; running: boolean; onChanged: () => void; onDeleted: () => void; onRan: (run: MonitorRun) => void }) {
-  const { refresh: refreshAccount } = useAccount()
+/** Where a run's result went (rule 11): one chip per chosen channel; "nothing new, nothing pushed" once when that is all it says. */
+function Deliveries({ deliveries }: { deliveries: Delivery[] }) {
   const t = useT().reportMonitors
+  const locale = useLocale()
+  if (deliveries.length === 0) return null
+  if (deliveries.every((d) => d.status === "not_sent" && d.reason === "NO_NEWS")) return <p className="text-xs text-muted-foreground">{t.push.noNews}</p>
+  return (
+    <ul className="flex flex-wrap gap-1.5" aria-label={t.push.title}>
+      {deliveries.map((d, index) => {
+        const Icon = CHANNEL_ICONS[d.channel] ?? Send
+        const tone = d.status === "sent" ? "text-success ring-mint" : d.status === "failed" ? "text-destructive ring-destructive/30" : "text-muted-foreground ring-rule"
+        const text = deliveryText(d, t, locale)
+        return (
+          <li key={`${d.channel}-${index}`} className={cn("inline-flex h-6 items-center gap-1 rounded-full bg-raised px-2 text-[11px] ring-1", tone)}>
+            <Icon className="h-3 w-3" />
+            {text}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+/** Why a run ended as it did, in a sentence: failed and why, stopped, skipped and why. */
+export function runReason(run: MonitorRun, t: Words): string {
+  if (run.status === "failed") return `${t.failure[run.failure_code ?? ""] ?? t.failure.other}${t.notCharged}`
+  if (run.status === "canceled") return t.canceledText
+  if (run.status === "skipped") return t.skip[run.skip_reason ?? ""] ?? t.skip.other
+  return ""
+}
+
+/** A run's state as a short label: "排队中：下一个就轮到它", "运行中", "失败"… */
+export function runLabel(run: MonitorRun, t: Words): string {
+  if (run.status === "queued") return t.runStatus.queued(run.queue_position)
+  const label = (t.runStatus as Record<string, unknown>)[run.status]
+  return typeof label === "string" ? label : run.status
+}
+
+/** A failed refusal of a run action, said in place. */
+type RunProblem = { message?: string; upgrade?: boolean; error?: unknown }
+
+/**
+ * Stop (queued, generating) and Run again (failed, stopped): only what the run's `actions` offer (rule 7).
+ * `onChanged(run)` with the run as the backend answered; `onChanged(undefined, true)` when the run had
+ * changed meanwhile (409): the page reads it again and says so where the row's change does not take it away.
+ */
+function RunButtons({ monitorId, run, onChanged, size = "h-8" }: { monitorId: string; run: MonitorRun; onChanged: (run?: MonitorRun, changed?: boolean) => void; size?: string }) {
+  const t = useT().reportMonitors
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<RunProblem | null>(null)
+  const act = async (call: () => Promise<MonitorRun>) => {
+    setBusy(true)
+    setProblem(null)
+    try {
+      onChanged(await call())
+    } catch (error) {
+      if (runRefused(error)) onChanged(undefined, true)
+      else if (limitCode(error) === "INSUFFICIENT_CREDITS") {
+        const short = creditsShort(error)
+        setProblem({ message: short ? t.form.errors.creditsShort(short.need, short.balance) : t.form.errors.noCredits, upgrade: true })
+      }
+      else setProblem({ error })
+    } finally {
+      setBusy(false)
+    }
+  }
+  const stop = canRun(run, "stop")
+  const retry = canRun(run, "retry")
+  if (!stop && !retry && !problem) return null
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      {stop && (
+        <button type="button" disabled={busy} onClick={() => void act(() => stopRun(monitorId, run.id))} className={cn(buttonStyles.secondary, size, "px-2.5 text-xs")}>
+          {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Square className="h-3 w-3" />}
+          {t.stop}
+        </button>
+      )}
+      {retry && (
+        <button type="button" disabled={busy} onClick={() => void act(() => retryRun(monitorId, run.id))} className={cn(buttonStyles.secondary, size, "px-2.5 text-xs")}>
+          {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <RotateCcw className="h-3 w-3" />}
+          {t.retryRun}
+        </button>
+      )}
+      {problem?.message && (
+        <span role="alert" className="text-xs text-destructive">
+          {problem.message}
+          {problem.upgrade && (
+            <Link href="/pricing" className="ml-1 font-medium underline">
+              {t.topUp}
+            </Link>
+          )}
+        </span>
+      )}
+      {problem?.error != null && <ApiErrorNotice error={problem.error} />}
+    </span>
+  )
+}
+
+/**
+ * Run now, pause or resume, edit and delete: only what the monitor's `actions` offer (rule 2).
+ * Delete asks once more in place. "Run now" waits while a run is going.
+ */
+function MonitorActions({ monitor, running, minIntervalHours, onChanged, onDeleted, onRan }: { monitor: ReportMonitor; running: boolean; minIntervalHours?: number; onChanged: () => void; onDeleted: () => void; onRan: (run: MonitorRun) => void }) {
+  const t = useT().reportMonitors
+  const tf = t.form
   const locale = useLocale()
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [starting, setStarting] = useState(false)
   const [problem, setProblem] = useState<{ error?: unknown; message?: string } | null>(null)
+
+  /** What a refusal says: the plan or the credits, with the way to fix it; anything else as an error. */
+  const refused = (error: unknown) => {
+    const code = limitCode(error)
+    if (code === "INSUFFICIENT_CREDITS") {
+      const short = creditsShort(error)
+      return { message: short ? tf.errors.creditsShort(short.need, short.balance) : tf.errors.noCredits }
+    }
+    if (code === "MONITOR_LIMIT") return { message: tf.errors.monitorLimit }
+    if (code === "TOO_FREQUENT") return { message: tf.errors.tooFrequent(minIntervalHours ?? 24) }
+    return { error }
+  }
 
   const run = async (action: () => Promise<unknown>, after: () => void) => {
     setBusy(true)
@@ -123,7 +248,7 @@ function MonitorActions({ monitor, running, onChanged, onDeleted, onRan }: { mon
       await action()
       after()
     } catch (error) {
-      setProblem(limitCode(error) === "INSUFFICIENT_CREDITS" ? { message: t.form.errors.noCredits } : limitCode(error) === "TOO_FREQUENT" ? { message: t.fastest(24) } : { error })
+      setProblem(refused(error))
     } finally {
       setBusy(false)
     }
@@ -140,50 +265,57 @@ function MonitorActions({ monitor, running, onChanged, onDeleted, onRan }: { mon
         <button type="button" disabled={busy} onClick={() => setConfirming(false)} className={cn(buttonStyles.ghost, "h-8")}>
           {t.cancel}
         </button>
+        {problem?.error != null && <ApiErrorNotice error={problem.error} />}
       </div>
     )
   }
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          disabled={busy || starting || running}
-          onClick={async () => {
-            setStarting(true)
-            setProblem(null)
-            try {
-              onRan(await runMonitorNow(monitor.id))
-              // The run is charged when it starts: the sidebar's points change now, not when it ends (#60).
-              void refreshAccount()
-            } catch (error) {
-              const code = limitCode(error)
-              setProblem(code === "INSUFFICIENT_CREDITS" ? { message: t.form.errors.noCredits } : code === "MONITOR_LIMIT" ? { message: t.runNeedsPlan } : { error })
-            } finally {
-              setStarting(false)
-            }
-          }}
-          className={cn(buttonStyles.secondary, "h-9")}
-        >
-          {starting || running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
-          {starting || running ? t.runningNow : t.runNow}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void run(() => (monitor.paused ? resumeMonitor(monitor.id, locale) : pauseMonitor(monitor.id, locale)), onChanged)}
-          className={cn(buttonStyles.secondary, "h-9")}
-        >
-          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : monitor.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-          {monitor.paused ? t.resume : t.pause}
-        </button>
-        <Link href={`/monitors/${encodeURIComponent(monitor.id)}/edit`} className={cn(buttonStyles.secondary, "h-9")}>
-          <Pencil className="h-3.5 w-3.5" />
-          {t.edit}
-        </Link>
-        <button type="button" disabled={busy} onClick={() => setConfirming(true)} aria-label={t.remove} title={t.remove} className={cn(buttonStyles.ghost, "h-9 px-2.5")}>
-          <Trash2 className="h-4 w-4" />
-        </button>
+        {can(monitor, "run_now") && (
+          <button
+            type="button"
+            disabled={busy || starting || running}
+            onClick={async () => {
+              setStarting(true)
+              setProblem(null)
+              try {
+                // Credits are checked now and charged once the run is done (rule 8).
+                onRan(await runMonitorNow(monitor.id))
+              } catch (error) {
+                setProblem(limitCode(error) === "MONITOR_LIMIT" ? { message: t.runNeedsPlan } : refused(error))
+              } finally {
+                setStarting(false)
+              }
+            }}
+            className={cn(buttonStyles.secondary, "h-9")}
+          >
+            {starting || running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+            {starting || running ? t.runningNow : t.runNow}
+          </button>
+        )}
+        {(can(monitor, "pause") || can(monitor, "resume")) && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void run(() => (can(monitor, "resume") ? resumeMonitor(monitor.id, locale) : pauseMonitor(monitor.id, locale)), onChanged)}
+            className={cn(buttonStyles.secondary, "h-9")}
+          >
+            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : can(monitor, "resume") ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+            {can(monitor, "resume") ? t.resume : t.pause}
+          </button>
+        )}
+        {can(monitor, "edit") && (
+          <Link href={`/monitors/${encodeURIComponent(monitor.id)}/edit`} className={cn(buttonStyles.secondary, "h-9")}>
+            <Pencil className="h-3.5 w-3.5" />
+            {t.edit}
+          </Link>
+        )}
+        {can(monitor, "delete") && (
+          <button type="button" disabled={busy} onClick={() => setConfirming(true)} aria-label={t.remove} title={t.remove} className={cn(buttonStyles.ghost, "h-9 px-2.5")}>
+            <Trash2 className="h-4 w-4" />
+          </button>
+        )}
       </div>
       {problem?.message && (
         <p role="alert" className="text-sm text-destructive">
@@ -210,12 +342,81 @@ function QuotaBar({ label, used, max }: { label: string; used: number; max: numb
   )
 }
 
-/** One monitor in the list: what it watches, when and where. What it found is on its own page. */
+/** The monitor's state as a badge: 正常, or paused and why (rule 2). */
+function StatusBadge({ monitor, className }: { monitor: ReportMonitor; className?: string }) {
+  const t = useT().reportMonitors
+  if (monitor.status !== "paused") return <span className={cn("rounded-md bg-mint-soft px-1.5 py-0.5 font-medium text-success", className)}>{t.status.active}</span>
+  const overPlan = monitor.paused_reason === "over_plan"
+  const label = (monitor.paused_reason && t.pausedReason[monitor.paused_reason]) || t.status.paused
+  return <span className={cn("rounded-md px-1.5 py-0.5 font-medium", overPlan ? "bg-warning-soft text-warning" : "bg-muted text-muted-foreground", className)}>{label}</span>
+}
+
+/**
+ * What the reader should know about a monitor, each with the way to fix it: beyond the plan,
+ * runs skipped for want of credits (rule 8), a channel that will not deliver (rules 10, 12), the
+ * schedule slowed by a plan change (rule 5). `compact`: the list's card, one line each, no links.
+ */
+function MonitorNotes({ monitor, compact = false }: { monitor: ReportMonitor; compact?: boolean }) {
+  const t = useT().reportMonitors
+  const notes: { key: string; text: string; href?: string; fix?: string }[] = []
+  if (monitor.status === "paused" && monitor.paused_reason === "over_plan") notes.push({ key: "over_plan", text: t.overPlanText, href: "/pricing", fix: t.upgrade })
+  if (monitor.credit_skip) notes.push({ key: "credits", text: t.creditSkip(monitor.credit_skip.count), href: "/pricing", fix: t.topUp })
+  for (const issue of monitor.channel_issues) {
+    const name = t.channelNames[issue.channel] ?? issue.channel
+    const say = issue.code === "NOT_CONNECTED" ? t.issue.NOT_CONNECTED : issue.code === "UNSUBSCRIBED" ? t.issue.UNSUBSCRIBED : issue.code === "NO_ADDRESS" ? t.issue.NO_ADDRESS : t.issue.other
+    const fix = issue.code === "NOT_CONNECTED" ? t.issue.fixNOT_CONNECTED : issue.code === "UNSUBSCRIBED" ? t.issue.fixUNSUBSCRIBED : issue.code === "NO_ADDRESS" ? t.issue.fixNO_ADDRESS : undefined
+    notes.push({ key: `${issue.channel}-${issue.code}`, text: say(name), href: fixHref(issue.channel), fix })
+  }
+  for (const [index, notice] of monitor.notices.entries()) {
+    if (notice.code !== "SCHEDULE_SLOWED" || !notice.from?.frequency) continue
+    const from = describeSchedule({ ...notice.from, frequency: notice.from.frequency }, t.schedule)
+    notes.push({ key: `slowed-${index}`, text: t.slowed(from, describeSchedule(monitor.settings, t.schedule)), href: "/pricing", fix: t.upgrade })
+  }
+  if (notes.length === 0) return null
+  return (
+    <ul className={cn("space-y-1.5", compact ? "mt-3" : "")}>
+      {notes.map((note) => (
+        <li key={note.key} className={cn("flex items-start gap-2 text-xs leading-relaxed", compact ? "text-warning" : "rounded-lg bg-warning-soft px-3 py-2 text-body")}>
+          <AlertTriangle className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", compact ? "" : "text-warning")} />
+          <span className="min-w-0">
+            {note.text}
+            {!compact && note.href && note.fix && (
+              <Link href={note.href} className="ml-1 font-medium text-sky-ink underline decoration-sky/40 underline-offset-4 hover:decoration-sky">
+                {note.fix}
+              </Link>
+            )}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function ChannelList({ monitor, chip }: { monitor: ReportMonitor; chip: boolean }) {
+  const t = useT().reportMonitors
+  const s = monitor.settings
+  if (s.channels.length === 0) return <span className={chip ? "rounded-full border border-border px-2 py-0.5 text-[11px] text-body" : undefined}>{t.channelsNone}</span>
+  return (
+    <>
+      {s.channels.map((channel: MonitorChannel, index) => {
+        const Icon = CHANNEL_ICONS[channel]
+        const broken = monitor.channel_issues.some((issue) => issue.channel === channel)
+        return (
+          <span key={`${channel}-${index}`} className={cn("inline-flex items-center gap-1", chip && "rounded-full border border-border px-2 py-0.5 text-[11px] text-body", broken && "text-warning line-through decoration-warning/60")}>
+            <Icon className={chip ? "h-3 w-3" : "h-3.5 w-3.5"} />
+            {t.channelNames[channel]}
+          </span>
+        )
+      })}
+    </>
+  )
+}
+
+/** One monitor in the list: what it watches, when, where, and its state. What it found is on its own page. */
 function MonitorCard({ monitor }: { monitor: ReportMonitor }) {
   const t = useT().reportMonitors
   const locale = useLocale()
   const s = monitor.settings
-  const credits = monitor.paused && monitor.paused_reason === "credits"
   return (
     <Link href={`/monitors/${encodeURIComponent(monitor.id)}`} className={cn(cardStyles, "group flex min-w-0 flex-col p-5 transition-colors hover:border-primary/40")}>
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -223,26 +424,16 @@ function MonitorCard({ monitor }: { monitor: ReportMonitor }) {
           <Clock className="h-3 w-3" />
           {describeSchedule(s, t.schedule)}
         </span>
-        {monitor.paused && <span className={cn("rounded-md px-1.5 py-0.5 font-medium", credits ? "bg-warning-soft text-warning" : "bg-muted text-muted-foreground")}>{credits ? t.pausedCredits : t.paused}</span>}
-        <span className="ml-auto truncate">{!monitor.paused && monitor.next_run_at ? t.nextRun(formatMoment(monitor.next_run_at, locale)) : ""}</span>
+        <StatusBadge monitor={monitor} />
+        {/* Paused: no next run (rule 2). */}
+        <span className="ml-auto truncate">{monitor.status === "active" && monitor.next_run_at ? t.nextRun(formatMoment(monitor.next_run_at, locale)) : ""}</span>
       </div>
       <p className="mt-3 text-base font-semibold text-foreground group-hover:text-primary">{monitor.name}</p>
       <p className="mt-0.5 text-sm leading-relaxed text-muted-foreground">{s.question}</p>
       <div className="mt-3 flex flex-wrap gap-1.5">
-        {s.channels.length === 0 ? (
-          <span className="rounded-full border border-border px-2 py-0.5 text-[11px] text-body">{t.channelsNone}</span>
-        ) : (
-          s.channels.map((channel, index) => {
-            const Icon = CHANNEL_ICONS[channel]
-            return (
-              <span key={`${channel}-${index}`} className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] text-body">
-                <Icon className="h-3 w-3" />
-                {t.channelNames[channel]}
-              </span>
-            )
-          })
-        )}
+        <ChannelList monitor={monitor} chip />
       </div>
+      <MonitorNotes monitor={monitor} compact />
     </Link>
   )
 }
@@ -339,6 +530,7 @@ export function MonitorsPage() {
   )
 }
 
+
 function BackLink({ href, children }: { href: string; children: ReactNode }) {
   return (
     <Link href={href} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
@@ -403,17 +595,21 @@ function PlanFacts({ settings }: { settings: MonitorSettings }) {
   )
 }
 
-/** Runs in a row that found nothing (or failed) are one line: what matters is the runs that found something. */
-type TimelineEntry = { type: "found"; run: MonitorRun } | { type: "running"; run: MonitorRun } | { type: "failed"; run: MonitorRun } | { type: "quiet"; runs: MonitorRun[] }
+/** Ready runs in a row that found nothing are one line: what matters is the runs that found something, and the ones that did not go well. */
+type TimelineEntry = { type: "found"; run: MonitorRun } | { type: "state"; run: MonitorRun } | { type: "quiet"; runs: MonitorRun[] }
 
-function timeline(runs: MonitorRun[], onlyFound: boolean): TimelineEntry[] {
+type RunKind = "found" | "quiet" | "running" | "failed" | "stopped" | "skipped"
+const kindOf = (run: MonitorRun): RunKind =>
+  isRunning(run) ? "running" : run.status === "skipped" ? "skipped" : run.status === "canceled" ? "stopped" : run.status !== "ready" ? "failed" : foundNothing(run) ? "quiet" : "found"
+
+export function timeline(runs: MonitorRun[], onlyFound: boolean): TimelineEntry[] {
   const entries: TimelineEntry[] = []
   for (const run of runs) {
     const kind = kindOf(run)
     if (kind === "found") entries.push({ type: "found", run })
-    else if (kind === "running") entries.push({ type: "running", run })
+    else if (kind === "running") entries.push({ type: "state", run })
     else if (onlyFound) continue
-    else if (kind === "failed") entries.push({ type: "failed", run })
+    else if (kind !== "quiet") entries.push({ type: "state", run })
     else {
       const last = entries[entries.length - 1]
       if (last?.type === "quiet") last.runs.push(run)
@@ -425,12 +621,62 @@ function timeline(runs: MonitorRun[], onlyFound: boolean): TimelineEntry[] {
 
 type Runs = ReturnType<typeof useMonitorRuns>
 
+/** The dot on the timeline for a run's state. */
+function Dot({ run }: { run: MonitorRun }) {
+  const base = "absolute -left-7 top-2 flex h-[15px] w-[15px] items-center justify-center rounded-full ring-4 ring-paper"
+  if (isRunning(run))
+    return (
+      <span aria-hidden className={cn(base, "bg-sky-soft")}>
+        <Loader2 className="h-2.5 w-2.5 animate-spin text-sky-ink motion-reduce:animate-none" />
+      </span>
+    )
+  if (run.status === "skipped")
+    return (
+      <span aria-hidden className={cn(base, "bg-paper")}>
+        <CircleSlash className="h-3 w-3 text-muted-foreground" />
+      </span>
+    )
+  return <span aria-hidden className={cn(base, run.status === "canceled" ? "bg-muted" : "bg-warning-soft")} />
+}
+
 /**
- * A monitor's history as a timeline: a filled dot and a card for a run that found something, a
- * spinning dot for one still running, a hollow dot and one line for the quiet ones. `runs` is the
- * history with a run just started by hand in front, until the history has it.
+ * A run that did not end in findings, as one line: its time, its state and why (queued and its
+ * place, failed and why, stopped, skipped and why, how many times in a row), and Stop or Run again.
  */
-function History({ monitorId, history, runs }: { monitorId: string; history: Runs; runs: MonitorRun[] }) {
+function StateLine({ monitorId, run, onChanged }: { monitorId: string; run: MonitorRun; onChanged: (run?: MonitorRun, changed?: boolean) => void }) {
+  const t = useT().reportMonitors
+  const locale = useLocale()
+  const time =
+    run.status === "skipped" && run.skipped_from && run.skipped_to && (run.skipped_count ?? 1) > 1
+      ? `${formatMoment(run.skipped_from, locale)} – ${formatMoment(run.skipped_to, locale)}`
+      : formatMoment(run.created_at, locale)
+  const reason = isRunning(run) ? "" : runReason(run, t)
+  return (
+    <li className="relative flex flex-wrap items-center gap-x-3 gap-y-1 py-1 text-sm">
+      <Dot run={run} />
+      <span className="tabular-nums text-muted-foreground">{time}</span>
+      <span role={isRunning(run) ? "status" : undefined} className="font-medium text-body">
+        {runLabel(run, t)}
+        {run.status === "skipped" && (run.skipped_count ?? 1) > 1 && ` · ${t.skippedTimes(run.skipped_count!)}`}
+      </span>
+      {reason && <span className="text-muted-foreground">{reason}</span>}
+      {run.kind === "manual" && <span className="text-xs text-muted-foreground">{t.manual}</span>}
+      <RunButtons monitorId={monitorId} run={run} onChanged={onChanged} />
+      {run.status !== "skipped" && (
+        <Link href={`/monitors/${encodeURIComponent(monitorId)}/runs/${encodeURIComponent(run.id)}`} className="text-xs font-semibold text-sky-ink hover:underline">
+          {t.details}
+        </Link>
+      )}
+    </li>
+  )
+}
+
+/**
+ * A monitor's history as a timeline: a filled dot and a card for a run that found something, one
+ * line for every other run (rule 6: every time a run was due is in it), nothing-new runs in a row
+ * as one line. `runs` is the history with a run just started by hand in front, until the history has it.
+ */
+function History({ monitorId, history, runs, onChanged }: { monitorId: string; history: Runs; runs: MonitorRun[]; onChanged: (run?: MonitorRun, changed?: boolean) => void }) {
   const t = useT().reportMonitors
   const locale = useLocale()
   const [onlyFound, setOnlyFound] = useState(false)
@@ -441,6 +687,7 @@ function History({ monitorId, history, runs }: { monitorId: string; history: Run
 
   const kinds = runs.map(kindOf)
   const count = (kind: RunKind) => kinds.filter((k) => k === kind).length
+  const skipped = runs.filter((r) => r.status === "skipped").reduce((n, r) => n + (r.skipped_count ?? 1), 0)
   const entries = timeline(runs, onlyFound)
   const span = (runs: MonitorRun[]) => {
     const newest = formatMoment(runs[0].created_at, locale)
@@ -451,7 +698,7 @@ function History({ monitorId, history, runs }: { monitorId: string; history: Run
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p className="text-sm text-muted-foreground">
-          <span className="font-medium text-foreground">{t.statsOf(runs.length)}</span> · {t.stats(count("found"), count("quiet"), count("failed"))}
+          <span className="font-medium text-foreground">{t.statsOf(runs.length)}</span> · {t.stats(count("found"), count("quiet"), count("failed"), skipped, count("stopped"))}
         </p>
         <button
           type="button"
@@ -472,36 +719,29 @@ function History({ monitorId, history, runs }: { monitorId: string; history: Run
             entry.type === "found" ? (
               <li key={entry.run.id} className="relative">
                 <span aria-hidden className="absolute -left-7 top-5 h-[15px] w-[15px] rounded-full bg-sky ring-4 ring-paper" />
-                <Link href={`/monitors/${encodeURIComponent(monitorId)}/runs/${encodeURIComponent(entry.run.id)}`} className={cn(cardStyles, "group block p-4 transition-colors hover:border-sky/60 sm:p-5")}>
-                  <p className="mb-2.5 flex items-baseline justify-between gap-3">
-                    <span className="text-sm font-semibold tabular-nums text-foreground">{formatMoment(entry.run.created_at, locale)}</span>
+                <Link href={`/monitors/${encodeURIComponent(monitorId)}/runs/${encodeURIComponent(entry.run.id)}`} className={cn(cardStyles, "group block space-y-3 p-4 transition-colors hover:border-sky/60 sm:p-5")}>
+                  <p className="flex items-baseline justify-between gap-3">
+                    <span className="text-sm font-semibold tabular-nums text-foreground">
+                      {formatMoment(entry.run.created_at, locale)}
+                      {entry.run.kind === "manual" && <span className="ml-2 text-xs font-normal text-muted-foreground">{t.manual}</span>}
+                    </span>
                     <span className="inline-flex items-center gap-0.5 whitespace-nowrap text-xs font-semibold text-sky-ink">
                       {t.details}
                       <ChevronRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
                     </span>
                   </p>
                   <Findings run={entry.run} />
+                  <Deliveries deliveries={entry.run.deliveries} />
                 </Link>
               </li>
-            ) : entry.type === "running" ? (
-              <li key={entry.run.id} className="relative flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1 text-sm">
-                <span aria-hidden className="absolute -left-7 top-2 flex h-[15px] w-[15px] items-center justify-center rounded-full bg-sky-soft ring-4 ring-paper">
-                  <Loader2 className="h-2.5 w-2.5 animate-spin text-sky-ink motion-reduce:animate-none" />
-                </span>
-                <span className="tabular-nums text-muted-foreground">{formatMoment(entry.run.created_at, locale)}</span>
-                <span role="status" className="text-body">{t.runGenerating}</span>
-              </li>
-            ) : entry.type === "failed" ? (
-              <li key={entry.run.id} className="relative flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1 text-sm">
-                <span aria-hidden className="absolute -left-7 top-2 h-[15px] w-[15px] rounded-full bg-warning-soft ring-4 ring-paper" />
-                <span className="tabular-nums text-muted-foreground">{formatMoment(entry.run.created_at, locale)}</span>
-                <span className="text-body">{t.runFailed}</span>
-              </li>
+            ) : entry.type === "state" ? (
+              <StateLine key={entry.run.id} monitorId={monitorId} run={entry.run} onChanged={onChanged} />
             ) : (
               <li key={entry.runs[0].id} className="relative flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1 text-sm text-muted-foreground">
                 <span aria-hidden className="absolute -left-7 top-2 h-[15px] w-[15px] rounded-full border-2 border-rule bg-paper ring-4 ring-paper" />
                 <span className="tabular-nums">{span(entry.runs)}</span>
                 <span>{entry.runs.length === 1 ? t.nothingNew : t.quietRuns(entry.runs.length)}</span>
+                {entry.runs.every((r) => r.deliveries.length > 0 && r.deliveries.every((d) => d.status === "not_sent" && d.reason === "NO_NEWS")) && <span className="text-xs">· {t.push.noNews}</span>}
               </li>
             ),
           )}
@@ -519,44 +759,64 @@ function History({ monitorId, history, runs }: { monitorId: string; history: Run
   )
 }
 
-/** /monitors/:id: what the monitor watches, then everything it found, newest first. */
+/** /monitors/:id: what the monitor watches and its state, then every run, newest first. */
 export function MonitorPage({ id }: { id: string }) {
   const t = useT().reportMonitors
   const locale = useLocale()
   const router = useRouter()
+  const { refresh: refreshAccount } = useAccount()
   const monitor = useReportMonitor(id)
+  const list = useReportMonitors()
   const { onMonitorUpdated, onMonitorDeleted, onMonitorRan } = useMonitorCacheActions()
   const back = <BackLink href="/monitors">{t.back}</BackLink>
   const m = monitor.data
-  const credits = m?.paused && m.paused_reason === "credits"
   const history = useMonitorRuns(id)
-  // The run started by hand, shown first until the history has it.
+  // A run just started, stopped or run again, as the backend answered: shown in its place (or first)
+  // until the history has been read again since.
   const [started, setStarted] = useState<MonitorRun | null>(null)
-  const runs = started && !history.runs.some((r) => r.id === started.id) ? [started, ...history.runs] : history.runs
-  // `last_run` is the latest finished run (backend #157): what is running shows in the history only.
-  const going = runs.filter(isRunning).map((r) => r.id)
+  // A Stop or Run again that found the run already changed (409): said above the history, which now shows it as it is.
+  const [runChanged, setRunChanged] = useState(false)
+  const runs = started ? (history.runs.some((r) => r.id === started.id) ? history.runs.map((r) => (r.id === started.id ? started : r)) : [started, ...history.runs]) : history.runs
+  // `last_run` is the latest finished run: what is running shows in the history only. A run done
+  // but still being pushed is read on too, so "正在推送…" turns into where it went.
+  const going = runs.filter(isSettling).map((r) => r.id)
+  const runningNow = runs.some(isRunning)
   const running = going.length > 0
   // A run finished but reading the history or the monitor again failed: the next read only does that.
   const [stale, setStale] = useState(false)
 
-  // While a run is going, read it every 10 s or so; once one is done, read the history and the
-  // monitor again. A failed read leaves the page as it is and the next one tries again.
+  const afterRunAction = (run?: MonitorRun, changed = false) => {
+    setRunChanged(changed)
+    setStarted(run ?? null)
+    onMonitorRan(id)
+    void history.refresh().then((ok) => {
+      if (ok) setStarted(null)
+    })
+    void monitor.reload()
+  }
+
+  // While a run is queued or going, read it every 10 s or so; once one ends, read the history and the
+  // monitor again, and the balance (a run is charged when it is done). A failed read leaves the page as it is.
   const wait = useWaitFor(running || stale, async () => {
-    const result = await checkRuns(going, (runId) => getRun(id, runId), async () => (await Promise.all([history.refresh(), monitor.refresh()])).every(Boolean), stale)
+    const result = await checkRuns(going, (runId) => getRun(id, runId), async () => (await Promise.all([history.refresh(), monitor.refresh()])).every(Boolean), stale, isSettling)
     setStale(result.stale)
     if (result.outcome === "done") {
       setStarted(null)
       onMonitorRan(id)
+      void refreshAccount()
     }
     return result.outcome
   })
 
   return (
-    <Frame title={m?.name ?? t.title} action={
+    <Frame
+      title={m?.name ?? t.title}
+      action={
         m ? (
           <MonitorActions
             monitor={m}
-            running={running}
+            running={runningNow}
+            minIntervalHours={list.data?.limits.min_interval_hours}
             onChanged={() => {
               onMonitorUpdated(id)
               void monitor.reload()
@@ -565,15 +825,11 @@ export function MonitorPage({ id }: { id: string }) {
               onMonitorDeleted(id)
               router.push("/monitors")
             }}
-            onRan={(run) => {
-              setStarted(run)
-              onMonitorRan(id)
-              void history.reload()
-              void monitor.reload()
-            }}
+            onRan={(run) => afterRunAction(run)}
           />
         ) : undefined
-      }>
+      }
+    >
       {monitor.error ? (
         <ErrorState error={monitor.error} onRetry={() => void monitor.reload()} />
       ) : monitor.loading && !m ? (
@@ -584,9 +840,9 @@ export function MonitorPage({ id }: { id: string }) {
         <div className="space-y-8">
           {back}
           <section className={cn(cardStyles, "space-y-3 p-5")}>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
               <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t.watching}</p>
-              {m.paused && <span className={cn("rounded-md px-1.5 py-0.5 text-[11px] font-semibold", credits ? "bg-warning-soft text-warning" : "bg-muted text-muted-foreground")}>{credits ? t.pausedCredits : t.paused}</span>}
+              <StatusBadge monitor={m} className="font-semibold" />
             </div>
             <p className="flex items-start gap-2 text-base leading-relaxed text-foreground">
               <MessageSquare className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" />
@@ -597,22 +853,10 @@ export function MonitorPage({ id }: { id: string }) {
                 <Clock className="h-3.5 w-3.5" />
                 {describeSchedule(m.settings, t.schedule)}
               </span>
-              {m.settings.channels.length === 0 ? (
-                <span>{t.channelsNone}</span>
-              ) : (
-                m.settings.channels.map((channel, index) => {
-                  const Icon = CHANNEL_ICONS[channel]
-                  return (
-                    <span key={`${channel}-${index}`} className="inline-flex items-center gap-1">
-                      <Icon className="h-3.5 w-3.5" />
-                      {t.channelNames[channel]}
-                    </span>
-                  )
-                })
-              )}
-              {!m.paused && m.next_run_at && <span>{t.nextRun(formatMoment(m.next_run_at, locale))}</span>}
+              <ChannelList monitor={m} chip={false} />
+              {m.status === "active" && m.next_run_at && <span>{t.nextRun(formatMoment(m.next_run_at, locale))}</span>}
             </p>
-            {credits && <p className="text-xs text-muted-foreground">{t.pausedCreditsText}</p>}
+            <MonitorNotes monitor={m} />
             <PlanFacts settings={m.settings} />
           </section>
 
@@ -620,7 +864,17 @@ export function MonitorPage({ id }: { id: string }) {
             <h2 id="monitor-history-title" className="mb-3 text-xl font-semibold tracking-tight text-foreground">
               {t.history}
             </h2>
-            <History monitorId={id} history={history} runs={runs} />
+            {runChanged && (
+              <p role="status" className="mb-3 text-sm text-body">
+                {t.runChanged}
+              </p>
+            )}
+            <History
+              monitorId={id}
+              history={history}
+              runs={runs}
+              onChanged={(run, changed) => afterRunAction(run, changed)}
+            />
             {wait.stuck && <StuckNotice onRetry={() => void wait.retry()} />}
           </section>
         </div>
@@ -642,15 +896,16 @@ function StuckNotice({ onRetry }: { onRetry: () => void }) {
   )
 }
 
-/** /monitors/:id/runs/:runId: what one run found, section by section. */
+/** /monitors/:id/runs/:runId: one run: its state and why, where it was pushed, and what it found, section by section. */
 export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
   const t = useT().reportMonitors
   const locale = useLocale()
+  const { refresh: refreshAccount } = useAccount()
   const monitor = useReportMonitor(id)
   const run = useMonitorRun(id, runId)
   const { onMonitorRan } = useMonitorCacheActions()
   // A run still going is read again until it is done; a failed read keeps "running" shown and the next one tries again.
-  const runGoing = isRunning(run.data)
+  const runGoing = isSettling(run.data)
   const wait = useWaitFor(runGoing, async () => ((await run.refresh()) ? "running" : "missed"))
   const sawRunning = useRef(false)
   useEffect(() => {
@@ -659,37 +914,62 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
     } else if (sawRunning.current && run.data) {
       sawRunning.current = false
       onMonitorRan(id)
+      void refreshAccount()
     }
-  }, [runGoing, run.data, id, onMonitorRan])
+  }, [runGoing, run.data, id, onMonitorRan, refreshAccount])
   const back = <BackLink href={`/monitors/${encodeURIComponent(id)}`}>{monitor.data?.name ?? t.backToMonitor}</BackLink>
+  const r = run.data
+  const [runChanged, setRunChanged] = useState(false)
 
   return (
     <Frame title={monitor.data?.name ?? t.title}>
       {run.error ? (
         <ErrorState error={run.error} onRetry={() => void run.reload()} />
-      ) : run.loading && !run.data ? (
+      ) : run.loading && !r ? (
         <LoadingState />
-      ) : !run.data ? (
+      ) : !r ? (
         <Missing back={back} text={t.runNotFound} />
       ) : (
         <div className="space-y-5">
           {back}
-          <div>
-            <h2 className="text-xl font-semibold tracking-tight text-foreground">{t.runTitle(formatMoment(run.data.created_at, locale))}</h2>
-            {monitor.data && <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{monitor.data.settings.question}</p>}
+          <div className="space-y-2">
+            <h2 className="text-xl font-semibold tracking-tight text-foreground">{t.runTitle(formatMoment(r.created_at, locale))}</h2>
+            {monitor.data && <p className="text-sm leading-relaxed text-muted-foreground">{monitor.data.settings.question}</p>}
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+              <span className="font-medium text-foreground">{runLabel(r, t)}</span>
+              {r.kind === "manual" && <span className="text-xs text-muted-foreground">{t.manual}</span>}
+              <RunButtons
+                monitorId={id}
+                run={r}
+                size="h-8"
+                onChanged={(_run, changed) => {
+                  setRunChanged(Boolean(changed))
+                  onMonitorRan(id)
+                  void run.reload()
+                }}
+              />
+            </p>
+            {runChanged && (
+              <p role="status" className="text-sm text-body">
+                {t.runChanged}
+              </p>
+            )}
+            <Deliveries deliveries={r.deliveries} />
           </div>
-          {run.data.status === "ready" ? (
-            <ReportView report={run.data} />
-          ) : isRunning(run.data) ? (
+          {r.status === "ready" && r.report ? (
+            <ReportView report={r.report} />
+          ) : r.status === "ready" ? (
+            <p className={cn(cardStyles, "px-5 py-8 text-center text-sm text-muted-foreground")}>{t.nothingNew}</p>
+          ) : isRunning(r) ? (
             <div className="space-y-3">
               <p role="status" className={cn(cardStyles, "flex items-center justify-center gap-2 px-5 py-8 text-center text-sm text-muted-foreground")}>
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" />
-                {t.runGenerating}
+                {r.status === "queued" ? t.runStatus.queued(r.queue_position) : t.runGenerating}
               </p>
               {wait.stuck && <StuckNotice onRetry={() => void wait.retry()} />}
             </div>
           ) : (
-            <p className={cn(cardStyles, "px-5 py-8 text-center text-sm text-muted-foreground")}>{t.runFailed}</p>
+            <p className={cn(cardStyles, "px-5 py-8 text-center text-sm text-muted-foreground")}>{runReason(r, t) || t.runFailed}</p>
           )}
         </div>
       )}
@@ -697,19 +977,21 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
   )
 }
 
-/** What a link from Ask AI carries (lib/data/ask-intents.ts): the sentence, and the time (and channels) the monitor offer prefilled. */
-function settingsFromLink(params: URLSearchParams): { prefill: Partial<MonitorSettings>; fromAsk: boolean } {
+/** What a link from Ask AI carries (lib/data/ask-intents.ts): the sentence, the time it said, the channels, and the card it came from. */
+export function settingsFromLink(params: URLSearchParams): { prefill: Partial<MonitorSettings>; fromAsk: boolean; offerMessageId?: string } {
   const link = parseMonitorPrefill(params)
   if (!link) return { prefill: {}, fromAsk: false }
   const prefill: Partial<MonitorSettings> = { question: link.prompt.slice(0, MONITOR_LIMITS.question) }
   if (link.schedule) prefill.frequency = link.schedule
-  // Runs are on the hour: the minute is dropped.
-  if (link.hour !== undefined) prefill.hour = link.hour
+  if (link.hour !== undefined) {
+    prefill.hour = link.hour
+    prefill.minute = link.minute ?? 0
+  }
   if (link.weekdays?.length) prefill.weekdays = [...link.weekdays].sort((a, b) => a - b)
-  // An interval the backend does not run (5 hours) becomes the next one it does (6).
-  if (link.every) prefill.every_hours = EVERY_HOURS.find((h) => h >= (link.every as number)) ?? 12
+  // Only the intervals monitors run at come through (parseMonitorPrefill); nothing is changed here.
+  if (link.every) prefill.every_hours = link.every
   if (link.channels.length) prefill.channels = link.channels
-  return { prefill, fromAsk: Boolean(link.prompt) }
+  return { prefill, fromAsk: Boolean(link.prompt), ...(link.offerMessageId ? { offerMessageId: link.offerMessageId } : {}) }
 }
 
 function NewMonitor() {
@@ -718,6 +1000,7 @@ function NewMonitor() {
   const router = useRouter()
   const params = useSearchParams()
   const list = useReportMonitors()
+  const { conversations, updateConversation } = useChatStore()
   const { onMonitorCreated } = useMonitorCacheActions()
   const [link] = useState(() => settingsFromLink(new URLSearchParams(params.toString())))
   const [initial] = useState(() => newMonitorSettings(locale, link.prefill))
@@ -749,8 +1032,16 @@ function NewMonitor() {
             minIntervalHours={limits?.min_interval_hours}
             cancelHref="/monitors"
             onSubmit={async (settings) => {
-              const created = await createMonitor(settings)
+              const offerMessageId = link.offerMessageId
+              const created = await createMonitor(settings, { offerMessageId })
               onMonitorCreated(created)
+              // The card it came from shows this monitor now, as the backend will say when the chat is read again (rule 1).
+              if (offerMessageId) {
+                const snapshot = offerMonitorOf(created)
+                for (const c of conversations) {
+                  if (c.messages.some((msg) => msg.role === "ai" && msg.type === "monitor_offer" && msg.offerMessageId === offerMessageId)) updateConversation(c.id, (messages) => linkMonitorOffer(messages, offerMessageId, snapshot))
+                }
+              }
               router.push(`/monitors/${encodeURIComponent(created.id)}`)
             }}
           />

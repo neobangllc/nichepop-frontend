@@ -41,7 +41,7 @@
 | `text`，`role: user` | — | 用户的提问 |
 | `text`，其他 role | `status`、`error`、`credits_charged`、`credits_refunded`、`sources`、`steps`、`notices`（见下面"历史里的回答"，后端 #169） | AI 的回答（`content`），连同查询步骤、来源、扣点和结束状态 |
 | `report_offer` | `kind`、`subject`、`estimate_credits`、`kinds`；**只放在消息顶层** `report_id`（字符串，没生成过或报告已删时是空字符串 `""`） | 建议生成报告的卡片（排在它跟着的回答后面）。`report_id` 有值 = 从它生成过、那份报告还在，按钮收起；空 = 没生成过或那份报告已删，按钮可点 |
-| `monitor_offer` | `subject`、`prompt`、`schedule`、`hour`、`minute`、`weekdays`、`every`（见下面"报告和监控都由 AI 判断"） | 建议设成监控的卡片（排在它跟着的回答后面）；缺 `subject` 或 `prompt` 时不显示 |
+| `monitor_offer` | `subject`、`prompt`、`schedule`、`hour`、`minute`、`weekdays`、`every`（见下面"报告和监控都由 AI 判断"）；**只放在消息顶层** `monitor`（从这张卡片建的监控，2026-12-10 新增，见下面） | 建议设成监控的卡片（排在它跟着的回答后面）；缺 `subject` 或 `prompt` 时不显示 |
 | `report_request` | — | 不显示 |
 | `report` | `report_id`、`kind`、`subject`；**只放在消息顶层** `report`（读取时的报告状态，见下面"报告骨架"；不放进 `payload`） | 报告卡片：按 `report` 显示状态和按钮；状态和正文再用 `GET /reports/:report_id` 读 |
 | `report_followup` | `follow_ups`（没有时按换行拆 `content`） | 追问建议 |
@@ -175,9 +175,20 @@
 - `subject`：盯的对象，用来做"同一主题只建议一次"和卡片标题。必填。
 - `prompt`：一句话说明要盯什么，会原样带到新建监控页（那一页再调 `POST /reports/monitors/plan`）。必填。
 - `schedule`：`hourly`、`daily`、`weekly` 之一；用户没说时间时可以不给，前端按每天 09:00 预填。
-- `hour`（0–23）、`minute`（0–59）：按用户所在时区说的时间，不换算。监控只按整点运行，所以前端不带分钟：卡片、新建监控页和保存结果都按整点（"下午 3 点半"显示和保存为 15:00）；`weekdays`：只在 weekly 时给，0 是周日；`every`：只在 hourly 时给，每隔几小时。
+- `hour`（0–23）、`minute`（0–59）：按用户所在时区说的时间，不换算。**监控支持到分钟（2026-12-10 规则 3）**：卡片、新建监控页和保存结果都保留分钟（"下午 3 点半"就是 15:30）；`weekdays`：只在 weekly 时给，0 是周日；`every`：只在 hourly 时给，**只能是 1、2、3、4、6、8、12**（监控支持的间隔）。后端生成卡片时只给这些；前端收到别的值直接丢掉（卡片写"每隔几小时（下一步选）"），不再悄悄改成相近的值。
+- `message_id`（**只在 `monitor.offer` 事件里，2026-12-10 新增**）：这张卡片保存成的 `monitor_offer` 消息的 id，和 `report.offer` 的 `message_id` 一样。前端从卡片去建监控时用它当 `offer_message_id`。事件没带时卡片照常能去建监控，只是这次建的不和卡片关联（刷新后卡片仍显示"去设监控"）。
 
-前端怎么显示（`lib/data/chat.ts`、`components/chat/monitor-offer-card.tsx`）：卡片插在回答下面（同一个主题只插一张，事件重放不会重复）；只有卡片没有回答时，不显示那条空回答；收到的卡片数据不合格（缺 `subject` 或 `prompt`）又没有回答文字时，卡片和空回答都不显示。卡片上点「去设监控」跳到 `/monitors/new` 并预填（`lib/data/ask-intents.ts` 的 URL 约定），由用户在那一页确认创建；卡片本身不创建监控，不扣点。出卡片之后新建了盯同一主题的监控（对象名或网站和 `subject` 完全一样，`subject` 里用 `/`、`、` 分开的每一个都要有），卡片收起按钮，换成指向那个监控的链接；卡片出现之前就有的监控不算，所以用户换个时间再要一次仍然有按钮；但为了容忍浏览器和服务器的时钟差，比较时间时留了 5 分钟余量，刚建完监控 5 分钟内再要一次同主题，新卡片也会按"已经在监控"收起按钮。卡片出现的时间取已保存消息的 `created_at`。超出上面范围的字段（比如 `hour: 24`、非 weekly 时的 `weekdays`）前端丢掉、按默认值预填；weekly 没给 `weekdays` 时按周一预填，hourly 没给 `every` 时卡片写"每隔几小时（下一步选）"、由新建监控页用它自己的默认值。
+前端怎么显示（`lib/data/chat.ts`、`components/chat/monitor-offer-card.tsx`）：卡片插在回答下面（同一个主题只插一张，事件重放不会重复）；只有卡片没有回答时，不显示那条空回答；收到的卡片数据不合格（缺 `subject` 或 `prompt`）又没有回答文字时，卡片和空回答都不显示。卡片上点「去设监控」跳到 `/monitors/new` 并预填（`lib/data/ask-intents.ts` 的 URL 约定，带 `offer=<消息 id>`），由用户在那一页确认创建；卡片本身不创建监控，不扣点。超出上面范围的字段（比如 `hour: 24`、非 weekly 时的 `weekdays`、`every: 5`）前端丢掉、按默认值预填；weekly 没给 `weekdays` 时按周一预填，hourly 没给 `every` 时卡片写"每隔几小时（下一步选）"、由新建监控页用它自己的默认值。
+
+**卡片记住建出来的监控（2026-12-10 规则 1，新增）**：监控是独立的，卡片只是入口。前端不再按主题和时间猜（去掉了 `monitorFor`），只看后端：
+
+- 从卡片去建监控时，`POST /reports/monitors` 的请求体带 `offer_message_id`（这张卡片的 `monitor_offer` 消息 id）。后端把卡片和监控关联起来。
+- `GET …/conversations/:id/messages` 里 `type=monitor_offer` 的消息顶层给 `monitor`：
+  - 没建过：`null`（或不给）；
+  - 建过：`{ "id": "rcfg_…", "name": "Raycast", "schedule": { "frequency": "daily", "hour": 9, "minute": 30, "weekdays": [1], "every_hours": 6 }, "status": "active", "paused_reason": "user" }`（`schedule` 的字段和监控 `settings` 里的同名；`paused_reason` 只在 `status: "paused"` 时给）；
+  - 建过但已删：`{ "id": "rcfg_…", "deleted": true }`。
+- 卡片按它显示：建过的显示名称、频率、状态（正常 / 已暂停及原因）和「去监控页」；已删的显示"这个监控已删除"，按钮改成「重新设监控」，再建时带同一个 `offer_message_id`，**后端把卡片改关联到新监控**。
+- 页面打开期间：监控列表是刚从后端读到的（不是浏览器缓存）时，前端用列表里的这个监控（名称、频率、状态）代替快照；列表里没有它就显示已删。本次在卡片建完监控后，前端用 `POST` 返回的监控直接更新这张卡片，不等重新读对话。删对话不影响监控。
 
 飞书群里收到 `monitor.offer` 时，回一段文字说明可以去网页设成监控（带上新建监控页的链接），不要静默丢掉（后端做）。
 
@@ -373,20 +384,22 @@
 
 ## 3. 监控
 
-基于后端 PR #153 的 `/reports/monitors`，下面标出和它不同的地方。
+**2026-12-10 起按 owner 确认的 12 条规则（下面"规则 N"）**：状态只存一处、以后端为准；能做什么由后端给 `actions`，前端只按它显示按钮；每次到点发生的事（跑了、失败、停了、跳过）用户都看得到。前端读字段和错误码只在 `lib/api/report-monitors.ts`（`readMonitor`、`readRun`），改名只改那里。
 
 | 方法 | 地址 | 用途 | 状态 |
 |---|---|---|---|
-| POST | `/reports/monitors/plan` | 把一句话分析成要盯的内容 | **新增** |
-| GET | `/reports/monitors` | 列表和套餐限制 | PR #153，**要改** |
-| POST | `/reports/monitors` | 新建 | PR #153，**要改** |
-| GET | `/reports/monitors/:id` | 单个 | PR #153，**要改** |
-| PUT | `/reports/monitors/:id` | 修改 | PR #153，**要改** |
-| POST | `/reports/monitors/:id/pause`、`…/resume` | 暂停、恢复 | PR #153 |
-| DELETE | `/reports/monitors/:id` | 删除 | PR #153 |
-| POST | `/reports/monitors/:id/run` | 立即运行一次 | **新增** |
-| GET | `/reports?monitor_id=:id&limit=20&before=…` | 这个监控的运行历史 | **新增**（参数） |
-| GET | `/reports/:runId` | 某次运行的六节结果 | 已有 |
+| POST | `/reports/monitors/plan` | 把一句话分析成要盯的内容 | 已有 |
+| GET | `/reports/monitors` | 列表和套餐限制 | 已有，**要改**（3.2） |
+| POST | `/reports/monitors` | 新建；从问 AI 卡片来的带 `offer_message_id` | 已有，**要改**（3.2、1 节） |
+| GET | `/reports/monitors/:id` | 单个 | 已有，**要改**（3.2） |
+| PUT | `/reports/monitors/:id` | 修改（保存后清掉 `notices`） | 已有，**要改** |
+| POST | `/reports/monitors/:id/pause`、`…/resume` | 暂停、恢复；返回监控 | 已有，**要改**（resume 照常查个数和频率） |
+| DELETE | `/reports/monitors/:id` | 删除，连同历史运行一起删（规则 4） | 已有，**要改** |
+| POST | `/reports/monitors/:id/run` | 立即运行一次 | 已有，**要改**（3.5） |
+| POST | `/reports/monitors/:id/runs/:runId/stop` | 停止排队中、生成中的运行 | **新增**（3.5） |
+| POST | `/reports/monitors/:id/runs/:runId/retry` | 失败、已停止的运行原地重跑 | **新增**（3.5） |
+| GET | `/reports?monitor_id=:id&limit=20&before=…` | 这个监控的运行历史 | 已有，**要改**（3.4） |
+| GET | `/reports/:runId` | 某次运行：状态、推送结果、六节结果 | 已有，**要改**（3.4） |
 | PATCH | `/reports/:runId/items/:itemId` | 把一条帖子标成已处理 / 忽略，入参 `{ state }` | 已有 |
 
 ### 3.1 `POST /reports/monitors/plan`（新增）
@@ -425,86 +438,101 @@
     "keywords": ["找替代品", "求推荐"],
     "platforms": ["x", "reddit", "linkedin"],
     "locale": "zh",
-    "frequency": "daily", "hour": 9, "weekdays": [1], "every_hours": 6,
+    "frequency": "daily", "hour": 9, "minute": 30, "weekdays": [1], "every_hours": 6,
     "timezone": "Asia/Shanghai",
     "channels": ["email", "feishu"] },
-  "paused": false, "paused_reason": "",
-  "next_run_at": "2026-12-03T01:00:00Z", "last_run_at": "2026-12-02T01:00:00Z",
-  "last_run": { "id": "rpt_…", "monitor_id": "rcfg_…", "status": "ready", "created_at": "…",
-                "counts": { "leads": 2, "sentiment": 3, "competitors": 1, "launches": 0, "trends": 0, "actions": 2 },
-                "highlights": ["回复找 Pingward 替代品的帖子", "Pingward 入门版涨价，X 上有 20 多条不满"] },
+  "status": "active",
+  "actions": ["run_now", "pause", "edit", "delete"],
+  "credit_skip": { "count": 3, "since": "2026-12-08T01:30:00Z" },
+  "channel_issues": [ { "channel": "feishu", "code": "NOT_CONNECTED" } ],
+  "notices": [ { "code": "SCHEDULE_SLOWED", "from": { "frequency": "hourly", "every_hours": 1 }, "at": "2026-12-09T00:00:00Z" } ],
+  "next_run_at": "2026-12-11T01:30:00Z", "last_run_at": "2026-12-10T01:30:00Z",
+  "last_run": { …3.4 的一条运行，最近一次跑完的（ready 或 failed）… },
   "created_at": "…", "updated_at": "…" }
 ```
 
 `GET /reports/monitors` 返回 `{ "monitors": [ …上面的结构 ], "limits": { … } }`。
 
-**和 PR #153 不同的地方（要改）：**
-
-| 字段 | 前端的要求 | PR #153 现在 |
-|---|---|---|
-| `settings.targets` | 必填，至少 1 个，最多 6 个。每个是 `{ name, domain? }` | 没有。用的是必填的 `brand` 加 `competitors`（有 `question` 时竞品可以为 0） |
-| `settings.keywords` | 可以为空，最多 10 个 | 没有 `question` 时至少 1 个 |
-| `last_run` | 最近一次运行，含 `counts` 和 `highlights` | 叫 `last_report`，没有 `highlights` |
-| `settings.post_languages` | 前端不传 | 请给默认值 |
-
-**过渡期的兼容**：在后端支持 `targets` 之前，前端保存时会同时带上 `brand`（第一个对象）和 `competitors`（其余的对象），读取时如果没有 `targets` 就把 `brand` 和 `competitors` 合成对象列表。所以 PR #153 不改也能存，但"盯一个话题"时品牌名会是那个话题。`last_report` 前端也认。
+- **`status`**（规则 2）：只有 `active`（正常）和 `paused`（已暂停）。**`paused_reason`**（`paused` 时给）：`user`（用户自己停的）或 `over_plan`（超出套餐）。`paused` 时 **`next_run_at` 为 `null`**，前端不显示"下次运行"。旧字段 `paused`、`settings.paused` 前端只在没有 `status` 时兜底读；旧的 `paused_reason: "customer"` 按 `user` 显示，其他旧值（比如 `credits`）只显示"已暂停"。
+- **`actions`**（规则 2）：取值 `run_now`、`pause`、`resume`、`edit`、`delete`。**前端只按它显示按钮**（立即运行、暂停、恢复、修改、删除），不认识的值忽略；**没有这个字段时一个按钮都不显示**（旧数据由后端现算）。`over_plan` 暂停的监控给 `resume`，恢复时后端照常检查个数和频率（403 `MONITOR_LIMIT` / `TOO_FREQUENT`，前端提示并给升级）。
+- **`schedule`**（后端 2026-12-10 定）：监控对象另给一个 `{ frequency, hour?, minute, weekdays?, every_hours?, timezone }`，和问 AI 卡片 `monitor` 快照里的 `schedule` 同一结构。前端以 `settings` 为准，`settings` 缺的字段（比如老数据没有 `minute`）从它补。
+- **`settings.minute`**（规则 3）：0–59。`daily`、`weekly` 在 `hour:minute` 运行；`hourly` 从零点起每 `every_hours` 小时（1、2、3、4、6、8、12），前端存 `minute: 0`。**`timezone`** 是 IANA 时区，新建时前端填浏览器时区，用户可以改。
+- **`credit_skip`**（规则 8）：到点点数不够被跳过时给 `{ count, since }`：最近连续跳过的次数和第一次的时间；够了跑成功一次后为 `null`。前端在监控上写"点数不够，最近 N 次没有运行，点数够了会自动接着跑"，给「获取点数」链接。**不改监控状态，不暂停。**
+- **`channel_issues`**（规则 10、12）：选了但发不出去的渠道，`{ channel, code }`。`code`：`NOT_CONNECTED`（飞书没连上）、`UNSUBSCRIBED`（邮件已退订）、`NO_ADDRESS`（账号没有邮箱地址）；不认识的 code 写"现在发不出去"。前端在监控上提示"飞书没连上，结果不会推送到飞书""邮件已退订，结果不会发到邮箱"，链到连接与推送页（`/channels?tab=feishu` / `?tab=email`），渠道名划掉。
+- **`notices`**（规则 5，前端定的字段）：后端自己改了监控、需要告诉用户的事。目前只有 `{ code: "SCHEDULE_SLOWED", from, at }`：套餐到期或降级后，频率超过新套餐的被自动放慢到允许的最快频率；`from` 是放慢前的时间设置（字段同 `schedule`，含 `timezone`；前端只用来写频率），前端写"套餐变了，已自动放慢到套餐允许的最快频率：每 6 小时（原来是每小时）"。用户下次保存（`PUT`）这个监控后清掉。超出个数的暂停不进 `notices`，只靠 `status` + `paused_reason: "over_plan"`。
+- **`settings.channels`**：只发选了的，都选都发，没选的不发；飞书没连上、邮件退订、发送失败都**不改发**另一个渠道（规则 10）。老配置没有 `channels` 时按 `["email"]`（只发邮件）读和发；`[]` 是只在网页看。
+- `limits`：`{ plan, monitors, used, min_interval_hours, run_credits, balance }`。**`used` 只算 `active` 的监控**（用户暂停的、超出套餐暂停的都不占名额，规则 5）。`monitors` 为 `-1` 表示不限。
+- `targets` 后端已支持；保存时前端仍同时带 `brand`（第一个对象）和 `competitors`（其余），读取时没有 `targets` 才用它们拼。`last_report` 前端也认。
+- 被拒绝时的错误码：403 `MONITOR_LIMIT`、403 `TOO_FREQUENT`、402 `INSUFFICIENT_CREDITS`。
 
 ### 3.3 字段取值
 
-- `frequency`：`daily`（每天 `hour` 点）、`weekly`（`weekdays` 里的每一天的 `hour` 点，0 是周日）、`hourly`（每 `every_hours` 小时，取值 1、2、3、4、6、8、12）。只按整点运行。前端目前不用 `custom`。
+- `frequency`：`daily`（每天 `hour:minute`）、`weekly`（`weekdays` 里的每一天的 `hour:minute`，0 是周日）、`hourly`（每 `every_hours` 小时，只能是 1、2、3、4、6、8、12）。前端不用 `custom`。
 - `channels`：`email`、`feishu`，可以都选，也可以是 `[]`（只在网页看）。
 - `platforms`：`x`、`reddit`、`linkedin`、`hn`、`bluesky`、`producthunt`。
 - `locale`：结果用什么语言写，`zh` 或 `en`。
-- `paused_reason`：`customer`（用户暂停）或 `credits`（点数用完）。
-- `limits`：`{ plan, monitors, used, min_interval_hours, run_credits, balance }`。`monitors` 为 `-1` 表示不限。
-- 被拒绝时的错误码：403 `MONITOR_LIMIT`、403 `TOO_FREQUENT`、402 `INSUFFICIENT_CREDITS`。前端各有对应的提示。
 
-### 3.4 运行历史
+### 3.4 运行（历史列表的每一项，和 `GET /reports/:runId`）
 
-`GET /reports?monitor_id=:id` 返回这个监控的每次运行，新的在前：
+`GET /reports?monitor_id=:id` 返回这个监控的运行，新的在前。**每到一次运行时间都有一条**（规则 6），手动运行也有：
 
 ```json
 { "reports": [
-  { "id": "rpt_…", "monitor_id": "rcfg_…", "status": "ready", "created_at": "…",
+  { "id": "rpt_…", "monitor_id": "rcfg_…", "kind": "scheduled", "status": "ready", "created_at": "…",
     "counts": { "leads": 2, "sentiment": 0, "competitors": 1, "launches": 0, "trends": 0, "actions": 1 },
-    "highlights": ["回复找 Pingward 替代品的帖子"] }
+    "highlights": ["回复找 Pingward 替代品的帖子"],
+    "actions": [],
+    "deliveries": [ { "channel": "feishu", "status": "sent" }, { "channel": "email", "status": "not_sent", "reason": "UNSUBSCRIBED" } ] },
+  { "id": "rpt_…", "monitor_id": "rcfg_…", "kind": "scheduled", "status": "skipped", "skip_reason": "NO_CREDITS",
+    "skipped_count": 3, "skipped_from": "…", "skipped_to": "…", "created_at": "…", "actions": [], "deliveries": [] },
+  { "id": "rpt_…", "monitor_id": "rcfg_…", "kind": "manual", "status": "queued", "queue_position": 2, "created_at": "…", "actions": ["stop"], "deliveries": [] }
 ] }
 ```
 
-- `status`：`generating`（正在跑，各项还没有）、`ready` 或 `failed`。前端把 `generating` 显示成"运行中"，只有 `failed` 显示失败。
-- **没有新内容的运行也要有一条记录**，各项 `counts` 为 0。前端显示成"没有新情况"，连续几次会合并成一行。
-- `highlights`（新增）：这次运行最重要的发现，一行一条，最多取前 3 条。没有这个字段时前端只显示各节的条数。
-- 点开某次运行，前端用 `GET /reports/:runId` 读六节内容（舆情、竞品、市面新品、热点、值得回复、今日建议），结构是后端现有的定时报告结构，不用改。
+- **`status`**（存在运行自己的记录上，不再从任务队列推）：`queued`（排队中，带 `queue_position`，1 表示下一个开始）、`generating`（运行中）、`ready`、`failed`、`canceled`（已停止）、`skipped`（到点没有运行）。旧的 `no_credits`、`over_limit` 前端按 `skipped`（`NO_CREDITS`、`OVER_PLAN`）显示。
+- **`failure_code`**（`failed` 时）：`TIMEOUT`（超过约 10 分钟）、`QUEUE_TIMEOUT`、`INTERRUPTED`（服务重启后恢复成失败）、`PROVIDER_ERROR`、`MODEL_UNAVAILABLE`、`INSUFFICIENT_CREDITS`（轮到它时点数不够）。前端按它写原因，后面跟"没有扣点"；没有或不认识的码写"这次运行没有完成，没有扣点"。
+- **`skip_reason`**（`skipped` 时）：`NO_CREDITS`（点数不够）、`PREVIOUS_RUNNING`（上一次还没跑完）、`OVER_PLAN`（超出套餐）。**连续跳过合成一条**时带 `skipped_count`、`skipped_from`、`skipped_to`，前端写"跳过 · 连续 N 次"和时间段。
+- **`actions`**（规则 7）：`stop`（`queued`、`generating`）、`retry`（`failed`、`canceled`）。前端只按它显示「停止」「重新运行」，没有就不显示。
+- **`deliveries`**（规则 11）：每个选了的渠道一项 `{ channel, status, reason? }`，**只在 `ready` 的运行上有值，其他状态是 `[]`**。`status`：`sent`（已推送）、`failed`（推送失败，`reason: SEND_FAILED`）、`not_sent`（没推送）、`pending`（还在推送队列里）。`not_sent` 的 `reason`：`NO_NEWS`（没有新内容）、`NOT_CONNECTED`、`UNSUBSCRIBED`、`NO_ADDRESS`（账号没邮箱）、`DEMO`（示例数据）、`PUSH_OFF`（推送功能关着）。前端把认识的原因写在括号里，不认识的只写"没有推送到…"；全部是 `not_sent(NO_NEWS)` 时只写"没有新内容，没有推送"。有 `pending` 的运行前端每 10 秒接着读，直到推送有结果。**暂停中的监控点立即运行，结果也推送。**
+- **`kind`**：`scheduled`（到点）或 `manual`（立即运行），不再是 `daily`；前端在手动的旁边写"手动运行"。**监控运行一定有 `monitor_id`**，前端按它认这是不是这个监控的运行（没有 `monitor_id` 的行只当旧的 `kind: "daily"` 运行认，其他的过滤掉）。
+- `highlights`：这次运行最重要的发现，一行一条，前端取前 3 条。
+- `last_run` 是**最近一次跑完的运行**（`ready` 或 `failed`），跑的过程中它还是上一次的。
+- 没有新内容的 `ready` 运行（`counts` 全 0）前端显示"没有新情况"，连续几条合成一行。
+- `GET /reports/:runId` 对监控运行返回上面同样的字段，`ready` 时另带六节结果（`content`、`counts`，后端现有的定时报告结构）。监控已删时返回 404，前端显示"找不到这次运行"；之前推送里的链接打开也是这样（规则 4）。
 
-### 3.5 `POST /reports/monitors/:id/run`（后端 #157，PR #164 已合并）
+### 3.5 运行、停止、重跑
 
-立即运行一次，不等到点。用户建完监控想马上看到它能找到什么。暂停的监控也可以手动运行。
-
-后端的返回：
+**`POST /reports/monitors/:id/run`**（立即运行）：
 
 | 状态码 | 意思 |
 |---|---|
-| 202 | 开始了一次新运行。返回这次运行（3.4 里的一行），`status: "generating"`，扣 5 点 |
-| 200 | 这个监控已经有一次在排队或在跑，返回的就是那一次，不重复扣点 |
-| 402 `INSUFFICIENT_CREDITS` | 点数不够，什么都没开始。前端提示点数不够，给升级链接 |
-| 403 `MONITOR_LIMIT` | 没有套餐（也不在试用），监控不运行。前端提示升级 |
+| 202 | 开始了一次新运行，返回这次运行（`queued`，带 `queue_position`）。**开始前查点数，跑完才扣 5 点**（规则 8），停止、失败、跳过都不扣 |
+| 200 | 这个监控已经有一次在排队或在跑，返回的就是那一次 |
+| 402 `INSUFFICIENT_CREDITS` | 点数不够，什么都没开始。`data` 带 `need` 和 `balance`，前端写"点数不够：运行一次要 5 点，现在剩 3 点。跑完才扣点。"（没带时写"剩余点数不够运行一次"）。重跑的 402 同样 |
+| 403 `MONITOR_LIMIT` | 没有套餐（也不在试用） |
 | 404 | 不是这个用户的监控 |
 
-一次运行一般一两分钟。前端这样做：
+**`POST /reports/monitors/:id/runs/:runId/stop`**：`queued`、`generating` → 200 返回这次运行（`canceled`，不扣点），重复调用照样 200；其他状态 409 `RUN_NOT_RUNNING`。
 
-1. 点「立即运行」后，把返回的这一行放在历史最上面，显示"运行中"（如果历史里已经有它，就不重复放）。
-2. 有运行中的那一行时，每 10 秒读一次 `GET /reports/:runId`，直到它变成 `ready` 或 `failed`；变了以后重新读一次历史和这个监控（拿新的 `last_run`）。离开页面就停；浏览器标签页在后台时跳过这一次。
+**`POST /reports/monitors/:id/runs/:runId/retry`**：`failed`、`canceled` → 202 返回这次运行（同一个 id，`queued` 或 `generating`）；其他状态 409 `RUN_NOT_RETRYABLE`；点数不够 402 `INSUFFICIENT_CREDITS`。
+
+前端这样做：
+
+1. 点「立即运行」「停止」「重新运行」后，先按接口返回的这一条显示（放在历史最上面或替换原来那条），然后重新读一次历史和监控，读到后以读到的为准。409 时提示"这次运行的状态刚刚变了"并重新读。
+2. 历史里有 `queued` 或 `generating` 的运行时，每 10 秒读一次 `GET /reports/:runId`，变成别的状态后重新读历史、监控和余额（`GET /usage`，跑完才扣点）。离开页面就停；浏览器标签页在后台时跳过这一次。读取失败时页面保持原样，下一个 10 秒再读；连续 5 次失败提示"暂时读不到最新进度，还在继续尝试"并给「立即重试」。
 3. 运行中时「立即运行」按钮不能点，显示"正在运行…"。
-4. 进入监控页面时，如果历史里已经有 `generating` 的运行，同样按第 2 步读。监控的 `last_run` 是**最近一次跑完的运行**，跑的过程中它还是上一次的结果（或 `null`），所以前端只看历史，不看 `last_run` 判断是否在跑；监控列表也因此不显示"运行中"，跑完后用户下次打开列表就是新的 `last_run`。
-5. 读取失败（断网一下、后端 500）时，页面保持原样（仍然显示"运行中"），下一个 10 秒再读；重新读历史或监控失败也一样，已经显示的内容不变，稍后再试。连续 5 次读取失败，在下方提示"暂时读不到最新进度，还在继续尝试"，并给一个「立即重试」按钮。
-6. 打开一次还在跑的运行（`/monitors/:id/runs/:runId`），页面显示"运行中，一般一两分钟出结果"，每 10 秒读一次，做好后直接显示报告；读取失败的处理同第 5 步。
+4. 打开一次还在跑的运行（`/monitors/:id/runs/:runId`），显示排队位置或"运行中，一般几分钟内出结果"，每 10 秒读一次，做好后直接显示结果；页面上同样有「停止」「重新运行」和推送结果。
 
-示例模式（不连后端）里，「立即运行」会先返回一条运行中的记录，15 秒后变成做好的报告；跑的过程中再点也是同一条。示例的 `last_run` 和后端一样，只取跑完的运行。
+示例模式（不连后端）里，「立即运行」先排队 4 秒、再运行到 15 秒后变成做好的结果；示例监控覆盖了各种状态（点数不够跳过 3 次、飞书没连上、邮件已退订、超出套餐暂停、频率被放慢、超时失败、已停止、上一次没跑完跳过、推送失败）。
 
-### 3.6 推送的规则（后端行为，不是接口）
+### 3.6 推送和运行的规则（后端行为，前端按这些写文案）
 
-- **没有新内容的运行不要推送。** 现在后端照样生成空报告并推到飞书和邮箱。
-- 每次运行按这个监控的 `channels` 推送，不看别的设置。
+- 只发用户选的渠道，都选都发；没连上、退订、发送失败都不改发（规则 10）。没有新内容不推，`deliveries` 标 `not_sent(NO_NEWS)`。
+- 到点点数不够：不暂停，记一条 `skipped(NO_CREDITS)`（连续的合成一条）；第一次跳过时按这个监控选的渠道推一次提醒；够了下一次照常跑（规则 8）。
+- 上一次没跑完时到点：记一条 `skipped(PREVIOUS_RUNNING)`。单次运行最长约 10 分钟，超时算失败不扣点；崩溃、重启后卡住的运行尽快恢复成 `failed(INTERRUPTED)`（规则 7）。
+- 监控运行和问 AI、报告共用同一套排队：全站同时 10 个、每个账号 4 个（规则 9），排队中给 `queue_position`。
+- 套餐到期或降级：按创建时间保留最早的 N 个正常监控，超出的改成 `paused(over_plan)`；频率超过套餐的自动放慢并给 `notices`（规则 5）。
+- 删除监控连同历史运行、运行结果、未发出的推送一起删；正在跑的先停、不扣点（规则 4）。前端的删除确认写"删除"名称"？历史记录也会一起删掉。正在进行的运行会停下，不扣点。"
 
 ---
 
@@ -538,7 +566,16 @@
 
 示例模式（`NEXT_PUBLIC_DEMO_MODE=true`）下由 App ID 决定飞书怎么回答，见 `lib/data/feishu-setup.ts`：含 `unpub` 没发布、`unsure` 看不出是否发布、`scope` 缺权限、`nochat` 没进群、`timeout` 连不上飞书、`many` 在 40 个群里；不以 `cli_` 开头或 Secret 少于 8 位算凭证错。「重新检查」会往下走一步。
 
-邮件发到登录邮箱，前端没有调用任何接口。
+**邮件（2026-12-10 规则 12）**：监控邮件发到登录邮箱。连接与推送页的「邮件」能看到退订状态并重新订阅（`/channels?tab=email` 直接打开这一栏，监控上的"邮件已退订"链到这里）：
+
+| 方法 | 地址 | 用途 | 状态 |
+|---|---|---|---|
+| GET | `/push/settings` | 前端只读 `email` 和 `subscribed.daily_report`（监控邮件的类别，后端 `CategoryDailyReport`）。`false` = 已退订；没有这个键按已订阅 | 已有，**要改**：`subscribed` 里要带上 `daily_report` |
+| PUT | `/push/settings` | 重新订阅：入参 `{ "subscribed": { "daily_report": true } }`，返回同 GET。后端按类别逐个改（现有行为），不影响其他类别；`daily_report` 要在后端的 `Categories` 里，否则会回 400 `unknown category` | 已有 |
+
+- 退订后后端在选了邮件的监控上给 `channel_issues: [{ channel: "email", code: "UNSUBSCRIBED" }]`，重新订阅后去掉。
+- 邮件底部「通知设置」链接改到前端的连接与推送页 `${WebURL}/channels?tab=email`（现在指向不存在的 `/settings`，后端改）。
+- 断开飞书的确认文案改为"选了飞书的监控在重新连接前不会推送到飞书，也不会改发邮件"（规则 10）。
 
 ---
 
@@ -635,11 +672,10 @@
 
 | 接口 | 原来的用途 |
 |---|---|
-| `GET/POST /monitors`、`GET/PATCH/DELETE /monitors/:id`、`…/feed`、`…/pause`、`…/resume`、X 帖子估算 | 旧的线索监控 |
+| `GET/POST /monitors`、`GET/PATCH/DELETE /monitors/:id`、`…/feed`、`…/pause`、`…/resume`、X 帖子估算 | 旧的线索监控（2026-12-10 起后端也停掉它的定时调度和推送，开关默认关，代码和表暂时不删） |
 | `GET/PUT /reports/config` | 报告设置（报告现在没有设置） |
 | `GET /reports/today` | 今日报告 |
 | `POST /reports/config/suggestions`、`GET …/:id` | 填域名生成报告配置（由 3.1 的一句话分析取代） |
-| `GET/PUT /push/settings` | 旧监控的通知设置 |
 | `GET /agent/platform/reports/:id` | 对话里读报告正文（2026-12-09 骨架起改读 `GET /reports/:id`，状态和正文一起拿） |
 
 仓库里还留着、但只被**已隐藏的趋势页**使用的接口（`/niches`、`/niche-trends/month`、`/niche-tracks`、`/watchlist`、`/digest-subscriptions`、`/digest-reports`）：不属于 MVP 主流程，趋势功能已经去掉，这些页面没有入口。
@@ -652,6 +688,7 @@
 
 | 顺序 | 事项 | 不做的后果 |
 |---|---|---|
+| 0 | 监控与推送按 12 条规则重整（3 节、1 节卡片、4 节邮件，2026-12-10）：监控 `status`/`actions`/`credit_skip`/`channel_issues`/`notices`/`minute`、运行的状态与 `deliveries`、停止和重跑接口、卡片关联 `offer_message_id` 与消息上的 `monitor`、`monitor.offer` 带 `message_id`、`/push/settings` 带 `daily_report` | 前端只按 `actions` 显示按钮：后端不给时监控和运行上没有按钮；运行状态、跳过和推送结果都看不到；卡片一直显示"去设监控" |
 | 0 | 报告骨架第一步（1 节"报告骨架"、2 节 `actions`/`failure_code`/`POST /reports/:id/stop`/已停止可重跑，删对话不动报告）：和前端同时上线 | 前端按 `actions` 显示按钮，后端不给时报告页和卡片上没有按钮；卡片拿不到 `report` 快照时先显示"正在读取报告"和「查看报告」（不锁输入框），读到 `GET /reports/:id` 后按它显示；读不到时显示"没能读取"和"重新读取" |
 | 0 | 报告骨架第二步（1 节"第二步"的 6 条，协调者已确认）：发问的 409 `BUSY` 只看回答；发起报告、重跑不再回 `BUSY`；同主题再发起交回正在生成的那份；`active_run` 只表示回答；事件流按运行分开、序号各自从 1 开始 | 前端已放开：报告生成时可以提问，后端还按第一步锁着会回 409 `BUSY`，用户在回答位置看到"这个对话还有回答在生成"，与事实不符 |
 | 1 | 合并 #154、#153、#155 | 报告列表和监控在真实环境下都没有接口 |
