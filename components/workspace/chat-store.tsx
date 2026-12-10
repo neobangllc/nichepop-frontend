@@ -7,7 +7,7 @@ import { useAccount } from "@/hooks/use-account"
 import { readSession } from "@/lib/auth"
 import { deleteConversation, getConversation, listConversations, listMessages, renameConversation as renameOnAccount, resumeRun, type StreamOptions } from "@/lib/api/agent"
 import type { AnyReport } from "@/lib/api/report-list"
-import { activeRunMessage, failRun, isRunMessage, runEventUpdate, fromStored, getSeedConversations, isReplyRunMessage, markReportsDeleted, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
+import { activeRunMessage, failRun, isRunMessage, runEventUpdate, fromStored, getSeedConversations, isReplyRunMessage, listedAt, markReportsDeleted, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
 import { changeListFirst, CHAT_LIST_ROOT, chatListKey, chatListQueryOptions, forgetChatLists, removeAfterServer, removeFromList, renameInList, summariesFromPage, withoutDeleted, writeChatListCache, type ChatSummary } from "@/lib/data/chat-list"
 import { cachedReportRows, liveReportsOf, type LiveReport } from "@/lib/data/ask-about-report"
 import { loadSavedConversation, sameAccountAs } from "@/lib/data/open-conversation"
@@ -198,7 +198,10 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
       if (deleted.current.has(id)) return
       setCustom((prev) => {
         const base = prev.find((c) => c.id === id) ?? seeds.find((c) => c.id === id) ?? { id, messages: [], updatedAt: Date.now() }
-        const next: Conversation = { ...base, demo: false, remote: false, messages: update(base.messages), updatedAt: Date.now() }
+        const messages = update(base.messages)
+        // A chat moves to the top only when the reader asks something new; what a reply or report
+        // brings while it is written leaves it where it is (two chats writing at once no longer swap places).
+        const next: Conversation = { ...base, demo: false, remote: false, messages, updatedAt: listedAt(base.messages, messages, base.updatedAt, Date.now()) }
         const list = [next, ...prev.filter((c) => c.id !== id)]
         persist(list)
         return list
