@@ -113,7 +113,13 @@ test("one publish: the App ID is saved before the events, and the version is pub
     assert.equal(publishing.length, 1);
     assert.equal(words.steps.indexOf(publishing[0]) + 1, s.publish);
     assert.ok(words.oncePublish);
+    // Not tried on a real Feishu yet: "usually once", with the way out when step 4 cannot be saved.
+    assert.match(words.check.words.texts["callbacks:manual"], /第 5 步|step 5/);
   }
+  assert.match(channelsZh.feishu.oncePublish, /通常只需要发布一次.*如果第 4 步保存不了，先发布一次，配好事件和回调后再发布一次/);
+  assert.match(channelsEn.feishu.oncePublish, /Usually.*If Feishu will not save step 4, publish a version first/);
+  assert.doesNotMatch(channelsZh.feishu.check.words.texts["callbacks:manual"], /加完再发布一个版本/);
+  assert.doesNotMatch(channelsEn.feishu.check.words.texts["callbacks:manual"], /Then publish a version again/);
 });
 
 test("the app's own console pages: only the confirmed addresses, with a real App ID", () => {
