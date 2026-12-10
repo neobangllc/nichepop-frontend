@@ -225,8 +225,8 @@ export function ReportView({ report, interactive = true }: { report: DailyReport
                   {action.detail && <p className="mt-1 text-sm leading-relaxed text-body">{action.detail}</p>}
                   {action.urls && action.urls.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-                      {action.urls.map((url) => (
-                        <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-0 items-center gap-1 font-medium text-primary hover:text-primary-hover">
+                      {action.urls.map((url, i) => (
+                        <a key={`${url}-${i}`} href={url} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-0 items-center gap-1 font-medium text-primary hover:text-primary-hover">
                           <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                           <span className="truncate">{hostOf(url)}</span>
                         </a>

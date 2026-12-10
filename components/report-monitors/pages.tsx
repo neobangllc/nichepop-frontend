@@ -89,8 +89,8 @@ function Findings({ run, max = 3 }: { run: MonitorRun; max?: number }) {
     <div className="space-y-2.5">
       {highlights.length > 0 && (
         <ul className="space-y-1.5">
-          {highlights.map((line) => (
-            <li key={line} className="flex gap-2.5 text-sm leading-relaxed text-foreground">
+          {highlights.map((line, index) => (
+            <li key={`${line}-${index}`} className="flex gap-2.5 text-sm leading-relaxed text-foreground">
               <span aria-hidden className="mt-[0.6em] h-1.5 w-1.5 shrink-0 rounded-full bg-sky" />
               <span className="min-w-0">{line}</span>
             </li>
@@ -232,10 +232,10 @@ function MonitorCard({ monitor }: { monitor: ReportMonitor }) {
         {s.channels.length === 0 ? (
           <span className="rounded-full border border-border px-2 py-0.5 text-[11px] text-body">{t.channelsNone}</span>
         ) : (
-          s.channels.map((channel) => {
+          s.channels.map((channel, index) => {
             const Icon = CHANNEL_ICONS[channel]
             return (
-              <span key={channel} className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] text-body">
+              <span key={`${channel}-${index}`} className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] text-body">
                 <Icon className="h-3 w-3" />
                 {t.channelNames[channel]}
               </span>
@@ -376,8 +376,8 @@ function PlanFacts({ settings }: { settings: MonitorSettings }) {
         <div className="flex items-baseline gap-3 sm:col-span-2">
           <dt className="w-12 shrink-0 text-xs text-muted-foreground">{t.plan.targets}</dt>
           <dd className="flex min-w-0 flex-wrap gap-1.5">
-            {settings.targets.map((target) => (
-              <span key={target.name} className={pill}>
+            {settings.targets.map((target, index) => (
+              <span key={`${target.name}-${index}`} className={pill}>
                 <span className="font-medium">{target.name}</span>
                 {target.domain && <span className="text-muted-foreground">{target.domain}</span>}
               </span>
@@ -391,8 +391,8 @@ function PlanFacts({ settings }: { settings: MonitorSettings }) {
           <div key={label} className="flex items-baseline gap-3">
             <dt className="w-12 shrink-0 text-xs text-muted-foreground">{label}</dt>
             <dd className="flex min-w-0 flex-wrap gap-1.5">
-              {values.map((value) => (
-                <span key={value} className={pill}>
+              {values.map((value, index) => (
+                <span key={`${value}-${index}`} className={pill}>
                   {value}
                 </span>
               ))}
@@ -600,10 +600,10 @@ export function MonitorPage({ id }: { id: string }) {
               {m.settings.channels.length === 0 ? (
                 <span>{t.channelsNone}</span>
               ) : (
-                m.settings.channels.map((channel) => {
+                m.settings.channels.map((channel, index) => {
                   const Icon = CHANNEL_ICONS[channel]
                   return (
-                    <span key={channel} className="inline-flex items-center gap-1">
+                    <span key={`${channel}-${index}`} className="inline-flex items-center gap-1">
                       <Icon className="h-3.5 w-3.5" />
                       {t.channelNames[channel]}
                     </span>

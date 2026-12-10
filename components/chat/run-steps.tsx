@@ -69,13 +69,13 @@ export function StepList({ steps, flat = false }: { steps: RunStep[]; flat?: boo
   const calls = new Map<string, number>()
   return (
     <ol className="space-y-2.5">
-      {steps.map((step) => {
+      {steps.map((step, index) => {
         const label = toolName(step.tool)
         const n = (calls.get(label) ?? 0) + 1
         calls.set(label, n)
         const status = step.status === "error" ? t.ask.stepFailed : step.status === "skipped" ? t.ask.stepSkipped : step.status === "stopped" ? t.ask.stepStopped : ""
         return (
-          <li key={step.id} className="flex items-start gap-3 text-sm">
+          <li key={`${step.id}-${index}`} className="flex items-start gap-3 text-sm">
             <StepIcon status={step.status} />
             <span className="min-w-0 flex-1">
               <span className="block text-body">{label}</span>
@@ -182,8 +182,8 @@ export function RunNotices({ codes, cap }: { codes: string[]; cap: number | null
   if (shown.length === 0) return null
   return (
     <ul className="space-y-1.5">
-      {shown.map(([code, line]) => (
-        <li key={code} className="flex gap-2 rounded-lg bg-warning-soft px-3 py-2 text-xs leading-relaxed text-foreground">
+      {shown.map(([code, line], index) => (
+        <li key={`${code}-${index}`} className="flex gap-2 rounded-lg bg-warning-soft px-3 py-2 text-xs leading-relaxed text-foreground">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
           {line}
         </li>

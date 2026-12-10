@@ -53,8 +53,8 @@ function Brief({ brief }: { brief: RadarBrief }) {
           <p className="text-sm font-semibold text-radar-text">{brief.workingTitle}</p>
           <div className="mt-2 flex flex-wrap gap-1.5">
             {brief.targetKeyword && <span className="rounded-md bg-radar-primary-soft px-2 py-0.5 text-xs font-medium text-radar-primary">{brief.targetKeyword}</span>}
-            {brief.secondaryKeywords.map((keyword) => (
-              <span key={keyword} className="rounded-md border border-radar-border bg-radar-surface px-2 py-0.5 text-xs text-radar-text-2">
+            {brief.secondaryKeywords.map((keyword, index) => (
+              <span key={`${keyword}-${index}`} className="rounded-md border border-radar-border bg-radar-surface px-2 py-0.5 text-xs text-radar-text-2">
                 {keyword}
               </span>
             ))}
@@ -67,7 +67,7 @@ function Brief({ brief }: { brief: RadarBrief }) {
       </div>
       <ol className="mt-4 space-y-2 border-t border-radar-border pt-4">
         {brief.outline.map((item, index) => (
-          <li key={item} className="flex gap-3 text-sm text-radar-text-2">
+          <li key={`${item}-${index}`} className="flex gap-3 text-sm text-radar-text-2">
             <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-radar-surface text-[11px] font-medium tabular-nums text-radar-text-3 ring-1 ring-radar-border">
               {index + 1}
             </span>
@@ -152,11 +152,11 @@ export function ActionList({ actions, locked, onUpgrade, readOnly = false }: Act
                 <div>
                   <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-radar-text-3">{t.whyNow}</p>
                   <ul className="divide-y divide-radar-border rounded-lg border border-radar-border">
-                    {action.signals.map((signal) => {
+                    {action.signals.map((signal, index) => {
                       const Icon = SIGNAL_ICONS[signal.source]
                       const label = t.sources[signal.source]
                       return (
-                        <li key={signal.source} className="flex items-start gap-3 px-3 py-2.5 text-sm">
+                        <li key={`${signal.source}-${index}`} className="flex items-start gap-3 px-3 py-2.5 text-sm">
                           <Icon className="mt-0.5 h-4 w-4 shrink-0 text-radar-text-4" />
                           <div className="min-w-0 sm:flex sm:gap-3">
                             <span className="block text-xs leading-5 text-radar-text-3 sm:w-28 sm:shrink-0 sm:text-sm">{label}</span>
