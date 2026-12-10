@@ -725,3 +725,13 @@ export function markReportsDeleted(messages: ChatMessage[], reports: readonly { 
     return m
   })
 }
+
+/**
+ * Where a chat sits in the "Recent" list after an update: at `now` when the update added a question
+ * of the reader's (a new chat, or a new question in it), otherwise where it was (`at`). Replies and
+ * reports being written, offers and cards update the messages many times a second and never move it.
+ */
+export function listedAt(before: ChatMessage[], after: ChatMessage[], at: number, now: number): number {
+  const asked = (list: ChatMessage[]) => list.filter((m) => m.role === 'user').length
+  return asked(after) > asked(before) ? now : at
+}
