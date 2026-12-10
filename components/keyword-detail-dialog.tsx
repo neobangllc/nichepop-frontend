@@ -449,7 +449,7 @@ export function KeywordDetailDialog({ keywordId, open, onOpenChange }: KeywordDe
                           if (isCompetitorDetail(competitor)) {
                             return (
                               <a
-                                key={competitor.domain}
+                                key={`${competitor.domain}-${index}`}
                                 href={competitor.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
@@ -475,7 +475,7 @@ export function KeywordDetailDialog({ keywordId, open, onOpenChange }: KeywordDe
                             );
                           } else {
                             return (
-                              <div key={competitor.domain} className="flex items-center justify-between p-3 bg-muted/30 rounded-lg border border-border/30">
+                              <div key={`${competitor.domain}-${index}`} className="flex items-center justify-between p-3 bg-muted/30 rounded-lg border border-border/30">
                                 <div className="flex items-center gap-3 min-w-0 flex-1">
                                   <div className="flex items-center justify-center w-6 h-6 rounded-full bg-success-soft text-success font-bold text-xs flex-shrink-0">
                                     {index + 1}

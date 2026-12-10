@@ -59,7 +59,7 @@ function doubled<T>(value: T): T {
 const renamed = (item: unknown) => (item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string" ? { ...item, id: `${(item as { id: string }).id}-again` } : item);
 
 const render = (report: RadarReport, locale: "zh" | "en") =>
-  renderToStaticMarkup(React.createElement(LocaleProvider, { locale, children: React.createElement(ReportView, { report }) }));
+  renderToStaticMarkup(React.createElement(LocaleProvider, { locale } as React.ComponentProps<typeof LocaleProvider>, React.createElement(ReportView, { report })));
 
 test("the key check itself catches two children with one key", () => {
   clashes.length = 0;
@@ -98,10 +98,26 @@ test("the owner's case: a product report whose action has several signals from t
 test("a run's notices repeat codes without a key clash; its steps (saved by an older backend, ids may repeat) are keyed by place too", () => {
   const { RunNotices } = require("../components/chat/run-steps") as typeof import("../components/chat/run-steps");
   clashes.length = 0;
-  const html = renderToStaticMarkup(React.createElement(LocaleProvider, { locale: "zh", children: React.createElement(RunNotices, { codes: ["CREDIT_CAP", "CREDIT_CAP"], cap: 20 }) }));
+  const html = renderToStaticMarkup(React.createElement(LocaleProvider, { locale: "zh" } as React.ComponentProps<typeof LocaleProvider>, React.createElement(RunNotices, { codes: ["CREDIT_CAP", "CREDIT_CAP"], cap: 20 })));
   assert.deepEqual(clashes, []);
   assert.ok(html.length > 0);
   // The step list needs the signed-in account (prices): its key is checked in the source.
   const source = require("node:fs").readFileSync(path.join(process.cwd(), "components/chat/run-steps.tsx"), "utf8") as string;
   assert.match(source, /<li key=\{`\$\{step\.id\}-\$\{index\}`\}/);
+});
+
+test("two actions of a report with the same id (written by the model) render without a key clash, each with its own place", () => {
+  const product = getReports("zh").find((r) => r.kind === "product")!;
+  const twice = JSON.parse(JSON.stringify(product)) as RadarReport & { actions?: { id: string; title: string }[] };
+  assert.ok(twice.actions && twice.actions.length > 0);
+  twice.actions = [twice.actions[0], { ...twice.actions[0], title: "另一条同 id 的行动" }];
+  clashes.length = 0;
+  const html = render(twice, "zh");
+  assert.deepEqual(clashes, []);
+  assert.ok(html.includes("另一条同 id 的行动"));
+  // Opened, closed and marked by its own place and id, not the id alone.
+  const source = require("node:fs").readFileSync(path.join(process.cwd(), "components/radar/action-list.tsx"), "utf8") as string;
+  assert.match(source, /const own = actionKey\(action, index\)\s*const status = statuses\[own\] \?\? "open"/);
+  assert.match(source, /<AccordionPrimitive\.Item key=\{own\} value=\{own\}>/);
+  assert.doesNotMatch(source, /=\{action\.id\}|statuses\[action\.id\]|setStatus\(action\.id/);
 });
