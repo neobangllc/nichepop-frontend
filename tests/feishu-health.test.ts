@@ -193,7 +193,7 @@ test("a monitor that sends to Feishu says Feishu is not connected when the last 
   assert.equal(feishuDownFor({ settings: { channels: ["email"] }, channel_issues: [] }, broken), false);
   // The monitor already says Feishu cannot deliver: not twice.
   assert.equal(feishuDownFor({ settings: { channels: ["feishu"] }, channel_issues: [{ channel: "feishu" }] }, broken), false);
-  assert.match(reportMonitorsZh.issue.FEISHU_PROBLEM, /飞书没连上/);
+  assert.match(reportMonitorsZh.issue.FEISHU_PROBLEM, /飞书未连接/);
   // Shown as the channel's own tag (owner, 2026-12-10: tags say the state, the sentence is on hover): 「飞书 · 未连接」.
   assert.equal(`${reportMonitorsZh.channelNames.feishu} · ${reportMonitorsZh.issueState.NOT_CONNECTED}`, "飞书 · 未连接");
   assert.equal((reportMonitorsZh.issue as Record<string, unknown>).fixFEISHU_PROBLEM, undefined);

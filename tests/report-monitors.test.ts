@@ -338,7 +338,7 @@ test("the words the rules ask for, in both languages", () => {
   assert.ok(!reportMonitorsZh.creditSkip(3).includes("恢复"));
   assert.ok(reportMonitorsZh.removeConfirm("x").includes("历史记录也会一起删掉"));
   assert.ok(reportMonitorsEn.removeConfirm("x").includes("history is deleted"));
-  assert.equal(reportMonitorsZh.issue.NOT_CONNECTED("飞书"), "飞书没连上，结果不会推送到飞书。");
+  assert.equal(reportMonitorsZh.issue.NOT_CONNECTED("飞书"), "飞书未连接，结果不会推送到飞书。");
   assert.ok(reportMonitorsZh.issue.UNSUBSCRIBED("邮件").startsWith("邮件已退订"));
   for (const words of [reportMonitorsEn, reportMonitorsZh]) {
     for (const code of ["NO_CREDITS", "PREVIOUS_RUNNING", "OVER_PLAN"]) assert.ok(words.skip[code], code);
@@ -419,7 +419,20 @@ test("tags say the state only; the reason is a few words for hover and the run's
   assert.equal(reportMonitorsZh.status.paused, "已暂停");
   assert.deepEqual([reportMonitorsZh.push.state.sent, reportMonitorsZh.push.state.not_sent, reportMonitorsZh.push.state.failed], ["已推送", "未推送", "推送失败"]);
   assert.equal(reportMonitorsZh.issueState.NOT_CONNECTED, "未连接");
-  assert.equal(reportMonitorsZh.push.reasons.NOT_SENT, "没有推送");
+  assert.equal(reportMonitorsZh.push.reasons.NOT_SENT("飞书"), "飞书未推送");
+  // Plain written wording (owner, 2026-12-10).
+  assert.equal(reportMonitorsZh.push.noNews, "没有新内容，未推送");
+  assert.equal(reportMonitorsZh.push.reasons.NOT_CONNECTED("飞书"), "飞书未连接，未推送");
+  assert.equal(reportMonitorsZh.push.reasons.UNSUBSCRIBED("邮件"), "邮件已退订，未推送");
+  assert.equal(reportMonitorsZh.push.reasons.SEND_FAILED("飞书"), "飞书推送失败");
+  // A problem on our side is one sentence; what the reader can fix is named.
+  for (const code of ["TIMEOUT", "QUEUE_TIMEOUT", "INTERRUPTED", "PROVIDER_ERROR", "MODEL_UNAVAILABLE", "other"]) {
+    assert.equal(reportMonitorsZh.failure[code], "出错了，请稍后再试。", code);
+    assert.equal(reportMonitorsZh.failureShort[code], "出错了，请稍后再试", code);
+    assert.equal(reportMonitorsEn.failure[code], "Something went wrong. Please try again later.", code);
+  }
+  assert.notEqual(reportMonitorsZh.failureShort.INSUFFICIENT_CREDITS, "出错了，请稍后再试");
+  assert.ok(!reportMonitorsZh.failureShort.PROVIDER_ERROR.includes("扣点"));
   // The history line does not say the state twice.
   assert.ok(!reportMonitorsZh.canceledText.startsWith("已停止"));
   for (const words of [reportMonitorsZh, reportMonitorsEn]) {

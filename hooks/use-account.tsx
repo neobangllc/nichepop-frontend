@@ -7,6 +7,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { logout } from "@/lib/api"
+import { homeAfterSignOut } from "@/lib/sign-out"
 import { readSession, SESSION_EVENT, SESSION_KEY, writeSession, type AuthSession, type SessionUser } from "@/lib/auth"
 import { getUsage, planTier, type PlanId, type Usage } from "@/lib/account"
 import { browserStorage, readUsageCache, writeUsageCache } from "@/lib/data/workspace-cache"
@@ -103,6 +104,8 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     // Revokes the token on the API; this browser is signed out either way.
     if (current) await logout(current.token).catch(() => undefined)
     writeSession(null)
+    // Off the page the previous account was on: to the home page, replacing it in the history (lib/sign-out.ts).
+    if (typeof window !== "undefined") window.location.replace(homeAfterSignOut(document.cookie))
   }, [])
 
   // Another account's usage is never shown, even for a moment after switching.
