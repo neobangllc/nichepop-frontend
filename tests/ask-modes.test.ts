@@ -140,6 +140,7 @@ test("「生成报告」 is held on the card for an empty or long subject, or a 
 
   // The backend's plain 400 for a subject it cannot use is a refusal, not a start whose answer was lost.
   assert.deepEqual(reportStartError(new ApiError("a product report needs the product's domain", 400, 400, null)), { code: "INVALID" });
+  assert.deepEqual(reportStartError(new ApiError("bad", 400, 400, { code: "VALIDATION_ERROR" })), { code: "INVALID" });
   assert.deepEqual(reportStartError(new ApiError("no", 402, 402, { code: "INSUFFICIENT_CREDITS", need: 20, balance: 3 })), { code: "INSUFFICIENT_CREDITS", need: 20, balance: 3 });
   assert.deepEqual(reportStartError(new ApiError("busy", 409, 409, { code: "REPORT_SUBJECT_GENERATING" })), { code: "REPORT_SUBJECT_GENERATING" });
 });

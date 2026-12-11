@@ -38,6 +38,7 @@ export function runError(error: unknown): RunError {
  */
 export function reportStartError(error: unknown): RunError {
   const problem = runError(error)
-  if (problem.code === 'generic' && error instanceof ApiError && error.status === 400) return { code: 'INVALID' }
+  // Any 400 is the subject (as on the Reports page, lib/data/new-report.ts), but a question too long for the box.
+  if (error instanceof ApiError && error.status === 400 && problem.code !== 'TOO_LONG') return { code: 'INVALID' }
   return problem
 }
