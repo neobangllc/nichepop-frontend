@@ -10,7 +10,8 @@ import { useT } from "@/components/i18n/locale-provider"
 import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnostics"
 import { buttonStyles, inputStyles } from "@/components/radar/ui"
 import { ApiError, sendCode, verifyCode, type OAuthProvider } from "@/lib/api"
-import { clearReferralCode, readReferralCode, readSession, REFERRAL_EVENT, writeSession, type AuthSession } from "@/lib/auth"
+import { clearReferralCode, readReferralCode, readSession, REFERRAL_EVENT, type AuthSession } from "@/lib/auth"
+import { commitGuestAwareSignIn, readGuestToken } from "@/lib/data/guest-chat"
 import { resolveAuthMethods, type AuthMethodCapabilities } from "@/lib/auth-methods"
 import { appEnv } from "@/lib/env"
 import { getOAuthRedirectURL, resolveSignInDestination } from "@/lib/oauth-flow"
@@ -180,10 +181,11 @@ export function SignInForm({ returnTo, onSignedIn }: SignInFormProps) {
     setError("")
     setDiagnostics("")
     try {
-      const session = await verifyCode(sent.email, code.trim(), readReferralCode())
+      const guestToken = readGuestToken()
+      const session = await verifyCode(sent.email, code.trim(), readReferralCode(), guestToken)
       if (!current(generation, token)) return
       clearReferralCode()
-      writeSession(session)
+      commitGuestAwareSignIn(session, guestToken)
       onSignedIn?.(session)
     } catch (err) {
       if (current(generation, token)) {

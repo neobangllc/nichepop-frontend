@@ -230,9 +230,10 @@ export async function sendCode(email: string): Promise<SendCodeResult> {
   });
 }
 
-export async function verifyCode(email: string, code: string, referralCode?: string): Promise<VerifyResult> {
+export async function verifyCode(email: string, code: string, referralCode?: string, guestToken?: string): Promise<VerifyResult> {
   return apiRequest<VerifyResult>("/auth/verify-code", {
     method: "POST",
+    headers: guestToken ? { "Idempotency-Key": guestToken } : undefined,
     json: {
       email,
       code,
@@ -252,9 +253,10 @@ export async function getOAuthAuthorizeURL(provider: OAuthProvider, returnTo?: s
   return data.redirect_url;
 }
 
-export async function exchangeToken(code: string, referralCode?: string, oauthVerifier?: string): Promise<VerifyResult> {
+export async function exchangeToken(code: string, referralCode?: string, oauthVerifier?: string, guestToken?: string): Promise<VerifyResult> {
   return apiRequest<VerifyResult>("/auth/exchange-token", {
     method: "POST",
+    headers: guestToken ? { "Idempotency-Key": guestToken } : undefined,
     json: {
       code,
 		oauth_verifier: oauthVerifier?.trim() || undefined,

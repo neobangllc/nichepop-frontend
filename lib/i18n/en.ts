@@ -278,6 +278,23 @@ export const en = {
     upgradeFeature: 'Real-time trends',
   },
   ask: {
+    guest: {
+      inputInvalid: "This question is too long. Shorten it and try again.",
+      intro: "Try 3 free answers as a guest. This conversation is saved in this browser.",
+      exhausted: "You’ve used your 3 free answers.",
+      signIn: "Sign up or sign in",
+      failed: "We couldn’t get the full answer. Please try again.",
+      busy: "The previous question is still being answered. Try again in a moment.",
+      rateLimited: (seconds?: number) => seconds
+        ? `Too many requests. Try again in about ${seconds >= 3600 ? `${Math.ceil(seconds / 3600)} hr` : `${Math.ceil(seconds / 60)} min`}.`
+        : "Too many requests. Please try again later.",
+      expired: "Your guest trial has expired. You can still read the answers you received here.",
+      unavailable: "Guest Ask AI is temporarily unavailable. You can sign in to keep using Ask AI.",
+      replayUnavailable: "This answer counted toward your trial, but its text couldn’t be recovered. Your saved answers are still here.",
+      saving: "Saving your guest conversation to your new account…",
+      saveFailed: "We couldn’t save the conversation to your account. It’s still in this browser and you can retry.",
+      signedOut: "Sign in to your new account to finish saving this conversation.",
+    },
     metaTitle: 'Ask AI - Product and Market Reports',
     metaDescription: 'Chat with an analyst backed by search, keyword and X data. Generate product and market reports, and add them to monitors.',
     title: 'Ask AI',
@@ -878,6 +895,7 @@ export const en = {
     title: 'Sign in to NichePop',
     subtitle: 'Choose how you want to sign in',
     reasons: {
+      guest: "Sign up to save this guest conversation to your new account automatically. Already have an account? Sign in to keep using Ask AI.",
       save: 'Sign in to save your setup.',
       ask: 'Sign in to run this analysis. You get 100 points when you sign up.',
       monitor: 'Sign in to start this monitor.',
