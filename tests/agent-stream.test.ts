@@ -130,6 +130,7 @@ test("a reply streams its text, its lookups and their charges, and its sources",
     ev("source.added", { url: "https://example.com" }),
     ev("source.added", { url: "https://example.com" }),
     ev("run.notice", { code: "ROUND_LIMIT" }),
+    ev("message.completed", { content: "Demand is steady." }),
     ev("run.completed", { credits_charged: 2 }),
   ];
   for (const event of events) messages = applyRunEvent(messages, "m1", event);

@@ -96,8 +96,12 @@ export type ChatMessage =
   | { id: string; role: 'user'; text: string; requestedBy?: RequestedBy; mode?: Exclude<AskMode, 'ask'> }
   /** A user message taken from the starter prompts (seeded conversations). */
   | { id: string; role: 'user'; starter: ReportKind }
-  /** The analyst's reply, written as it streams in. `quickReplies`: the choices under a follow-up question (2026-12-11). */
-  | ({ id: string; role: 'ai'; type: 'text'; text: string; sources: string[]; quickReplies?: string[] } & RunState)
+  /**
+   * The analyst's reply, written as it streams in. `quickReplies`: the choices under a follow-up question
+   * (2026-12-11). `final`: message.completed came, so the text is what the backend saved; a run that
+   * completes without it saved no text (a round that only confirms, backend #232), and what streamed is dropped.
+   */
+  | ({ id: string; role: 'ai'; type: 'text'; text: string; sources: string[]; quickReplies?: string[]; final?: boolean } & RunState)
   /**
    * The analyst suggests a report and what it costs; `kind` is the one picked. It follows the reply when
    * the question was about a product or a market, or stands alone when the reader asked for the report.
@@ -183,9 +187,16 @@ const isKind = (value: unknown): value is ReportKind => value === 'keyword' || v
  */
 export function messagesFromServer(messages: Message[]): ChatMessage[] {
   const out: ChatMessage[] = []
+  // The offer each report was asked for from (`offer_message_id` of its request, 2026-12-11): its card shows where the offer was.
+  const offerOf = new Map<string, string>()
   for (const message of [...messages].sort((a, b) => a.sequence - b.sequence)) {
     const payload = payloadOf(message)
-    if (message.type === 'report_request') continue
+    if (message.type === 'report_request') {
+      const reportId = idOf(payload.report_id)
+      const offerId = idOf(payload.offer_message_id)
+      if (reportId && offerId) offerOf.set(reportId, offerId)
+      continue
+    }
     if (message.type === 'report_offer' && isKind(payload.kind)) {
       const offer = payload as unknown as ReportOffer
       const taken = idOf(message.report_id) ?? idOf(payload.report_id)
@@ -221,9 +232,30 @@ export function messagesFromServer(messages: Message[]): ChatMessage[] {
       const saved = savedReply(payload)
       const quick = readQuickReplies(message.quick_replies ?? payload.quick_replies)
       const quickReplies = quick.length ? { quickReplies: quick } : {}
-      if (saved) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, runId: message.run_id, ...saved, ...quickReplies })
-      else if (message.content || quick.length) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, sources: [], runId: message.run_id, ...done(), ...quickReplies })
+      // Its text is what the backend saved (`final`).
+      if (saved) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, runId: message.run_id, ...saved, ...quickReplies, final: true })
+      else if (message.content || quick.length) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, sources: [], runId: message.run_id, ...done(), ...quickReplies, final: true })
     }
+  }
+  return atOffers(out, offerOf)
+}
+
+/**
+ * Report cards (with their follow-ups) moved to just after the offer they were asked for from, as the
+ * page puts a card started from an offer (2026-12-11): taken, the offer shows nothing, and its report
+ * stands in its place, before and after a reload. A card whose offer is not here stays where it is.
+ */
+export function atOffers(messages: ChatMessage[], offerOf: Map<string, string>): ChatMessage[] {
+  if (offerOf.size === 0) return messages
+  let out = messages
+  for (const card of messages) {
+    if (card.role !== 'report' || !card.reportId) continue
+    const offerId = offerOf.get(card.reportId)
+    if (!offerId || !out.some((m) => m.role === 'ai' && m.type === 'offer' && m.offerMessageId === offerId)) continue
+    const moving = out.filter((m) => m.id === card.id || (m.role === 'ai' && m.type === 'followup' && m.reportId === card.reportId))
+    const rest = out.filter((m) => !moving.includes(m))
+    const at = rest.findIndex((m) => m.role === 'ai' && m.type === 'offer' && m.offerMessageId === offerId) + 1
+    out = [...rest.slice(0, at), ...moving, ...rest.slice(at)]
   }
   return out
 }
@@ -466,9 +498,13 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
       return { ...message, refunded: message.refunded + event.data.credits }
     case 'run.notice':
       return message.notices.includes(event.data.code) ? message : { ...message, notices: [...message.notices, event.data.code] }
-    case 'run.completed':
+    case 'run.completed': {
+      // A reply that ends without message.completed saved no text (a round that only confirms, backend
+      // #232): what streamed before is dropped, so the reply reads the same before and after a reload.
+      const unsaved = message.role === 'ai' && message.type === 'text' && !message.final && message.text !== '' ? { text: '' } : {}
       // A step the provider never reported as finished is finished with the run.
-      return { ...leftQueue(message), status: 'done', points: event.data.credits_charged ?? message.points, steps: message.steps.map((step) => (step.status === 'running' ? { ...step, status: 'done' } : step)) }
+      return { ...leftQueue(message), ...unsaved, status: 'done', points: event.data.credits_charged ?? message.points, steps: message.steps.map((step) => (step.status === 'running' ? { ...step, status: 'done' } : step)) }
+    }
     case 'run.failed':
     case 'run.canceled': {
       const code = event.data.code || (event.type === 'run.failed' ? 'PROVIDER_ERROR' : 'CANCELLED')
@@ -490,7 +526,7 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
         return { ...message, text: message.text + event.data.delta }
       case 'message.completed': {
         const quick = readQuickReplies(event.data.quick_replies)
-        return { ...message, text: event.data.content, ...(quick.length ? { quickReplies: quick } : {}) }
+        return { ...message, text: event.data.content, final: true, ...(quick.length ? { quickReplies: quick } : {}) }
       }
       case 'source.added':
         return message.sources.includes(event.data.url) ? message : { ...message, sources: [...message.sources, event.data.url] }

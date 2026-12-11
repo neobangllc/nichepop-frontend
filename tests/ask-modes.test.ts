@@ -188,3 +188,56 @@ test("demo, monitor mode: what to watch without how often is asked, with choices
   assert.ok(offer.targets?.length);
   assert.equal(daily.charged, 0);
 });
+
+test("a round that only confirms: text streamed without message.completed is dropped once the run completes (backend #232)", () => {
+  const ev = (type: RunEvent["type"], data: unknown, id: string) => ({ id, type, data }) as RunEvent;
+  let messages: ChatMessage[] = [{ id: "a", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  messages = applyRunEvent(messages, "a", ev("message.delta", { delta: "好的，这就给你出卡片" }, "1"));
+  messages = applyRunEvent(messages, "a", ev("report.offer", { kind: "product", subject: "notion.com", estimate_credits: [20, 20], kinds: ["product", "market"], message_id: "o" }, "2"));
+  messages = applyRunEvent(messages, "a", ev("run.completed", { message_id: "o", credits_charged: 0 }, "3"));
+  const reply = messages[0];
+  assert.ok(reply.role === "ai" && reply.type === "text");
+  assert.equal(reply.text, "");
+  assert.equal(reply.status, "done");
+  // An empty reply with a card under it is not shown: the card is the answer, as after a reload.
+  assert.equal(isEmptyReply(reply), true);
+
+  // A reply that was answered keeps the text the backend saved.
+  let answered: ChatMessage[] = [{ id: "b", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  answered = applyRunEvent(answered, "b", ev("message.delta", { delta: "Notion 个人免费" }, "1"));
+  answered = applyRunEvent(answered, "b", ev("message.completed", { content: "Notion 个人免费，Plus 每月 10 美元" }, "2"));
+  answered = applyRunEvent(answered, "b", ev("run.completed", { credits_charged: 1 }, "3"));
+  assert.ok(answered[0].role === "ai" && answered[0].type === "text");
+  assert.equal(answered[0].text, "Notion 个人免费，Plus 每月 10 美元");
+  // Stopped or failed: what was written stays, as before.
+  let stopped: ChatMessage[] = [{ id: "c", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  stopped = applyRunEvent(stopped, "c", ev("message.delta", { delta: "写了一半" }, "1"));
+  stopped = applyRunEvent(stopped, "c", ev("run.canceled", { code: "CANCELLED" }, "2"));
+  assert.ok(stopped[0].role === "ai" && stopped[0].type === "text");
+  assert.equal(stopped[0].text, "写了一半");
+});
+
+test("a monitor card whose plan came as empty lists (backend #232: the four fields are always there) watches its subject, at 09:00 without a time", () => {
+  const offer = readMonitorOffer({ subject: "Linear", prompt: "Linear 的新讨论", targets: [], keywords: [], platforms: [], channels: [] });
+  assert.ok(offer);
+  const settings = offerSettings(offer, "zh", "UTC");
+  assert.deepEqual(settings.targets, [{ name: "Linear" }]);
+  assert.deepEqual(settings.keywords, []);
+  assert.deepEqual(settings.platforms, ["x", "reddit", "linkedin"]);
+  assert.deepEqual([settings.frequency, settings.hour, settings.minute], ["daily", 9, 0]);
+  // No channel connected: every channel is offered, and the card drops those that cannot deliver once that is known.
+  assert.deepEqual(settings.channels, ["email", "feishu"]);
+});
+
+test("a report card stands where its offer was, after a reload too (its request's offer_message_id)", () => {
+  const out = messagesFromServer([
+    message({ id: "q1", sequence: 1, content: "notion.com", mode: "report" }),
+    message({ id: "o1", sequence: 2, role: "assistant", type: "report_offer", payload: { kind: "product", subject: "notion.com", estimate_credits: [20, 20], kinds: [] }, report_id: "r1" }),
+    message({ id: "q2", sequence: 3, content: "它的定价贵吗？", mode: "report" }),
+    message({ id: "a2", sequence: 4, role: "assistant", content: "Plus 每月 10 美元", payload: { status: "completed", credits_charged: 1 } }),
+    message({ id: "rq", sequence: 5, type: "report_request", content: "notion.so", payload: { kind: "product", subject: "notion.so", report_id: "r1", offer_message_id: "o1" } }),
+    message({ id: "rc", sequence: 6, role: "assistant", type: "report", content: "notion.so", payload: { kind: "product", subject: "notion.so", report_id: "r1" }, report: { id: "r1", status: "generating", actions: ["stop"] } }),
+    message({ id: "fu", sequence: 7, role: "assistant", type: "report_followup", content: "", payload: { report_id: "r1", follow_ups: ["竞品呢？"] } }),
+  ]);
+  assert.deepEqual(out.map((m) => m.id), ["q1", "o1", "rc", "fu", "q2", "a2"]);
+});

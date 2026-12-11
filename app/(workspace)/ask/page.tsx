@@ -90,11 +90,6 @@ function ChatWorkspace() {
   useEffect(() => {
     activeRef.current = activeId
   }, [activeId])
-  const [modeChat, setModeChat] = useState(activeId)
-  if (modeChat !== activeId) {
-    setModeChat(activeId)
-    if (!activeId) setMode("ask")
-  }
   const found = conversations.find((c) => c.id === activeId) ?? null
   // The conversation the link names that could not be read: `gone` when the backend says there is no
   // such conversation (404); otherwise the network or the service failed, and it is still there.
@@ -113,6 +108,17 @@ function ChatWorkspace() {
   // prevents acting on stale offers/buttons (which could duplicate charges) and prevents local mutations
   // from masking the incoming live conversation snapshot.
   const showingCached = Boolean(!liveActive && active)
+  // The box's mode (rule 6): a new chat starts on Ask AI; an open chat on the mode of its latest question,
+  // once its messages are here (so a reload keeps it). After that only the reader changes it.
+  const [modeFor, setModeFor] = useState<string | null>(null)
+  if (!activeId && modeFor !== null) {
+    setModeFor(null)
+    setMode("ask")
+  } else if (activeId && modeFor !== activeId && active?.id === activeId) {
+    setModeFor(activeId)
+    const latest = [...active.messages].reverse().find((m) => m.role === "user")
+    setMode(latest && "mode" in latest && latest.mode ? latest.mode : "ask")
+  }
   useEffect(() => {
     if (!activeId || DEMO_MODE || !ready || !isAuthenticated) return
     let stale = false
@@ -309,7 +315,10 @@ function ChatWorkspace() {
       updateConversation(conversationId, (messages) => {
         const marked = offerId ? messages.map((m) => (m.id === offerId && m.role === "ai" && m.type === "offer" ? { ...m, starting: true, draft: { kind, subject } } : m)) : messages
         const card: ChatMessage = { id: cardId, role: "report", kind, subject, ...(offerId ? { offerId } : {}), ...newRun() }
-        return from.cardId ? marked.map((m) => (m.id === cardId && m.role === "report" ? { ...card, offerId: m.offerId } : m)) : [...marked, card]
+        if (from.cardId) return marked.map((m) => (m.id === cardId && m.role === "report" ? { ...card, offerId: m.offerId } : m))
+        // Where the offer was: taken, it shows nothing, and the report stands in its place (as after a reload).
+        const at = offerId ? marked.findIndex((m) => m.id === offerId) : -1
+        return at < 0 ? [...marked, card] : [...marked.slice(0, at + 1), card, ...marked.slice(at + 1)]
       })
       // The saved offer it came from, so the backend links the report to it even when the card's subject was changed.
       const offerMessageId = from.offerMessageId ?? (offerId ? messagesOf(conversationId).find((m): m is OfferMessage => m.id === offerId && m.role === "ai" && m.type === "offer")?.offerMessageId : undefined)

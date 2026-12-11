@@ -85,6 +85,9 @@ test("leaving the page and coming back N times: still one stream, and the reply 
     run.push("message.delta", { delta: ` ${i}` });
     await tick();
   }
+  // The text as it streamed, not repeated; then the backend's saved text ends it (message.completed).
+  assert.equal(r.message().text, "Hello 0 1 2 3 4");
+  run.push("message.completed", { content: "Hello 0 1 2 3 4" });
   run.push("run.completed", { credits_charged: 1 });
   await done;
   assert.deepEqual([run.stats().starts, run.stats().maxOpen, run.stats().open], [1, 1, 0]);
@@ -331,6 +334,9 @@ test("a tab in the background: closeShown closes the readings that have shown an
   // Shown again: read from after the last event, the text not repeated.
   const again = followers.follow("c1", "m", shown.start, a.handlers);
   shown.push("message.delta", { delta: " world" });
+  await tick();
+  assert.equal(a.message().text, "Hello world");
+  shown.push("message.completed", { content: "Hello world" });
   shown.push("run.completed", {});
   await again;
   assert.equal(shown.stats().afters.at(-1), "2");

@@ -65,19 +65,23 @@
 - **发问带模式**：`POST …/conversations/:id/messages` 入参加 `mode`：`"ask" | "report" | "monitor"`，前端每次都带；不传按 `ask`。存在用户那条消息上，读对话时用户 `text` 消息**顶层**带 `mode`（前端也认 `payload.mode`；不认识的值按 `ask`）。
 - **追问选项** `quick_replies: string[]`：实时在 `message.completed` 的 `data` 里；存下的回答在 `payload.quick_replies`（前端也认消息顶层）。前端把它显示成回答下面的小按钮，点了等于**在那句提问的模式下**发送这段文字（不是输入框当前的模式）。只在最新一轮的回答下面显示，之后用户又问了别的就不再显示；回答在生成时不能点。空字符串、重复的前端丢掉，最多显示 8 个。只有选项没有文字的回答也照常显示。
 - **扣点**：沿用回答的 `credits_charged`（实时 `run.completed`、历史 `payload.credits_charged`）。确认轮为 0。
+- **只有卡片、没有文字的一轮（确认轮，后端 #232）**：不发 `message.completed`，也不存文字消息；`run.completed` 的 `message_id` 是卡片消息的 id，`units_consumed`、`credits_charged` 为 0。这一轮模型可能先流出一些 `message.delta`，后端不保存：**前端以 `message.completed` 为准**，一轮以 `run.completed` 结束却没收到过 `message.completed` 时，丢掉已经流出的文字（回答位置什么都不显示，只留卡片），刷新前后一致。停止、失败的一轮照旧保留写了一半的文字。所有有文字的回答都必须发 `message.completed`。
+- **追问的问题文字**放在回答内容的最后一段，`quick_replies` 显示在它下面。
 - **报告卡片**：点「生成报告」照旧调 `POST …/conversations/:id/reports`，`kind`、`subject` 是卡片上（可能改过的）值，另带可选 `offer_message_id`（这张 `report_offer` 消息的 id；实时卡片用 `report.offer` 事件的 `message_id`）。**后端优先按 `offer_message_id` 把报告和建议卡关联起来**（卡片的 `report_id` 按它算），没有时再按主题对。原因：用户改了对象后按主题对不上，刷新后卡片又会显示可点。校验和错误码沿用：402 `INSUFFICIENT_CREDITS`（带 `need`、`balance`）、400（对象不能用，可以不带 code，前端按"对象不对"显示）、409 `REPORT_SUBJECT_GENERATING`；同主题正在生成而交回那一份（202，同一个 `report_id`）的照旧合并到已有卡片。
 - **监控卡片预填**：`monitor.offer` 事件和 `monitor_offer` 消息的数据在原有 `subject`、`prompt`、`schedule`、`hour`、`minute`、`weekdays`、`every` 之外加：
   - `targets`: `[{ "name": "AI 笔记工具" }, { "name": "Notion AI", "domain": "notion.so" }]`，至少一个，最多 6 个（同 3.2）；
   - `keywords`: `string[]`，可以为空；
   - `platforms`: 3.3 的取值，句子里没说时给默认的；
   - `channels`: `["feishu", "email"]` 的子集，**只给已连上的渠道**。
-  没给 `targets` 时前端按 `[{ name: subject }]`；没给 `platforms` 时按 `x、reddit、linkedin`；没给或空的 `channels` 时前端按已连上的渠道。范围外的值前端丢掉。
+  四个字段**总是有**（后端 #232），可能是空数组。`targets` 为空时前端按 `[{ name: subject }]`；`platforms` 为空时按 `x、reddit、linkedin`；`channels` 为空时前端列出已连上的渠道（连接状态读到后去掉连不上的）。范围外的值前端丢掉。用户没说时间时 `schedule`、`hour`、`minute` 不给，前端按每天 9:00 预填。
 - **「建监控」不新增地址**：直接用现有 `POST /reports/monitors`（就是新建监控的逻辑），请求体和表单新建时一样（`name` 是卡片的 `subject`，`question` 是 `prompt`，时区是浏览器的），带 `offer_message_id`。后端按已有逻辑把卡片和监控关联，读对话时卡片的 `monitor` 快照照旧（见下面"卡片记住建出来的监控"）。错误沿用新建监控的：403 `MONITOR_LIMIT` / `TOO_FREQUENT`、402 `INSUFFICIENT_CREDITS`。
 - **「更多设置」**：进 `/monitors/new`，URL 带上卡片上的全部值（`lib/data/ask-intents.ts` 的约定加了 `name`、`targets`、`keyword`、`platforms`），表单直接打开在确认那一步，不再调一句话分析接口。
 
 前端怎么显示：
 
 - 输入框下面一排三个模式按钮，提示字跟着变："问点什么，如 Notion 的主要竞品有哪些？" / "想出哪个产品或赛道的报告？也可以直接提问，如 notion.com" / "想盯什么？如 每天看 Reddit 上关于 AI 笔记工具的讨论"。从首页等处带问题打开（`/ask?q=`）按问 AI 发。
+- 报告卡片出现在建议卡原来的位置（建议卡收起，报告卡片站在它的位置），刷新后也一样：前端读 `report_request` 消息 `payload` 里的 `offer_message_id` 和 `report_id`，把那张报告卡片（连同它的追问建议）放到那张建议卡后面。没有 `offer_message_id` 的旧报告按消息顺序。
+- 输入框的模式：打开已有对话时用这个对话最后一条用户消息的 `mode`（刷新后不变），新对话是问 AI；之后只随用户切换。
 - 报告卡片待确认：标题"生成报告"，"类型"两段切换（产品报告 / 赛道报告），"对象"输入框，"包含"一行说明，按钮「生成报告 · 20 点」（点数取 `GET /pricing` 的 `report_analysis`），旁边"约 5 分钟 · 失败不扣点"。对象为空或超过 200 字、已知余额（刚从后端读到的）不够时，不发请求，直接在卡片上提示。被拒时报告没建出来，卡片保持待确认并在下面写原因（点数不够时给「获取更多点数」），改了内容后提示消失。点了之后卡片收起，报告卡片（报告的窗口）出现在原位，按报告骨架走。
 - 监控卡片待确认：标题"新建监控"，盯什么、关键词（可增删的标签）、在哪看（平台多选）、多久一次（每天/每周/每隔几小时 + 时间或间隔，分钟按 5 分钟一档，AI 给的非整 5 分钟也保留）、推送到（邮件/飞书多选，没连上的不能选并写"飞书没连上 · 去连接"）；按钮「建监控」「更多设置」，旁边"每次运行 5 点"（取监控列表的 `limits.run_credits`）。建好后卡片换成已建的监控（名称、频率、正常/已暂停、去监控页）。
 

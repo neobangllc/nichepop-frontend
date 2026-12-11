@@ -151,10 +151,10 @@ function MonitorDraft({ offer, offerMessageId, deleted, readOnly, onCreated, onU
         <p className="mb-3 text-sm font-semibold text-foreground">{t.newTitle}</p>
         <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-3 text-sm">
           <Row label={t.targets} invalid={problem?.code === "plan"}>
-            <TagInput values={s.targets.map((target) => target.name)} max={MONITOR_LIMITS.targets} placeholder={t.targetsPlaceholder} normalize={(v) => v.trim().slice(0, MONITOR_LIMITS.target)} onChange={(names) => update({ targets: names.map((name) => s.targets.find((target) => target.name === name) ?? { name }) })} />
+            <TagInput disabled={readOnly} values={s.targets.map((target) => target.name)} max={MONITOR_LIMITS.targets} placeholder={t.targetsPlaceholder} normalize={(v) => v.trim().slice(0, MONITOR_LIMITS.target)} onChange={(names) => update({ targets: names.map((name) => s.targets.find((target) => target.name === name) ?? { name }) })} />
           </Row>
           <Row label={t.keywords}>
-            <TagInput values={s.keywords} max={MONITOR_LIMITS.keywords} placeholder={t.keywordsPlaceholder} normalize={(v) => v.trim().slice(0, MONITOR_LIMITS.keyword)} onChange={(keywords) => update({ keywords })} />
+            <TagInput disabled={readOnly} values={s.keywords} max={MONITOR_LIMITS.keywords} placeholder={t.keywordsPlaceholder} normalize={(v) => v.trim().slice(0, MONITOR_LIMITS.keyword)} onChange={(keywords) => update({ keywords })} />
           </Row>
           <Row label={t.platforms} invalid={problem?.code === "platforms"}>
             <ToggleGroup type="multiple" variant="outline" size="sm" value={s.platforms} disabled={readOnly} onValueChange={(platforms) => update({ platforms: REPORT_PLATFORMS.filter((p) => platforms.includes(p)) as ReportPlatform[] })} className="flex-wrap gap-1.5" aria-label={t.platforms}>
