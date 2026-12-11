@@ -337,7 +337,9 @@ function ChatWorkspace() {
     handledQuery.current = q
     // Kept in the box if the reader closes the sign-in dialog.
     setDraft(q)
-    if (guestMode) router.replace("/ask", { scroll: false })
+    // Consume the homepage question before starting the guest request so a quick
+    // reload cannot send it again with a new ID while a router transition is pending.
+    if (guestMode) window.history.replaceState(null, "", "/ask")
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (!guestMode || !guest.chat?.pending) ask(q, null, "ask")
     // Once per link: not again when the box's mode changes.
