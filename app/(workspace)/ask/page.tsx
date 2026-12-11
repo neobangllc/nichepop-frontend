@@ -3,12 +3,16 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Sparkles, Square, Trash2, type LucideIcon } from "lucide-react"
+import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Square, Trash2, type LucideIcon } from "lucide-react"
 import { Markdown } from "@/components/chat/markdown"
 import { MonitorOfferCard } from "@/components/chat/monitor-offer-card"
+import { ReportOfferCard } from "@/components/chat/report-offer-card"
+import { Button } from "@/components/ui/button"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { ASK_MODES, type AskMode } from "@/lib/data/ask-modes"
+import type { OfferKind } from "@/lib/data/report-offer"
 import { RunCard, RunNotices, RunSteps, RunWaiting, usePricing } from "@/components/chat/run-steps"
 import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnostics"
-import { sourceKey } from "@/lib/data/sources"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { usePoints } from "@/components/monitors/use-plan"
 import { NewMonitorLink } from "@/components/report-monitors/monitor-limit"
@@ -33,13 +37,13 @@ import { usePageShown } from "@/hooks/use-page-shown"
 import { failureCode } from "@/lib/api/report-list"
 import { askBlockedBy, currentRunId, offerOpen, type CardView } from "@/lib/data/report-card"
 import { shareReport, streamReport } from "@/lib/api/reports"
-import { heldPoints, runError } from "@/lib/data/run-error"
-import { offerMonitorView } from "@/lib/data/ask-intents"
+import { heldPoints, reportStartError, runError } from "@/lib/data/run-error"
+import { offerMonitorView, type OfferMonitor } from "@/lib/data/ask-intents"
 import { SCHEDULE_EXAMPLE, applyRunEvent, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import type { RunKind } from "@/lib/data/run-followers"
 import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
-import { OFFERED_KINDS, REPORT_PLANS, switchableKinds } from "@/lib/data/reports"
+import { OFFERED_KINDS } from "@/lib/data/reports"
 import { cn } from "@/lib/utils"
 import type { RadarReport, ReportKind } from "@/lib/types"
 
@@ -72,6 +76,8 @@ function ChatWorkspace() {
   const pricing = usePricing()
 
   const [draft, setDraft] = useState("")
+  // The box's mode (2026-12-11): it never switches by itself; a new chat starts on Ask AI.
+  const [mode, setMode] = useState<AskMode>("ask")
   const [composerError, setComposerError] = useState<RunError | null>(null)
   const [showPricing, setShowPricing] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -102,6 +108,17 @@ function ChatWorkspace() {
   // prevents acting on stale offers/buttons (which could duplicate charges) and prevents local mutations
   // from masking the incoming live conversation snapshot.
   const showingCached = Boolean(!liveActive && active)
+  // The box's mode (rule 6): a new chat starts on Ask AI; an open chat on the mode of its latest question,
+  // once its messages are here (so a reload keeps it). After that only the reader changes it.
+  const [modeFor, setModeFor] = useState<string | null>(null)
+  if (!activeId && modeFor !== null) {
+    setModeFor(null)
+    setMode("ask")
+  } else if (activeId && modeFor !== activeId && active?.id === activeId) {
+    setModeFor(activeId)
+    const latest = [...active.messages].reverse().find((m) => m.role === "user")
+    setMode(latest && "mode" in latest && latest.mode ? latest.mode : "ask")
+  }
   useEffect(() => {
     if (!activeId || DEMO_MODE || !ready || !isAuthenticated) return
     let stale = false
@@ -152,7 +169,7 @@ function ChatWorkspace() {
   /** Follows a run into the message it writes: once for the whole workspace (components/workspace/chat-store.tsx). */
   const follow = useCallback(
     (conversationId: string, messageId: string, start: (options: StreamOptions, after?: string) => Promise<void>, onDeleted?: (error: RunError) => void, kind?: RunKind) =>
-      followRun(conversationId, messageId, start, runError, onDeleted, kind),
+      followRun(conversationId, messageId, start, kind === "report" ? reportStartError : runError, onDeleted, kind),
     [followRun],
   )
 
@@ -235,7 +252,7 @@ function ChatWorkspace() {
    * report or a monitor under the answer, or (asked for outright) only suggest (backend #46).
    */
   const send = useCallback(
-    async (text: string, conversationId: string | null) => {
+    async (text: string, conversationId: string | null, asked: AskMode) => {
       const value = text.trim()
       if (!value || starting.current) return
       starting.current = true
@@ -250,7 +267,7 @@ function ChatWorkspace() {
         starting.current = false
         return
       }
-      const question: ChatMessage = { id: newMessageId(), role: "user", text: value }
+      const question: ChatMessage = { id: newMessageId(), role: "user", text: value, ...(asked !== "ask" ? { mode: asked } : {}) }
       const replyId = newMessageId()
       updateConversation(id, (messages) => [...messages, question, { id: replyId, role: "ai", type: "text", text: "", sources: [], ...newRun() }])
       starting.current = false
@@ -267,12 +284,13 @@ function ChatWorkspace() {
         setComposerError(problem)
         router.replace("/ask", { scroll: false })
       }
-      await follow(conversation, replyId, (options) => streamMessage(conversation, value, requestId(), options), deleted)
+      await follow(conversation, replyId, (options) => streamMessage(conversation, value, requestId(), options, asked), deleted)
     },
     [activeId, follow, router, updateConversation],
   )
 
-  const ask = useCallback((text: string, conversationId: string | null) => gate("ask", () => void send(text, conversationId)), [gate, send])
+  /** Sends in the box's mode, or in the mode of the question it carries on from (a retry, a quick reply). */
+  const ask = useCallback((text: string, conversationId: string | null, asked: AskMode = mode) => gate("ask", () => void send(text, conversationId, asked)), [gate, send, mode])
 
   // Links from the homepage box, Trends, shared reports and onboarding open a new chat with the question already asked.
   useEffect(() => {
@@ -281,27 +299,36 @@ function ChatWorkspace() {
     handledQuery.current = q
     // Kept in the box if the reader closes the sign-in dialog.
     setDraft(q)
-    ask(q, null)
-  }, [ask, ready, searchParams])
+    ask(q, null, "ask")
+    // Once per link: not again when the box's mode changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, searchParams])
 
   /**
    * Starts a report from an offer (`offerId`), or starts it again on the same card (`cardId`) when the
    * start was refused before any report was made. The card names its report as soon as the run does.
    */
-  const generate = (conversationId: string, kind: ReportKind, subject: string, from: { offerId?: string; cardId?: string } = {}) =>
+  const generate = (conversationId: string, kind: ReportKind, subject: string, from: { offerId?: string; cardId?: string; offerMessageId?: string } = {}) =>
     gate("ask", () => {
       const cardId = from.cardId ?? newMessageId()
       const offerId = from.offerId
       updateConversation(conversationId, (messages) => {
-        const marked = offerId ? messages.map((m) => (m.id === offerId && m.role === "ai" && m.type === "offer" ? { ...m, starting: true } : m)) : messages
+        const marked = offerId ? messages.map((m) => (m.id === offerId && m.role === "ai" && m.type === "offer" ? { ...m, starting: true, draft: { kind, subject } } : m)) : messages
         const card: ChatMessage = { id: cardId, role: "report", kind, subject, ...(offerId ? { offerId } : {}), ...newRun() }
-        return from.cardId ? marked.map((m) => (m.id === cardId && m.role === "report" ? { ...card, offerId: m.offerId } : m)) : [...marked, card]
+        if (from.cardId) return marked.map((m) => (m.id === cardId && m.role === "report" ? { ...card, offerId: m.offerId } : m))
+        // Where the offer was: taken, it shows nothing, and the report stands in its place (as after a reload).
+        const at = offerId ? marked.findIndex((m) => m.id === offerId) : -1
+        return at < 0 ? [...marked, card] : [...marked.slice(0, at + 1), card, ...marked.slice(at + 1)]
       })
-      void follow(conversationId, cardId, (options) => streamReport(conversationId, kind, subject, requestId(), options), undefined, "report")
+      // The saved offer it came from, so the backend links the report to it even when the card's subject was changed.
+      const offerMessageId = from.offerMessageId ?? (offerId ? messagesOf(conversationId).find((m): m is OfferMessage => m.id === offerId && m.role === "ai" && m.type === "offer")?.offerMessageId : undefined)
+      void follow(conversationId, cardId, (options) => streamReport(conversationId, kind, subject, requestId(), options, { offerMessageId }), undefined, "report")
     })
+  const messagesOf = (conversationId: string) => conversations.find((c) => c.id === conversationId)?.messages ?? []
 
-  const switchKind = (conversationId: string, messageId: string, kind: ReportKind) =>
-    updateConversation(conversationId, (messages) => messages.map((m) => (m.id === messageId && m.role === "ai" && m.type === "offer" ? { ...m, kind } : m)))
+  /** A monitor was made from a card (by its message here): the card shows it, as the backend will say when the chat is read again. */
+  const monitorMade = (conversationId: string, cardId: string, monitor: OfferMonitor) =>
+    updateConversation(conversationId, (messages) => messages.map((m) => (m.id === cardId && m.role === "ai" && m.type === "monitor_offer" ? { ...m, monitor } : m)))
 
   const stop = async (runId?: string) => {
     if (!runId) return
@@ -350,6 +377,7 @@ function ChatWorkspace() {
                 messages={active.messages}
                 latestReport={message.id === [...active.messages].reverse().find((m) => m.role === "report")?.id}
                 view={cards.views.get(message.id)}
+                views={cards.views}
                 blocked={blockedBy !== null}
                 acts={acts}
                 onReread={cards.reread}
@@ -363,9 +391,9 @@ function ChatWorkspace() {
                 flat={Boolean(pricing?.flat)}
                 reportPrice={pricing?.report_analysis}
                 estimates={pricing?.estimates}
-                onSwitchKind={(kind) => switchKind(active.id, message.id, kind)}
                 onGenerate={(kind, subject, from) => generate(active.id, kind, subject, from)}
-                onAsk={(text) => ask(text, active.id)}
+                onAsk={(text, asked) => ask(text, active.id, asked)}
+                onMonitorMade={(monitor) => monitorMade(active.id, message.id, monitor)}
                 monitorList={monitorList}
                 onStop={stop}
                 onUpgrade={() => setShowPricing(true)}
@@ -385,16 +413,30 @@ function ChatWorkspace() {
         }}
         className="sticky bottom-14 z-30 -mx-4 bg-gradient-to-t from-radar-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 lg:bottom-0 lg:pb-6"
       >
-        <div className={cn(cardStyles, "flex items-center gap-2 p-1.5")}>
+        <div className={cn(cardStyles, "p-1.5")}>
           <input
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder={ta.placeholder}
+            placeholder={ta.placeholders[mode]}
             aria-label={ta.inputLabel}
             maxLength={MAX_QUESTION}
             disabled={blockedBy !== null || showingCached}
-            className="h-10 min-w-0 flex-1 bg-transparent px-3 text-[15px] text-foreground outline-none placeholder:text-faint"
+            className="h-10 w-full min-w-0 bg-transparent px-3 text-[15px] text-foreground outline-none placeholder:text-faint"
           />
+          <div className="flex items-center gap-2 pl-1.5">
+          {/* The mode stays where the reader put it (2026-12-11 rule 6): the analyst never switches it. */}
+          <ToggleGroup type="single" variant="outline" size="sm" value={mode} onValueChange={(value) => value && setMode(value as AskMode)} aria-label={ta.modeLabel} className="flex-wrap gap-1.5">
+            {ASK_MODES.map((m) => (
+              <ToggleGroupItem
+                key={m}
+                value={m}
+                className="h-7 flex-none rounded-full border border-border px-3 text-xs text-muted-foreground first:rounded-full last:rounded-full data-[variant=outline]:border-l data-[state=on]:border-transparent data-[state=on]:bg-foreground data-[state=on]:text-background"
+              >
+                {ta.modes[m]}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          <span className="flex-1" />
           {runningReply ? (
             <button
               type="button"
@@ -411,6 +453,7 @@ function ChatWorkspace() {
               <ArrowUp className="h-4 w-4" />
             </button>
           )}
+          </div>
         </div>
         {composerError ? (
           <p className="mt-1.5 px-1 text-[11px] text-destructive" role="alert">
@@ -565,6 +608,8 @@ interface MessageViewProps {
   latestReport: boolean
   /** A report card: its report as the backend has it. */
   view?: CardView
+  /** Every report card's view, for an offer to find the start refused from it. */
+  views: Map<string, CardView>
   /** A reply is being written in the conversation: the follow-ups wait (one reply at a time). Reports do not. */
   blocked: boolean
   acts: ReturnType<typeof useReportActions>
@@ -579,9 +624,11 @@ interface MessageViewProps {
   /** What a report costs (GET /pricing `report_analysis`). */
   reportPrice?: number
   estimates?: Partial<Record<ReportKind, [number, number]>>
-  onSwitchKind: (kind: ReportKind) => void
   onGenerate: (kind: ReportKind, subject: string, from?: { offerId?: string; cardId?: string }) => void
-  onAsk: (text: string) => void
+  /** Sends a question: in the box's mode, or in `asked` (a retry or a quick reply keeps its question's mode). */
+  onAsk: (text: string, asked?: AskMode) => void
+  /** A monitor was made from this card. */
+  onMonitorMade: (monitor: OfferMonitor) => void
   /** The reader's monitors, and whether the list is fresh from the backend (lib/data/ask-intents.ts offerMonitorView). */
   monitorList: { monitors: ReportMonitor[]; fresh: boolean }
   onStop: (runId?: string) => void
@@ -607,7 +654,14 @@ function MessageView(props: MessageViewProps) {
   const ta = t.ask
 
   if (message.role === "user") {
-    const bubble = <p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm text-white">{"starter" in message ? ta.starters[message.starter] : message.text}</p>
+    // Asked in the report or monitor mode: a small tag says so (2026-12-11 rule 6).
+    const tag = "mode" in message && message.mode ? <span className="mr-2 inline-block rounded-md border border-white/40 px-1.5 py-px align-[1px] text-[11px] leading-4 text-white/90">{ta.modes[message.mode]}</span> : null
+    const bubble = (
+      <p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm text-white">
+        {tag}
+        {"starter" in message ? ta.starters[message.starter] : message.text}
+      </p>
+    )
     // Asked in the Feishu group: who asked (rule 4).
     const from = "requestedBy" in message ? requestedByLabel(message.requestedBy, t.reportMonitors.channelNames) : null
     if (!from) return bubble
@@ -618,11 +672,15 @@ function MessageView(props: MessageViewProps) {
       </div>
     )
   }
-  if (message.role === "report") return <ReportMessageView {...props} message={message} />
+  if (message.role === "report") {
+    // Refused before any report was made, from an offer still here: the offer says why and keeps waiting (rule 8).
+    if (props.view?.kind === "refused" && message.offerId && messages.some((m) => m.id === message.offerId)) return null
+    return <ReportMessageView {...props} message={message} />
+  }
   if (message.type === "offer") return <OfferCard {...props} message={message} />
   if (message.type === "monitor_offer") {
     const under = followsReply(messages, message)
-    const card = <MonitorOfferCard offer={message.offer} followsReply={under} offerMessageId={message.offerMessageId} monitor={offerMonitorView(message.monitor, props.monitorList)} />
+    const card = <MonitorOfferCard key={`${message.id}:${message.offerMessageId ?? ""}`} offer={message.offer} offerMessageId={message.offerMessageId} monitor={offerMonitorView(message.monitor, props.monitorList)} readOnly={props.readOnly} onCreated={props.onMonitorMade} onUpgrade={props.onUpgrade} />
     // Under a reply: lined up with its text, as the rest of that reply (as a report offer is).
     return under ? <div className="-mt-2 space-y-3 pl-10">{card}</div> : <AiBubble>{card}</AiBubble>
   }
@@ -636,84 +694,50 @@ function MessageView(props: MessageViewProps) {
   // ended with nothing (an offer the page could not read) is not shown as an empty bubble either.
   if (isHiddenReply(messages, index)) return null
   const question = messages.slice(0, index).reverse().find((m) => m.role === "user")
-  const retry = !props.readOnly && question && "text" in question ? () => props.onAsk(question.text) : undefined
-  return <ReplyView message={message} cap={props.cap} flat={props.flat} onRetry={retry} onStop={props.onStop} onUpgrade={props.onUpgrade} />
+  const asked: AskMode = question && "mode" in question && question.mode ? question.mode : "ask"
+  const retry = !props.readOnly && question && "text" in question ? () => props.onAsk(question.text, asked) : undefined
+  // The choices under a follow-up question (2026-12-11): clicking one sends it in the same mode. Only
+  // under the latest question's reply; once something else is asked they are gone.
+  const latest = !messages.slice(index + 1).some((m) => m.role === "user")
+  const quick = latest && message.status === "done" && message.quickReplies?.length ? message.quickReplies : []
+  const choose = (text: string) => !props.readOnly && !props.blocked && props.onAsk(text, asked)
+  return <ReplyView message={message} cap={props.cap} flat={props.flat} onRetry={retry} onStop={props.onStop} onUpgrade={props.onUpgrade} quickReplies={quick} onQuickReply={props.readOnly || props.blocked ? undefined : choose} />
 }
 
 /**
- * The analyst suggests a report: what it runs, what it costs, and the other kind it could be. The
- * card is the same wherever it shows; only the line above it differs. Under a reply (answer first,
- * then suggest) it carries on from the answer, lined up with its text as part of the same reply; on
- * its own (the reader asked for the report) it is the answer.
+ * The card to confirm a report (report_offer). While it waits its type and subject can be changed on it
+ * (2026-12-11), and 「生成报告 · 20 点」 starts it; a start refused before any report was made is said on
+ * this card, which keeps waiting. Once taken it shows nothing: the report's own card, a window on the
+ * report, stands for it. Under a reply it is lined up with the reply's text; on its own it is the answer.
  */
-function OfferCard({ message, messages, balance, cap, estimates, onSwitchKind, onGenerate, onUpgrade, readOnly }: MessageViewProps & { message: OfferMessage }) {
-  const t = useT()
-  const ta = t.ask
-  const { offer, kind } = message
-  const kindCopy = t.reports.kinds[kind]
-  const under = followsReply(messages, message)
-  // The offer prices the kind it suggested; the others come from GET /pricing.
-  const estimate = kind === offer.kind ? offer.estimate_credits : estimates?.[kind]
-  // Starting needs the top of the estimate in the balance; the server checks it again.
-  const enough = balance === null || !estimate || balance >= estimate[1]
-  // The backend's kinds, always including the one it suggested so the card can switch back.
-  const others = switchableKinds(offer, kind)
-  const intro = (under ? ta.intro : ta.introAsked)[kind]?.(offer.subject)
-  const costs = [estimate && ta.estimate(estimate[0], estimate[1]), cap !== null && ta.cap(cap), ta.noChargeOnFail].filter(Boolean).join(" · ")
+function OfferCard({ message, messages, views, balance, reportPrice, onGenerate, onUpgrade, readOnly }: MessageViewProps & { message: OfferMessage }) {
   // Taken already (the backend names the report made from it; one on the same subject being written
   // keeps it taken). A reply or another report being written in the conversation does not hold it back.
-  const answered = !offerOpen(message)
-  const body = (
-    <>
-      <p className="text-sm leading-relaxed text-foreground">{intro}</p>
-      {!answered && (
-        <div className={cn(cardStyles, "p-4")}>
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-sm font-semibold text-foreground">{kindCopy.title}</p>
-              <p className="mt-0.5 text-xs text-muted-foreground">{costs}</p>
-            </div>
-            {enough ? (
-              <button disabled={readOnly} onClick={() => !readOnly && onGenerate(kind, offer.subject, { offerId: message.id })} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
-                <Sparkles className="h-3.5 w-3.5" />
-                {ta.generate(kindCopy.label)}
-              </button>
-            ) : (
-              <div className="flex shrink-0 flex-wrap items-center gap-3">
-                <span className="text-xs text-warning">
-                  {ta.notEnough} {ta.balance(balance ?? 0)}
-                </span>
-                <button disabled={readOnly} onClick={() => !readOnly && onUpgrade()} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
-                  {ta.getPoints}
-                </button>
-              </div>
-            )}
-          </div>
-          <ol className="mt-3 space-y-1 border-t border-border pt-3">
-            {REPORT_PLANS[kind].steps.map((step, i) => (
-              <li key={i} className="flex items-baseline justify-between gap-3 text-xs">
-                <span className="text-body">{kindCopy.steps[i]}</span>
-                <span className="shrink-0 text-faint">{t.tools[sourceKey(step.tool)]}</span>
-              </li>
-            ))}
-          </ol>
-          {others.length > 0 && (
-            <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-              {ta.switchTo}
-              {others.map((other, index) => (
-                <button key={`${other}-${index}`} disabled={readOnly} onClick={() => !readOnly && onSwitchKind(other)} className="rounded-full border border-border bg-card px-2 py-0.5 text-body hover:border-primary/40 hover:text-primary disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
-                  {t.reports.kinds[other].title}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-    </>
+  if (!offerOpen(message)) return null
+  const { offer } = message
+  // What was last sent from it (a refused start shows it again), else what the analyst suggested.
+  const shown = message.draft ?? { kind: message.kind, subject: offer.subject }
+  const kind: OfferKind = shown.kind === "product" ? "product" : "market"
+  // The last start from this card that the backend refused, on the card it made (reused when it is tried again).
+  const refused = [...messages].reverse().find((m): m is ReportMessage => m.role === "report" && m.offerId === message.id && views.get(m.id)?.kind === "refused")
+  const refusedView = refused ? views.get(refused.id) : undefined
+  const refusal = refusedView?.kind === "refused" ? refusedView.error : null
+  const price = reportPrice ?? (kind === offer.kind ? offer.estimate_credits?.[1] : undefined) ?? null
+  const card = (
+    <ReportOfferCard
+      kind={kind}
+      subject={shown.subject}
+      price={price}
+      balance={balance}
+      refusal={refusal}
+      readOnly={readOnly}
+      onUpgrade={onUpgrade}
+      onGenerate={(chosen, subject) => onGenerate(chosen, subject, { offerId: message.id, ...(refused ? { cardId: refused.id } : {}) })}
+    />
   )
   // Under a reply: no avatar of its own, lined up with the reply's text and close under it, so it reads as the rest of that reply.
-  if (under) return <div className="-mt-2 space-y-3 pl-10">{body}</div>
-  return <AiBubble>{body}</AiBubble>
+  if (followsReply(messages, message)) return <div className="-mt-2 pl-10">{card}</div>
+  return <AiBubble>{card}</AiBubble>
 }
 
 /** Why a run ended without delivering, what was given back, and what the reader can do about it. */
@@ -769,7 +793,26 @@ function RunProblem({ message, onRetry, onStop, onUpgrade }: { message: RunMessa
 }
 
 /** A reply: its text as it streams in, the lookups behind it and their sources. */
-function ReplyView({ message, cap, flat, onRetry, onStop, onUpgrade }: { message: TextMessage; cap: number | null; flat: boolean; onRetry?: () => void; onStop: (runId?: string) => void; onUpgrade: () => void }) {
+function ReplyView({
+  message,
+  cap,
+  flat,
+  onRetry,
+  onStop,
+  onUpgrade,
+  quickReplies = [],
+  onQuickReply,
+}: {
+  message: TextMessage
+  cap: number | null
+  flat: boolean
+  onRetry?: () => void
+  onStop: (runId?: string) => void
+  onUpgrade: () => void
+  /** The choices under a follow-up question; `onQuickReply` absent while they cannot be sent (a reply is being written). */
+  quickReplies?: string[]
+  onQuickReply?: (text: string) => void
+}) {
   const ta = useT().ask
   const running = message.status === "running"
   return (
@@ -784,6 +827,15 @@ function ReplyView({ message, cap, flat, onRetry, onStop, onUpgrade }: { message
         // Waiting for a slot (backend #156) or getting started: where the answer will be written. Once
         // it looks things up, the step line above says what it is doing.
         running && message.steps.length === 0 && <RunWaiting position={message.queuePosition} />
+      )}
+      {quickReplies.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {quickReplies.map((text, index) => (
+            <Button key={`${text}-${index}`} type="button" variant="secondary" size="sm" disabled={!onQuickReply} onClick={() => onQuickReply?.(text)}>
+              {text}
+            </Button>
+          ))}
+        </div>
       )}
       <RunNotices codes={message.notices} cap={cap} />
       {message.sources.length > 0 && (

@@ -1,87 +1,304 @@
 "use client"
 
+import { useState, type ReactNode } from "react"
 import Link from "next/link"
-import { ArrowRight, CalendarClock, Clock } from "lucide-react"
-import { useT } from "@/components/i18n/locale-provider"
-import { buttonStyles, cardStyles } from "@/components/radar/ui"
-import { NewMonitorLink } from "@/components/report-monitors/monitor-limit"
+import { ArrowRight, CalendarClock, Clock, SlidersHorizontal } from "lucide-react"
+import { useLocale, useT } from "@/components/i18n/locale-provider"
+import { TagInput } from "@/components/radar/tag-input"
+import { cleaned } from "@/components/report-monitors/monitor-form"
 import { describeSchedule } from "@/components/report-monitors/schedule"
+import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { useMonitorCacheActions, useMonitorChannelStates, useReportMonitors } from "@/hooks/use-report-monitors"
 import type { MonitorOffer } from "@/lib/api/agent"
-import { monitorOfferPrefill, monitorPrefillHref, scheduleText, type OfferMonitor } from "@/lib/data/ask-intents"
+import { REPORT_PLATFORMS, type ReportPlatform } from "@/lib/api/daily-reports"
+import { createMonitor, EVERY_HOURS, limitCode, MONITOR_CHANNELS, MONITOR_LIMITS, type MonitorChannel, type MonitorFrequency, type MonitorSettings } from "@/lib/api/report-monitors"
+import { monitorPrefillHref, offerMonitorOf, offerSettings, settingsPrefill, type OfferMonitor } from "@/lib/data/ask-intents"
+import { monitorCardProblem, type MonitorCardProblem } from "@/lib/data/monitor-offer"
+import { canChoose, withoutMissing } from "@/lib/monitor-channels"
 import { cn } from "@/lib/utils"
+import { browserZone } from "@/lib/utils/timezones"
+
+const pad = (n: number) => String(n).padStart(2, "0")
+const HOURS = Array.from({ length: 24 }, (_, h) => h)
+const MINUTES = Array.from({ length: 12 }, (_, i) => i * 5)
+const CHIP = "h-7 flex-none rounded-full border border-border px-2.5 text-xs first:rounded-full last:rounded-full data-[variant=outline]:border-l data-[state=on]:border-transparent data-[state=on]:bg-foreground data-[state=on]:text-background"
+const SELECT = "h-8 rounded-lg px-2.5 text-xs shadow-none"
 
 /**
- * The analyst suggests a monitor (backend #46, frontend #45). Like a report offer: under a reply it
- * carries on from the answer; on its own (the reader asked for something on a schedule) it is the
- * answer. The card is only a way in (rule 1): its button opens /monitors/new prefilled, where the
- * reader confirms; the card creates nothing and costs nothing. Once a monitor was made from it the
- * card shows that monitor as the backend has it (`monitor`): its name, schedule, state and a link;
- * once it was deleted, that it was. Nothing is guessed from subjects or times.
+ * The card to confirm a monitor (monitor_offer). It is only a way in (rule 1 of monitors): the
+ * monitor, once made, is its own thing. While none is made, every part of it can be changed here
+ * (2026-12-11): what it watches, the keywords, where, how often and where results go. The changes stay
+ * on this page (not saved: a reload shows the analyst's draft). 「建监控」 makes it at once with what
+ * the card says (POST /reports/monitors with the card's `offer_message_id`); 「更多设置」 opens the new
+ * monitor form prefilled with it. A refusal (all the plan's monitors in use, too often, no points) is
+ * said on the card, which keeps waiting. Once a monitor was made from it the card shows that monitor
+ * as the backend has it; once it was deleted, that it was, and it can be made again.
  */
-export function MonitorOfferCard({ offer, followsReply, offerMessageId, monitor }: { offer: MonitorOffer; followsReply: boolean; offerMessageId?: string; monitor: OfferMonitor | null }) {
+export function MonitorOfferCard({
+  offer,
+  offerMessageId,
+  monitor,
+  readOnly,
+  onCreated,
+  onUpgrade,
+}: {
+  offer: MonitorOffer
+  offerMessageId?: string
+  monitor: OfferMonitor | null
+  readOnly?: boolean
+  /** A monitor was made from the card: it shows it from now on. */
+  onCreated: (monitor: OfferMonitor) => void
+  onUpgrade: () => void
+}) {
   const dict = useT()
   const t = dict.ask.monitorOffer
   const tm = dict.reportMonitors
-  const prefill = monitorOfferPrefill(offer, offerMessageId)
-  const intro = <p className="text-sm leading-relaxed text-foreground">{(followsReply ? t.intro : t.introAsked)(offer.subject)}</p>
 
   if (monitor && !monitor.deleted) {
     const paused = monitor.status === "paused"
     // The tag says the state only; why it is paused is on the monitor's page.
     const state = paused ? tm.status.paused : tm.status.active
     return (
-      <>
-        {intro}
-        <div className={cn(cardStyles, "flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between")}>
-          <div className="min-w-0">
-            <p className="text-xs text-muted-foreground">{t.made}</p>
-            <p className="mt-0.5 truncate text-sm font-semibold text-foreground">{monitor.name || offer.subject}</p>
-            <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-              <span className="inline-flex items-center gap-1">
-                <Clock className="h-3 w-3" />
-                {describeSchedule(monitor.schedule, tm.schedule)}
-              </span>
-              <span className={cn("rounded-md px-1.5 py-0.5 font-medium", paused ? "bg-muted text-muted-foreground" : "bg-mint-soft text-success")}>{state}</span>
-            </p>
-          </div>
-          <Link href={`/monitors/${encodeURIComponent(monitor.id)}`} className={cn(buttonStyles.secondary, "h-9 shrink-0")}>
-            {t.toMonitor}
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
+      <Card className="flex-col gap-3 py-0 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <p className="text-xs text-muted-foreground">{t.made}</p>
+          <p className="mt-0.5 truncate text-sm font-semibold text-foreground">{monitor.name || offer.subject}</p>
+          <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1">
+              <Clock className="size-3" />
+              {describeSchedule(monitor.schedule, tm.schedule)}
+            </span>
+            <span className={cn("rounded-md px-1.5 py-0.5 font-medium", paused ? "bg-muted text-muted-foreground" : "bg-mint-soft text-success")}>{state}</span>
+          </p>
         </div>
-      </>
+        <Button asChild variant="secondary" size="sm" className="shrink-0">
+          <Link href={`/monitors/${encodeURIComponent(monitor.id)}`}>
+            {t.toMonitor}
+            <ArrowRight className="size-3.5" />
+          </Link>
+        </Button>
+      </Card>
     )
   }
 
-  const rows = [
-    { label: t.content, value: offer.prompt },
-    { label: t.time, value: scheduleText(t, prefill) },
-  ]
+  return <MonitorDraft offer={offer} offerMessageId={offerMessageId} deleted={Boolean(monitor?.deleted)} readOnly={readOnly} onCreated={onCreated} onUpgrade={onUpgrade} />
+}
+
+function MonitorDraft({ offer, offerMessageId, deleted, readOnly, onCreated, onUpgrade }: { offer: MonitorOffer; offerMessageId?: string; deleted: boolean; readOnly?: boolean; onCreated: (monitor: OfferMonitor) => void; onUpgrade: () => void }) {
+  const dict = useT()
+  const locale = useLocale()
+  const t = dict.ask.monitorOffer
+  const tm = dict.reportMonitors
+  const tf = tm.form
+  const [s, setS] = useState<MonitorSettings>(() => offerSettings(offer, locale, browserZone()))
+  const [problem, setProblem] = useState<MonitorCardProblem | null>(null)
+  const [saving, setSaving] = useState(false)
+  const list = useReportMonitors()
+  const limits = list.fresh ? list.data?.limits : undefined
+  const minInterval = limits?.min_interval_hours ?? 1
+  const { onMonitorCreated } = useMonitorCacheActions()
+  // A channel that cannot deliver is not offered (rule 8): dropped once that is known, as on the form; nothing takes its place.
+  const channelStates = useMonitorChannelStates()
+  const [settled, setSettled] = useState(false)
+  if (!settled && !Object.values(channelStates).includes("checking")) {
+    setSettled(true)
+    setS((previous) => ({ ...previous, channels: withoutMissing(previous.channels, channelStates) }))
+  }
+  const update = (patch: Partial<MonitorSettings>) => {
+    setS((previous) => ({ ...previous, ...patch }))
+    setProblem(null)
+  }
+
+  const build = async () => {
+    if (readOnly || saving) return
+    const found = monitorCardProblem(s, minInterval)
+    if (found) return setProblem(found)
+    setProblem(null)
+    setSaving(true)
+    try {
+      const created = await createMonitor(cleaned(s), { offerMessageId })
+      onMonitorCreated(created)
+      onCreated(offerMonitorOf(created))
+    } catch (error) {
+      setProblem({ code: limitCode(error) ?? "failed" })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const words =
+    problem &&
+    (problem.code === "MONITOR_LIMIT"
+      ? limits?.monitors === 0
+        ? tf.errors.noMonitors
+        : tf.errors.monitorLimit
+      : problem.code === "TOO_FREQUENT"
+        ? tf.errors.tooFrequent(minInterval)
+        : problem.code === "INSUFFICIENT_CREDITS"
+          ? tf.errors.noCredits
+          : problem.code === "failed"
+            ? t.failed
+            : tf.errors[problem.code])
+  const missing = MONITOR_CHANNELS.filter((channel) => channelStates[channel] === "missing")
+
+  return (
+    <div className="space-y-2">
+      {deleted && <p className="text-sm text-muted-foreground">{t.deleted}</p>}
+      <Card className="gap-0 py-0 p-4">
+        <p className="mb-3 text-sm font-semibold text-foreground">{t.newTitle}</p>
+        <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-3 text-sm">
+          <Row label={t.targets} invalid={problem?.code === "plan"}>
+            <TagInput disabled={readOnly} values={s.targets.map((target) => target.name)} max={MONITOR_LIMITS.targets} placeholder={t.targetsPlaceholder} normalize={(v) => v.trim().slice(0, MONITOR_LIMITS.target)} onChange={(names) => update({ targets: names.map((name) => s.targets.find((target) => target.name === name) ?? { name }) })} />
+          </Row>
+          <Row label={t.keywords}>
+            <TagInput disabled={readOnly} values={s.keywords} max={MONITOR_LIMITS.keywords} placeholder={t.keywordsPlaceholder} normalize={(v) => v.trim().slice(0, MONITOR_LIMITS.keyword)} onChange={(keywords) => update({ keywords })} />
+          </Row>
+          <Row label={t.platforms} invalid={problem?.code === "platforms"}>
+            <ToggleGroup type="multiple" variant="outline" size="sm" value={s.platforms} disabled={readOnly} onValueChange={(platforms) => update({ platforms: REPORT_PLATFORMS.filter((p) => platforms.includes(p)) as ReportPlatform[] })} className="flex-wrap gap-1.5" aria-label={t.platforms}>
+              {REPORT_PLATFORMS.map((platform) => (
+                <ToggleGroupItem key={platform} value={platform} className={CHIP}>
+                  {dict.dailyReports.platforms[platform]}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          </Row>
+          <Row label={t.frequency} invalid={problem?.code === "weekdays"}>
+            <Schedule s={s} minInterval={minInterval} disabled={readOnly} onChange={update} />
+          </Row>
+          <Row label={t.channels}>
+            <ToggleGroup type="multiple" variant="outline" size="sm" value={s.channels} disabled={readOnly} onValueChange={(channels) => update({ channels: MONITOR_CHANNELS.filter((c) => channels.includes(c)) })} className="flex-wrap gap-1.5" aria-label={t.channels}>
+              {MONITOR_CHANNELS.map((channel) => (
+                <ToggleGroupItem key={channel} value={channel} disabled={!s.channels.includes(channel) && !canChoose(channelStates[channel])} className={CHIP}>
+                  {tm.channelNames[channel]}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+            {s.channels.length === 0 && <p className="mt-1 text-xs text-muted-foreground">{t.noChannels}</p>}
+            {missing.map((channel: MonitorChannel) => (
+              <p key={channel} className="mt-1 text-xs text-muted-foreground">
+                {t.channelMissing[channel]} ·{" "}
+                <Link href={`/channels?tab=${channel}`} className="font-medium text-primary hover:text-primary-hover">
+                  {t.connect}
+                </Link>
+              </p>
+            ))}
+          </Row>
+        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-2">
+          <Button size="sm" loading={saving} disabled={readOnly} onClick={() => void build()}>
+            <CalendarClock className="size-3.5" />
+            {t.build}
+          </Button>
+          <Button asChild variant="secondary" size="sm" disabled={readOnly || saving}>
+            <Link href={monitorPrefillHref(settingsPrefill(s, offerMessageId))}>
+              <SlidersHorizontal className="size-3.5" />
+              {t.more}
+            </Link>
+          </Button>
+          <span className="text-xs text-muted-foreground">{t.runCost(limits?.run_credits ?? 5)}</span>
+        </div>
+        {words && (
+          <p role="alert" className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-destructive">
+            {words}
+            {(problem?.code === "MONITOR_LIMIT" || problem?.code === "TOO_FREQUENT" || problem?.code === "INSUFFICIENT_CREDITS") && (
+              <button type="button" onClick={onUpgrade} className="cursor-pointer font-medium text-primary hover:text-primary-hover">
+                {problem.code === "INSUFFICIENT_CREDITS" ? dict.ask.getPoints : t.upgrade}
+              </button>
+            )}
+          </p>
+        )}
+      </Card>
+    </div>
+  )
+}
+
+function Row({ label, invalid, children }: { label: string; invalid?: boolean; children: ReactNode }) {
   return (
     <>
-      {intro}
-      {monitor?.deleted && <p className="text-sm text-muted-foreground">{t.deleted}</p>}
-      <div className={cn(cardStyles, "p-4")}>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="text-sm font-semibold text-foreground">{t.title}</p>
-            <p className="mt-0.5 text-xs text-muted-foreground">{t.free}</p>
-          </div>
-          <NewMonitorLink href={monitorPrefillHref(prefill)} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
-            <CalendarClock className="h-3.5 w-3.5" />
-            {monitor?.deleted ? t.createAgain : t.create}
-          </NewMonitorLink>
-        </div>
-        <dl className="mt-3 space-y-1.5 border-t border-border pt-3 text-xs">
-          {rows.map((row) => (
-            <div key={row.label} className="flex gap-3">
-              <dt className="w-14 shrink-0 text-muted-foreground">{row.label}</dt>
-              <dd className="min-w-0 break-words text-body">{row.value}</dd>
-            </div>
-          ))}
-        </dl>
-        <p className="mt-3 text-xs text-muted-foreground">{t.note}</p>
-      </div>
+      <span className={cn("pt-1.5 text-muted-foreground", invalid && "text-destructive")}>{label}</span>
+      <div className="min-w-0">{children}</div>
     </>
+  )
+}
+
+/** How often, on one line: the frequency, then the time (or the interval), and the days of a weekly one. */
+function Schedule({ s, minInterval, disabled, onChange }: { s: MonitorSettings; minInterval: number; disabled?: boolean; onChange: (patch: Partial<MonitorSettings>) => void }) {
+  const tm = useT().reportMonitors
+  const tf = tm.form
+  // The card's minutes come in fives; one the analyst set off the grid (15:32) stays a choice.
+  const minutes = MINUTES.includes(s.minute) ? MINUTES : [...MINUTES, s.minute].sort((a, b) => a - b)
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Select value={s.frequency} disabled={disabled} onValueChange={(v) => onChange({ frequency: v as MonitorFrequency })}>
+          <SelectTrigger size="sm" className={cn(SELECT, "w-auto")} aria-label={tf.time}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {(["daily", "weekly", "hourly"] as const).map((frequency) => (
+              <SelectItem key={frequency} value={frequency}>
+                {tf[frequency]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {s.frequency === "hourly" ? (
+          <Select value={String(s.every_hours ?? 6)} disabled={disabled} onValueChange={(v) => onChange({ every_hours: Number(v) })}>
+            <SelectTrigger size="sm" className={cn(SELECT, "w-auto")} aria-label={tf.every}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {EVERY_HOURS.map((n) => (
+                <SelectItem key={n} value={String(n)} disabled={n < minInterval}>
+                  {tf.everyHours(n)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : (
+          <>
+            <Select value={String(s.hour)} disabled={disabled} onValueChange={(v) => onChange({ hour: Number(v) })}>
+              <SelectTrigger size="sm" className={cn(SELECT, "w-auto tabular-nums")} aria-label={tf.hourLabel}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="max-h-72">
+                {HOURS.map((h) => (
+                  <SelectItem key={h} value={String(h)} className="tabular-nums">
+                    {pad(h)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <span aria-hidden className="text-xs font-semibold text-muted-foreground">
+              :
+            </span>
+            <Select value={String(s.minute)} disabled={disabled} onValueChange={(v) => onChange({ minute: Number(v) })}>
+              <SelectTrigger size="sm" className={cn(SELECT, "w-auto tabular-nums")} aria-label={tf.minuteLabel}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="max-h-72">
+                {minutes.map((m) => (
+                  <SelectItem key={m} value={String(m)} className="tabular-nums">
+                    {pad(m)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </>
+        )}
+      </div>
+      {s.frequency === "weekly" && (
+        <ToggleGroup type="multiple" variant="outline" size="sm" value={(s.weekdays ?? []).map(String)} disabled={disabled} onValueChange={(days) => onChange({ weekdays: days.map(Number).sort((a, b) => a - b) })} className="flex-wrap gap-1" aria-label={tf.days}>
+          {tm.schedule.weekdaysShort.map((name, day) => (
+            <ToggleGroupItem key={day} value={String(day)} className={CHIP}>
+              {name}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      )}
+    </div>
   )
 }

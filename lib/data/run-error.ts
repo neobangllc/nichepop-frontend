@@ -30,3 +30,15 @@ export function runError(error: unknown): RunError {
   if (error instanceof ApiError && error.status === 400 && /exceeds \d+ characters/i.test(error.message)) return { code: 'TOO_LONG' }
   return { code: 'generic' }
 }
+
+/**
+ * Why a report did not start from its card (POST …/conversations/:id/reports): as runError, and the
+ * backend's plain 400 for a subject it cannot use (not a product, empty, too long) is `INVALID`, a
+ * refusal shown on the card, never taken for a start whose answer was lost.
+ */
+export function reportStartError(error: unknown): RunError {
+  const problem = runError(error)
+  // Any 400 is the subject (as on the Reports page, lib/data/new-report.ts), but a question too long for the box.
+  if (error instanceof ApiError && error.status === 400 && problem.code !== 'TOO_LONG') return { code: 'INVALID' }
+  return problem
+}

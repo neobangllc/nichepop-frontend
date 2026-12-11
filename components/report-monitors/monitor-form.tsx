@@ -53,7 +53,7 @@ export function newMonitorSettings(locale: Locale, prefill: Partial<MonitorSetti
 }
 
 /** What is saved: trimmed, and only the chosen frequency's fields. */
-function cleaned(s: MonitorSettings): MonitorSettings {
+export function cleaned(s: MonitorSettings): MonitorSettings {
   return {
     ...s,
     name: s.name?.trim() || undefined,
@@ -144,6 +144,7 @@ export function MonitorForm({
   initial,
   isNew,
   readAtOnce = false,
+  planned = false,
   minIntervalHours = 1,
   noMonitors = false,
   onSubmit,
@@ -153,6 +154,8 @@ export function MonitorForm({
   isNew: boolean
   /** The sentence came from Ask AI: the AI reads it right away, and the page opens on what it made of it. */
   readAtOnce?: boolean
+  /** The plan comes settled (an Ask AI card's 「更多设置」): the page opens on confirming it. */
+  planned?: boolean
   /** The plan's fastest schedule. */
   minIntervalHours?: number
   /** The plan includes no monitors at all (no plan yet): a refused save says so, not "all in use". */
@@ -164,7 +167,7 @@ export function MonitorForm({
   const t = dict.reportMonitors
   const tf = t.form
   const [s, setS] = useState<MonitorSettings>(initial)
-  const [stage, setStage] = useState<"describe" | "confirm">(isNew ? "describe" : "confirm")
+  const [stage, setStage] = useState<"describe" | "confirm">(isNew && !planned ? "describe" : "confirm")
   const [reading, setReading] = useState(false)
   // The AI's reading in a sentence, or that it could not read the sentence.
   const [reply, setReply] = useState<{ summary?: string; failed?: boolean; offline?: boolean } | null>(null)

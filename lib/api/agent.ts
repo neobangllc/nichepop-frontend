@@ -8,6 +8,7 @@
 import { demoCancel, demoPricing, demoSendMessage } from '../data/agent-demo'
 import { DEMO_MODE, demoOr, liveOnly } from '../demo'
 import { apiUrl } from '../env'
+import type { AskMode } from '../data/ask-modes'
 import type { Locale } from '../i18n'
 import type { RadarReport, ReportKind } from '../types'
 import { apiClient, segment } from './client'
@@ -63,6 +64,10 @@ export interface Message {
    * was deleted, null when none was made (lib/data/ask-intents.ts readOfferMonitor).
    */
   monitor?: unknown
+  /** User questions: the mode it was asked in (lib/data/ask-modes.ts); absent or `ask` for Ask AI. Also read from `payload.mode`. */
+  mode?: string
+  /** Assistant replies: the choices offered under a follow-up question (also read from `payload.quick_replies`). */
+  quick_replies?: unknown
 }
 
 /**
@@ -82,6 +87,8 @@ export interface SavedReplyPayload {
   steps?: { id?: string; tool?: string; detail?: string; status?: 'done' | 'error' | 'stopped'; credits?: number }[]
   /** run.notice codes. */
   notices?: string[]
+  /** The choices offered under a follow-up question (2026-12-11, the report and monitor modes): sent as is when clicked. */
+  quick_replies?: string[]
 }
 
 export type RunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'canceled'
@@ -155,6 +162,16 @@ export interface MonitorOffer {
   weekdays?: number[]
   /** Hourly only: every N hours. */
   every?: number
+  /**
+   * The monitor's plan, prefilled from the sentence (2026-12-11, the monitor mode): what it watches,
+   * what to look out for, where, and the channels it pushes to (only connected ones). Left out by an
+   * older backend: the card then watches `subject`, on the form's default platforms and the
+   * channels that are connected.
+   */
+  targets?: { name: string; domain?: string }[]
+  keywords?: string[]
+  platforms?: string[]
+  channels?: string[]
 }
 
 export interface ToolEventData {
@@ -203,7 +220,8 @@ export interface RunEventData {
   subscription_draft: unknown
   'message.delta': { delta: string }
   'source.added': { url: string }
-  'message.completed': { message_id?: string; content: string }
+  /** `quick_replies`: the choices offered under a follow-up question (2026-12-11), shown as buttons under the reply. */
+  'message.completed': { message_id?: string; content: string; quick_replies?: string[] }
   'report.offer': ReportOffer
   'monitor.offer': MonitorOffer
   'report.completed': { report_id: string; message_id?: string; report: RadarReport; unknown_fields?: string[] }
@@ -351,12 +369,13 @@ export function resumeRun(runId: string, options: StreamOptions, after?: string)
  * Sends a message and follows its reply: tool steps and text deltas, then a report offer when the
  * message was about a product or a market, or a monitor offer when it asked what is new (or only
  * the offer, when it asked for a report or for something on a schedule).
- * `requestId` makes a retried send store the message once.
+ * `requestId` makes a retried send store the message once. `mode`: the box's mode (lib/data/ask-modes.ts);
+ * the report and monitor modes also put a card to confirm under the answer.
  */
-export function streamMessage(conversationId: string, content: string, requestId: string, options: StreamOptions): Promise<void> {
-  if (DEMO_MODE) return demoSendMessage(conversationId, content, options)
+export function streamMessage(conversationId: string, content: string, requestId: string, options: StreamOptions, mode: AskMode = 'ask'): Promise<void> {
+  if (DEMO_MODE) return demoSendMessage(conversationId, content, options, mode)
   return followStream(
-    apiClient.stream(`/agent/platform/conversations/${segment(conversationId)}/messages`, { method: 'POST', data: { content, request_id: requestId, ...withLocale(options.locale) }, signal: options.signal }),
+    apiClient.stream(`/agent/platform/conversations/${segment(conversationId)}/messages`, { method: 'POST', data: { content, request_id: requestId, mode, ...withLocale(options.locale) }, signal: options.signal }),
     options,
   )
 }

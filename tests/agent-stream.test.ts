@@ -86,7 +86,7 @@ test("sending streams the reply from POST .../messages; a refusal keeps its code
   assert.equal(calls[0].url, "https://api.example.com/api/v1/agent/platform/conversations/c1/messages");
   assert.equal(calls[0].init?.method, "POST");
   assert.equal((calls[0].init?.headers as Record<string, string>).Accept, "text/event-stream");
-  assert.deepEqual(JSON.parse(String(calls[0].init?.body)), { content: "how do I pick a niche?", request_id: "req-1" });
+  assert.deepEqual(JSON.parse(String(calls[0].init?.body)), { content: "how do I pick a niche?", request_id: "req-1", mode: "ask" });
   assert.deepEqual(events.map((e) => e.type), ["run.created", "message.delta", "run.completed"]);
 
   await reports.streamReport("c1", "keyword", "driftbound codes", "req-2", { onEvent: () => {} });
@@ -95,9 +95,15 @@ test("sending streams the reply from POST .../messages; a refusal keeps its code
 
   // The reader's language goes with a message and a report (backend #168).
   await agent.streamMessage("c1", "Raycast", "req-4", { onEvent: () => {}, locale: "zh" });
-  assert.deepEqual(JSON.parse(String(calls[2].init?.body)), { content: "Raycast", request_id: "req-4", locale: "zh" });
+  assert.deepEqual(JSON.parse(String(calls[2].init?.body)), { content: "Raycast", request_id: "req-4", mode: "ask", locale: "zh" });
   await reports.streamReport("c1", "product", "raycast.com", "req-5", { onEvent: () => {}, locale: "en" });
   assert.deepEqual(JSON.parse(String(calls[3].init?.body)), { kind: "product", subject: "raycast.com", request_id: "req-5", locale: "en" });
+
+  // The box's mode goes with the question (2026-12-11); a card's report names the offer it came from.
+  await agent.streamMessage("c1", "notion.com", "req-6", { onEvent: () => {} }, "report");
+  assert.deepEqual(JSON.parse(String(calls[4].init?.body)), { content: "notion.com", request_id: "req-6", mode: "report" });
+  await reports.streamReport("c1", "market", "AI 笔记", "req-7", { onEvent: () => {} }, { offerMessageId: "msg-offer" });
+  assert.deepEqual(JSON.parse(String(calls[5].init?.body)), { kind: "market", subject: "AI 笔记", request_id: "req-7", offer_message_id: "msg-offer" });
 
   globalThis.fetch = (async () =>
     new Response(JSON.stringify({ code: 402, msg: "not enough credits", data: { code: "INSUFFICIENT_CREDITS", need: 7, balance: 3 } }), {
@@ -124,6 +130,7 @@ test("a reply streams its text, its lookups and their charges, and its sources",
     ev("source.added", { url: "https://example.com" }),
     ev("source.added", { url: "https://example.com" }),
     ev("run.notice", { code: "ROUND_LIMIT" }),
+    ev("message.completed", { content: "Demand is steady." }),
     ev("run.completed", { credits_charged: 2 }),
   ];
   for (const event of events) messages = applyRunEvent(messages, "m1", event);

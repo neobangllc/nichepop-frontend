@@ -288,6 +288,13 @@ export function useMonitorCacheActions() {
           canWrite: () => readSession()?.user.id === userId,
         })
       }
+      // In the list at once: a card that made it (Ask AI) reads the list, and must not take it for deleted
+      // while the list is read again.
+      client.setQueriesData<MonitorList>({ queryKey: workspaceKeys.monitorsAll(owner) }, (prev) =>
+        prev && Array.isArray(prev.monitors) && !prev.monitors.some((m) => m.id === created.id)
+          ? { ...prev, monitors: [...prev.monitors, created], limits: created.status === "active" ? { ...prev.limits, used: prev.limits.used + 1 } : prev.limits }
+          : prev,
+      )
       void client.invalidateQueries({ queryKey: workspaceKeys.monitorsAll(owner) })
     },
     [client, owner, userId, locale],

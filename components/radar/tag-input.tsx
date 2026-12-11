@@ -11,12 +11,15 @@ interface TagInputProps {
   placeholder: string
   suggestions?: string[]
   normalize?: (value: string) => string
+  /** Read only: the tags show, nothing can be added or removed. */
+  disabled?: boolean
 }
 
-export function TagInput({ values, onChange, max, placeholder, suggestions = [], normalize = (v) => v.trim() }: TagInputProps) {
+export function TagInput({ values, onChange, max, placeholder, suggestions = [], normalize = (v) => v.trim(), disabled = false }: TagInputProps) {
   const t = useT().tagInput
   const [draft, setDraft] = useState("")
-  const isFull = values.length >= max
+  // Read only counts as full: no box to type in, no suggestions.
+  const isFull = disabled || values.length >= max
 
   const add = (raw: string) => {
     const value = normalize(raw)
@@ -45,6 +48,7 @@ export function TagInput({ values, onChange, max, placeholder, suggestions = [],
         {values.map((value) => (
           <span key={value} className="inline-flex items-center gap-1 rounded-md bg-radar-primary-soft py-0.5 pl-2 pr-1 text-sm font-medium text-radar-primary">
             {value}
+            {!disabled && (
             <button
               type="button"
               onClick={() => onChange(values.filter((v) => v !== value))}
@@ -53,6 +57,7 @@ export function TagInput({ values, onChange, max, placeholder, suggestions = [],
             >
               <X className="h-3 w-3" />
             </button>
+            )}
           </span>
         ))}
         {!isFull && (

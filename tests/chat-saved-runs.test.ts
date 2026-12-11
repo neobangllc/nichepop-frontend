@@ -63,6 +63,7 @@ test("a saved reply reads like the same run did live", () => {
     ev("message.delta", { delta: "Answer." }),
     ev("source.added", { url: "https://a.example" }),
     ev("source.added", { url: "https://a.example" }),
+    ev("message.completed", { content: "Answer." }),
     ev("run.completed", { credits_charged: 3 }),
   ];
   let live: ChatMessage[] = [{ id: "m", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
