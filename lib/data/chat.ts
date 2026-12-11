@@ -4,6 +4,7 @@ import type { Locale } from '../i18n'
 import { demoAnswer, demoReplySteps } from './ask-demo-answers'
 import { demoScheduleOffer } from './ask-demo-schedule'
 import { readMonitorOffer, readOfferMonitor, type OfferMonitor } from './ask-intents'
+import { readMode, readQuickReplies, type AskMode } from './ask-modes'
 import type { RadarReport, ReportKind } from '../types'
 import { OFFERED_KINDS, REPORT_PLANS, REPORT_PRICE, getFollowUps, offeredKind, reportFor } from './reports'
 import { readRequestedBy, type RequestedBy } from '../requested-by'
@@ -88,12 +89,15 @@ export const isQueueTimeout = (code: string, message: unknown, started: boolean)
 export const queuePlace = (value: unknown): number | undefined => (typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : undefined)
 
 export type ChatMessage =
-  /** `requestedBy`: asked in a Feishu group, by whom (lib/requested-by.ts); absent when asked on the web. */
-  | { id: string; role: 'user'; text: string; requestedBy?: RequestedBy }
+  /**
+   * `requestedBy`: asked in a Feishu group, by whom (lib/requested-by.ts); absent when asked on the web.
+   * `mode`: asked in the report or monitor mode (lib/data/ask-modes.ts), shown as a small tag; absent for Ask AI.
+   */
+  | { id: string; role: 'user'; text: string; requestedBy?: RequestedBy; mode?: Exclude<AskMode, 'ask'> }
   /** A user message taken from the starter prompts (seeded conversations). */
   | { id: string; role: 'user'; starter: ReportKind }
-  /** The analyst's reply, written as it streams in. */
-  | ({ id: string; role: 'ai'; type: 'text'; text: string; sources: string[] } & RunState)
+  /** The analyst's reply, written as it streams in. `quickReplies`: the choices under a follow-up question (2026-12-11). */
+  | ({ id: string; role: 'ai'; type: 'text'; text: string; sources: string[]; quickReplies?: string[] } & RunState)
   /**
    * The analyst suggests a report and what it costs; `kind` is the one picked. It follows the reply when
    * the question was about a product or a market, or stands alone when the reader asked for the report.
@@ -103,7 +107,12 @@ export type ChatMessage =
    * (or as this visit started it); while there is one the offer cannot be taken again. `starting`: the
    * reader just took it and the backend has not named the report yet.
    */
-  | { id: string; role: 'ai'; type: 'offer'; offer: ReportOffer; kind: ReportKind; reportId?: string; starting?: boolean }
+  /** `offerMessageId`: the saved report_offer message (its id, or `message_id` of the live event), sent when a report is started from it. */
+  /**
+   * `draft`: the type and subject last sent from the card in this visit (changed on the card, 2026-12-11):
+   * a refused start shows them again. Never saved: a reload shows the analyst's suggestion.
+   */
+  | { id: string; role: 'ai'; type: 'offer'; offer: ReportOffer; kind: ReportKind; reportId?: string; starting?: boolean; offerMessageId?: string; draft?: { kind: ReportKind; subject: string } }
   /**
    * A report card: a window on one report (owner's skeleton, 2026-12-09). It knows which report it
    * shows (`reportId`) and shows the report as the backend has it: `snapshot` read with the
@@ -180,7 +189,7 @@ export function messagesFromServer(messages: Message[]): ChatMessage[] {
     if (message.type === 'report_offer' && isKind(payload.kind)) {
       const offer = payload as unknown as ReportOffer
       const taken = idOf(message.report_id) ?? idOf(payload.report_id)
-      out.push({ id: message.id, role: 'ai', type: 'offer', offer: { ...offer, kinds: offer.kinds ?? [] }, kind: offeredKind(offer.kind), ...(taken ? { reportId: taken } : {}) })
+      out.push({ id: message.id, role: 'ai', type: 'offer', offer: { ...offer, kinds: offer.kinds ?? [] }, kind: offeredKind(offer.kind), offerMessageId: message.id, ...(taken ? { reportId: taken } : {}) })
     } else if (message.type === 'monitor_offer') {
       const offer = readMonitorOffer(payload)
       if (offer) out.push({ id: message.id, role: 'ai', type: 'monitor_offer', offer, offerMessageId: message.id, monitor: readOfferMonitor(message.monitor) })
@@ -205,12 +214,15 @@ export function messagesFromServer(messages: Message[]): ChatMessage[] {
       if (report && report.role === 'report' && report.reportId) out.push({ id: message.id, role: 'ai', type: 'followup', kind: report.kind, reportId: report.reportId, followUps })
     } else if (message.role === 'user') {
       const requestedBy = readRequestedBy(payload.requested_by)
-      out.push({ id: message.id, role: 'user', text: message.content, ...(requestedBy ? { requestedBy } : {}) })
+      const mode = readMode(message.mode ?? payload.mode)
+      out.push({ id: message.id, role: 'user', text: message.content, ...(requestedBy ? { requestedBy } : {}), ...(mode !== 'ask' ? { mode } : {}) })
     } else {
       // A reply saved since backend #169 brings its run; one saved before it only its text.
       const saved = savedReply(payload)
-      if (saved) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, runId: message.run_id, ...saved })
-      else if (message.content) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, sources: [], runId: message.run_id, ...done() })
+      const quick = readQuickReplies(message.quick_replies ?? payload.quick_replies)
+      const quickReplies = quick.length ? { quickReplies: quick } : {}
+      if (saved) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, runId: message.run_id, ...saved, ...quickReplies })
+      else if (message.content || quick.length) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, sources: [], runId: message.run_id, ...done(), ...quickReplies })
     }
   }
   return out
@@ -476,8 +488,10 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
     switch (event.type) {
       case 'message.delta':
         return { ...message, text: message.text + event.data.delta }
-      case 'message.completed':
-        return { ...message, text: event.data.content }
+      case 'message.completed': {
+        const quick = readQuickReplies(event.data.quick_replies)
+        return { ...message, text: event.data.content, ...(quick.length ? { quickReplies: quick } : {}) }
+      }
       case 'source.added':
         return message.sources.includes(event.data.url) ? message : { ...message, sources: [...message.sources, event.data.url] }
     }
@@ -499,7 +513,7 @@ export const isOffer = (message: ChatMessage | undefined) => message?.role === '
  * which stands in for it; the saved conversation has no such reply either.
  */
 export const isEmptyReply = (message: ChatMessage) =>
-  message.role === 'ai' && message.type === 'text' && !message.text && message.steps.length === 0 && message.status !== 'failed' && message.status !== 'canceled'
+  message.role === 'ai' && message.type === 'text' && !message.text && !message.quickReplies?.length && message.steps.length === 0 && message.status !== 'failed' && message.status !== 'canceled'
 
 /**
  * A reply the page leaves out: one with nothing to show once it ended (an offer under it stands for
@@ -526,7 +540,8 @@ export function applyRunEvent(messages: ChatMessage[], messageId: string, event:
   if ((event.type === 'report.offer' || event.type === 'monitor.offer') && message.role === 'ai') {
     let offer: ChatMessage
     if (event.type === 'report.offer') {
-      offer = { id: offerIdOf(message.id, event.data), role: 'ai', type: 'offer', offer: event.data, kind: offeredKind(event.data.kind) }
+      const saved = idOf(event.data.message_id)
+      offer = { id: offerIdOf(message.id, event.data), role: 'ai', type: 'offer', offer: event.data, kind: offeredKind(event.data.kind), ...(saved ? { offerMessageId: saved } : {}) }
     } else {
       const monitor = readMonitorOffer(event.data)
       if (!monitor) return messages

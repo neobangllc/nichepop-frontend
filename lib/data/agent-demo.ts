@@ -1,10 +1,11 @@
-import type { Pricing, RunEvent, RunEventData, RunEventType, StreamOptions } from '../api/agent'
+import type { MonitorOffer, Pricing, RunEvent, RunEventData, RunEventType, StreamOptions } from '../api/agent'
+import type { AskMode } from './ask-modes'
 import type { Locale } from '../i18n'
 import type { ReportKind } from '../types'
 import { TASK_POINT_CAP } from './plans'
 import { cleanDomain, isDomain } from '../utils/domain'
 import { DEMO_GENERAL, demoAnswer, demoRecentAnswer, demoReplySteps } from './ask-demo-answers'
-import { demoNamed, demoScheduleOffer } from './ask-demo-schedule'
+import { demoNamed, demoScheduleOffer, demoWatchSubject, detectSchedule } from './ask-demo-schedule'
 import { OFFERED_KINDS, REPORT_KINDS, REPORT_PLANS, REPORT_PRICE, getFollowUps, isReportSubject, reportFor, subjectOf } from './reports'
 
 // Demo builds only (lib/demo.ts): the AI analyst played from the sample reports, as the same
@@ -192,12 +193,14 @@ function recentSubject(text: string): string | undefined {
  * anything else is only answered. A request for a report ("给我出一份 PagePulse 的报告") or for
  * something on a schedule ("每天早上 9 点提醒我…") gets the offer alone and costs nothing.
  */
-export function demoSendMessage(conversationId: string, content: string, options: StreamOptions): Promise<void> {
+export function demoSendMessage(conversationId: string, content: string, options: StreamOptions, mode: AskMode = 'ask'): Promise<void> {
   const locale = options.locale ?? 'en'
   return play(conversationId, options, async (run) => {
     const subject = demoSubject(content)
     const seen = offered.get(conversationId) ?? new Set<string>([...(SEEDED[conversationId] ?? []), ...(storedOffers()[conversationId] ?? [])])
     offered.set(conversationId, seen)
+    if (mode === 'report') return demoReportMode(run, conversationId, content, locale, seen)
+    if (mode === 'monitor') return demoMonitorMode(run, conversationId, content, locale, seen)
     const offer = (about: Subject) => {
       seen.add(subjectKey(about))
       storeOffers(conversationId, seen)
@@ -254,6 +257,160 @@ export function demoSendMessage(conversationId: string, content: string, options
     }
     run.emit('run.completed', { credits_charged: 1 })
   }, true)
+}
+
+/* ---------- The report and monitor modes (2026-12-11) ---------- */
+
+/** Per conversation: a subject the reader was asked to make clearer (report mode), or a monitor waiting for how often (monitor mode). */
+const clarifying = new Map<string, Subject>()
+const awaitingSchedule = new Map<string, { subject: string; prompt: string; platforms: string[] }>()
+
+/** Only a subject, not a question: "notion.com", "Raycast", "AI 视频生成". */
+const isBareSubject = (text: string) => !/[?？吗呢么]|怎么|如何|为什么|什么|哪|\b(how|what|why|which|who|is|are|does|do|can|should)\b/i.test(text) && Array.from(text.trim()).length <= 30
+const WHOLE_MARKET = /^(整个赛道|the whole market)$/i
+const MARKET_CHOICES: { pattern: RegExp; products: string[] }[] = [
+  { pattern: /笔记|note/i, products: ['Notion AI', 'Mem', 'Reflect'] },
+  { pattern: /监控|uptime|monitor/i, products: ['PagePulse', 'Pingward', 'StatusCake'] },
+]
+
+function storeSeen(conversationId: string, seen: Set<string>, key: string) {
+  seen.add(key)
+  storeOffers(conversationId, seen)
+}
+
+/**
+ * Report mode: answers as Ask AI does, then puts the report card on the subject under the answer.
+ * Only a subject: the card alone, nothing charged. A subject the demo cannot place: it asks which,
+ * with choices to click, nothing charged. A subject that already has a card here: no second one, the
+ * answer says it is above.
+ */
+async function demoReportMode(run: DemoRun, conversationId: string, content: string, locale: Locale, seen: Set<string>) {
+  const zh = locale === 'zh'
+  const text = content.trim()
+  const pending = clarifying.get(conversationId)
+  clarifying.delete(conversationId)
+  let subject = demoSubject(text)
+  if (pending && WHOLE_MARKET.test(text)) subject = { kind: 'market', name: pending.name, subject: pending.subject }
+  // A choice of product clicked under "which one?".
+  else if (pending && !subject && isBareSubject(text)) subject = { kind: 'product', name: text, subject: text }
+  // A question about what the conversation is already about ("它的定价贵吗？").
+  if (!subject && !isBareSubject(text)) subject = lastSubject.get(conversationId)
+  const offer = (about: Subject) => {
+    storeSeen(conversationId, seen, subjectKey(about))
+    run.emit('report.offer', { kind: about.kind, subject: about.subject, estimate_credits: REPORT_PLANS[about.kind].estimate, kinds: OFFERED_KINDS })
+  }
+  if (!subject || (subject.kind === 'market' && isBareSubject(text) && !pending && MARKET_CHOICES.some((c) => c.pattern.test(text)))) {
+    if (isBareSubject(text)) {
+      // Not clear which: ask once, with choices to click. Nothing is charged.
+      const name = subject?.name ?? text
+      clarifying.set(conversationId, { kind: 'market', name, subject: subject?.subject ?? name })
+      const products = MARKET_CHOICES.find((c) => c.pattern.test(text))?.products ?? []
+      const question = zh ? `你想看整个「${name}」赛道，还是某一个产品？` : `Do you want the whole ${name} market, or one product in it?`
+      await stream(run, question)
+      run.emit('message.completed', { content: question, quick_replies: [zh ? '整个赛道' : 'The whole market', ...products] })
+      run.emit('run.completed', { credits_charged: 0 })
+      return
+    }
+    const answer = DEMO_GENERAL[locale]
+    await stream(run, answer)
+    run.emit('message.completed', { content: answer })
+    run.emit('run.completed', { credits_charged: 1 })
+    return
+  }
+  lastSubject.set(conversationId, subject)
+  const has = seen.has(subjectKey(subject))
+  if (isBareSubject(text) || pending) {
+    // Only a subject (or the answer to "which one?"): the card, no answer, nothing charged.
+    if (has) {
+      const note = zh ? `上面已有「${subject.subject}」的报告卡片。` : `There’s already a report card on ${subject.subject} above.`
+      run.emit('message.completed', { content: note })
+    } else offer(subject)
+    run.emit('run.completed', { credits_charged: 0 })
+    return
+  }
+  const answer = demoAnswer(locale, subject.kind, subject.name, has, content)
+  await lookUp(run, subject.name)
+  const note = has ? (zh ? `\n\n上面已有「${subject.subject}」的报告卡片，完整的内容会在报告里。` : `\n\nThere’s already a report card on ${subject.subject} above; the full picture will be in the report.`) : ''
+  await stream(run, answer.text + note)
+  for (const url of answer.sources) run.emit('source.added', { url })
+  run.emit('message.completed', { content: answer.text + note })
+  if (!has) {
+    await run.wait(400)
+    offer(subject)
+  }
+  run.emit('run.completed', { credits_charged: 1 })
+}
+
+const PLATFORM_WORDS: [string, RegExp][] = [
+  ['reddit', /reddit/i],
+  ['x', /\bx\b|twitter|推特/i],
+  ['linkedin', /linkedin|领英/i],
+  ['hn', /hacker ?news|\bhn\b/i],
+  ['bluesky', /bluesky/i],
+  ['producthunt', /product ?hunt/i],
+]
+
+/** The monitor card the backend prefills from a sentence: what it watches and where, at the time it said. */
+function demoMonitorOffer(subject: string, prompt: string, platforms: string[], schedule: Partial<MonitorOffer> = {}): MonitorOffer {
+  const targets = subject.split(' / ').map((name) => ({ name }))
+  return { subject, prompt, ...schedule, targets, keywords: [], platforms, channels: ['email'] }
+}
+
+/**
+ * Monitor mode: answers a question as Ask AI does, then puts a monitor card prefilled from the
+ * sentence under it. A request to watch something without saying how often: it asks, with choices
+ * to click; the answer ("每天") brings the card. Nothing is charged but an answered question.
+ */
+async function demoMonitorMode(run: DemoRun, conversationId: string, content: string, locale: Locale, seen: Set<string>) {
+  const zh = locale === 'zh'
+  const text = content.trim()
+  const platformsOf = (t: string) => PLATFORM_WORDS.filter(([, re]) => re.test(t)).map(([p]) => p)
+  const emit = (offer: MonitorOffer) => {
+    if (seen.has(monitorKey(offer.subject))) {
+      const note = zh ? `上面已有「${offer.subject}」的监控卡片。` : `There’s already a monitor card on ${offer.subject} above.`
+      run.emit('message.completed', { content: note })
+      return
+    }
+    storeSeen(conversationId, seen, monitorKey(offer.subject))
+    run.emit('monitor.offer', offer)
+  }
+  const waiting = awaitingSchedule.get(conversationId)
+  const when = detectSchedule(zh ? `${text}提醒我` : `remind me ${text}`)
+  if (waiting && when?.schedule) {
+    awaitingSchedule.delete(conversationId)
+    const schedule: Partial<MonitorOffer> = { schedule: when.schedule }
+    if (when.hour !== undefined) Object.assign(schedule, { hour: when.hour, minute: when.minute ?? 0 })
+    if (when.weekdays) schedule.weekdays = when.weekdays
+    if (when.every && [1, 2, 3, 4, 6, 8, 12].includes(when.every)) schedule.every = when.every
+    emit(demoMonitorOffer(waiting.subject, waiting.prompt, waiting.platforms, schedule))
+    run.emit('run.completed', { credits_charged: 0 })
+    return
+  }
+  const scheduled = demoScheduleOffer(text)
+  if (scheduled) {
+    emit(demoMonitorOffer(scheduled.subject, scheduled.prompt, platformsOf(text), scheduled))
+    run.emit('run.completed', { credits_charged: 0 })
+    return
+  }
+  const watching = recentSubject(text) ?? demoWatchSubject(text)
+  if (!isBareSubject(text) || /[?？]/.test(text)) {
+    // A question: answered as Ask AI does, then the card at the usual time (every day at 09:00).
+    const answer = demoRecentAnswer(locale, watching)
+    await lookUp(run, watching)
+    await stream(run, answer.text)
+    for (const url of answer.sources) run.emit('source.added', { url })
+    run.emit('message.completed', { content: answer.text })
+    await run.wait(400)
+    emit(demoMonitorOffer(watching, zh ? `${watching} 有什么新讨论和新动态` : `New discussions and updates about ${watching}`, platformsOf(text)))
+    run.emit('run.completed', { credits_charged: 1 })
+    return
+  }
+  // What to watch, but not how often: asked once, nothing charged.
+  awaitingSchedule.set(conversationId, { subject: watching, prompt: text, platforms: platformsOf(text) })
+  const question = zh ? '好的。多久看一次？' : 'Sure. How often should I check?'
+  await stream(run, question)
+  run.emit('message.completed', { content: question, quick_replies: zh ? ['每天', '每周一', '每 6 小时'] : ['Every day', 'Every Monday', 'Every 6 hours'] })
+  run.emit('run.completed', { credits_charged: 0 })
 }
 
 /** Walks the kind's planned steps, then answers with the sample report; the flat price is charged once it is delivered. */

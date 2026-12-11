@@ -1,5 +1,7 @@
 import type { MonitorOffer } from '../api/agent'
-import { EVERY_HOURS, type MonitorFrequency, type MonitorSchedule, type ReportMonitor } from '../api/report-monitors'
+import { REPORT_PLATFORMS, type ReportPlatform } from '../api/daily-reports'
+import { EVERY_HOURS, MONITOR_LIMITS, type MonitorFrequency, type MonitorSchedule, type MonitorSettings, type MonitorTarget, type ReportMonitor } from '../api/report-monitors'
+import type { Locale } from '../i18n'
 import type { Dictionary } from '../i18n/en'
 
 /**
@@ -21,6 +23,13 @@ import type { Dictionary } from '../i18n/en'
  *   channels  comma-separated `feishu`, `email`
  *   offer     the id of the monitor_offer message the link came from: sent on create as
  *             `offer_message_id`, so the card shows the monitor made from it (rule 1)
+ *   name      the monitor's name (the card's subject)
+ *   targets   JSON `[{ "name", "domain"? }]`: what it watches, as set on the card (2026-12-11)
+ *   keyword   what to look out for, once per keyword
+ *   platforms comma-separated `x`, `reddit`, `linkedin`, `hn`, `bluesky`, `producthunt`
+ *
+ * With `targets` the plan is already settled (the card's 「更多设置」): the form opens on confirming
+ * it and does not ask the AI to read the sentence again.
  *
  * A parameter left out was not in the request: the form keeps its own default. The time is in
  * the reader's time zone, which the form already knows. A monitor offer with no schedule is
@@ -42,6 +51,11 @@ export interface MonitorPrefill {
   channels: MonitorChannel[]
   /** The Ask AI card (monitor_offer message) it came from. */
   offerMessageId?: string
+  /** Set on the card (2026-12-11): the plan, so the form does not read the sentence again. */
+  name?: string
+  targets?: MonitorTarget[]
+  keywords?: string[]
+  platforms?: ReportPlatform[]
 }
 
 /** The link to /monitors/new carrying the prefill (contract above). */
@@ -57,6 +71,10 @@ export function monitorPrefillHref(prefill: MonitorPrefill): string {
   if (prefill.every) params.set('every', String(prefill.every))
   if (prefill.channels.length) params.set('channels', prefill.channels.join(','))
   if (prefill.offerMessageId) params.set('offer', prefill.offerMessageId)
+  if (prefill.name) params.set('name', prefill.name)
+  if (prefill.targets?.length) params.set('targets', JSON.stringify(prefill.targets.map((t) => (t.domain ? { name: t.name, domain: t.domain } : { name: t.name }))))
+  for (const keyword of prefill.keywords ?? []) params.append('keyword', keyword)
+  if (prefill.platforms?.length) params.set('platforms', prefill.platforms.join(','))
   return `/monitors/new?${params.toString()}`
 }
 
@@ -86,7 +104,57 @@ export function parseMonitorPrefill(params: URLSearchParams): MonitorPrefill | n
   if (every !== undefined && isEvery(every)) prefill.every = every
   const offer = (params.get('offer') ?? '').trim()
   if (offer) prefill.offerMessageId = offer
+  const name = (params.get('name') ?? '').trim().slice(0, MONITOR_LIMITS.name)
+  if (name) prefill.name = name
+  let rawTargets: unknown = null
+  try {
+    rawTargets = JSON.parse(params.get('targets') ?? 'null')
+  } catch {
+    // A link cut short: the form reads the sentence instead.
+  }
+  const targets = readTargets(rawTargets)
+  if (targets.length) prefill.targets = targets
+  const keywords = readWords(params.getAll('keyword'), MONITOR_LIMITS.keywords, MONITOR_LIMITS.keyword)
+  if (keywords.length) prefill.keywords = keywords
+  const platforms = readPlatforms((params.get('platforms') ?? '').split(','))
+  if (platforms.length) prefill.platforms = platforms
   return prefill
+}
+
+/** Targets as the backend or a link gives them: a name each (cut to the form's limits), a domain when it has one. */
+export function readTargets(value: unknown): MonitorTarget[] {
+  if (!Array.isArray(value)) return []
+  const out: MonitorTarget[] = []
+  for (const item of value) {
+    const raw = typeof item === 'string' ? { name: item } : item && typeof item === 'object' ? (item as Record<string, unknown>) : null
+    const name = raw && typeof raw.name === 'string' ? raw.name.trim().slice(0, MONITOR_LIMITS.target) : ''
+    if (!name || out.some((t) => t.name.toLowerCase() === name.toLowerCase())) continue
+    const domain = raw && typeof raw.domain === 'string' ? raw.domain.trim() : ''
+    out.push(domain ? { name, domain } : { name })
+    if (out.length >= MONITOR_LIMITS.targets) break
+  }
+  return out
+}
+
+function readWords(value: unknown, max: number, length: number): string[] {
+  if (!Array.isArray(value)) return []
+  const out: string[] = []
+  for (const item of value) {
+    const word = typeof item === 'string' ? item.trim().slice(0, length) : ''
+    if (word && !out.some((w) => w.toLowerCase() === word.toLowerCase())) out.push(word)
+    if (out.length >= max) break
+  }
+  return out
+}
+
+function readPlatforms(value: unknown): ReportPlatform[] {
+  if (!Array.isArray(value)) return []
+  return [...new Set(value.filter((p): p is ReportPlatform => (REPORT_PLATFORMS as readonly unknown[]).includes(p)))]
+}
+
+function readChannels(value: unknown): MonitorChannel[] {
+  if (!Array.isArray(value)) return []
+  return [...new Set(value.filter((c): c is MonitorChannel => c === 'feishu' || c === 'email'))]
 }
 
 const isInt = (value: unknown, min: number, max: number): value is number => typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
@@ -116,7 +184,61 @@ export function readMonitorOffer(data: unknown): MonitorOffer | null {
   }
   // Only an interval monitors run at; another one is dropped (the card then says "every few hours"), never changed.
   if (offer.schedule === 'hourly' && isEvery(raw.every)) offer.every = raw.every
+  // The plan prefilled from the sentence (2026-12-11). Values outside the contract are dropped.
+  const targets = readTargets(raw.targets)
+  if (targets.length) offer.targets = targets
+  if (Array.isArray(raw.keywords)) offer.keywords = readWords(raw.keywords, MONITOR_LIMITS.keywords, MONITOR_LIMITS.keyword)
+  const platforms = readPlatforms(raw.platforms)
+  if (platforms.length) offer.platforms = platforms
+  // None given (or none connected): the card offers the channels that are connected.
+  const channels = readChannels(raw.channels)
+  if (channels.length) offer.channels = channels
   return offer
+}
+
+/** The platforms a monitor looks on when the sentence named none: the form's own default. */
+export const DEFAULT_PLATFORMS: ReportPlatform[] = ['x', 'reddit', 'linkedin']
+
+/**
+ * What a monitor card prefills, to be changed on the card and made with 「建监控」 (2026-12-11): the
+ * backend's plan, or, from an older backend without one, the subject watched on the default
+ * platforms. The time is the offer's (every day at 09:00 without one). Channels: the backend's (only
+ * connected ones), or without them every channel; the card drops those that cannot deliver once
+ * that is known (lib/monitor-channels.ts), as the form does.
+ */
+export function offerSettings(offer: MonitorOffer, locale: Locale, timezone: string): MonitorSettings {
+  const prefill = monitorOfferPrefill(offer)
+  return {
+    name: offer.subject.slice(0, MONITOR_LIMITS.name),
+    question: offer.prompt.slice(0, MONITOR_LIMITS.question),
+    targets: offer.targets?.length ? offer.targets : [{ name: offer.subject.slice(0, MONITOR_LIMITS.target) }],
+    keywords: offer.keywords ?? [],
+    platforms: (offer.platforms?.length ? offer.platforms : DEFAULT_PLATFORMS) as ReportPlatform[],
+    locale,
+    frequency: prefill.schedule ?? 'daily',
+    hour: prefill.hour ?? 9,
+    minute: prefill.minute ?? 0,
+    weekdays: prefill.weekdays ?? [1],
+    every_hours: prefill.every ?? 6,
+    timezone,
+    channels: offer.channels ? (offer.channels as MonitorChannel[]) : ['email', 'feishu'],
+  }
+}
+
+/** The card's settings as a link to /monitors/new (「更多设置」): the whole plan, so the form opens on it. */
+export function settingsPrefill(settings: MonitorSettings, offerMessageId?: string): MonitorPrefill {
+  return {
+    prompt: settings.question,
+    schedule: settings.frequency,
+    ...(settings.frequency === 'hourly' ? { every: settings.every_hours } : { hour: settings.hour, minute: settings.minute }),
+    ...(settings.frequency === 'weekly' ? { weekdays: settings.weekdays } : {}),
+    channels: settings.channels,
+    ...(offerMessageId ? { offerMessageId } : {}),
+    ...(settings.name ? { name: settings.name } : {}),
+    targets: settings.targets,
+    keywords: settings.keywords,
+    platforms: settings.platforms,
+  }
 }
 
 /**

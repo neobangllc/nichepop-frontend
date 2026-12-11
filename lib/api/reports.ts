@@ -54,10 +54,11 @@ export function generateReport(conversationId: string, kind: ReportKind, subject
  * Starts a report and follows it: tool steps and charges, then `report.completed` with the
  * report, `report.followup` with follow-up questions, and `run.completed`.
  */
-export function streamReport(conversationId: string, kind: ReportKind, subject: string, requestId: string, options: StreamOptions): Promise<void> {
+export function streamReport(conversationId: string, kind: ReportKind, subject: string, requestId: string, options: StreamOptions, from: { offerMessageId?: string } = {}): Promise<void> {
   if (DEMO_MODE) return demoStartReport(conversationId, kind, subject, options)
+  const offer = from.offerMessageId ? { offer_message_id: from.offerMessageId } : {}
   return followStream(
-    apiClient.stream(`/agent/platform/conversations/${segment(conversationId)}/reports`, { method: 'POST', data: { kind, subject, request_id: requestId, ...withLocale(options.locale) }, signal: options.signal }),
+    apiClient.stream(`/agent/platform/conversations/${segment(conversationId)}/reports`, { method: 'POST', data: { kind, subject, request_id: requestId, ...offer, ...withLocale(options.locale) }, signal: options.signal }),
     options,
   )
 }

@@ -1017,7 +1017,7 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
 }
 
 /** What a link from Ask AI carries (lib/data/ask-intents.ts): the sentence, the time it said, the channels, and the card it came from. */
-export function settingsFromLink(params: URLSearchParams): { prefill: Partial<MonitorSettings>; fromAsk: boolean; offerMessageId?: string } {
+export function settingsFromLink(params: URLSearchParams): { prefill: Partial<MonitorSettings>; fromAsk: boolean; offerMessageId?: string; planned?: boolean } {
   const link = parseMonitorPrefill(params)
   if (!link) return { prefill: {}, fromAsk: false }
   const prefill: Partial<MonitorSettings> = { question: link.prompt.slice(0, MONITOR_LIMITS.question) }
@@ -1030,7 +1030,15 @@ export function settingsFromLink(params: URLSearchParams): { prefill: Partial<Mo
   // Only the intervals monitors run at come through (parseMonitorPrefill); nothing is changed here.
   if (link.every) prefill.every_hours = link.every
   if (link.channels.length) prefill.channels = link.channels
-  return { prefill, fromAsk: Boolean(link.prompt), ...(link.offerMessageId ? { offerMessageId: link.offerMessageId } : {}) }
+  // Set on the card (「更多设置」, 2026-12-11): the plan comes along, and the AI does not read the sentence again.
+  if (link.name) prefill.name = link.name
+  if (link.keywords?.length) prefill.keywords = link.keywords
+  if (link.platforms?.length) prefill.platforms = link.platforms
+  const planned = Boolean(link.targets?.length)
+  if (link.targets?.length) prefill.targets = link.targets
+  // The card's channels as set there, none included (only on the web).
+  if (planned) prefill.channels = link.channels
+  return { prefill, fromAsk: Boolean(link.prompt), ...(link.offerMessageId ? { offerMessageId: link.offerMessageId } : {}), ...(planned ? { planned } : {}) }
 }
 
 function NewMonitor() {
@@ -1066,7 +1074,8 @@ function NewMonitor() {
           <MonitorForm
             initial={initial}
             isNew
-            readAtOnce={link.fromAsk}
+            readAtOnce={link.fromAsk && !link.planned}
+            planned={link.planned}
             noMonitors={limits?.monitors === 0}
             minIntervalHours={limits?.min_interval_hours}
             cancelHref="/monitors"
