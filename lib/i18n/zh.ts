@@ -273,6 +273,23 @@ export const zh: Dictionary = {
     upgradeFeature: '实时趋势',
   },
   ask: {
+    guest: {
+      inputInvalid: "问题太长，请缩短后再试。",
+      intro: "游客可免费获得 3 次回答。对话保存在当前浏览器。",
+      exhausted: "3 次免费回答已用完。",
+      signIn: "注册或登录",
+      failed: "这次没能收到完整回答，请重试。",
+      busy: "上一个问题仍在处理，请稍后重试。",
+      rateLimited: (seconds?: number) => seconds
+        ? `请求过于频繁，请约 ${seconds >= 3600 ? `${Math.ceil(seconds / 3600)} 小时` : `${Math.ceil(seconds / 60)} 分钟`}后重试。`
+        : "请求过于频繁，请稍后重试。",
+      expired: "游客试用已过期。已收到的回答仍可在这里查看。",
+      unavailable: "游客问答暂时不可用，登录后可以继续问 AI。",
+      replayUnavailable: "这次回答已计入试用，但暂时无法恢复正文。已保存的回答仍可查看。",
+      saving: "正在把游客对话保存到你的新账号…",
+      saveFailed: "暂时保存不到账号。对话仍在当前浏览器，你可以重试。",
+      signedOut: "请登录刚注册的账号，继续保存这段对话。",
+    },
     metaTitle: '问 AI - 产品和赛道报告',
     metaDescription: '和一个基于搜索、关键词和 X 数据的分析师对话。生成产品和赛道报告，并一键加入监控。',
     title: '问 AI',
@@ -867,6 +884,7 @@ export const zh: Dictionary = {
     title: '登录 NichePop',
     subtitle: '选择登录方式',
     reasons: {
+      guest: "注册后，这段游客对话会自动保存到新账号。已有账号？登录后即可继续使用问 AI。",
       save: '登录后保存你的设置。',
       ask: '登录后运行这次分析。注册送 100 点。',
       monitor: '登录后开始这个监控。',

@@ -20,6 +20,25 @@
 
 ## 1. 问 AI
 
+### 游客问 AI（Orca 任务 24）
+
+游客可在 `/ask` 使用普通问答。服务器只对成功回答计次，额度是 3 次。报告和监控模式沿用登录流程。浏览器保存一段临时对话，发送下一问时传已收到的完整轮次作为上下文。
+
+| 方法 | 地址 | 认证及数据 |
+|---|---|---|
+| POST | `/agent/guest/session` | 无账号认证，入参 `{}`。返回 `{ guest_token, conversation_id, remaining, expires_at }`。 |
+| POST | `/agent/guest/messages` | `Authorization: Bearer <guest_token>`，入参 `{ content, request_id, locale?, history }`。问题最多 4000 个 UTF-8 字节。 |
+| POST | `/agent/platform/guest-import` | 账号 Bearer token，入参 `{ guest_token, history }`。成功返回 `{ conversation_id }`，同账号重试返回同一 ID。 |
+
+- `history` 按成功轮次排序，每轮为 `{ request_id, content, answer, receipt }`，可省略没有收到完整回执的轮次。
+- 问答用 SSE。 `message.delta` 带 `delta`，`message.completed` 带 `{ conversation_id, message_id, request_id, user_content, content, receipt, remaining }`。收到有效完整轮次后，立即把 `user_content` 保存为 `content`，把回答 `content` 保存为 `answer`。 `run.completed` 带 `{ conversation_id, message_id, remaining, credits_charged: 0, units_consumed: 0 }`。 `run.failed` 带 `{ code, message }`，未完成的正文不保存。
+- 断流后用原 `request_id`、问题和语言重试。同 ID 改问题返回 409 `GUEST_REQUEST_CONFLICT`。生成中返回 409 `GUEST_BUSY`。原回答无法回放时返回 409 `GUEST_REPLAY_UNAVAILABLE` 和 `data.remaining`，保留已存轮次。回执不匹配或乱序返回 422 `GUEST_HISTORY_INVALID`。
+- HTTP 错误用 `data.error` 或 `msg` 表示。401 `GUEST_INVALID` 保留已收到的回答。429 `GUEST_EXHAUSTED` 在发送后引导注册或登录。429 `GUEST_RATE_LIMITED` 可读 `data.retry_after_seconds`。503 `GUEST_UNAVAILABLE` 提供登录入口。
+- 邮件验证码 `POST /auth/verify-code` 与 OAuth 回跳 `POST /auth/exchange-token` 在有游客凭证时带 `Idempotency-Key: <guest_token>`。后端只对本次真实新注册建立游客和账号的绑定。前端仅依据刚完成的认证返回 `user.is_new === true` 建立待导入记录，账号会话生效后自动导入。既有账号直接登录不会发起导入。后端用 403 `GUEST_SIGNUP_REQUIRED` 拒绝没有注册绑定的导入。
+- 导入失败保留本地对话和凭证。刷新或手动重试可继续已绑定新账号的导入，不受重试时 `is_new` 变为 false 的影响。导入成功后刷新对话列表并清理浏览器副本。
+
+### 已登录问 AI
+
 对话和回答的接口后端都已有。要新做的是问 AI 建议监控：后端判断后发 `monitor.offer` 事件、保存 `monitor_offer` 消息（见下面"报告和监控都由 AI 判断"，后端 #46）。
 
 | 方法 | 地址 | 用途 | 状态 |

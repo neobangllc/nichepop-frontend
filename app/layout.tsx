@@ -3,6 +3,8 @@ import type { Metadata } from "next"
 import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google"
 import { Analytics } from "@vercel/analytics/next"
 import { SpeedInsights } from "@vercel/speed-insights/next"
+import { GuestChatProvider } from "@/components/workspace/guest-chat-provider"
+import { QueryProvider } from "@/components/workspace/query-provider"
 import { AccountProvider } from "@/hooks/use-account"
 import { Toaster } from "@/components/ui/sonner"
 import { getSiteUrl } from "@/lib/seo/site-url"
@@ -113,7 +115,9 @@ export default function RootLayout({
       </head>
       <body className="font-sans antialiased">
         <AccountProvider>
-          {children}
+          <QueryProvider>
+            <GuestChatProvider>{children}</GuestChatProvider>
+          </QueryProvider>
           <Toaster />
           <Analytics />
           <SpeedInsights />

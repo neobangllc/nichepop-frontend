@@ -1,9 +1,9 @@
 import { exchangeToken } from "./api";
+import { commitGuestAwareSignIn, readGuestToken } from "./data/guest-chat";
 import {
   clearReferralCode,
   readReferralCode,
   readSession,
-  writeSession,
   type AuthSession
 } from "./auth";
 import { clearOAuthVerifier, readOAuthReturnTo, readOAuthVerifier, type OAuthReturnTo } from "./oauth-flow";
@@ -61,21 +61,22 @@ export function createOAuthExchangeCoordinator<TSession>(
   };
 }
 
-type OAuthSessionResult = { session: AuthSession; returnTo: OAuthReturnTo };
+type OAuthSessionResult = { session: AuthSession; returnTo: OAuthReturnTo; guestToken?: string };
 
 const oauthExchangeCoordinator = createOAuthExchangeCoordinator<OAuthSessionResult>({
   exchange: async (code, flowID) => {
     const returnTo = readOAuthReturnTo(flowID);
-    const session = await exchangeToken(code, readReferralCode(), readOAuthVerifier(flowID));
+    const guestToken = readGuestToken();
+    const session = await exchangeToken(code, readReferralCode(), readOAuthVerifier(flowID), guestToken);
     clearOAuthVerifier(flowID);
     // Keep the destination with the completed single-flight result before its
     // one-time browser record is cleared. React effect replays use this snapshot.
-    return { session, returnTo };
+    return { session, returnTo, guestToken };
   },
   readSessionToken: () => readSession()?.token || "",
-  commit: ({ session }) => {
+  commit: ({ session, guestToken }) => {
     clearReferralCode();
-    writeSession(session);
+    commitGuestAwareSignIn(session, guestToken);
   }
 });
 

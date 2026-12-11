@@ -275,8 +275,8 @@ test("step two: a report being written takes nothing from its conversation; only
 
   const page = read("app/(workspace)/ask/page.tsx");
   assert.match(page, /const blockedBy = active \? askBlockedBy\(active\.messages\) : null/);
-  assert.match(page, /disabled=\{blockedBy !== null \|\| showingCached\}/);
-  assert.match(page, /disabled=\{!draft\.trim\(\) \|\| showingCached \|\| blockedBy !== null\}/);
+  assert.match(page, /disabled=\{blockedBy !== null \|\| showingCached \|\| guestAskBusy\}/);
+  assert.match(page, /disabled=\{!ready \|\| !draft\.trim\(\) \|\| showingCached \|\| blockedBy !== null \|\| guestAskBusy\}/);
   assert.match(page, /readOnly=\{props\.readOnly \|\| props\.blocked\}/);
   assert.match(page, /\{ta\.waitReply\}/);
   // "Generate report" is not held back by a reply or a report being written; only by the browser's copy shown while loading.

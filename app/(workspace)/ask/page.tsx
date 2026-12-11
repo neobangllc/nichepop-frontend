@@ -4,6 +4,9 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Square, Trash2, type LucideIcon } from "lucide-react"
+import LoginDialog from "@/components/LoginDialog"
+import { useGuestChat } from "@/components/workspace/guest-chat-provider"
+import { GuestAskError, type GuestQuestion } from "@/lib/api/guest-ask"
 import { Markdown } from "@/components/chat/markdown"
 import { MonitorOfferCard } from "@/components/chat/monitor-offer-card"
 import { ReportOfferCard } from "@/components/chat/report-offer-card"
@@ -69,11 +72,16 @@ function ChatWorkspace() {
   const searchParams = useSearchParams()
   const router = useRouter()
   const t = useT()
+  const locale = useLocale()
   const ta = t.ask
   const { ready, isAuthenticated } = useAccount()
   const { gate, dialog } = useAuthGate()
   const { conversations, updateConversation, openConversation, peekCachedConversation, spent, followRun, isFollowing, forgetReports, reloadConversation } = useChatStore()
   const pricing = usePricing()
+  const guest = useGuestChat()
+  const guestMode = ready && !isAuthenticated && !DEMO_MODE
+  const [guestLogin, setGuestLogin] = useState(false)
+  const [guestError, setGuestError] = useState<GuestAskError>()
 
   const [draft, setDraft] = useState("")
   // The box's mode (2026-12-11): it never switches by itself; a new chat starts on Ask AI.
@@ -164,7 +172,7 @@ function ChatWorkspace() {
   const progress = `${active?.messages.length ?? 0}:${tail && isRunMessage(tail) ? `${tail.status}:${tail.steps.length}` : ""}:${tail?.role === "ai" && tail.type === "text" ? tail.text.length : 0}`
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" })
-  }, [progress])
+  }, [progress, guest.answer.length, guest.chat?.history.length, guest.asked])
 
   /** Follows a run into the message it writes: once for the whole workspace (components/workspace/chat-store.tsx). */
   const follow = useCallback(
@@ -289,8 +297,38 @@ function ChatWorkspace() {
     [activeId, follow, router, updateConversation],
   )
 
-  /** Sends in the box's mode, or in the mode of the question it carries on from (a retry, a quick reply). */
-  const ask = useCallback((text: string, conversationId: string | null, asked: AskMode = mode) => gate("ask", () => void send(text, conversationId, asked)), [gate, send, mode])
+  const sendGuest = async (question: GuestQuestion, retry = false) => {
+    if (guest.sending) return
+    if (new TextEncoder().encode(question.content).length > 4000) {
+      setGuestError(new GuestAskError("GUEST_INPUT_INVALID"))
+      return
+    }
+    if (guest.signupOwner || guest.chat?.exhausted) {
+      setGuestLogin(true)
+      return
+    }
+    setGuestError(undefined)
+    setDraft("")
+    try {
+      await guest.send(question, retry)
+    } catch (error) {
+      const problem = error instanceof GuestAskError ? error : new GuestAskError("GUEST_FAILED")
+      if (problem.code === "GUEST_EXHAUSTED" || problem.code === "GUEST_SIGNUP_REQUIRED") setGuestLogin(true)
+      setGuestError(problem)
+      setDraft((current) => current || question.content)
+    }
+  }
+
+  /** Sends in the box's mode, or in the mode of the question it carries on from. */
+  const ask = (text: string, conversationId: string | null, asked: AskMode = mode) => {
+    const value = text.trim()
+    if (!ready || !value) return
+    if (guestMode && asked === "ask") {
+      void sendGuest({ request_id: requestId(), content: value, locale })
+      return
+    }
+    gate("ask", () => void send(value, conversationId, asked))
+  }
 
   // Links from the homepage box, Trends, shared reports and onboarding open a new chat with the question already asked.
   useEffect(() => {
@@ -299,7 +337,9 @@ function ChatWorkspace() {
     handledQuery.current = q
     // Kept in the box if the reader closes the sign-in dialog.
     setDraft(q)
-    ask(q, null, "ask")
+    if (guestMode) router.replace("/ask", { scroll: false })
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!guestMode || !guest.chat?.pending) ask(q, null, "ask")
     // Once per link: not again when the box's mode changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, searchParams])
@@ -339,10 +379,56 @@ function ChatWorkspace() {
     }
   }
 
+  const localHistory = guestMode || (guest.importing && !activeId) ? guest.chat?.history ?? [] : []
+  const pendingGuestQuestion = guestMode ? guest.asked ?? guest.chat?.pending : undefined
+  const guestErrorCode = guestError?.code
+  const guestMessage = guest.signupOwner ? ta.guest.signedOut
+    : guest.chat?.exhausted ? ta.guest.exhausted
+    : guest.sending ? ta.waitReply
+    : guestErrorCode === "GUEST_BUSY" || guestErrorCode === "GUEST_PENDING" ? ta.guest.busy
+    : guestErrorCode === "GUEST_INPUT_INVALID" ? ta.guest.inputInvalid
+    : guestErrorCode === "GUEST_INVALID" ? ta.guest.expired
+    : guestErrorCode === "GUEST_REPLAY_UNAVAILABLE" ? ta.guest.replayUnavailable
+    : guestErrorCode === "GUEST_RATE_LIMITED" ? ta.guest.rateLimited(guestError?.retryAfterSeconds)
+    : guestErrorCode === "GUEST_UNAVAILABLE" ? ta.guest.unavailable
+    : guestError || pendingGuestQuestion ? ta.guest.failed
+    : ta.guest.intro
+  const guestAskBusy = guestMode && mode === "ask" && (guest.sending || Boolean(guest.chat?.pending))
+
   return (
     <main className="mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-3xl flex-col px-4 pt-6 sm:px-6 lg:min-h-dvh lg:pt-10">
       <div className="flex-1">
-        {!active && activeId && failed?.gone ? (
+        {guest.importing && (
+          <div className="mb-4 rounded-xl border border-rule bg-card p-3 text-sm text-body" role={guest.importFailed ? "alert" : "status"}>
+            {guest.importFailed ? ta.guest.saveFailed : ta.guest.saving}
+            {guest.importFailed && (
+              <Button type="button" variant="outline" className="ml-2" onClick={() => void guest.save()}>
+                {ta.retry}
+              </Button>
+            )}
+          </div>
+        )}
+        {localHistory.length > 0 || pendingGuestQuestion ? (
+          <div className="space-y-5 pb-6">
+            {localHistory.map((turn) => (
+              <div key={turn.request_id} className="space-y-5">
+                <UserBubble>{turn.content}</UserBubble>
+                <AiBubble><Markdown text={turn.answer} /></AiBubble>
+              </div>
+            ))}
+            {pendingGuestQuestion && (
+              <>
+                <UserBubble>{pendingGuestQuestion.content}</UserBubble>
+                {guest.sending && (
+                  <AiBubble>
+                    {guest.answer ? <Markdown text={guest.answer} /> : <Loader2 className="h-4 w-4 animate-spin" />}
+                  </AiBubble>
+                )}
+              </>
+            )}
+            <div ref={bottomRef} />
+          </div>
+        ) : !active && activeId && failed?.gone ? (
           <EmptyState title={t.workspace.chatNotFound} action={<Link href="/ask" className={cn(buttonStyles.secondary, "h-9")}>{t.workspace.newChat}</Link>} />
         ) : !active && activeId && failed ? (
           <EmptyState
@@ -367,7 +453,7 @@ function ChatWorkspace() {
             {t.workspace.openingChat}
           </p>
         ) : !active ? (
-          <Welcome onSend={(text) => ask(text, null)} />
+          <Welcome guest={guestMode} onSend={(text) => ask(text, null)} />
         ) : (
           <div className="space-y-5 pb-6">
             {active.messages.map((message) => (
@@ -408,7 +494,7 @@ function ChatWorkspace() {
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          if (showingCached || blockedBy) return
+          if (showingCached || blockedBy || guestAskBusy) return
           ask(draft, active?.id ?? null)
         }}
         className="sticky bottom-14 z-30 -mx-4 bg-gradient-to-t from-radar-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 lg:bottom-0 lg:pb-6"
@@ -419,8 +505,8 @@ function ChatWorkspace() {
             onChange={(e) => setDraft(e.target.value)}
             placeholder={ta.placeholders[mode]}
             aria-label={ta.inputLabel}
-            maxLength={MAX_QUESTION}
-            disabled={blockedBy !== null || showingCached}
+            maxLength={guestMode && mode === "ask" ? 4000 : MAX_QUESTION}
+            disabled={blockedBy !== null || showingCached || guestAskBusy}
             className="h-10 w-full min-w-0 bg-transparent px-3 text-[15px] text-foreground outline-none placeholder:text-faint"
           />
           <div className="flex items-center gap-2 pl-1.5">
@@ -449,13 +535,25 @@ function ChatWorkspace() {
               <Square className="h-3.5 w-3.5 fill-current" />
             </button>
           ) : (
-            <button type="submit" disabled={!draft.trim() || showingCached || blockedBy !== null} className={cn(buttonStyles.primary, "h-10 w-10 shrink-0 px-0")} aria-label={ta.send}>
+            <button type="submit" disabled={!ready || !draft.trim() || showingCached || blockedBy !== null || guestAskBusy} className={cn(buttonStyles.primary, "h-10 w-10 shrink-0 px-0")} aria-label={ta.send}>
               <ArrowUp className="h-4 w-4" />
             </button>
           )}
           </div>
         </div>
-        {composerError ? (
+        {guestMode && mode === "ask" ? (
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 px-1 text-xs text-muted-foreground" role="status">
+            <span>{guestMessage}</span>
+            {guest.chat?.pending && !guest.sending && !guest.signupOwner && (
+              <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => guest.chat?.pending && void sendGuest(guest.chat.pending, true)}>{ta.retry}</button>
+            )}
+            {(guest.chat?.exhausted || guest.signupOwner || guestErrorCode === "GUEST_INVALID" || guestErrorCode === "GUEST_UNAVAILABLE") && (
+              <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => setGuestLogin(true)}>{ta.guest.signIn}</button>
+            )}
+          </div>
+        ) : guestMode ? (
+          <p className="mt-1.5 px-1 text-xs text-muted-foreground">{ta.guest.signIn}</p>
+        ) : composerError ? (
           <p className="mt-1.5 px-1 text-[11px] text-destructive" role="alert">
             {problemText(ta, composerError, balance)}
             {composerError.code === "INSUFFICIENT_CREDITS" && (
@@ -474,13 +572,14 @@ function ChatWorkspace() {
       </form>
 
       <PricingModal open={showPricing} onOpenChange={setShowPricing} feature={ta.balanceLabel} />
+      <LoginDialog open={guestLogin && guestMode} reason={guestErrorCode === "GUEST_UNAVAILABLE" ? "ask" : "guest"} returnTo="/ask" onClose={() => setGuestLogin(false)} />
       {dialog}
     </main>
   )
 }
 
 /** Empty chat: what the monitors found lately, and questions to start from. */
-function Welcome({ onSend }: { onSend: (text: string) => void }) {
+function Welcome({ guest, onSend }: { guest: boolean; onSend: (text: string) => void }) {
   const locale = useLocale()
   const t = useT().ask
   const monitors = useReportMonitors().data?.monitors ?? []
@@ -519,13 +618,13 @@ function Welcome({ onSend }: { onSend: (text: string) => void }) {
           )
         })}
         {/* A request on a schedule: the backend answers it with the offer to make it a monitor. */}
-        <button
+        {!guest && <button
           onClick={() => onSend(SCHEDULE_EXAMPLE[locale])}
           className="flex items-center gap-2.5 rounded-lg border border-border bg-card px-3 py-2.5 text-left text-sm text-body transition-colors hover:border-primary/40 hover:text-primary cursor-pointer sm:col-span-2"
         >
           <CalendarClock className="h-4 w-4 shrink-0 text-muted-foreground" />
           {SCHEDULE_EXAMPLE[locale]}
-        </button>
+        </button>}
       </div>
     </div>
   )
@@ -637,6 +736,14 @@ interface MessageViewProps {
   readOnly?: boolean
 }
 
+function UserBubble({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm text-white">
+      {children}
+    </p>
+  )
+}
+
 function AiBubble({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex gap-3">
@@ -657,10 +764,10 @@ function MessageView(props: MessageViewProps) {
     // Asked in the report or monitor mode: a small tag says so (2026-12-11 rule 6).
     const tag = "mode" in message && message.mode ? <span className="mr-2 inline-block rounded-md border border-white/40 px-1.5 py-px align-[1px] text-[11px] leading-4 text-white/90">{ta.modes[message.mode]}</span> : null
     const bubble = (
-      <p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm text-white">
+      <UserBubble>
         {tag}
         {"starter" in message ? ta.starters[message.starter] : message.text}
-      </p>
+      </UserBubble>
     )
     // Asked in the Feishu group: who asked (rule 4).
     const from = "requestedBy" in message ? requestedByLabel(message.requestedBy, t.reportMonitors.channelNames) : null

@@ -1,7 +1,8 @@
 {
   "git": {
     "deploymentEnabled": {
-      "main": false
+      "main": false,
+      "jhlsss/fe-guest-ask": false
     }
   }
 }
