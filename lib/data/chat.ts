@@ -100,8 +100,10 @@ export type ChatMessage =
    * The analyst's reply, written as it streams in. `quickReplies`: the choices under a follow-up question
    * (2026-12-11). `final`: message.completed came, so the text is what the backend saved; a run that
    * completes without it saved no text (a round that only confirms, backend #232), and what streamed is dropped.
+   * `modeDone`: its run ended the report mode (run.completed `mode_done`, 2026-12-12: the report started),
+   * so the box goes back to Ask AI. Live only: a reload reads the mode again from the messages.
    */
-  | ({ id: string; role: 'ai'; type: 'text'; text: string; sources: string[]; quickReplies?: string[]; final?: boolean } & RunState)
+  | ({ id: string; role: 'ai'; type: 'text'; text: string; sources: string[]; quickReplies?: string[]; final?: boolean; modeDone?: boolean } & RunState)
   /**
    * The analyst suggests a report and what it costs; `kind` is the one picked. It follows the reply when
    * the question was about a product or a market, or stands alone when the reader asked for the report.
@@ -502,8 +504,9 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
       // A reply that ends without message.completed saved no text (a round that only confirms, backend
       // #232): what streamed before is dropped, so the reply reads the same before and after a reload.
       const unsaved = message.role === 'ai' && message.type === 'text' && !message.final && message.text !== '' ? { text: '' } : {}
+      const modeDone = message.role === 'ai' && event.data.mode_done === true ? { modeDone: true } : {}
       // A step the provider never reported as finished is finished with the run.
-      return { ...leftQueue(message), ...unsaved, status: 'done', points: event.data.credits_charged ?? message.points, steps: message.steps.map((step) => (step.status === 'running' ? { ...step, status: 'done' } : step)) }
+      return { ...leftQueue(message), ...unsaved, ...modeDone, status: 'done', points: event.data.credits_charged ?? message.points, steps: message.steps.map((step) => (step.status === 'running' ? { ...step, status: 'done' } : step)) }
     }
     case 'run.failed':
     case 'run.canceled': {
@@ -573,6 +576,39 @@ export function applyRunEvent(messages: ChatMessage[], messageId: string, event:
   // (after any earlier offer of the same run), once. The reply keeps its run either way, so
   // run.completed still marks it done with what it cost, and a stop or a failure still reaches it. A
   // reply left empty (an explicit request) is not shown: see isEmptyReply.
+  if (event.type === 'monitor.offer' && message.role === 'ai') {
+    // The monitor mode changes a card not built yet where it is (2026-12-12): the same saved message comes again.
+    const saved = idOf(event.data.message_id)
+    const monitor = readMonitorOffer(event.data)
+    const at = saved && monitor ? messages.findIndex((m) => m.role === 'ai' && m.type === 'monitor_offer' && m.offerMessageId === saved) : -1
+    if (at >= 0 && monitor) {
+      const card = messages[at]
+      if (card.role === 'ai' && card.type === 'monitor_offer' && JSON.stringify(card.offer) === JSON.stringify(monitor)) return messages
+      return messages.map((m, i) => (i === at && m.role === 'ai' && m.type === 'monitor_offer' ? { ...m, offer: monitor } : m))
+    }
+  }
+  if (event.type === 'report.started' && message.role === 'ai') {
+    // The report mode started a report (2026-12-12): its card goes under the turn at once, a window on
+    // the report like any other, following the report's own run. Once: a replayed event, or the same
+    // report already shown here (one on the same subject still being written), adds nothing.
+    const reportId = idOf(event.data.report_id)
+    if (!reportId) return messages
+    const id = idOf(event.data.message_id) ?? `${message.id}-report`
+    if (messages.some((m) => m.id === id || (m.role === 'report' && m.reportId === reportId))) return messages
+    const runId = idOf(event.data.run_id)
+    const card: ChatMessage = {
+      id,
+      role: 'report',
+      kind: offeredKind(isKind(event.data.kind) ? event.data.kind : 'market'),
+      subject: typeof event.data.subject === 'string' ? event.data.subject : '',
+      reportId,
+      // Followed as a card read with the conversation is: its run is read from the start (the page's `pending`).
+      ...(runId ? { ...newRun(), runId } : done()),
+    }
+    let at = index + 1
+    while (at < messages.length && messages[at].id.startsWith(`${message.id}-offer-`)) at++
+    return [...messages.slice(0, at), card, ...messages.slice(at)]
+  }
   if ((event.type === 'report.offer' || event.type === 'monitor.offer') && message.role === 'ai') {
     let offer: ChatMessage
     if (event.type === 'report.offer') {

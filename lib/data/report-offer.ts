@@ -32,7 +32,7 @@ export function offerProblem(dict: Dictionary, error: RunError, kind: OfferKind,
     case 'long':
       return t.long
     case 'INVALID':
-      return create.INVALID[kind]
+      return create.INVALID
     case 'INSUFFICIENT_CREDITS':
       // A run that waited its turn and found the points spent elsewhere has no numbers.
       if (error.need === undefined) return dict.ask.creditsRanOut

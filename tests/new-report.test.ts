@@ -48,28 +48,30 @@ afterEach(() => {
   delete process.env.NEXT_PUBLIC_DEMO_MODE;
 });
 
-test("POST /reports sends the kind, the trimmed subject, the request id and the interface language", async () => {
+test("POST /reports sends the trimmed description (no kind: the backend picks), the request id and the interface language", async () => {
   const { list } = load();
   const calls = respond(202, { id: "rpt_1", kind: "market", subject: "AI video", status: "generating", conversation_id: "conv_1", run_id: "run_1", created_at: "2026-12-04T00:00:00Z" });
-  const report = await list.createReport({ kind: "market", subject: "  AI video  ", request_id: "req-1", locale: "zh" });
+  const report = await list.createReport({ description: "  AI video tools for shops  ", request_id: "req-1", locale: "zh" });
   assert.equal(calls[0].url, "https://api.example.com/api/v1/reports");
   assert.equal(calls[0].init?.method, "POST");
-  assert.deepEqual(JSON.parse(String(calls[0].init?.body)), { kind: "market", subject: "AI video", request_id: "req-1", locale: "zh" });
+  assert.deepEqual(JSON.parse(String(calls[0].init?.body)), { description: "AI video tools for shops", request_id: "req-1", locale: "zh" });
   assert.deepEqual([report.id, report.status], ["rpt_1", "generating"]);
 });
 
-test("why a new report did not start: a plain 400 is a subject it cannot use; 402, 409 and 503 keep their details", async () => {
+test("why a new report did not start: a 400 is a description it cannot use (with the backend's reason when given); 402, 409 and 503 keep their details", async () => {
   const { list, helpers } = load();
   const refusal = async (status: number, data: unknown) => {
     respond(status, data);
     try {
-      await list.createReport({ kind: "product", subject: "notion", request_id: "r" });
+      await list.createReport({ description: "notion", request_id: "r" });
     } catch (error) {
       return helpers.newReportError(error);
     }
     assert.fail("not refused");
   };
   assert.deepEqual(await refusal(400, null), { code: "INVALID" });
+  assert.deepEqual(await refusal(400, { code: "SUBJECT_UNCLEAR", message: " 看不出要分析谁。 " }), { code: "INVALID", message: "看不出要分析谁。" });
+  assert.deepEqual(await refusal(400, { message: "" }), { code: "INVALID" });
   assert.deepEqual(await refusal(402, { code: "INSUFFICIENT_CREDITS", need: 20, balance: 5 }), { code: "INSUFFICIENT_CREDITS", need: 20, balance: 5 });
   assert.deepEqual(await refusal(409, { code: "BUSY", conversation_id: "conv_9", run_id: "run_9" }), { code: "BUSY", conversationId: "conv_9", runId: "run_9" });
   assert.deepEqual(await refusal(503, { code: "MODEL_UNAVAILABLE" }), { code: "MODEL_UNAVAILABLE" });
@@ -86,9 +88,11 @@ test("what is checked before sending: something typed, at most 200 characters", 
 
 test("the price comes from GET /pricing; not enough points only when both the balance and the price are known", () => {
   const { helpers } = load();
-  assert.equal(helpers.reportPrice({ report_analysis: 20, estimates: { product: [20, 20] } }, "product"), 20);
-  assert.equal(helpers.reportPrice({ report_analysis: 18, estimates: {} }, "market"), 18);
-  assert.equal(helpers.reportPrice(null, "market"), null);
+  assert.equal(helpers.reportPrice({ report_analysis: 20, estimates: { product: [20, 20] } }), 20);
+  assert.equal(helpers.reportPrice({ report_analysis: 18, estimates: {} }), 18);
+  // No flat price: the most either kind may cost (the backend picks the kind).
+  assert.equal(helpers.reportPrice({ estimates: { product: [10, 20], market: [10, 25] } }), 25);
+  assert.equal(helpers.reportPrice(null), null);
   assert.equal(helpers.canAfford(19, 20), false);
   assert.equal(helpers.canAfford(20, 20), true);
   assert.equal(helpers.canAfford(null, 20), true);
@@ -100,14 +104,14 @@ test("a request kept until its answer: read back while recent, dropped when old 
   const storage = new MemoryStorage();
   const key = "pending";
   const now = Date.now();
-  helpers.savePending(key, { kind: "product", subject: "raycast.com", request_id: "req-1", locale: "en" }, "user-a", now, storage);
-  assert.equal(helpers.readPending(key, "user-a", now + 1_000, storage)?.request_id, "req-1");
+  helpers.savePending(key, { description: "raycast.com", request_id: "req-1", locale: "en" }, "user-a", now, storage);
+  assert.deepEqual(helpers.readPending(key, "user-a", now + 1_000, storage), { description: "raycast.com", request_id: "req-1", locale: "en", sent_at: now, user_id: "user-a" });
   // Clearing another request leaves this one.
   helpers.clearPending(key, "req-other", storage);
   assert.ok(storage.getItem(key));
   helpers.clearPending(key, "req-1", storage);
   assert.equal(storage.getItem(key), null);
-  helpers.savePending(key, { kind: "market", subject: "AI video", request_id: "req-2" }, "user-a", 0, storage);
+  helpers.savePending(key, { description: "AI video", request_id: "req-2" }, "user-a", 0, storage);
   assert.equal(helpers.readPending(key, "user-a", helpers.PENDING_TTL_MS + 1, storage), null);
   assert.equal(storage.getItem(key), null);
   // Malformed, or saved before requests carried their account: dropped.
@@ -115,13 +119,16 @@ test("a request kept until its answer: read back while recent, dropped when old 
   assert.equal(helpers.readPending(key, "user-a", 1, storage), null);
   storage.setItem(key, JSON.stringify({ kind: "product", subject: "x.com", request_id: "r", sent_at: now }));
   assert.equal(helpers.readPending(key, "user-a", now, storage), null);
+  // Kept by the page before 2026-12-12 (a kind and a subject): sent again with the subject as its description.
+  storage.setItem(key, JSON.stringify({ kind: "product", subject: "x.com", request_id: "r-old", sent_at: now, user_id: "user-a" }));
+  assert.deepEqual(helpers.readPending(key, "user-a", now, storage), { description: "x.com", request_id: "r-old", sent_at: now, user_id: "user-a" });
 });
 
 test("a request one account left unanswered is never sent by another account on the same browser", () => {
   const { helpers } = load();
   const storage = new MemoryStorage();
   const now = Date.now();
-  helpers.savePending("pending", { kind: "product", subject: "raycast.com", request_id: "req-a" }, "user-a", now, storage);
+  helpers.savePending("pending", { description: "raycast.com", request_id: "req-a" }, "user-a", now, storage);
   assert.equal(helpers.readPending("pending", "user-b", now + 1_000, storage), null);
   // Dropped, so it does not come back for anyone.
   assert.equal(helpers.readPending("pending", "user-a", now + 2_000, storage), null);
@@ -242,8 +249,8 @@ test("the list and the detail keep a queued report's place", async () => {
 
 test("demo: a new report is listed as generating at once, the same request id makes it once, and it is ready after a while", async () => {
   const { list } = load({ demo: true });
-  const first = await list.createReport({ kind: "product", subject: "raycast.com", request_id: "demo-req-1", locale: "zh" });
-  const again = await list.createReport({ kind: "product", subject: "raycast.com", request_id: "demo-req-1", locale: "zh" });
+  const first = await list.createReport({ description: "raycast.com", request_id: "demo-req-1", locale: "zh" });
+  const again = await list.createReport({ description: "raycast.com", request_id: "demo-req-1", locale: "zh" });
   assert.equal(first.id, again.id);
   assert.equal(first.status, "generating");
   const rows = await list.listAllReports({}, "zh");
@@ -298,17 +305,24 @@ test("a request sent again: refusals say why; no clear answer is 'not confirmed'
   assert.equal(helpers.resendOutcome(new TypeError("Failed to fetch")).kind, "unsure");
 });
 
-test("the report a request made is found in the list by kind and subject, made since it was sent", () => {
+test("the report a request made is found in the list: a report made since it was sent, with this description when the row brings one", () => {
   const { helpers } = load();
   const sentAt = Date.parse("2026-12-04T10:00:00Z");
-  const rows = [
-    { kind: "product", subject: "raycast.com", created_at: "2026-12-04T10:00:05Z" },
-    { kind: "market", subject: "AI video", created_at: "2026-12-03T10:00:00Z" },
-  ];
-  assert.equal(helpers.listedSince(rows, { kind: "product", subject: "https://www.Raycast.com/" }, sentAt), true);
-  assert.equal(helpers.listedSince(rows, { kind: "market", subject: "raycast.com" }, sentAt), false);
-  // An older report on the same subject is not this one.
-  assert.equal(helpers.listedSince(rows, { kind: "market", subject: "AI video" }, sentAt), false);
+  const older = [{ kind: "market", subject: "AI video", created_at: "2026-12-03T10:00:00Z" }];
+  assert.equal(helpers.listedSince(older, { description: "AI video" }, sentAt), false);
+  assert.equal(helpers.listedSince([...older, { kind: "product", subject: "raycast.com", created_at: "2026-12-04T10:00:05Z" }], { description: "看看 Raycast" }, sentAt), true);
+  // A monitor's run made meanwhile is not it; nor a report made from another description.
+  assert.equal(helpers.listedSince([{ kind: "daily", created_at: "2026-12-04T10:00:05Z" }], { description: "x" }, sentAt), false);
+  assert.equal(helpers.listedSince([{ kind: "market", description: "AI 视频", created_at: "2026-12-04T10:00:05Z" }], { description: "看看 Raycast" }, sentAt), false);
+  assert.equal(helpers.listedSince([{ kind: "market", description: "AI 视频", created_at: "2026-12-04T10:00:05Z" }], { description: " AI 视频 " }, sentAt), true);
+});
+
+test("demo: a description the demo cannot place is refused with a reason to show, as the backend's 400", async () => {
+  const { list, helpers } = load({ demo: true });
+  await assert.rejects(list.createReport({ description: "随便看看", request_id: "demo-unclear", locale: "zh" }), (error) => {
+    const reason = helpers.newReportError(error);
+    return reason.code === "INVALID" && Boolean(reason.message?.includes("分析谁"));
+  });
 });
 
 /* ---------- Generating a failed or stopped report again, in place: POST /reports/:id/retry ---------- */
@@ -385,7 +399,7 @@ test("stop refused with 409 REPORT_NOT_RUNNING keeps its code (the page reads th
 test("demo: stop, then generate again in place, then ready; stopping or generating again in the wrong state is refused like the backend", async () => {
   const { list } = load({ demo: true });
   const { errorCode } = require("../lib/api/client") as typeof import("../lib/api/client");
-  const made = await list.createReport({ kind: "product", subject: "linear.app", request_id: "demo-stop-1", locale: "en" });
+  const made = await list.createReport({ description: "linear.app", request_id: "demo-stop-1", locale: "en" });
   assert.equal(made.status, "generating");
   const stopped = await list.stopReport(made.id, "en");
   assert.equal(stopped.status, "canceled");

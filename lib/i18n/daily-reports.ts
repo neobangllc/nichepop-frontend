@@ -3,7 +3,7 @@
 export const dailyReportsEn = {
   nav: 'Reports',
   metaTitle: 'Reports - Every report you have generated',
-  metaDescription: 'Make a product or market report, and find every report you generated, newest first.',
+  metaDescription: 'Make a report, and find every report you generated, newest first.',
   gateText: 'Sign in to see the reports you have generated.',
 
   title: 'Today’s report',
@@ -142,15 +142,10 @@ export const dailyReportsEn = {
   create: {
     button: 'New report',
     title: 'New report',
-    intro: 'Pick a kind and name what it is about. Not sure what you need? Ask AI first.',
-    kind: 'Kind',
-    kinds: {
-      product: { title: 'Product report', text: 'Traffic, competitors, keyword gaps, what people say and what to do next.' },
-      market: { title: 'Market report', text: 'Momentum, the leading players, rising keywords and the openings.' },
-    },
-    subject: { product: 'Product', market: 'Market' },
-    hint: { product: 'Its website or its name.', market: 'Describe the market in one sentence.' },
-    placeholder: { product: 'e.g. raycast.com, Raycast or obsidian', market: 'e.g. AI video generators for small online shops' },
+    intro: 'Describe what you want to see. Not sure what you need? Ask AI first.',
+    description: 'Describe what you want to see',
+    hint: 'Say who to analyse: a product (its name or website) or a kind of product.',
+    placeholder: 'e.g. raycast.com, or AI video generators for small online shops',
     price: (n: number) => `${n} points`,
     noChargeOnFail: 'nothing if it fails',
     balance: (n: number) => `${n} points left`,
@@ -159,12 +154,9 @@ export const dailyReportsEn = {
     submit: 'Generate report',
     cancel: 'Cancel',
     errors: {
-      empty: { product: 'Enter the product’s website or name.', market: 'Describe the market in a sentence.' },
+      empty: 'Describe what you want to see.',
       long: 'Keep it under 200 characters.',
-      INVALID: {
-        product: 'This product name cannot be used. Enter its website (raycast.com) or its name (Raycast, obsidian), up to 200 characters.',
-        market: 'This cannot be used as a market. Describe it in a sentence.',
-      },
+      INVALID: 'Who should the report be about? Name a product, a website or a kind of product, e.g. notion.com or AI note-taking apps.',
       INSUFFICIENT_CREDITS: (need: number, balance: number, held = 0) =>
         held > 0
           ? `Not enough points: this report takes ${need}. ${held} of your balance ${held === 1 ? 'is' : 'are'} held for replies and reports still being written or waiting, so ${balance} ${balance === 1 ? 'is' : 'are'} available now.`
@@ -362,7 +354,7 @@ export const dailyReportsZh: DailyReportsDictionary = {
     openChatGenerating: '报告还在生成，完成后再问 AI。',
     openChatFailed: '没能打开这份报告的问 AI，请再试一次。',
     emptyTitle: '还没有报告',
-    emptyText: '直接新建一份产品或赛道报告；还不确定要什么，可以先问 AI。生成的报告都会存到这里。',
+    emptyText: '直接新建一份报告；还不确定要什么，可以先问 AI。生成的报告都会存到这里。',
     select: '选择',
     selectRow: (title: string) => `选择 ${title}`,
     selectAll: '全选',
@@ -397,15 +389,10 @@ export const dailyReportsZh: DailyReportsDictionary = {
   create: {
     button: '新建报告',
     title: '新建报告',
-    intro: '选好类型，写清楚要看什么。还不确定要什么，可以先问 AI。',
-    kind: '类型',
-    kinds: {
-      product: { title: '产品报告', text: '查流量、竞品、关键词空位和讨论，给出增长动作。' },
-      market: { title: '赛道报告', text: '查走势、主要玩家、上升的词和空位。' },
-    },
-    subject: { product: '产品', market: '赛道' },
-    hint: { product: '填网址或产品名。', market: '用一句话描述这个赛道。' },
-    placeholder: { product: '例如 raycast.com、Raycast 或 obsidian', market: '例如 面向小网店的 AI 视频生成工具' },
+    intro: '写清楚想看什么。还不确定要什么，可以先问 AI。',
+    description: '描述想看什么',
+    hint: '写清楚要分析谁：一个产品（名字或网址），或者一类产品。',
+    placeholder: '例如 raycast.com，或者 面向小网店的 AI 视频生成工具',
     price: (n: number) => `${n} 点`,
     noChargeOnFail: '失败不扣点',
     balance: (n: number) => `剩余 ${n} 点`,
@@ -414,12 +401,9 @@ export const dailyReportsZh: DailyReportsDictionary = {
     submit: '生成报告',
     cancel: '取消',
     errors: {
-      empty: { product: '请填产品的网址或名字。', market: '请用一句话描述这个赛道。' },
+      empty: '请描述想看什么。',
       long: '不能超过 200 个字。',
-      INVALID: {
-        product: '这个产品名没法用。请填网址（如 raycast.com）或产品名（如 Raycast、obsidian），不超过 200 个字。',
-        market: '这个描述没法用来做赛道报告，换一句话描述试试。',
-      },
+      INVALID: '看不出要分析谁。写清楚产品名、网址或一类产品，比如 notion.com 或 AI 笔记工具。',
       INSUFFICIENT_CREDITS: (need: number, balance: number, held = 0) =>
         held > 0
           ? `点数不够：这份报告需要 ${need} 点。你的余额里有 ${held} 点留给了正在生成或排队的任务，现在可用 ${balance} 点。`

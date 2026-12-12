@@ -5,7 +5,7 @@
  * same events from lib/data/agent-demo.ts.
  */
 
-import { demoCancel, demoPricing, demoSendMessage } from '../data/agent-demo'
+import { demoCancel, demoPricing, demoResumeReport, demoSendMessage } from '../data/agent-demo'
 import { DEMO_MODE, demoOr, liveOnly } from '../demo'
 import { apiUrl } from '../env'
 import type { AskMode } from '../data/ask-modes'
@@ -223,11 +223,22 @@ export interface RunEventData {
   /** `quick_replies`: the choices offered under a follow-up question (2026-12-11), shown as buttons under the reply. */
   'message.completed': { message_id?: string; content: string; quick_replies?: string[] }
   'report.offer': ReportOffer
-  'monitor.offer': MonitorOffer
+  /**
+   * `message_id`: the monitor_offer message it was saved as. In the monitor mode (2026-12-12) a card not
+   * built yet is changed by what is said next: the same `message_id` comes again with the new values,
+   * and the card is updated where it is (no second card).
+   */
+  'monitor.offer': MonitorOffer & { message_id?: string }
+  /**
+   * The report mode started a report (2026-12-12): its card shows at once. `message_id`: the `report`
+   * message it is saved as; `run_id`: the report's own run, followed as a report card's is.
+   */
+  'report.started': { message_id?: string; report_id: string; run_id?: string; kind?: string; subject?: string }
   'report.completed': { report_id: string; message_id?: string; report: RadarReport; unknown_fields?: string[] }
   'report.followup': { report_id: string; follow_ups: string[] | null; monitor_draft?: unknown; message_id?: string }
   'suggestion.report': unknown
-  'run.completed': { message_id?: string; report_id?: string; credits_charged?: number; balance?: number }
+  /** `mode_done` (2026-12-12): the report mode started its report, so the box goes back to Ask AI. */
+  'run.completed': { message_id?: string; report_id?: string; credits_charged?: number; balance?: number; mode_done?: boolean }
   'run.failed': RunEndData
   'run.canceled': RunEndData
 }
@@ -239,7 +250,7 @@ export type RunEvent = { [K in RunEventType]: { id: string; type: K; data: RunEv
 const RUN_EVENT_TYPES = new Set<string>([
   'run.created', 'run.queued', 'run.started', 'tool.started', 'tool.completed', 'run.notice', 'credits.charged', 'credits.refunded',
   'monitor_draft', 'subscription_draft', 'message.delta', 'source.added', 'message.completed', 'report.offer',
-  'monitor.offer', 'report.completed', 'report.followup', 'suggestion.report', 'run.completed', 'run.failed', 'run.canceled',
+  'monitor.offer', 'report.started', 'report.completed', 'report.followup', 'suggestion.report', 'run.completed', 'run.failed', 'run.canceled',
 ] satisfies RunEventType[])
 
 /**
@@ -362,6 +373,8 @@ export async function followStream(opened: Promise<Response>, options: StreamOpt
  * (`after`: the last event already shown), then live until it ends.
  */
 export function resumeRun(runId: string, options: StreamOptions, after?: string): Promise<void> {
+  // Demo builds: a report the report mode started is played from here (it has no stream to read).
+  if (DEMO_MODE) return demoResumeReport(runId, options)
   return followStream(apiClient.stream(runEventsPath(runId, after), { signal: options.signal }), options, { runId, after })
 }
 
@@ -369,8 +382,9 @@ export function resumeRun(runId: string, options: StreamOptions, after?: string)
  * Sends a message and follows its reply: tool steps and text deltas, then a report offer when the
  * message was about a product or a market, or a monitor offer when it asked what is new (or only
  * the offer, when it asked for a report or for something on a schedule).
- * `requestId` makes a retried send store the message once. `mode`: the box's mode (lib/data/ask-modes.ts);
- * the report and monitor modes also put a card to confirm under the answer.
+ * `requestId` makes a retried send store the message once. `mode`: the box's mode (lib/data/ask-modes.ts):
+ * in the report mode the turn starts the report (report.started, run.completed `mode_done`) or asks who
+ * to analyse; in the monitor mode it brings or changes a monitor card.
  */
 export function streamMessage(conversationId: string, content: string, requestId: string, options: StreamOptions, mode: AskMode = 'ask'): Promise<void> {
   if (DEMO_MODE) return demoSendMessage(conversationId, content, options, mode)
