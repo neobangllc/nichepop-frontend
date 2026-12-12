@@ -6,23 +6,21 @@ import { useT } from "@/components/i18n/locale-provider"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import type { RunError } from "@/lib/data/chat"
 import { offerProblem, startProblem, type OfferKind } from "@/lib/data/report-offer"
 import { heldPoints } from "@/lib/data/run-error"
 import { cn } from "@/lib/utils"
 
-const KINDS: OfferKind[] = ["product", "market"]
-
 /**
- * The card to confirm a report (report_offer, 2026-12-11): while it waits, the reader may change its
- * type and what it is on. The changes stay on this page only (they are not saved: a reload shows what
- * the analyst suggested). 「生成报告 · 20 点」 starts it with what the card says; a refusal (not enough
- * points, a subject the backend cannot use, the same report being generated) is said on the card,
- * nothing starts, and the card keeps waiting.
+ * The card the analyst suggests a report with in Ask AI (report_offer): nothing starts until
+ * 「生成报告 · 20 点」 is clicked. While it waits, the reader may change what it is on; the kind is the
+ * backend's own and never shown or picked (2026-12-12: to the reader there is only 「报告」). The change
+ * stays on this page only (a reload shows what the analyst suggested). A refusal (not enough points, a
+ * subject the backend cannot use, the same report being generated) is said on the card, nothing
+ * starts, and the card keeps waiting.
  */
 export function ReportOfferCard({
-  kind: suggestedKind,
+  kind,
   subject: suggestedSubject,
   price,
   balance,
@@ -31,6 +29,7 @@ export function ReportOfferCard({
   onGenerate,
   onUpgrade,
 }: {
+  /** The backend's kind: only its words for an unusable subject depend on it. */
   kind: OfferKind
   subject: string
   /** What a report costs (GET /pricing `report_analysis`, or the offer's estimate). */
@@ -40,13 +39,12 @@ export function ReportOfferCard({
   /** The start from this card was refused (lib/data/report-card.ts `refused`). */
   refusal: RunError | null
   readOnly?: boolean
-  onGenerate: (kind: OfferKind, subject: string) => void
+  onGenerate: (subject: string) => void
   onUpgrade: () => void
 }) {
   const dict = useT()
   const t = dict.ask.reportOffer
   const inputId = useId()
-  const [kind, setKind] = useState<OfferKind>(suggestedKind)
   const [subject, setSubject] = useState(suggestedSubject)
   // A problem found here before sending; a refusal from the backend shows until the card is changed or tried again.
   const [local, setLocal] = useState<RunError | null>(null)
@@ -64,29 +62,13 @@ export function ReportOfferCard({
     const found = startProblem(subject, price, balance)
     if (found) return setLocal(found)
     setLocal(null)
-    onGenerate(kind, subject.trim())
+    onGenerate(subject.trim())
   }
 
   return (
     <Card className="gap-0 py-0 p-4">
       <p className="mb-3 text-sm font-semibold text-foreground">{t.title}</p>
       <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2.5 text-sm">
-        <span className="text-muted-foreground">{t.kind}</span>
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          size="sm"
-          value={kind}
-          disabled={readOnly}
-          onValueChange={(value) => value && edit(() => setKind(value as OfferKind))}
-          aria-label={t.kind}
-        >
-          {KINDS.map((k) => (
-            <ToggleGroupItem key={k} value={k} className="px-3 data-[state=on]:bg-foreground data-[state=on]:text-background">
-              {dict.reports.kinds[k].label}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
         <label htmlFor={inputId} className="text-muted-foreground">
           {t.subject}
         </label>

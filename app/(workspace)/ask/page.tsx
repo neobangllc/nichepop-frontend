@@ -3,7 +3,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Square, Trash2, type LucideIcon } from "lucide-react"
+import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, FileText, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Square, Trash2, type LucideIcon } from "lucide-react"
 import LoginDialog from "@/components/LoginDialog"
 import { useGuestChat } from "@/components/workspace/guest-chat-provider"
 import { GuestAskError, type GuestQuestion } from "@/lib/api/guest-ask"
@@ -11,9 +11,8 @@ import { Markdown } from "@/components/chat/markdown"
 import { MonitorOfferCard } from "@/components/chat/monitor-offer-card"
 import { ReportOfferCard } from "@/components/chat/report-offer-card"
 import { Button } from "@/components/ui/button"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { ASK_MODES, type AskMode } from "@/lib/data/ask-modes"
-import type { OfferKind } from "@/lib/data/report-offer"
+import { Toggle } from "@/components/ui/toggle"
+import { BOX_MODES, modeOnLoad, toggleMode, type AskMode } from "@/lib/data/ask-modes"
 import { RunCard, RunNotices, RunSteps, RunWaiting, usePricing } from "@/components/chat/run-steps"
 import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnostics"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
@@ -84,7 +83,8 @@ function ChatWorkspace() {
   const [guestError, setGuestError] = useState<GuestAskError>()
 
   const [draft, setDraft] = useState("")
-  // The box's mode (2026-12-11): it never switches by itself; a new chat starts on Ask AI.
+  // The box's mode (2026-12-12): neither button on is Ask AI; a new chat starts there. It goes off by
+  // itself once the report starts or the monitor is built.
   const [mode, setMode] = useState<AskMode>("ask")
   const [composerError, setComposerError] = useState<RunError | null>(null)
   const [showPricing, setShowPricing] = useState(false)
@@ -111,22 +111,56 @@ function ChatWorkspace() {
     [needsCachedActive, activeId, peekCachedConversation],
   )
   const liveActive = found && !found.remote ? found : null
+  const activeConversationId = liveActive?.id
   const active = liveActive ?? (failed?.gone ? null : cachedActive)
   // While showing browser-cached messages before live backend data arrives, the chat is strictly read-only:
   // prevents acting on stale offers/buttons (which could duplicate charges) and prevents local mutations
   // from masking the incoming live conversation snapshot.
   const showingCached = Boolean(!liveActive && active)
-  // The box's mode (rule 6): a new chat starts on Ask AI; an open chat on the mode of its latest question,
-  // once its messages are here (so a reload keeps it). After that only the reader changes it.
+  // The box's mode: a new chat starts on Ask AI; an open chat on the mode its latest message left it in,
+  // once its messages are here (so a reload keeps it; lib/data/ask-modes.ts modeOnOpen). After that the
+  // reader turns it on and off, and it goes off by itself when the report starts or the monitor is built.
+  // A button the reader clicked in this chat before its messages came wins over them (they may take
+  // seconds): `pickedIn` is the chat it was clicked in, forgotten when another chat is opened.
   const [modeFor, setModeFor] = useState<string | null>(null)
+  const [pickedIn, setPickedIn] = useState<{ chat: string | null } | null>(null)
+  const [seenChat, setSeenChat] = useState<string | null>(activeId)
+  if (seenChat !== activeId) {
+    setSeenChat(activeId)
+    setPickedIn(null)
+  }
   if (!activeId && modeFor !== null) {
     setModeFor(null)
     setMode("ask")
   } else if (activeId && modeFor !== activeId && active?.id === activeId) {
     setModeFor(activeId)
-    const latest = [...active.messages].reverse().find((m) => m.role === "user")
-    setMode(latest && "mode" in latest && latest.mode ? latest.mode : "ask")
+    setMode((current) => modeOnLoad(active.messages, current, pickedIn?.chat === activeId))
   }
+  // The report mode ended in this visit (run.completed `mode_done`): the report started, so the box goes
+  // back to Ask AI, once per turn (the reader may have turned it on again since).
+  const [ended, setEnded] = useState<ReadonlySet<string>>(() => new Set())
+  const modeDoneReply = liveActive?.messages.find((m) => m.role === "ai" && m.type === "text" && m.modeDone && !ended.has(m.id))
+  if (modeDoneReply) {
+    setEnded((previous) => new Set(previous).add(modeDoneReply.id))
+    setMode((current) => (current === "report" ? "ask" : current))
+  }
+  // A report card the stream did not bring (no report.started): read with the conversation, once. Not
+  // when the turn pointed to a report already shown here (the same subject still being written).
+  const cardMissing = DEMO_MODE || !liveActive
+    ? undefined
+    : liveActive.messages.find(
+        (m, i) =>
+          m.role === "ai" && m.type === "text" && m.modeDone &&
+          !(m.modeReportId && liveActive.messages.some((n) => n.role === "report" && n.reportId === m.modeReportId)) &&
+          liveActive.messages.slice(i + 1).find((n) => n.role !== "ai" || n.type !== "text")?.role !== "report",
+      )
+  const missingId = cardMissing?.id
+  const reloadedFor = useRef(new Set<string>())
+  useEffect(() => {
+    if (!missingId || !activeConversationId || reloadedFor.current.has(missingId)) return
+    reloadedFor.current.add(missingId)
+    reloadConversation(activeConversationId)
+  }, [missingId, activeConversationId, reloadConversation])
   useEffect(() => {
     if (!activeId || DEMO_MODE || !ready || !isAuthenticated) return
     let stale = false
@@ -369,8 +403,11 @@ function ChatWorkspace() {
   const messagesOf = (conversationId: string) => conversations.find((c) => c.id === conversationId)?.messages ?? []
 
   /** A monitor was made from a card (by its message here): the card shows it, as the backend will say when the chat is read again. */
-  const monitorMade = (conversationId: string, cardId: string, monitor: OfferMonitor) =>
+  const monitorMade = (conversationId: string, cardId: string, monitor: OfferMonitor) => {
     updateConversation(conversationId, (messages) => messages.map((m) => (m.id === cardId && m.role === "ai" && m.type === "monitor_offer" ? { ...m, monitor } : m)))
+    // Built: the monitor mode is over (2026-12-12), the box goes back to Ask AI.
+    setMode((current) => (current === "monitor" ? "ask" : current))
+  }
 
   const stop = async (runId?: string) => {
     if (!runId) return
@@ -512,18 +549,28 @@ function ChatWorkspace() {
             className="h-10 w-full min-w-0 bg-transparent px-3 text-[15px] text-foreground outline-none placeholder:text-faint"
           />
           <div className="flex items-center gap-2 pl-1.5">
-          {/* The mode stays where the reader put it (2026-12-11 rule 6): the analyst never switches it. */}
-          <ToggleGroup type="single" variant="outline" size="sm" value={mode} onValueChange={(value) => value && setMode(value as AskMode)} aria-label={ta.modeLabel} className="flex-wrap gap-1.5">
-            {ASK_MODES.map((m) => (
-              <ToggleGroupItem
-                key={m}
-                value={m}
-                className="h-7 flex-none rounded-full border border-border px-3 text-xs text-muted-foreground first:rounded-full last:rounded-full data-[variant=outline]:border-l data-[state=on]:border-transparent data-[state=on]:bg-foreground data-[state=on]:text-background"
-              >
-                {ta.modes[m]}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
+          {/* 「报告」「监控」 (2026-12-12): a click turns one on, another turns it off; neither on is Ask AI. */}
+          <div role="group" aria-label={ta.modeLabel} className="flex flex-wrap items-center gap-1.5">
+            {BOX_MODES.map((m) => {
+              const Icon = m === "report" ? FileText : Eye
+              return (
+                <Toggle
+                  key={m}
+                  variant="outline"
+                  size="sm"
+                  pressed={mode === m}
+                  onPressedChange={() => {
+                    setMode((current) => toggleMode(current, m))
+                    setPickedIn({ chat: activeId })
+                  }}
+                  className="h-7 min-w-0 rounded-full px-3 text-xs text-muted-foreground shadow-none data-[state=on]:border-primary/40 data-[state=on]:bg-primary-soft data-[state=on]:text-primary"
+                >
+                  <Icon className="size-3.5" />
+                  {ta.modes[m]}
+                </Toggle>
+              )
+            })}
+          </div>
           <span className="flex-1" />
           {runningReply ? (
             <button
@@ -569,7 +616,13 @@ function ChatWorkspace() {
             {ta.waitReply}
           </p>
         ) : (
-          <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">{ta.costHint(DEMO_MODE || isAuthenticated ? balance : undefined, pricing?.reply ?? 1)}</p>
+          <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">
+            {mode === "report"
+              ? ta.costHints.report(pricing?.report_analysis ?? null)
+              : mode === "monitor"
+                ? ta.costHints.monitor(monitorQuery.data?.limits?.run_credits ?? null)
+                : ta.costHint(DEMO_MODE || isAuthenticated ? balance : undefined, pricing?.reply ?? 1)}
+          </p>
         )}
       </form>
 
@@ -763,7 +816,7 @@ function MessageView(props: MessageViewProps) {
   const ta = t.ask
 
   if (message.role === "user") {
-    // Asked in the report or monitor mode: a small tag says so (2026-12-11 rule 6).
+    // Sent in the report or monitor mode: a small tag says so.
     const tag = "mode" in message && message.mode ? <span className="mr-2 inline-block rounded-md border border-white/40 px-1.5 py-px align-[1px] text-[11px] leading-4 text-white/90">{ta.modes[message.mode]}</span> : null
     const bubble = (
       <UserBubble>
@@ -789,7 +842,8 @@ function MessageView(props: MessageViewProps) {
   if (message.type === "offer") return <OfferCard {...props} message={message} />
   if (message.type === "monitor_offer") {
     const under = followsReply(messages, message)
-    const card = <MonitorOfferCard key={`${message.id}:${message.offerMessageId ?? ""}`} offer={message.offer} offerMessageId={message.offerMessageId} monitor={offerMonitorView(message.monitor, props.monitorList)} readOnly={props.readOnly} onCreated={props.onMonitorMade} onUpgrade={props.onUpgrade} />
+    // Changed in place by the monitor mode (2026-12-12): new values start the card afresh.
+    const card = <MonitorOfferCard key={`${message.id}:${message.offerMessageId ?? ""}:${JSON.stringify(message.offer)}`} offer={message.offer} offerMessageId={message.offerMessageId} monitor={offerMonitorView(message.monitor, props.monitorList)} readOnly={props.readOnly} onCreated={props.onMonitorMade} onUpgrade={props.onUpgrade} />
     // Under a reply: lined up with its text, as the rest of that reply (as a report offer is).
     return under ? <div className="-mt-2 space-y-3 pl-10">{card}</div> : <AiBubble>{card}</AiBubble>
   }
@@ -826,7 +880,8 @@ function OfferCard({ message, messages, views, balance, reportPrice, onGenerate,
   const { offer } = message
   // What was last sent from it (a refused start shows it again), else what the analyst suggested.
   const shown = message.draft ?? { kind: message.kind, subject: offer.subject }
-  const kind: OfferKind = shown.kind === "product" ? "product" : "market"
+  // The kind stays the backend's own (2026-12-12): the reader never sees or picks it.
+  const kind = shown.kind === "product" ? "product" : "market"
   // The last start from this card that the backend refused, on the card it made (reused when it is tried again).
   const refused = [...messages].reverse().find((m): m is ReportMessage => m.role === "report" && m.offerId === message.id && views.get(m.id)?.kind === "refused")
   const refusedView = refused ? views.get(refused.id) : undefined
@@ -841,7 +896,7 @@ function OfferCard({ message, messages, views, balance, reportPrice, onGenerate,
       refusal={refusal}
       readOnly={readOnly}
       onUpgrade={onUpgrade}
-      onGenerate={(chosen, subject) => onGenerate(chosen, subject, { offerId: message.id, ...(refused ? { cardId: refused.id } : {}) })}
+      onGenerate={(subject) => onGenerate(kind, subject, { offerId: message.id, ...(refused ? { cardId: refused.id } : {}) })}
     />
   )
   // Under a reply: no avatar of its own, lined up with the reply's text and close under it, so it reads as the rest of that reply.
@@ -946,6 +1001,12 @@ function ReplyView({
           ))}
         </div>
       )}
+      {/* The mode's turn did not start for want of points (2026-12-12): the text says so; points are a click away. */}
+      {message.needsPoints && (
+        <Button type="button" size="sm" className="w-fit" onClick={onUpgrade}>
+          {ta.getPoints}
+        </Button>
+      )}
       <RunNotices codes={message.notices} cap={cap} />
       {message.sources.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
@@ -983,6 +1044,7 @@ function ReportMessageView({ message, messages, view = { kind: "starting" }, lat
   const offer = message.offerId ? messages.find((m) => m.id === message.offerId) : undefined
   const offerUsed = Boolean(offer && offer.role === "ai" && offer.type === "offer" && (offer.reportId || offer.starting))
   const ta = t.ask
+  // 「报告」 for product and market reports alike (2026-12-12); an older kind keeps its name.
   const title = t.reports.kinds[message.kind].title
   const heading = (
     <p className="text-sm font-semibold text-foreground">

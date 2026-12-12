@@ -176,11 +176,11 @@ test("Ask AI, Stop, Generate again and Delete show only from the backend's actio
   assert.match(history, /r\.kind !== "daily" && allows\(r, "delete"\)/);
 });
 
-test("product names are not asked to start with a capital letter any more", () => {
+test("the new report box asks for a description and never names a kind of report (2026-12-12)", () => {
   for (const locale of ["zh", "en"] as const) {
     const t = getDictionary(locale).dailyReports.create;
-    assert.doesNotMatch(t.errors.INVALID.product, locale === "zh" ? /首字母大写/ : /capital/i);
-    assert.match(t.placeholder.product, /obsidian/);
+    assert.doesNotMatch(t.errors.INVALID, locale === "zh" ? /首字母大写/ : /capital/i);
+    assert.doesNotMatch(JSON.stringify({ ...t, resendReasons: undefined }), locale === "zh" ? /产品报告|赛道报告/ : /product report|market report/i);
   }
 });
 

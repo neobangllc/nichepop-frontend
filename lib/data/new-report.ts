@@ -3,9 +3,9 @@ import { errorCode, refusedWhileGenerating } from '../api/client'
 import type { Locale } from '../i18n'
 
 /**
- * A new report from the Reports page (frontend #55): the reader knows what they want, picks a kind
- * and names the product or the market, and `POST /reports` writes it (backend docs/agent-reports.md,
- * "一次性报告"). Ask AI is the other way in, for when they are not sure yet.
+ * A new report from the Reports page (frontend #55): the reader describes what they want to see in one
+ * box, and `POST /reports` writes it (2026-12-12: no kind to pick; the backend decides how to write it,
+ * and says why when it cannot tell who to analyse). Ask AI is the other way in.
  */
 
 /** Only these two kinds are made now; keyword and idea reports made before can still be opened. */
@@ -14,12 +14,12 @@ export const NEW_REPORT_KINDS: NewReportKind[] = ['product', 'market']
 
 export const isNewReportKind = (kind: unknown): kind is NewReportKind => kind === 'product' || kind === 'market'
 
-/** The backend refuses a subject longer than this (in characters). */
+/** The backend refuses a subject longer than this (in characters); the description is held to it too. */
 export const SUBJECT_MAX = 200
 
 export interface NewReportRequest {
-  kind: NewReportKind
-  subject: string
+  /** What the reader wants to see, as they wrote it (2026-12-12): the backend works out who to analyse and how. */
+  description: string
   /** Sending the same id again returns the first request's report: nothing is written or charged twice. */
   request_id: string
   locale?: Locale
@@ -27,8 +27,11 @@ export interface NewReportRequest {
 
 /** Why a new report did not start. */
 export type NewReportError =
-  /** 400: the subject is not a product (a domain or a product name) or is empty / too long. */
-  | { code: 'INVALID' }
+  /**
+   * 400: the backend cannot tell who to analyse (or the text is empty / too long). `message`: its reason,
+   * written for the reader (`data.message`), shown as it is; absent, the page's own words.
+   */
+  | { code: 'INVALID'; message?: string }
   /** 402: `need` points, `balance` left. */
   | { code: 'INSUFFICIENT_CREDITS'; need?: number; balance?: number }
   /** 409: a reply or a report of this account is still being written. */
@@ -82,8 +85,11 @@ export function newReportError(error: unknown): NewReportError {
   if (code === 'REPORT_SUBJECT_GENERATING') return { code, reportId: data?.report_id || undefined }
   if (code === 'BUSY') return { code, conversationId: data?.conversation_id || undefined, runId: data?.run_id || undefined }
   if (code === 'MODEL_UNAVAILABLE' || code === 'QUOTA_EXCEEDED' || code === 'REPORT_NOT_FAILED') return { code }
-  // The backend answers a subject it cannot use with a plain 400 and no code.
-  if (error instanceof ApiError && error.status === 400) return { code: 'INVALID' }
+  // A description the backend cannot use: a 400, with its reason for the reader when it gives one.
+  if (error instanceof ApiError && error.status === 400) {
+    const message = (error.data as { message?: unknown } | null)?.message
+    return typeof message === 'string' && message.trim() ? { code: 'INVALID', message: message.trim() } : { code: 'INVALID' }
+  }
   return { code: 'generic' }
 }
 
@@ -99,11 +105,14 @@ export function newRequestId(): string {
   return typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `req-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-/** The price of a report from GET /pricing: the top of the kind's estimate, else the flat report price. */
-export function reportPrice(pricing: { report_analysis?: number; estimates?: Partial<Record<string, [number, number]>> } | null | undefined, kind: NewReportKind): number | null {
-  const estimate = pricing?.estimates?.[kind]
-  if (estimate) return estimate[1]
-  return typeof pricing?.report_analysis === 'number' ? pricing.report_analysis : null
+/**
+ * The price of a report from GET /pricing: the flat report price; else the highest top of the kinds'
+ * estimates (the kind is the backend's to pick now, so the most it might cost).
+ */
+export function reportPrice(pricing: { report_analysis?: number; estimates?: Partial<Record<string, [number, number]>> } | null | undefined): number | null {
+  if (typeof pricing?.report_analysis === 'number') return pricing.report_analysis
+  const tops = NEW_REPORT_KINDS.map((kind) => pricing?.estimates?.[kind]?.[1]).filter((n): n is number => typeof n === 'number')
+  return tops.length ? Math.max(...tops) : null
 }
 
 /** Starting needs the price in the balance; an unknown balance or price does not block (the server checks again). */
@@ -169,12 +178,14 @@ export function resendOutcome(error: unknown): ResendOutcome {
   return REFUSALS.has(reason.code) ? { kind: 'refused', error: reason } : { kind: 'unsure' }
 }
 
-/** Whether the list now has the report a request (sent at `sentAt`) made: same kind and subject, made since. */
-export function listedSince(rows: { kind: string; subject?: string; created_at: string }[], request: { kind: string; subject: string }, sentAt: number): boolean {
-  // A product subject may come back as its domain (https://www.Raycast.com/ → raycast.com): compare loosely.
-  const bare = (text: string) => text.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/+$/, '')
-  const wanted = bare(request.subject)
-  return rows.some((row) => row.kind === request.kind && Date.parse(row.created_at) >= sentAt - 60_000 && bare(row.subject ?? '') === wanted)
+/**
+ * Whether the list now has the report a request (sent at `sentAt`) made: a report (not a monitor's run)
+ * made since, whose saved description is this one. The backend picks the subject, so a row that does
+ * not bring its description is taken by when it was made alone.
+ */
+export function listedSince(rows: { kind: string; subject?: string; description?: string; created_at: string }[], request: { description: string }, sentAt: number): boolean {
+  const wanted = request.description.trim()
+  return rows.some((row) => row.kind !== 'daily' && Date.parse(row.created_at) >= sentAt - 60_000 && (typeof row.description !== 'string' || row.description.trim() === wanted))
 }
 
 /** After this long an unanswered request is dropped rather than sent again. */
@@ -217,8 +228,10 @@ export function readPending(key: string, userId: string, now = Date.now(), stora
   try {
     const raw = storage?.getItem(key)
     if (!raw) return null
-    const value = JSON.parse(raw) as Partial<PendingRequest>
-    if (!isNewReportKind(value.kind) || typeof value.subject !== 'string' || typeof value.request_id !== 'string' || typeof value.sent_at !== 'number' || typeof value.user_id !== 'string' || !value.user_id) {
+    const value = JSON.parse(raw) as Partial<PendingRequest> & { kind?: unknown; subject?: unknown }
+    // One kept by the page before 2026-12-12 has a kind and a subject: its subject is its description.
+    const description = typeof value.description === 'string' ? value.description : isNewReportKind(value.kind) && typeof value.subject === 'string' ? value.subject : undefined
+    if (description === undefined || typeof value.request_id !== 'string' || typeof value.sent_at !== 'number' || typeof value.user_id !== 'string' || !value.user_id) {
       storage?.removeItem(key)
       return null
     }
@@ -226,7 +239,7 @@ export function readPending(key: string, userId: string, now = Date.now(), stora
       storage?.removeItem(key)
       return null
     }
-    return value as PendingRequest
+    return { description, request_id: value.request_id, sent_at: value.sent_at, user_id: value.user_id, ...(value.locale ? { locale: value.locale } : {}) }
   } catch {
     return null
   }

@@ -7,6 +7,7 @@
 
 import { ApiError } from '../api'
 import { demoReport } from '../data/daily-reports'
+import { demoSubject } from '../data/agent-demo'
 import type { NewReportRequest } from '../data/new-report'
 import { OFFERED_KINDS, findReport, getReports, reportFor } from '../data/reports'
 import { demoOr } from '../demo'
@@ -272,16 +273,23 @@ function madeRow(made: DemoMade): ReportRow {
  * report being written (`status: generating`), which the list then shows until it is ready or failed.
  * Sending the same `request_id` again returns that report: nothing is written or charged twice. With
  * no `conversation_id` the backend writes it in a new conversation named after the subject.
+ * 2026-12-12: only the reader's `description` is sent; the backend works out who to analyse and how
+ * (a 400 with `data.message` when it cannot tell).
  */
 export function createReport(request: NewReportRequest): Promise<OneOffReport> {
   return demoOr(
     () => {
       const list = demoMade()
       const known = list.find((m) => m.request_id === request.request_id)
+      const about = known ? undefined : demoSubject(request.description.trim())
+      if (!known && !about) {
+        const message = request.locale === 'zh' ? '看不出要分析谁。写清楚产品名、网址或一类产品，比如 notion.com 或 AI 笔记工具。' : 'Who should the report be about? Name a product, a website or a kind of product, e.g. notion.com or AI note-taking apps.'
+        throw new ApiError(message, 400, 400, { code: 'SUBJECT_UNCLEAR', message })
+      }
       const made: DemoMade = known ?? {
         id: `rpt-demo-${request.request_id.slice(0, 8)}`,
-        kind: request.kind,
-        subject: request.subject.trim(),
+        kind: about!.kind,
+        subject: about!.subject,
         language: request.locale ?? 'en',
         request_id: request.request_id,
         created_at: new Date().toISOString(),
@@ -293,8 +301,7 @@ export function createReport(request: NewReportRequest): Promise<OneOffReport> {
     },
     () =>
       apiClient.post<OneOffReport>('/reports', {
-        kind: request.kind,
-        subject: request.subject.trim(),
+        description: request.description.trim(),
         request_id: request.request_id,
         ...withLocale(request.locale),
       }),

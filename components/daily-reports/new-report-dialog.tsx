@@ -1,17 +1,17 @@
 "use client"
 
 import { useRef, useState } from "react"
-import { Loader2, Map, Package, RotateCcw, Sparkles, type LucideIcon } from "lucide-react"
+import { Loader2, RotateCcw, Sparkles } from "lucide-react"
 import { usePricing } from "@/components/chat/run-steps"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { usePoints } from "@/components/monitors/use-plan"
 import { useAccount } from "@/hooks/use-account"
 import { DEMO_MODE } from "@/lib/demo"
-import { buttonStyles, inputStyles } from "@/components/radar/ui"
+import { buttonStyles } from "@/components/radar/ui"
+import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { createReport, type OneOffReport } from "@/lib/api/report-list"
 import {
-  NEW_REPORT_KINDS,
   SUBJECT_MAX,
   canAfford,
   clearPending,
@@ -26,23 +26,20 @@ import {
   keepPending,
   watchLeaving,
   type NewReportError,
-  type NewReportKind,
 } from "@/lib/data/new-report"
 import { heldPoints } from "@/lib/data/run-error"
 import { PENDING_REPORT_KEY } from "@/lib/storageKeys"
 import { cn } from "@/lib/utils"
 
-const KIND_ICONS: Record<NewReportKind, LucideIcon> = { product: Package, market: Map }
-
 export interface NewReportDraft {
-  kind: NewReportKind
-  subject: string
+  description: string
 }
 
 /**
- * "New report" on the Reports page: pick product or market, name it, see the price and the balance,
- * and start it. The report then shows in the list as being generated. Not enough points turns the
- * button into "Get more points", as the report offer in Ask AI does.
+ * "New report" on the Reports page (2026-12-12): one box to describe what to see, the price and the
+ * balance, and start it. No kind to pick: the backend works out who to analyse and how, and when it
+ * cannot tell, its reason shows under the box. The report then shows in the list as being generated.
+ * Not enough points turns the button into "Get more points", as the report card in Ask AI does.
  */
 export function NewReportDialog({
   draft,
@@ -60,38 +57,37 @@ export function NewReportDialog({
   const locale = useLocale()
   const pricing = usePricing()
   const { balance, freshBalance } = usePoints()
-  const [kind, setKind] = useState<NewReportKind>(draft?.kind ?? "product")
-  const [subject, setSubject] = useState(draft?.subject ?? "")
+  const [description, setDescription] = useState(draft?.description ?? "")
   const [problem, setProblem] = useState<"empty" | "long" | null>(null)
   const [failure, setFailure] = useState<NewReportError | null>(null)
   const [busy, setBusy] = useState(false)
   const { user } = useAccount()
   const userId = user?.id ?? (DEMO_MODE ? "demo" : "")
-  const input = useRef<HTMLInputElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
   // Closed while the request was on its way: its answer still refreshes the list, but closes nothing.
   const closed = useRef(false)
   const close = () => {
     closed.current = true
     onClose()
   }
-  // One request id per kind and subject: sending the same again (a retry after a lost answer) makes one report.
+  // One request id per description: sending the same again (a retry after a lost answer) makes one report.
   const request = useRef<{ key: string; id: string } | null>(null)
 
-  const price = reportPrice(pricing, kind)
+  const price = reportPrice(pricing)
   // Never gate report creation on browser-cached balance; wait for live /usage (backend checks on submit either way).
   const enough = canAfford(freshBalance, price)
 
   const submit = async () => {
-    const check = subjectProblem(subject)
+    const check = subjectProblem(description)
     setProblem(check)
     setFailure(null)
     if (check) {
       input.current?.focus()
       return
     }
-    const key = `${kind}\n${subject.trim()}`
+    const key = description.trim()
     if (request.current?.key !== key) request.current = { key, id: newRequestId() }
-    const sent = { kind, subject: subject.trim(), request_id: request.current.id, locale }
+    const sent = { description: description.trim(), request_id: request.current.id, locale }
     setBusy(true)
     // Kept only while it is on its way: a reload or a closed tab in between sends it again (same id) on the next visit.
     watchLeaving()
@@ -122,7 +118,7 @@ export function NewReportDialog({
     }
   }
 
-  const fieldError = problem === "empty" ? t.errors.empty[kind] : problem === "long" ? t.errors.long : failure?.code === "INVALID" ? t.errors.INVALID[kind] : null
+  const fieldError = problem === "empty" ? t.errors.empty : problem === "long" ? t.errors.long : failure?.code === "INVALID" ? (failure.message ?? t.errors.INVALID) : null
   const serverError =
     failure && failure.code !== "INVALID"
       ? failure.code === "INSUFFICIENT_CREDITS"
@@ -146,62 +142,37 @@ export function NewReportDialog({
           }}
           className="space-y-5"
         >
-          <fieldset>
-            <legend className="mb-2 text-sm font-medium text-foreground">{t.kind}</legend>
-            <div role="radiogroup" aria-label={t.kind} className="grid gap-2 sm:grid-cols-2">
-              {NEW_REPORT_KINDS.map((k) => {
-                const Icon = KIND_ICONS[k]
-                const on = kind === k
-                return (
-                  <button
-                    key={k}
-                    type="button"
-                    role="radio"
-                    aria-checked={on}
-                    onClick={() => {
-                      setKind(k)
-                      setProblem(null)
-                      setFailure(null)
-                    }}
-                    className={cn(
-                      "flex cursor-pointer flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors",
-                      on ? "border-primary bg-primary-soft/60 ring-2 ring-primary/20" : "border-border bg-card hover:bg-paper-3",
-                    )}
-                  >
-                    <span className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-                      <Icon className={cn("h-4 w-4", on ? "text-primary" : "text-muted-foreground")} />
-                      {t.kinds[k].title}
-                    </span>
-                    <span className="text-xs leading-relaxed text-muted-foreground">{t.kinds[k].text}</span>
-                  </button>
-                )
-              })}
-            </div>
-          </fieldset>
-
           <div>
-            <label htmlFor="new-report-subject" className="mb-1.5 block text-sm font-medium text-foreground">
-              {t.subject[kind]} <span className="text-destructive" aria-hidden>*</span>
+            <label htmlFor="new-report-description" className="mb-1.5 block text-sm font-medium text-foreground">
+              {t.description} <span className="text-destructive" aria-hidden>*</span>
             </label>
-            <input
-              id="new-report-subject"
+            <Textarea
+              id="new-report-description"
               ref={input}
               autoFocus
               required
-              value={subject}
+              rows={3}
+              value={description}
               maxLength={SUBJECT_MAX + 50}
               onChange={(e) => {
-                setSubject(e.target.value)
+                setDescription(e.target.value)
                 setProblem(null)
                 if (failure?.code === "INVALID") setFailure(null)
               }}
-              placeholder={t.placeholder[kind]}
+              onKeyDown={(e) => {
+                // Enter starts it, as a one-line box would; Shift+Enter breaks the line.
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  e.currentTarget.form?.requestSubmit()
+                }
+              }}
+              placeholder={t.placeholder}
               aria-invalid={Boolean(fieldError)}
-              aria-describedby="new-report-subject-note"
-              className={cn(inputStyles, fieldError && "border-destructive focus:border-destructive focus:ring-destructive/15")}
+              aria-describedby="new-report-description-note"
+              className="min-h-20 resize-none bg-card"
             />
-            <p id="new-report-subject-note" className={cn("mt-1.5 text-xs", fieldError ? "text-destructive" : "text-muted-foreground")}>
-              {fieldError ?? t.hint[kind]}
+            <p id="new-report-description-note" className={cn("mt-1.5 text-xs", fieldError ? "text-destructive" : "text-muted-foreground")}>
+              {fieldError ?? t.hint}
             </p>
           </div>
 

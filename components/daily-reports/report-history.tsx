@@ -27,7 +27,7 @@ import { readRequestedBy, requestedByLabel } from "@/lib/requested-by"
 import { allows, conversationForReport, deleteReport, failureCode, type OneOffReport, type ReportRow, type ReportRowKind } from "@/lib/api/report-list"
 import { askAboutReport, refreshChatList } from "@/lib/data/ask-about-report"
 import { queuePlace } from "@/lib/data/chat"
-import { deleteEach, isNewReportKind, reportPrice, type NewReportError, type NewReportKind } from "@/lib/data/new-report"
+import { deleteEach, reportPrice, type NewReportError } from "@/lib/data/new-report"
 import { heldPoints } from "@/lib/data/run-error"
 import { useReportActions, type ActedReport } from "@/hooks/use-report-actions"
 import { workspaceKeys } from "@/lib/data/workspace-cache"
@@ -170,7 +170,6 @@ export function failureText(t: { failedText: string; failedWith: (reason: string
 }
 
 /** A report's kind for the copy of a refused retry: the two kinds made now; an older kind reads as a product. */
-const retryKind = (kind: string): NewReportKind => (isNewReportKind(kind) ? kind : "product")
 
 function HistoryRow({
   report,
@@ -247,7 +246,8 @@ function HistoryRow({
       >
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <Tag>{daily ? t.list.daily : dict.reports.kinds[report.kind as Exclude<ReportRow["kind"], "daily">]?.title ?? report.kind}</Tag>
+            {/* No kind on product and market reports (2026-12-12: to the reader there is only 「报告」); older kinds keep theirs. */}
+            {(daily || !NO_KIND_TAG.includes(report.kind)) && <Tag>{daily ? t.list.daily : dict.reports.kinds[report.kind as Exclude<ReportRow["kind"], "daily">]?.title ?? report.kind}</Tag>}
             <span className="min-w-0 truncate text-sm font-semibold text-foreground">{title}</span>
             <StatusTag status={report.status} queued={queued} />
             {from && <Tag>{from}</Tag>}
@@ -336,8 +336,9 @@ function DeleteDialog({ ids, titles, generating, busy, onCancel, onConfirm }: { 
 }
 
 /** The filter's order. Product and market are always there; the kinds no longer offered and the scheduled ones only when the list has some. */
-const FILTER_KINDS: ReportRowKind[] = ["product", "market", "keyword", "idea"]
-const ALWAYS: ReportRowKind[] = ["product", "market"]
+/** Older kinds the list can still be narrowed to, when it has them; product and market are not told apart (2026-12-12). */
+const FILTER_KINDS: ReportRowKind[] = ["keyword", "idea"]
+const NO_KIND_TAG: string[] = ["product", "market"]
 
 type History = ReturnType<typeof useReportHistory>
 
@@ -372,7 +373,7 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
     void (action === "stop" ? acts.stop(report) : acts.retry(report))
   }
   const failedAct = acts.error
-  const retryError = failedAct?.action === "retry" ? { error: failedAct.error, kind: retryKind(history.reports.find((r) => r.id === failedAct.id)?.kind ?? "") } : null
+  const retryError = failedAct?.action === "retry" ? { error: failedAct.error } : null
 
   const titleOf = (id: string) => history.reports.find((r) => r.id === id)?.subject ?? id
   const isGenerating = (id: string) => history.reports.some((r) => r.id === id && r.status === "generating")
@@ -426,7 +427,7 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
   const present = new Set(history.reports.map((report) => report.kind))
   const filters: { id: ReportRowKind | "all"; label: string }[] = [
     { id: "all", label: t.list.all },
-    ...FILTER_KINDS.filter((k) => ALWAYS.includes(k) || present.has(k)).map((k) => ({ id: k, label: dict.reports.kinds[k as Exclude<ReportRowKind, "daily">].short })),
+    ...FILTER_KINDS.filter((k) => present.has(k)).map((k) => ({ id: k, label: dict.reports.kinds[k as Exclude<ReportRowKind, "daily">].short })),
   ]
   // Only what is shown can be chosen; one still being written too (deleting stops it).
   const choosable = shown.filter((r) => r.kind !== "daily" && allows(r, "delete")).map((r) => r.id)
@@ -447,7 +448,8 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
       </label>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div role="group" aria-label={t.list.filter} className="flex flex-wrap gap-1.5">
-          {filters.map((filter) => (
+          {/* Only older kinds are told apart: with none of them there is nothing to narrow to. */}
+          {filters.length > 1 && filters.map((filter) => (
             <button
               key={filter.id}
               type="button"
@@ -516,13 +518,12 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
       {retryError && (
         <RetryErrorNotice
           error={retryError.error}
-          kind={retryError.kind}
           onOpenChat={() => {
             // The row as listed: its conversation_id is used only when the backend has no POST /reports/:id/conversation.
             const row = failedAct && history.reports.find((r) => r.id === failedAct.id)
             if (row) void asker.ask(row, () => forgetGone(row))
           }}
-          price={reportPrice(pricing, retryError.kind)}
+          price={reportPrice(pricing)}
           balance={balance}
           onGetPoints={() => setPricingOpen(true)}
           onClose={acts.clearError}
@@ -586,7 +587,6 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
 
 function RetryErrorNotice({
   error,
-  kind,
   onOpenChat,
   price,
   balance,
@@ -594,7 +594,6 @@ function RetryErrorNotice({
   onClose,
 }: {
   error: NewReportError
-  kind: NewReportKind
   /**
    * Opens the report's conversation, the one way any jump to it goes (`POST /reports/:id/conversation`:
    * a hidden one is shown first, or a new one made). Offered only on an older backend's BUSY.
@@ -608,7 +607,7 @@ function RetryErrorNotice({
   const t = useT().dailyReports
   const text =
     error.code === "INVALID"
-      ? t.create.errors.INVALID[kind]
+      ? (error.message ?? t.create.errors.INVALID)
       : error.code === "INSUFFICIENT_CREDITS"
         ? t.create.errors.INSUFFICIENT_CREDITS(error.need ?? price ?? 0, error.balance ?? balance ?? 0, heldPoints(error.balance, balance))
         : t.create.errors[error.code]
@@ -688,7 +687,6 @@ function OneOff({ report }: { report: OneOffReport }) {
   const canRetry = allows(report, "retry")
   const canAsk = allows(report, "ask_ai")
   const canDelete = allows(report, "delete")
-  const kind = retryKind(report.kind)
   const remove = async () => {
     if (acting) return
     setDeleting(true)
@@ -786,9 +784,8 @@ function OneOff({ report }: { report: OneOffReport }) {
       {acts.error?.action === "retry" && (
         <RetryErrorNotice
           error={acts.error.error}
-          kind={kind}
           onOpenChat={() => void asker.ask(report, forgetGone)}
-          price={reportPrice(pricing, kind)}
+          price={reportPrice(pricing)}
           balance={balance}
           onGetPoints={() => setPricingOpen(true)}
           onClose={acts.clearError}

@@ -295,8 +295,8 @@ export const en = {
       saveFailed: "We couldn’t save the conversation to your account. It’s still in this browser and you can retry.",
       signedOut: "Sign in to your new account to finish saving this conversation.",
     },
-    metaTitle: 'Ask AI - Product and Market Reports',
-    metaDescription: 'Chat with an analyst backed by search, keyword and X data. Generate product and market reports, and add them to monitors.',
+    metaTitle: 'Ask AI - Reports and Monitors',
+    metaDescription: 'Chat with an analyst backed by search, keyword and X data. Generate reports, and turn them into monitors.',
     title: 'Ask AI',
     newChat: 'New chat',
     chats: 'Chats',
@@ -307,12 +307,15 @@ export const en = {
     modeLabel: 'Mode',
     placeholders: {
       ask: 'Ask anything, e.g. who are Notion’s main competitors?',
-      report: 'Which product or market do you want a report on? You can ask too, e.g. notion.com',
-      monitor: 'What should I watch? e.g. Reddit talk about AI note-taking apps, every day',
+      report: 'Describe what you want to see, e.g. notion.com’s competitors and growth openings, or AI note-taking apps',
+      monitor: 'Describe what to watch, e.g. Reddit talk about AI note-taking apps, every day',
+    },
+    costHints: {
+      report: (n: number | null) => `A report costs ${n ?? 20} points once written · back to Ask AI when it starts`,
+      monitor: (n: number | null) => `Building a monitor is free${n ? ` · ${n} points per run` : ''} · back to Ask AI once built`,
     },
     reportOffer: {
       title: 'Generate a report',
-      kind: 'Type',
       subject: 'On',
       includes: 'Covers',
       includesText: { product: 'Traffic and competitors, keyword gaps, what people say, growth moves', market: 'Momentum, leading players, rising niches, openings' },
@@ -325,7 +328,7 @@ export const en = {
     inputLabel: 'Message',
     send: 'Send',
     // n undefined: signed out, no balance to show.
-    costHint: (n: number | null | undefined, reply: number) => `Answers ~${reply} ${reply === 1 ? 'point' : 'points'} · reports are confirmed first${n === undefined ? '' : ` · ${n === null ? '…' : n} points left`}`,
+    costHint: (n: number | null | undefined, reply: number) => `Answers ~${reply} ${reply === 1 ? 'point' : 'points'}${n === undefined ? '' : ` · ${n === null ? '…' : n} points left`}`,
     todayTitle: 'From today',
     todayTrend: (keyword: string, h: number) => `"${keyword}" appeared ${h}h ago — worth building?`,
     todayPosts: (n: number, name: string) => `${n} high-intent ${n === 1 ? 'post' : 'posts'} about ${name}`,
@@ -341,15 +344,7 @@ export const en = {
       market: 'Is the AI video generation market still open?',
     } as Record<string, string>,
     /** Under the answer: the report as the next step, carrying on from what was just said. */
-    intro: {
-      product: (q: string) => `Want the full picture of ${q}? A product report goes through its traffic, competitors, what people say about it and the moves worth making.`,
-      market: (q: string) => `Want to see "${q}" in full? A market report maps its momentum, the main players, what is rising and where the openings are.`,
-    } as Record<string, (q: string) => string>,
     /** On its own: the reader asked for the report. */
-    introAsked: {
-      product: (q: string) => `Here is the product report on ${q}: its traffic, competitors, what people say about it and the moves worth making. It starts once you confirm.`,
-      market: (q: string) => `Here is the market report on "${q}": its momentum, the main players, what is rising and where the openings are. It starts once you confirm.`,
-    } as Record<string, (q: string) => string>,
     generate: (label: string) => `Generate ${label}`,
     estimate: (min: number, max: number) => (min === max ? `${min} ${min === 1 ? 'point' : 'points'}` : `Estimated ${min}–${max} points`),
     cap: (n: number) => `at most ${n} points`,
@@ -462,7 +457,7 @@ export const en = {
       time: 'When',
       create: 'Set up the monitor',
       note: 'On the next step the AI works out what to watch for you to confirm, and you can change the time and where results go.',
-      made: 'Monitor made from this',
+      made: 'Built',
       toMonitor: 'Go to the monitor',
       deleted: 'This monitor was deleted.',
       createAgain: 'Set it up again',
@@ -519,9 +514,9 @@ export const en = {
         ],
       },
       product: {
-        label: 'product report',
-        title: 'Product report',
-        short: 'Product',
+        label: 'report',
+        title: 'Report',
+        short: 'Report',
         steps: [
           'Read Search Console (if connected)',
           'Find competitors and keyword gaps',
@@ -531,9 +526,9 @@ export const en = {
         ],
       },
       market: {
-        label: 'market report',
-        title: 'Market report',
-        short: 'Market',
+        label: 'report',
+        title: 'Report',
+        short: 'Report',
         steps: [
           'Check new trends in this market from NichePop',
           'Find the main players and their traffic',
@@ -646,8 +641,8 @@ export const en = {
     meta: {
       keyword: (q: string) => `Is "${q}" worth a site?`,
       idea: (q: string) => `Is this idea worth building? ${q}`,
-      product: (q: string) => `Product report: ${q}`,
-      market: (q: string) => `Market report: ${q}`,
+      product: (q: string) => `Report: ${q}`,
+      market: (q: string) => `Report: ${q}`,
     } as Record<string, (q: string) => string>,
     notFound: 'Report not found',
   },
@@ -750,7 +745,7 @@ export const en = {
       trialDays: (days: number, points: number) => (points > 0 ? `${days} days · ${points.toLocaleString('en-US')} trial points` : `${days} days`),
       included: [
         'Ask the AI: find customers, track mentions, research competitors, get growth advice',
-        'Product and market reports',
+        'Reports: products, competitors and markets',
         'Monitor findings: posts worth replying to (with a draft reply), mentions, competitors, new products, trends, things to do today',
         'X, Reddit, LinkedIn, Hacker News and other public platforms, plus search data',
         'Monitor findings delivered by email and Feishu',
@@ -764,7 +759,7 @@ export const en = {
       {
         question: 'What does a monitor send me?',
         answer:
-          'Six sections each run, always in the same order: what people say about you, what your competitors are doing, new products in your category, trends worth riding, posts from people looking for a product like yours (with a suggested reply), and things to do today. Every item links to the original post or review. You can also ask the AI for a product or market report any time.',
+          'Six sections each run, always in the same order: what people say about you, what your competitors are doing, new products in your category, trends worth riding, posts from people looking for a product like yours (with a suggested reply), and things to do today. Every item links to the original post or review. You can also ask the AI for a report any time.',
       },
       {
         question: 'Which platforms does the data come from?',

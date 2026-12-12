@@ -290,8 +290,8 @@ export const zh: Dictionary = {
       saveFailed: "暂时保存不到账号。对话仍在当前浏览器，你可以重试。",
       signedOut: "请登录刚注册的账号，继续保存这段对话。",
     },
-    metaTitle: '问 AI - 产品和赛道报告',
-    metaDescription: '和一个基于搜索、关键词和 X 数据的分析师对话。生成产品和赛道报告，并一键加入监控。',
+    metaTitle: '问 AI - 报告和监控',
+    metaDescription: '和一个基于搜索、关键词和 X 数据的分析师对话。生成报告，并一键设成监控。',
     title: '问 AI',
     newChat: '新对话',
     chats: '对话',
@@ -302,12 +302,15 @@ export const zh: Dictionary = {
     modeLabel: '模式',
     placeholders: {
       ask: '问点什么，如 Notion 的主要竞品有哪些？',
-      report: '想出哪个产品或赛道的报告？也可以直接提问，如 notion.com',
-      monitor: '想盯什么？如 每天看 Reddit 上关于 AI 笔记工具的讨论',
+      report: '描述想看什么，如 notion.com 的竞品和增长机会，或 AI 笔记工具这个方向',
+      monitor: '描述想盯什么，如 每天看 Reddit 上关于 AI 笔记工具的讨论',
+    },
+    costHints: {
+      report: (n: number | null) => `报告写完扣 ${n ?? 20} 点 · 开始生成后回到问 AI`,
+      monitor: (n: number | null) => `建监控不扣点${n ? ` · 每次运行 ${n} 点` : ''} · 建好后回到问 AI`,
     },
     reportOffer: {
       title: '生成报告',
-      kind: '类型',
       subject: '对象',
       includes: '包含',
       includesText: { product: '流量与竞品、关键词空位、用户讨论、增长动作', market: '走势、主要玩家、上升的细分词、空位' },
@@ -319,7 +322,7 @@ export const zh: Dictionary = {
     },
     inputLabel: '消息',
     send: '发送',
-    costHint: (n: number | null | undefined, reply: number) => `普通回答约 ${reply} 点 · 报告会先确认${n === undefined ? '' : ` · 剩余 ${n === null ? '…' : n} 点`}`,
+    costHint: (n: number | null | undefined, reply: number) => `普通回答约 ${reply} 点${n === undefined ? '' : ` · 剩余 ${n === null ? '…' : n} 点`}`,
     todayTitle: '今天的重点',
     todayTrend: (keyword: string, h: number) => `“${keyword}” ${h} 小时前出现，值得做吗？`,
     todayPosts: (n: number, name: string) => `${name} 有 ${n} 条高意图帖子`,
@@ -333,14 +336,6 @@ export const zh: Dictionary = {
       idea: '我想做一个给自由职业者的收据扫描 app',
       product: 'pagepulse.dev 现在怎么样？',
       market: 'AI 视频生成这个赛道还能进吗？',
-    },
-    intro: {
-      product: (q: string) => `想更完整地了解 ${q}？可以生成一份产品报告，会把它的流量、竞品、大家怎么评价它，以及值得做的增长动作都过一遍。`,
-      market: (q: string) => `想把“${q}”看得更完整？可以生成一份赛道报告，会画出它的势头、主要玩家、正在上涨的细分词和空位。`,
-    },
-    introAsked: {
-      product: (q: string) => `好的，这是 ${q} 的产品报告：会看它的流量、竞品、大家怎么评价它，以及值得做的增长动作。确认后开始生成。`,
-      market: (q: string) => `好的，这是“${q}”的赛道报告：会画出它的势头、主要玩家、正在上涨的细分词和空位。确认后开始生成。`,
     },
     generate: (label: string) => `生成${label}`,
     estimate: (min: number, max: number) => (min === max ? `${min} 点` : `预计 ${min}–${max} 点`),
@@ -451,7 +446,7 @@ export const zh: Dictionary = {
       time: '时间',
       create: '去设监控',
       note: '下一步 AI 会拆出要盯的内容让你确认，时间和推送渠道也可以改。',
-      made: '已从这里建了监控',
+      made: '已建',
       toMonitor: '去监控页',
       deleted: '这个监控已删除。',
       createAgain: '重新设监控',
@@ -508,9 +503,9 @@ export const zh: Dictionary = {
         ],
       },
       product: {
-        label: '产品报告',
-        title: '产品报告',
-        short: '产品',
+        label: '报告',
+        title: '报告',
+        short: '报告',
         steps: [
           '读取 Search Console（如已连接）',
           '找竞品和关键词缺口',
@@ -520,9 +515,9 @@ export const zh: Dictionary = {
         ],
       },
       market: {
-        label: '赛道报告',
-        title: '赛道报告',
-        short: '赛道',
+        label: '报告',
+        title: '报告',
+        short: '报告',
         steps: [
           '查 NichePop 里这个赛道的新趋势',
           '找主要玩家和他们的流量',
@@ -635,8 +630,8 @@ export const zh: Dictionary = {
     meta: {
       keyword: (q: string) => `“${q}”值得建站吗？`,
       idea: (q: string) => `这个想法值得做吗？${q}`,
-      product: (q: string) => `产品报告：${q}`,
-      market: (q: string) => `赛道报告：${q}`,
+      product: (q: string) => `报告：${q}`,
+      market: (q: string) => `报告：${q}`,
     },
     notFound: '报告不存在',
   },
@@ -739,7 +734,7 @@ export const zh: Dictionary = {
       trialDays: (days: number, points: number) => (points > 0 ? `${days} 天 · 试用期 ${points.toLocaleString('en-US')} 点` : `${days} 天`),
       included: [
         '问 AI：找客户、盯舆情、查竞品、给增长建议',
-        '产品报告和赛道报告',
+        '报告：产品、竞品和赛道',
         '监控的发现：值得回复的帖子（附回复草稿）、舆情、竞品、新产品、热点、今天要做的事',
         'X、Reddit、LinkedIn、Hacker News 等公开平台和搜索数据',
         '监控的发现推送到邮箱和飞书',
@@ -753,7 +748,7 @@ export const zh: Dictionary = {
       {
         question: '监控会发给我什么？',
         answer:
-          '每次运行固定六节：大家怎么说你、竞品在做什么、你这个品类的新产品、值得跟的热点、正在找同类产品的帖子（附回复建议），以及今天要做的事。每一条都附原帖或原评论的链接。另外，随时可以在问 AI 里生成产品报告或赛道报告。',
+          '每次运行固定六节：大家怎么说你、竞品在做什么、你这个品类的新产品、值得跟的热点、正在找同类产品的帖子（附回复建议），以及今天要做的事。每一条都附原帖或原评论的链接。另外，随时可以在问 AI 里生成报告。',
       },
       {
         question: '数据来自哪些平台？',

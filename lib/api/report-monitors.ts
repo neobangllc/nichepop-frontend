@@ -16,6 +16,7 @@ import { DEMO_MODE, demoOr } from '../demo'
 import type { Locale } from '../i18n'
 import { apiClient, errorCode, segment } from './client'
 import { REPORT_PLATFORMS, type DailyReport, type ReportPlatform, type SectionKey } from './daily-reports'
+import { markDemoCardBuilt } from '../data/demo-offer-cards'
 
 export type MonitorChannel = 'email' | 'feishu'
 export const MONITOR_CHANNELS: MonitorChannel[] = ['email', 'feishu']
@@ -758,7 +759,10 @@ function toApi(settings: MonitorSettings) {
  */
 export function createMonitor(settings: MonitorSettings, from: { offerMessageId?: string } = {}): Promise<ReportMonitor> {
   return demoOr(
-    () => demoSave(null, settings, settings.locale),
+    () => {
+      if (from.offerMessageId) markDemoCardBuilt(from.offerMessageId)
+      return demoSave(null, settings, settings.locale)
+    },
     async () => readMonitor(await apiClient.post<ApiMonitor>('/reports/monitors', { ...toApi(settings), ...(from.offerMessageId ? { offer_message_id: from.offerMessageId } : {}) })),
   )
 }

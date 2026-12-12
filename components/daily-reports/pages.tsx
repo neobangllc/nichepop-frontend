@@ -13,7 +13,6 @@ import { usePoll } from "@/hooks/use-report-monitors"
 import {
   clearPending,
   isLeavingPage,
-  isNewReportKind,
   keepPending,
   listedSince,
   readPending,
@@ -53,9 +52,9 @@ function History() {
   const [pricing, setPricing] = useState(false)
   const refresh = history.refresh
 
-  // /reports?new=product&subject=… (trying a failed report again) opens the dialog with it filled in.
+  // /reports?new=1&description=… opens the dialog with it filled in (older links: ?new=product&subject=…).
   const asked = searchParams.get("new")
-  const linked: NewReportDraft | undefined = signedIn && isNewReportKind(asked) ? { kind: asked, subject: searchParams.get("subject") ?? "" } : undefined
+  const linked: NewReportDraft | undefined = signedIn && asked ? { description: searchParams.get("description") ?? searchParams.get("subject") ?? "" } : undefined
   const shown = dialog ?? (linked ? { opened: 0, draft: linked } : null)
   const close = () => {
     setDialog(null)
@@ -67,14 +66,14 @@ function History() {
   // so its report is in the list and made once. Whatever answer comes back clears the record; only
   // another reload in the middle keeps it (the same id again, so still one report).
   const resent = useRef(false)
-  const [resend, setResend] = useState<{ subject: string; kind: string; sentAt: number; outcome: ResendOutcome } | null>(null)
+  const [resend, setResend] = useState<{ description: string; sentAt: number; outcome: ResendOutcome } | null>(null)
   useEffect(() => {
     if (!userId || resent.current) return
     resent.current = true
     const pending = readPending(PENDING_REPORT_KEY, userId)
     if (!pending) return
     watchLeaving()
-    const about = { subject: pending.subject, kind: pending.kind, sentAt: pending.sent_at }
+    const about = { description: pending.description, sentAt: pending.sent_at }
     const sent = createReport(pending)
     // Answered, even after the wait: the report is in the list, and nothing more needs saying.
     void sent.then(
@@ -126,8 +125,8 @@ function History() {
         <div role="status" className={cn("mb-4 flex items-start gap-3 rounded-lg px-3 py-2.5 text-sm", unsure ? "bg-subtle text-body" : "bg-danger-soft text-destructive")}>
           <span className="min-w-0 flex-1">
             {resend.outcome.kind === "unsure"
-              ? t.create.resendUnsure(resend.subject)
-              : t.create.resendRefused(resend.subject, resendReason(t.create.resendReasons, resend.outcome.error))}
+              ? t.create.resendUnsure(resend.description)
+              : t.create.resendRefused(resend.description, resendReason(t.create.resendReasons, resend.outcome.error))}
           </span>
           <button type="button" onClick={() => setResend(null)} aria-label={t.list.cancel} className="cursor-pointer opacity-70 hover:opacity-100">
             <X className="h-4 w-4" />
