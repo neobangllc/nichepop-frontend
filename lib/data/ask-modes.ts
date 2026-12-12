@@ -57,6 +57,16 @@ export function modeOnOpen(messages: readonly ChatMessage[]): AskMode {
 }
 
 /**
+ * The box's mode once an opened conversation's messages are here. A button the reader clicked in that
+ * conversation while they were on their way (`pickedHere`) stands: the messages never overwrite it, or
+ * what the reader sends next would go in a mode they did not pick (an Ask AI reply, charged). Otherwise
+ * the mode the messages left it in (modeOnOpen).
+ */
+export function modeOnLoad(messages: readonly ChatMessage[], current: AskMode, pickedHere: boolean): AskMode {
+  return pickedHere ? current : modeOnOpen(messages)
+}
+
+/**
  * The choices the analyst offers under a follow-up question: each a short text sent as is. Blank and
  * repeated ones are dropped; none at all is an empty list.
  */

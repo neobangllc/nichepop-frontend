@@ -12,7 +12,7 @@ import { MonitorOfferCard } from "@/components/chat/monitor-offer-card"
 import { ReportOfferCard } from "@/components/chat/report-offer-card"
 import { Button } from "@/components/ui/button"
 import { Toggle } from "@/components/ui/toggle"
-import { BOX_MODES, modeOnOpen, toggleMode, type AskMode } from "@/lib/data/ask-modes"
+import { BOX_MODES, modeOnLoad, toggleMode, type AskMode } from "@/lib/data/ask-modes"
 import { RunCard, RunNotices, RunSteps, RunWaiting, usePricing } from "@/components/chat/run-steps"
 import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnostics"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
@@ -120,13 +120,21 @@ function ChatWorkspace() {
   // The box's mode: a new chat starts on Ask AI; an open chat on the mode its latest message left it in,
   // once its messages are here (so a reload keeps it; lib/data/ask-modes.ts modeOnOpen). After that the
   // reader turns it on and off, and it goes off by itself when the report starts or the monitor is built.
+  // A button the reader clicked in this chat before its messages came wins over them (they may take
+  // seconds): `pickedIn` is the chat it was clicked in, forgotten when another chat is opened.
   const [modeFor, setModeFor] = useState<string | null>(null)
+  const [pickedIn, setPickedIn] = useState<{ chat: string | null } | null>(null)
+  const [seenChat, setSeenChat] = useState<string | null>(activeId)
+  if (seenChat !== activeId) {
+    setSeenChat(activeId)
+    setPickedIn(null)
+  }
   if (!activeId && modeFor !== null) {
     setModeFor(null)
     setMode("ask")
   } else if (activeId && modeFor !== activeId && active?.id === activeId) {
     setModeFor(activeId)
-    setMode(modeOnOpen(active.messages))
+    setMode((current) => modeOnLoad(active.messages, current, pickedIn?.chat === activeId))
   }
   // The report mode ended in this visit (run.completed `mode_done`): the report started, so the box goes
   // back to Ask AI, once per turn (the reader may have turned it on again since).
@@ -551,7 +559,10 @@ function ChatWorkspace() {
                   variant="outline"
                   size="sm"
                   pressed={mode === m}
-                  onPressedChange={() => setMode((current) => toggleMode(current, m))}
+                  onPressedChange={() => {
+                    setMode((current) => toggleMode(current, m))
+                    setPickedIn({ chat: activeId })
+                  }}
                   className="h-7 min-w-0 rounded-full px-3 text-xs text-muted-foreground shadow-none data-[state=on]:border-primary/40 data-[state=on]:bg-primary-soft data-[state=on]:text-primary"
                 >
                   <Icon className="size-3.5" />

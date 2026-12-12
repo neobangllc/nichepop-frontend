@@ -10,7 +10,7 @@ import { ApiError } from "../lib/api";
 import type { Message, RunEvent } from "../lib/api/agent";
 import { demoResumeReport, demoSendMessage } from "../lib/data/agent-demo";
 import { monitorPrefillHref, offerSettings, parseMonitorPrefill, readMonitorOffer, settingsPrefill } from "../lib/data/ask-intents";
-import { modeOnOpen, readMode, readQuickReplies, toggleMode } from "../lib/data/ask-modes";
+import { modeOnLoad, modeOnOpen, readMode, readQuickReplies, toggleMode } from "../lib/data/ask-modes";
 import { applyRunEvent, isEmptyReply, isHiddenReply, messagesFromServer, newRun, type ChatMessage } from "../lib/data/chat";
 import { markDemoCardBuilt } from "../lib/data/demo-offer-cards";
 import { monitorCardProblem } from "../lib/data/monitor-offer";
@@ -346,4 +346,23 @@ test("a report card stands where its offer was, after a reload too (its request'
     message({ id: "fu", sequence: 7, role: "assistant", type: "report_followup", content: "", payload: { report_id: "r1", follow_ups: ["竞品呢？"] } }),
   ]);
   assert.deepEqual(out.map((m) => m.id), ["q1", "o1", "rc", "fu", "q2", "a2"]);
+});
+
+test("a button clicked while the chat's messages were on their way stands once they come; untouched, the messages set it", async () => {
+  // The latest message was plain Ask AI, so the messages alone say Ask AI.
+  const loaded: ChatMessage[] = [{ id: "q", role: "user", text: "Notion 的竞品有哪些？" }];
+  assert.equal(modeOnLoad(loaded, "monitor", true), "monitor");
+  assert.equal(modeOnLoad(loaded, "ask", true), "ask"); // clicked on, then off again: still the reader's
+  assert.equal(modeOnLoad(loaded, "monitor", false), "ask");
+  // Untouched: the mode the messages left it in.
+  const asked: ChatMessage[] = [{ id: "q", role: "user", text: "帮我看看", mode: "report" }, { id: "a", role: "ai", type: "text", text: "想看哪个产品？", sources: [], status: "done", steps: [], notices: [], points: 0, refunded: 0 }];
+  assert.equal(modeOnLoad(asked, "ask", false), "report");
+
+  // The page: a click marks the chat it was made in, opening another chat forgets it, and loading asks modeOnLoad.
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const page = readFileSync(path.join(process.cwd(), "app/(workspace)/ask/page.tsx"), "utf8");
+  assert.match(page, /setPickedIn\(\{ chat: activeId \}\)/);
+  assert.match(page, /modeOnLoad\(active\.messages, current, pickedIn\?\.chat === activeId\)/);
+  assert.match(page, /if \(seenChat !== activeId\) \{\s*setSeenChat\(activeId\)\s*setPickedIn\(null\)/);
 });
