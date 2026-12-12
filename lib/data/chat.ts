@@ -237,9 +237,13 @@ export function messagesFromServer(messages: Message[]): ChatMessage[] {
       const saved = savedReply(payload)
       const quick = readQuickReplies(message.quick_replies ?? payload.quick_replies)
       const quickReplies = quick.length ? { quickReplies: quick } : {}
+      // The report mode's turn ended with this reply (`mode_done`, e.g. "that report is still being
+      // written"): the box stays off after a reload, as it went off live.
+      const doneReport = idOf(payload.report_id)
+      const ended = (message.mode_done ?? payload.mode_done) === true ? { modeDone: true, ...(doneReport ? { modeReportId: doneReport } : {}) } : {}
       // Its text is what the backend saved (`final`).
-      if (saved) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, runId: message.run_id, ...saved, ...quickReplies, final: true })
-      else if (message.content || quick.length) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, sources: [], runId: message.run_id, ...done(), ...quickReplies, final: true })
+      if (saved) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, runId: message.run_id, ...saved, ...quickReplies, ...ended, final: true })
+      else if (message.content || quick.length) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, sources: [], runId: message.run_id, ...done(), ...quickReplies, ...ended, final: true })
     }
   }
   return atOffers(out, offerOf)

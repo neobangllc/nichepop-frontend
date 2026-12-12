@@ -366,3 +366,39 @@ test("a button clicked while the chat's messages were on their way stands once t
   assert.match(page, /modeOnLoad\(active\.messages, current, pickedIn\?\.chat === activeId\)/);
   assert.match(page, /if \(seenChat !== activeId\) \{\s*setSeenChat\(activeId\)\s*setPickedIn\(null\)/);
 });
+
+test("a reload right after sending stays on the chat: its address is written before the message goes out (report-rare B-1)", async () => {
+  const { chatPath, pinChat } = await import("../lib/data/chat-url");
+  const calls: [unknown, string, string | URL | null | undefined][] = [];
+  pinChat("conv 1", { state: { keep: true }, replaceState: (data, unused, url) => void calls.push([data, unused, url]) });
+  assert.deepEqual(calls, [[{ keep: true }, "", "/ask?c=conv%201"]]);
+  assert.equal(chatPath("c-9"), "/ask?c=c-9");
+  // Outside a browser it does nothing.
+  pinChat("x", undefined);
+
+  // The page pins it as soon as the conversation exists, before following the send (which posts the message).
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const page = readFileSync(path.join(process.cwd(), "app/(workspace)/ask/page.tsx"), "utf8");
+  const pinned = page.indexOf("pinChat(id)");
+  assert.ok(pinned > 0);
+  assert.ok(pinned < page.indexOf("streamMessage(conversation, value"));
+  assert.ok(page.indexOf("createConversation(titleFromQuestion(value))") < pinned);
+});
+
+test("after a reload the 「报告」 button is as it was: a turn that ended the mode with words only (saved mode_done) leaves it off (report-rare B-4)", () => {
+  const saved = (mode_done?: unknown, top?: unknown) =>
+    messagesFromServer([
+      message({ id: "q", sequence: 1, content: "notion.com", mode: "report" }),
+      message({ id: "a", sequence: 2, role: "assistant", content: "上面那份 notion.com 的报告还在生成。", payload: { status: "completed", credits_charged: 0, ...(mode_done !== undefined ? { mode_done, report_id: "r1" } : {}) }, ...(top !== undefined ? { mode_done: top } : {}) }),
+    ]);
+  const ended = saved(true);
+  const reply = ended[1];
+  assert.ok(reply.role === "ai" && reply.type === "text");
+  assert.deepEqual([reply.modeDone, reply.modeReportId], [true, "r1"]);
+  assert.equal(modeOnOpen(ended), "ask");
+  assert.equal(modeOnOpen(saved(undefined, true)), "ask"); // on the message itself too
+  // The analyst asked who to analyse (no mode_done, or false): still reporting.
+  assert.equal(modeOnOpen(saved()), "report");
+  assert.equal(modeOnOpen(saved(false)), "report");
+});
