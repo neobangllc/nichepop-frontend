@@ -90,11 +90,12 @@
     - 这一轮没有 `message.completed`、不存文字消息（同下面"只有卡片、没有文字的一轮"）。
     - **兜底**：收到 `mode_done: true` 却没收到 `report.started` 时，前端重新读一次这个对话，报告卡片照样出现。所以后端最少只要存好 `report` 消息并给 `mode_done`，`report.started` 让卡片不用等重新读取。
   - **追问**：一条助手文字消息（照常发 `message.completed`），`run.completed` 的 `mode_done: false`，按钮保持亮着。
-  - **同对话同主题的报告正在生成**：发一句文字（`message.completed`），`run.completed` 带 `mode_done: true` 和已有那份的 `report_id`，不发 `report.started`。按钮熄灭；那份报告的卡片已在对话里，前端不重读对话。
+  - **同对话同主题的报告正在生成**：发一句文字（`message.completed`），`run.completed` 带 `mode_done: true` 和已有那份的 `report_id`，不发 `report.started`。按钮熄灭；那份报告的卡片已在对话里，前端不重读对话。**存下的这条助手文字消息在 `payload` 里带 `mode_done: true` 和 `report_id`**（2026-12-12 少见情况联调 B-4，前端也认消息顶层 `mode_done`），刷新后前端据此让按钮保持熄灭；追问轮、点数不够轮不带或为 `false`。
   - **点数不够**：一条文字（`message.completed`）+ `run.completed`（`mode_done: false`），两者都带 `refused: { code: "INSUFFICIENT_CREDITS", need, balance }`。前端显示文字，下面给「获取更多点数」按钮，按钮保持亮着。发问时就被拒（402）的照旧。
 - **监控模式**：出 `monitor.offer` / `monitor_offer` 卡片（字段见下面"监控卡片预填"和"`monitor.offer` 事件"）。**对话里最新一张监控卡片还没建时，下一句监控模式的话更新这张卡片**：后端用同一个 `message_id` 再发一次 `monitor.offer`（带改好的全部字段），存下来的那条 `monitor_offer` 消息也更新，不新增消息；这一轮不发 `message.completed`，`run.completed` 的 `credits_charged` 为 0。`run.completed` 带 `message_id`（卡片那条）、`credits_charged: 0`、`mode_done: false`。前端收到时，对话里有 `offerMessageId` 等于这个 `message_id` 的卡片就原地换成新值（卡片上没点「建监控」前改的内容被新值替换），没有才在这一轮下面插新卡片。卡片建好后（`monitor` 不为空）下一句监控模式的话出新卡片。
 - **「建监控」**：沿用 `POST /reports/monitors`，带 `offer_message_id`（见下面）。成功后卡片变「已建」，前端熄灭「监控」按钮（用户在这期间已经换到「报告」的不动），不需要后端字段。
-- **打开已有对话时按钮的状态**（刷新后不变）：看最后一条用户消息的 `mode`：`report` 且它后面有报告卡片 → 已结束，问 AI；`monitor` 且最新一张监控卡片已建（它后面只有 AI 的追问文字、没有卡片时除外）→ 问 AI；其余按那条消息的 `mode`。新对话是问 AI。从首页等处带问题打开（`/ask?q=`）按问 AI 发。
+- **打开已有对话时按钮的状态**（刷新后不变）：看最后一条用户消息的 `mode`：`report` 且它后面有报告卡片，或它后面的助手文字消息带 `mode_done: true` → 已结束，问 AI；`monitor` 且最新一张监控卡片已建（它后面只有 AI 的追问文字、没有卡片时除外）→ 问 AI；其余按那条消息的 `mode`。新对话是问 AI。从首页等处带问题打开（`/ask?q=`）按问 AI 发。用户在对话内容加载完之前点过按钮的，加载完成后不覆盖他的选择。
+- **新对话发出第一句时**：拿到对话 id 后、发出这句话之前，前端就把地址改成 `/ask?c=<id>`（直接改浏览器地址，不等页面跳转完成），所以发送后马上刷新也停在这个对话里（少见情况联调 B-1）。
 - **追问选项** `quick_replies: string[]`（2026-12-11 起，可选）：实时在 `message.completed` 的 `data` 里；存下的回答在 `payload.quick_replies`。前端显示成回答下面的小按钮，点了等于在那句提问的模式下发送这段文字；只在最新一轮的回答下面显示。第二版的追问不要求给选项。
 - **只有卡片、没有文字的一轮**（后端 #232）：不发 `message.completed`，也不存文字消息；`run.completed` 的 `message_id` 是卡片消息的 id，`credits_charged` 为 0。这一轮模型可能先流出一些 `message.delta`，后端不保存：**前端以 `message.completed` 为准**，一轮以 `run.completed` 结束却没收到过 `message.completed` 时，丢掉已经流出的文字，刷新前后一致。所有有文字的回答都必须发 `message.completed`。
 - **问 AI 里 AI 自己建议的报告卡片**（`report.offer` / `report_offer`）：保留「点了才生成」。点「生成报告」照旧调 `POST …/conversations/:id/reports`，`kind` 是建议卡自己的（不显示、不能改），`subject` 是卡片上（可能改过的）值，另带可选 `offer_message_id`；后端优先按它关联建议卡。校验和错误码沿用：402 `INSUFFICIENT_CREDITS`、400（对象不能用）、409 `REPORT_SUBJECT_GENERATING`。点了之后报告卡片出现在建议卡原来的位置（建议卡收起），刷新后也一样：前端读 `report_request` 消息 `payload` 里的 `offer_message_id` 和 `report_id`，把那张报告卡片（连同它的追问建议）放到那张建议卡后面。

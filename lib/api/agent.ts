@@ -68,6 +68,8 @@ export interface Message {
   mode?: string
   /** Assistant replies: the choices offered under a follow-up question (also read from `payload.quick_replies`). */
   quick_replies?: unknown
+  /** Assistant replies: the report mode's turn ended with it (2026-12-12; also read from `payload.mode_done`). */
+  mode_done?: unknown
 }
 
 /**

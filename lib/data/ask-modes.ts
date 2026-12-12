@@ -45,6 +45,9 @@ export function modeOnOpen(messages: readonly ChatMessage[]): AskMode {
   const mode = latest.role === 'user' && 'mode' in latest && latest.mode ? latest.mode : 'ask'
   const after = messages.slice(at + 1)
   if (mode === 'report' && after.some((m) => m.role === 'report')) return 'ask'
+  // A turn that ended the mode with words only (`mode_done` saved on its reply: the same report is
+  // still being written above): over too, as it was live.
+  if (mode === 'report' && after.some((m) => m.role === 'ai' && m.type === 'text' && m.modeDone)) return 'ask'
   if (mode === 'monitor') {
     // The analyst asked what to watch: no card came of the message, only words; still in the mode.
     const asked = after.some((m) => m.role === 'ai' && m.type === 'text' && m.text.trim() !== '')

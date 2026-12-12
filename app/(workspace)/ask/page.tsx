@@ -13,6 +13,7 @@ import { ReportOfferCard } from "@/components/chat/report-offer-card"
 import { Button } from "@/components/ui/button"
 import { Toggle } from "@/components/ui/toggle"
 import { BOX_MODES, modeOnLoad, toggleMode, type AskMode } from "@/lib/data/ask-modes"
+import { chatPath, pinChat } from "@/lib/data/chat-url"
 import { RunCard, RunNotices, RunSteps, RunWaiting, usePricing } from "@/components/chat/run-steps"
 import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnostics"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
@@ -313,7 +314,11 @@ function ChatWorkspace() {
       const replyId = newMessageId()
       updateConversation(id, (messages) => [...messages, question, { id: replyId, role: "ai", type: "text", text: "", sources: [], ...newRun() }])
       starting.current = false
-      if (id !== activeId) router.replace(`/ask?c=${id}`, { scroll: false })
+      // The chat goes into the address bar now, before its message is sent: a reload at once stays on it.
+      if (id !== activeId) {
+        pinChat(id)
+        router.replace(chatPath(id), { scroll: false })
+      }
       const conversation = id
       // Refused for want of points as the first message: the backend deleted the conversation (#169).
       // It has left the sidebar; the page goes back to a new chat, the question back in the box and
