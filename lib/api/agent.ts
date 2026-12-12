@@ -221,7 +221,8 @@ export interface RunEventData {
   'message.delta': { delta: string }
   'source.added': { url: string }
   /** `quick_replies`: the choices offered under a follow-up question (2026-12-11), shown as buttons under the reply. */
-  'message.completed': { message_id?: string; content: string; quick_replies?: string[] }
+  /** `refused` (2026-12-12, report / monitor mode): the turn did not start for want of points; the text says so. */
+  'message.completed': { message_id?: string; content: string; quick_replies?: string[]; refused?: { code?: string; need?: number; balance?: number } }
   'report.offer': ReportOffer
   /**
    * `message_id`: the monitor_offer message it was saved as. In the monitor mode (2026-12-12) a card not

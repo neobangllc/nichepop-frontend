@@ -235,6 +235,20 @@ test("live: report.started puts the report's card under the turn at once, once; 
   same = applyRunEvent(same, "b", ev("report.started", { message_id: "other", report_id: "r1" }, "1"));
   assert.equal(same.length, 2);
 
+  // The same subject still being written: words, mode_done, and the report already here.
+  let pointed: ChatMessage[] = [card, { id: "d", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  pointed = applyRunEvent(pointed, "d", ev("message.completed", { content: "上面那份还在生成。" }, "1"));
+  pointed = applyRunEvent(pointed, "d", ev("run.completed", { credits_charged: 0, report_id: "r1", mode_done: true }, "2"));
+  assert.ok(pointed[1].role === "ai" && pointed[1].type === "text");
+  assert.deepEqual([pointed[1].modeDone, pointed[1].modeReportId, pointed[1].text], [true, "r1", "上面那份还在生成。"]);
+
+  // Not enough points: the words, and a way to get points; the mode stays on.
+  let short: ChatMessage[] = [{ id: "e", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  short = applyRunEvent(short, "e", ev("message.completed", { content: "点数不够", refused: { code: "INSUFFICIENT_CREDITS", need: 20, balance: 3 } }, "1"));
+  short = applyRunEvent(short, "e", ev("run.completed", { credits_charged: 0, mode_done: false }, "2"));
+  assert.ok(short[0].role === "ai" && short[0].type === "text");
+  assert.deepEqual([short[0].needsPoints, short[0].modeDone], [true, undefined]);
+
   // A turn that asked who to analyse: no mode_done.
   let asked: ChatMessage[] = [{ id: "c", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
   asked = applyRunEvent(asked, "c", ev("message.completed", { content: "想看哪个产品？" }, "1"));

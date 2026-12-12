@@ -136,8 +136,16 @@ function ChatWorkspace() {
     setEnded((previous) => new Set(previous).add(modeDoneReply.id))
     setMode((current) => (current === "report" ? "ask" : current))
   }
-  // A report card the stream did not bring (no report.started): read with the conversation, once.
-  const cardMissing = DEMO_MODE || !liveActive ? undefined : liveActive.messages.find((m, i) => m.role === "ai" && m.type === "text" && m.modeDone && liveActive.messages.slice(i + 1).find((n) => n.role !== "ai" || n.type !== "text")?.role !== "report")
+  // A report card the stream did not bring (no report.started): read with the conversation, once. Not
+  // when the turn pointed to a report already shown here (the same subject still being written).
+  const cardMissing = DEMO_MODE || !liveActive
+    ? undefined
+    : liveActive.messages.find(
+        (m, i) =>
+          m.role === "ai" && m.type === "text" && m.modeDone &&
+          !(m.modeReportId && liveActive.messages.some((n) => n.role === "report" && n.reportId === m.modeReportId)) &&
+          liveActive.messages.slice(i + 1).find((n) => n.role !== "ai" || n.type !== "text")?.role !== "report",
+      )
   const missingId = cardMissing?.id
   const reloadedFor = useRef(new Set<string>())
   useEffect(() => {
@@ -981,6 +989,12 @@ function ReplyView({
             </Button>
           ))}
         </div>
+      )}
+      {/* The mode's turn did not start for want of points (2026-12-12): the text says so; points are a click away. */}
+      {message.needsPoints && (
+        <Button type="button" size="sm" className="w-fit" onClick={onUpgrade}>
+          {ta.getPoints}
+        </Button>
       )}
       <RunNotices codes={message.notices} cap={cap} />
       {message.sources.length > 0 && (

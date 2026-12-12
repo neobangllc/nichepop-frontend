@@ -102,8 +102,11 @@ export type ChatMessage =
    * completes without it saved no text (a round that only confirms, backend #232), and what streamed is dropped.
    * `modeDone`: its run ended the report mode (run.completed `mode_done`, 2026-12-12: the report started),
    * so the box goes back to Ask AI. Live only: a reload reads the mode again from the messages.
+   * `modeReportId`: the report that turn started or pointed to (run.completed `report_id`): one already
+   * here (the same subject still being written) needs no reading of the conversation again.
+   * `needsPoints`: the mode's turn did not start for want of points (message.completed `refused`).
    */
-  | ({ id: string; role: 'ai'; type: 'text'; text: string; sources: string[]; quickReplies?: string[]; final?: boolean; modeDone?: boolean } & RunState)
+  | ({ id: string; role: 'ai'; type: 'text'; text: string; sources: string[]; quickReplies?: string[]; final?: boolean; modeDone?: boolean; modeReportId?: string; needsPoints?: boolean } & RunState)
   /**
    * The analyst suggests a report and what it costs; `kind` is the one picked. It follows the reply when
    * the question was about a product or a market, or stands alone when the reader asked for the report.
@@ -504,7 +507,8 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
       // A reply that ends without message.completed saved no text (a round that only confirms, backend
       // #232): what streamed before is dropped, so the reply reads the same before and after a reload.
       const unsaved = message.role === 'ai' && message.type === 'text' && !message.final && message.text !== '' ? { text: '' } : {}
-      const modeDone = message.role === 'ai' && event.data.mode_done === true ? { modeDone: true } : {}
+      const doneReport = idOf(event.data.report_id)
+      const modeDone = message.role === 'ai' && event.data.mode_done === true ? { modeDone: true, ...(doneReport ? { modeReportId: doneReport } : {}) } : {}
       // A step the provider never reported as finished is finished with the run.
       return { ...leftQueue(message), ...unsaved, ...modeDone, status: 'done', points: event.data.credits_charged ?? message.points, steps: message.steps.map((step) => (step.status === 'running' ? { ...step, status: 'done' } : step)) }
     }
@@ -529,7 +533,8 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
         return { ...message, text: message.text + event.data.delta }
       case 'message.completed': {
         const quick = readQuickReplies(event.data.quick_replies)
-        return { ...message, text: event.data.content, final: true, ...(quick.length ? { quickReplies: quick } : {}) }
+        const short = event.data.refused?.code === 'INSUFFICIENT_CREDITS' ? { needsPoints: true } : {}
+        return { ...message, text: event.data.content, final: true, ...(quick.length ? { quickReplies: quick } : {}), ...short }
       }
       case 'source.added':
         return message.sources.includes(event.data.url) ? message : { ...message, sources: [...message.sources, event.data.url] }

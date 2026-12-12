@@ -86,12 +86,13 @@
 - **报告模式一轮的结果只有两种，都由后端判定、0 点**：
   - **开始生成**：后端在这一轮的流里依次发
     1. `report.started`：`{ message_id, report_id, run_id, kind, subject }`。`message_id` 是存下的 `report` 消息的 id（刷新后读到的是同一条），`run_id` 是报告自己的运行（前端像打开对话时读到生成中的报告卡片一样，从头读它的事件），`kind` 只给内部用、不显示。前端收到后立刻在这一轮下面插入报告卡片（同一个 `message_id` 或同一个 `report_id` 已在对话里时不再插，比如同主题正在生成而指向已有那份）。之后照报告骨架走（9 条）。
-    2. `run.completed`：`data` 带 `mode_done: true`（可同时带 `report_id`），`credits_charged: 0`。前端据此熄灭「报告」按钮（用户在这期间已经换到「监控」的不动）。
+    2. `run.completed`：`data` 带 `message_id`（报告卡片那条）、`report_id`、`mode_done: true`、`credits_charged: 0`。前端据此熄灭「报告」按钮（用户在这期间已经换到「监控」的不动）。
     - 这一轮没有 `message.completed`、不存文字消息（同下面"只有卡片、没有文字的一轮"）。
     - **兜底**：收到 `mode_done: true` 却没收到 `report.started` 时，前端重新读一次这个对话，报告卡片照样出现。所以后端最少只要存好 `report` 消息并给 `mode_done`，`report.started` 让卡片不用等重新读取。
-  - **追问**：一条助手文字消息（照常发 `message.completed`），`run.completed` 的 `mode_done` 不为真，按钮保持亮着。
-  - 点数不够等不开始的情况：照常 402 `INSUFFICIENT_CREDITS`（发问时就拒）或 `run.failed`，提示显示在回答的位置，按钮保持亮着。
-- **监控模式**：出 `monitor.offer` / `monitor_offer` 卡片（字段见下面"监控卡片预填"和"`monitor.offer` 事件"）。**对话里最新一张监控卡片还没建时，下一句监控模式的话更新这张卡片**：后端用同一个 `message_id` 再发一次 `monitor.offer`（带改好的全部字段），存下来的那条 `monitor_offer` 消息也更新，不新增消息；这一轮不发 `message.completed`，`run.completed` 的 `credits_charged` 为 0。前端收到时，对话里有 `offerMessageId` 等于这个 `message_id` 的卡片就原地换成新值（卡片上没点「建监控」前改的内容被新值替换），没有才在这一轮下面插新卡片。卡片建好后（`monitor` 不为空）下一句监控模式的话出新卡片。
+  - **追问**：一条助手文字消息（照常发 `message.completed`），`run.completed` 的 `mode_done: false`，按钮保持亮着。
+  - **同对话同主题的报告正在生成**：发一句文字（`message.completed`），`run.completed` 带 `mode_done: true` 和已有那份的 `report_id`，不发 `report.started`。按钮熄灭；那份报告的卡片已在对话里，前端不重读对话。
+  - **点数不够**：一条文字（`message.completed`）+ `run.completed`（`mode_done: false`），两者都带 `refused: { code: "INSUFFICIENT_CREDITS", need, balance }`。前端显示文字，下面给「获取更多点数」按钮，按钮保持亮着。发问时就被拒（402）的照旧。
+- **监控模式**：出 `monitor.offer` / `monitor_offer` 卡片（字段见下面"监控卡片预填"和"`monitor.offer` 事件"）。**对话里最新一张监控卡片还没建时，下一句监控模式的话更新这张卡片**：后端用同一个 `message_id` 再发一次 `monitor.offer`（带改好的全部字段），存下来的那条 `monitor_offer` 消息也更新，不新增消息；这一轮不发 `message.completed`，`run.completed` 的 `credits_charged` 为 0。`run.completed` 带 `message_id`（卡片那条）、`credits_charged: 0`、`mode_done: false`。前端收到时，对话里有 `offerMessageId` 等于这个 `message_id` 的卡片就原地换成新值（卡片上没点「建监控」前改的内容被新值替换），没有才在这一轮下面插新卡片。卡片建好后（`monitor` 不为空）下一句监控模式的话出新卡片。
 - **「建监控」**：沿用 `POST /reports/monitors`，带 `offer_message_id`（见下面）。成功后卡片变「已建」，前端熄灭「监控」按钮（用户在这期间已经换到「报告」的不动），不需要后端字段。
 - **打开已有对话时按钮的状态**（刷新后不变）：看最后一条用户消息的 `mode`：`report` 且它后面有报告卡片 → 已结束，问 AI；`monitor` 且最新一张监控卡片已建（它后面只有 AI 的追问文字、没有卡片时除外）→ 问 AI；其余按那条消息的 `mode`。新对话是问 AI。从首页等处带问题打开（`/ask?q=`）按问 AI 发。
 - **追问选项** `quick_replies: string[]`（2026-12-11 起，可选）：实时在 `message.completed` 的 `data` 里；存下的回答在 `payload.quick_replies`。前端显示成回答下面的小按钮，点了等于在那句提问的模式下发送这段文字；只在最新一轮的回答下面显示。第二版的追问不要求给选项。
@@ -345,10 +346,10 @@
 | 状态 | `data.code` | 前端显示 |
 |---|---|---|
 | 400 | `SUBJECT_UNCLEAR`（带 `message`；旧后端可能不带 code） | 输入框下面显示 `message`；没有时写"看不出要分析谁。写清楚产品名、网址或一类产品，比如 notion.com 或 AI 笔记工具。" |
+| 503 | `MODEL_UNAVAILABLE`（读描述的模型暂时失败） | "出错了，请稍后再试"（可再试一次，同一个 `request_id`） |
 | 402 | `INSUFFICIENT_CREDITS`（带 `need`、`balance`） | 点数不够（`balance` 是扣掉进行中任务预留后的可用点数，后端 #156），按钮换成"获取更多点数" |
 | 409 | `BUSY`（带 `conversation_id`、`run_id`） | 只有旧后端会回：报告骨架第二步起发起报告不再因为对话忙被拒。前端照常显示通用说明和"在问 AI 里打开" |
 | 429 | `QUOTA_EXCEEDED` | 本月额度用完 |
-| 503 | `MODEL_UNAVAILABLE` | 暂时生成不了 |
 
 价格：`GET /agent/platform/pricing` 的 `report_analysis`（没有时用 `estimates` 里各类上限的最大值，类型由后端定），目前 20 点，失败不扣点。余额来自 `GET /usage`，余额小于价格时不发请求，按钮直接是"获取更多点数"（和问 AI 里的报告卡片一致）。
 
