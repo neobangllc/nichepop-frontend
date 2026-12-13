@@ -7,6 +7,7 @@ import { monitorManageZh } from './monitors'
 import { channelsZh } from './channels'
 import { dailyReportsZh } from './daily-reports'
 import { reportMonitorsZh } from './report-monitors'
+import { adminCostsZh } from './admin-costs'
 
 const growthWindow: Record<string, string> = { '24h': '24 小时', '48h': '48 小时', '72h': '72 小时', '7d': '7 天', '30d': '30 天' }
 
@@ -985,6 +986,7 @@ export const zh: Dictionary = {
     copied: '链接已复制！',
     copyFailed: '链接复制失败，请允许剪贴板访问后重试。',
     admin: '管理后台',
+    costBreakdown: '成本明细',
     loggingOut: '正在退出…',
     logOut: '退出登录',
   },
@@ -996,6 +998,7 @@ export const zh: Dictionary = {
   channels: channelsZh,
   dailyReports: dailyReportsZh,
   reportMonitors: reportMonitorsZh,
+  adminCosts: adminCostsZh,
   switcher: {
     label: '语言',
   },

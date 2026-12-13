@@ -6,6 +6,7 @@ import { monitorManageEn } from './monitors'
 import { channelsEn } from './channels'
 import { dailyReportsEn } from './daily-reports'
 import { reportMonitorsEn } from './report-monitors'
+import { adminCostsEn } from './admin-costs'
 
 const growthWindow: Record<string, string> = { '24h': '24h', '48h': '48h', '72h': '72h', '7d': '7d', '30d': '30d' }
 
@@ -996,6 +997,7 @@ export const en = {
     copied: 'Link copied!',
     copyFailed: 'Could not copy the link. Please allow clipboard access and try again.',
     admin: 'Admin dashboard',
+    costBreakdown: 'Cost breakdown',
     loggingOut: 'Logging out…',
     logOut: 'Log out',
   },
@@ -1007,6 +1009,7 @@ export const en = {
   channels: channelsEn,
   dailyReports: dailyReportsEn,
   reportMonitors: reportMonitorsEn,
+  adminCosts: adminCostsEn,
   switcher: {
     label: 'Language',
   },

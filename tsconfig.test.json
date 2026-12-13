@@ -47,6 +47,8 @@
     "lib/pricing-subscription-cache.ts",
     "lib/data/chat-list.ts",
     "lib/data/open-conversation.ts",
+    "lib/admin-costs-format.ts",
+    "lib/api/admin-costs.ts",
     "components/ui/button.tsx",
     "tests/**/*.ts"
   ],

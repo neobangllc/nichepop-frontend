@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useEffect, useRef, useState } from "react"
-import { Bell, User, LogOut, Gift, CreditCard, Crown, TrendingUp, Check, ChevronsUpDown, Coins, Receipt, UserRound, Users, Shield } from "lucide-react"
+import { Bell, User, LogOut, Gift, CreditCard, Crown, TrendingUp, Check, ChevronsUpDown, Coins, Receipt, UserRound, Users, Shield, BarChart3 } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -195,6 +195,15 @@ export function UserMenu({ variant = "icon", side, className }: UserMenuProps) {
             </Link>
           </DropdownMenuItem>
         ))}
+
+        {user.role === "admin" && (
+          <DropdownMenuItem asChild className="cursor-pointer">
+            <Link href="/admin/costs">
+              <BarChart3 className="mr-2 h-4 w-4" />
+              <span>{t.costBreakdown}</span>
+            </Link>
+          </DropdownMenuItem>
+        )}
 
         {user.role === "admin" && ADMIN_URL && (
           <DropdownMenuItem asChild className="cursor-pointer">

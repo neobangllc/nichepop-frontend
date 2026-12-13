@@ -66,8 +66,14 @@ const nextConfig = {
     ]
     // The admin dashboard is the go-modules template deployed on its own in admin-only mode, so its pages
     // are at the root of that domain (/admin/users there is /users; docs/template.md).
+    // Keep /admin/costs served locally inside NichePop while forwarding /admin and all other /admin/* paths.
     const admin = process.env.NEXT_PUBLIC_ADMIN_URL?.trim().replace(/\/+$/, '')
-    if (admin) redirects.push({ source: '/admin/:path*', destination: `${admin}/:path*`, permanent: false })
+    if (admin) {
+      redirects.push(
+        { source: '/admin', destination: admin, permanent: false },
+        { source: '/admin/:path((?!costs(?:/|$)).*)', destination: `${admin}/:path`, permanent: false },
+      )
+    }
     return redirects
   },
 
