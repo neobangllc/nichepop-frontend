@@ -37,12 +37,13 @@ import { forgetReportsFromCache } from "@/hooks/use-daily-reports"
 import { useReportActions, type ReportActionError } from "@/hooks/use-report-actions"
 import { useReportCards } from "@/hooks/use-report-cards"
 import { usePageShown } from "@/hooks/use-page-shown"
+import { useStickToBottom } from "@/hooks/use-stick-to-bottom"
 import { failureCode } from "@/lib/api/report-list"
-import { askBlockedBy, currentRunId, offerOpen, type CardView } from "@/lib/data/report-card"
+import { askBlockedBy, currentRunId, followUpUnder, offerOpen, type CardView } from "@/lib/data/report-card"
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { heldPoints, reportStartError, runError } from "@/lib/data/run-error"
 import { offerMonitorView, type OfferMonitor } from "@/lib/data/ask-intents"
-import { SCHEDULE_EXAMPLE, applyRunEvent, followUpOf, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
+import { SCHEDULE_EXAMPLE, applyRunEvent, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import type { RunKind } from "@/lib/data/run-followers"
 import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
@@ -89,7 +90,7 @@ function ChatWorkspace() {
   const [mode, setMode] = useState<AskMode>("ask")
   const [composerError, setComposerError] = useState<RunError | null>(null)
   const [showPricing, setShowPricing] = useState(false)
-  const bottomRef = useRef<HTMLDivElement>(null)
+  const mainRef = useRef<HTMLElement>(null)
   const handledQuery = useRef<string | null>(null)
   const starting = useRef(false)
 
@@ -202,12 +203,13 @@ function ChatWorkspace() {
   // With flat prices (backend #94) a reply or a report costs one price: there is no per-task cap to show.
   const cap = pricing && !pricing.flat ? pricing.task_cap : null
 
-  // Follow the conversation as it grows: new messages, steps, text, and how a run ended.
-  const tail = active?.messages.at(-1)
-  const progress = `${active?.messages.length ?? 0}:${tail && isRunMessage(tail) ? `${tail.status}:${tail.steps.length}` : ""}:${tail?.role === "ai" && tail.type === "text" ? tail.text.length : 0}`
+  // Follow the conversation as it grows (new messages, steps, text, cards), only while the reader is at
+  // the bottom: one who scrolled up is left there, and the page never moves up by itself. Sending a
+  // question or opening a chat follows again.
+  const stickToBottom = useStickToBottom(mainRef)
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" })
-  }, [progress, guest.answer.length, guest.chat?.history.length, guest.asked])
+    stickToBottom()
+  }, [activeId, stickToBottom])
 
   /** Follows a run into the message it writes: once for the whole workspace (components/workspace/chat-store.tsx). */
   const follow = useCallback(
@@ -311,6 +313,8 @@ function ChatWorkspace() {
         return
       }
       const question: ChatMessage = { id: newMessageId(), role: "user", text: value, ...(asked !== "ask" ? { mode: asked } : {}) }
+      // Sent: the page follows the question and its reply down, wherever the reader had scrolled.
+      stickToBottom()
       const replyId = newMessageId()
       updateConversation(id, (messages) => [...messages, question, { id: replyId, role: "ai", type: "text", text: "", sources: [], ...newRun() }])
       starting.current = false
@@ -333,7 +337,7 @@ function ChatWorkspace() {
       }
       await follow(conversation, replyId, (options) => streamMessage(conversation, value, requestId(), options, asked), deleted)
     },
-    [activeId, follow, router, updateConversation],
+    [activeId, follow, router, stickToBottom, updateConversation],
   )
 
   const sendGuest = async (question: GuestQuestion, retry = false) => {
@@ -348,6 +352,7 @@ function ChatWorkspace() {
     }
     setGuestError(undefined)
     setDraft("")
+    stickToBottom()
     try {
       await guest.send(question, retry)
     } catch (error) {
@@ -440,7 +445,7 @@ function ChatWorkspace() {
   const guestAskBusy = guestMode && mode === "ask" && (guest.sending || Boolean(guest.chat?.pending))
 
   return (
-    <main className="mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-3xl flex-col px-4 pt-6 sm:px-6 lg:min-h-dvh lg:pt-10">
+    <main ref={mainRef} className="mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-3xl flex-col px-4 pt-6 sm:px-6 lg:min-h-dvh lg:pt-10">
       <div className="flex-1">
         {guest.importing && (
           <div className="mb-4 rounded-xl border border-rule bg-card p-3 text-sm text-body" role={guest.importFailed ? "alert" : "status"}>
@@ -470,7 +475,6 @@ function ChatWorkspace() {
                 )}
               </>
             )}
-            <div ref={bottomRef} />
           </div>
         ) : !active && activeId && failed?.gone ? (
           <EmptyState title={t.workspace.chatNotFound} action={<Link href="/ask" className={cn(buttonStyles.secondary, "h-9")}>{t.workspace.newChat}</Link>} />
@@ -530,7 +534,6 @@ function ChatWorkspace() {
                 readOnly={showingCached}
               />
             ))}
-            <div ref={bottomRef} />
           </div>
         )}
       </div>
@@ -846,7 +849,7 @@ function MessageView(props: MessageViewProps) {
     // Its 「下一步建议」 go with it, right under the card, once the report is written (not while it is
     // written or written again, nor once it was deleted).
     const view = props.view
-    const followUp = view?.kind === "report" && view.status === "ready" ? followUpOf(messages, message.reportId) : undefined
+    const followUp = followUpUnder(messages, message, view)
     if (!followUp) return card
     return (
       <div className="space-y-3">

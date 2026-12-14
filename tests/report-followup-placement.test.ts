@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { Message, RunEvent } from "../lib/api/agent";
 import { applyRunEvent, followUpOf, messagesFromServer, newRun, type ChatMessage } from "../lib/data/chat";
+import { cardView, followUpUnder } from "../lib/data/report-card";
 
 // 「下一步建议」 (a report's follow-ups) stand right under the card of the report they name: live and
 // after a reload, with two reports in one conversation that finish in any order.
@@ -125,10 +126,34 @@ test("live: follow-ups arriving on another stream still go under the card of the
   assert.equal(applyRunEvent(messages, "a1", followUpEvent("r9", ["?"], "fu9")), messages);
 });
 
-test("page: follow-ups are drawn only with their card, and only once its report is ready", () => {
+test("a card shows its follow-ups only once its report is written: not while written or written again, failed, stopped or deleted", () => {
+  const rc = card("rc1", "r1");
+  assert.ok(rc.role === "report");
+  const messages: ChatMessage[] = [rc, { id: "fu1", role: "ai", type: "followup", kind: "market", reportId: "r1", followUps: ["a?"] }];
+  const read = (status: string, actions: string[] = []) => ({ data: { kind: "market" as const, oneOff: { id: "r1", kind: "market" as const, subject: "A", status, created_at: "", actions } as never } });
+  const done = { ...rc, status: "done" as const };
+  // Being written (its run followed, or read as generating; written again in place reads as generating too).
+  assert.equal(followUpUnder(messages, rc, cardView(rc)), undefined);
+  assert.equal(followUpUnder(messages, done, cardView(done, read("generating", ["stop"]))), undefined);
+  // Written: under its card.
+  assert.equal(followUpUnder(messages, done, cardView(done, read("ready", ["delete"])))?.id, "fu1");
+  assert.equal(followUpUnder(messages, done, cardView({ ...done, snapshot: { id: "r1", status: "ready", actions: [] } }))?.id, "fu1");
+  // Failed or stopped (before being generated again): none.
+  assert.equal(followUpUnder(messages, done, cardView(done, read("failed", ["retry"]))), undefined);
+  assert.equal(followUpUnder(messages, done, cardView(done, read("canceled", ["retry"]))), undefined);
+  // Deleted, read with the conversation or on its own: none.
+  assert.equal(followUpUnder(messages, done, cardView({ ...done, deleted: true })), undefined);
+  assert.equal(followUpUnder(messages, done, cardView(done, { data: null })), undefined);
+  // Another report's card never shows them.
+  const other = { ...card("rc2", "r2"), status: "done" as const };
+  assert.ok(other.role === "report");
+  assert.equal(followUpUnder(messages, other, cardView(other, read("ready"))), undefined);
+});
+
+test("page: follow-ups are drawn only with their card, as followUpUnder says", () => {
   const page = readFileSync(path.join(process.cwd(), "app/(workspace)/ask/page.tsx"), "utf8");
   // Not on their own, wherever they are in the list…
   assert.match(page, /if \(message\.type === "followup"\) return null/);
-  // …but under the report card, while its view is a ready report (not generating, deleted or failed).
-  assert.match(page, /view\?\.kind === "report" && view\.status === "ready" \? followUpOf\(messages, message\.reportId\) : undefined/);
+  // …but under the report card.
+  assert.match(page, /const followUp = followUpUnder\(messages, message, view\)/);
 });
