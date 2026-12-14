@@ -25,8 +25,10 @@ import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { EmptyState } from "@/components/workspace/resource-states"
 import { useAccount } from "@/hooks/use-account"
 import { ApiError } from "@/lib/api"
+import { isSignedOut } from "@/lib/api/client"
 import { DEMO_MODE } from "@/lib/demo"
 import { useAuthGate } from "@/hooks/use-auth-gate"
+import { boxOwnerChanged, keepLapsedDraft, tabStorage, takeLapsedDraft } from "@/lib/data/lapsed-draft"
 import { requestedByLabel } from "@/lib/requested-by"
 import { useFeishuBinding, useReportMonitors } from "@/hooks/use-report-monitors"
 import { useChatStore } from "@/components/workspace/chat-store"
@@ -74,8 +76,9 @@ function ChatWorkspace() {
   const t = useT()
   const locale = useLocale()
   const ta = t.ask
-  const { ready, isAuthenticated } = useAccount()
-  const { gate, dialog } = useAuthGate()
+  const { ready, isAuthenticated, user, lapsed, lapsedUser } = useAccount()
+  // Signing in never sends anything by itself (2026-12-14): what the reader typed stays in the box.
+  const { requireSignIn, dialog } = useAuthGate()
   const { conversations, updateConversation, openConversation, peekCachedConversation, spent, followRun, isFollowing, forgetReports, reloadConversation } = useChatStore()
   const pricing = usePricing()
   const guest = useGuestChat()
@@ -88,6 +91,26 @@ function ChatWorkspace() {
   // itself once the report starts or the monitor is built.
   const [mode, setMode] = useState<AskMode>("ask")
   const [composerError, setComposerError] = useState<RunError | null>(null)
+  // Why the last send failed belongs to the account it was sent for: signing out (or the session
+  // expiring) and in again starts the box clean, not on a stale "登录已过期" or "出错了".
+  const [errorAccount, setErrorAccount] = useState(isAuthenticated)
+  if (errorAccount !== isAuthenticated) {
+    setErrorAccount(isAuthenticated)
+    setComposerError(null)
+  }
+  // The account the box's text belongs to: the signed-in one, or the one whose session expired ("" for a
+  // guest). Another account signing in starts with an empty box: an unsent question of the previous one
+  // is never sent, or left to send, under it (lib/data/lapsed-draft.ts boxOwnerChanged).
+  const boxAccount = user?.id || lapsedUser
+  const [boxOwner, setBoxOwner] = useState(boxAccount)
+  if (boxOwner !== boxAccount) {
+    setBoxOwner(boxAccount)
+    if (boxOwnerChanged(boxOwner, boxAccount)) {
+      setDraft("")
+      setComposerError(null)
+      keepLapsedDraft(tabStorage(), "", "")
+    }
+  }
   const [showPricing, setShowPricing] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
   const handledQuery = useRef<string | null>(null)
@@ -301,6 +324,9 @@ function ChatWorkspace() {
       starting.current = true
       setComposerError(null)
       setDraft("")
+      // Being sent: the copy kept for a Google sign-in (below) must not come back into the box. A send
+      // held behind the sign-in dialog runs from the gate's effect, before the restore effect reads it.
+      keepLapsedDraft(tabStorage(), "", "")
       let id = conversationId
       try {
         id ??= (await createConversation(titleFromQuestion(value))).id
@@ -331,10 +357,30 @@ function ChatWorkspace() {
         setComposerError(problem)
         router.replace("/ask", { scroll: false })
       }
-      await follow(conversation, replyId, (options) => streamMessage(conversation, value, requestId(), options, asked), deleted)
+      // Refused as signed out (the session expired; the page has gone to its signed-out state and says
+      // so): the question was not sent, so it goes back in the box for after signing in again.
+      const start = (options: StreamOptions) =>
+        streamMessage(conversation, value, requestId(), options, asked).catch((error: unknown) => {
+          if (isSignedOut(error)) setDraft((current) => current || value)
+          throw error
+        })
+      await follow(conversation, replyId, start, deleted)
     },
     [activeId, follow, router, updateConversation],
   )
+
+  // The session expired: the unsent question is kept for a Google sign-in, which leaves this page and
+  // comes back to it (lib/data/lapsed-draft.ts); the same account signed in here again, it goes back in the box.
+  useEffect(() => {
+    if (lapsed) keepLapsedDraft(tabStorage(), `${window.location.pathname}${window.location.search}`, draft, lapsedUser)
+  }, [lapsed, lapsedUser, draft])
+  const signedInAs = user?.id ?? ""
+  useEffect(() => {
+    if (!ready || !signedInAs) return
+    const kept = takeLapsedDraft(tabStorage(), `${window.location.pathname}${window.location.search}`, signedInAs)
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (kept) setDraft((current) => current || kept)
+  }, [ready, signedInAs])
 
   const sendGuest = async (question: GuestQuestion, retry = false) => {
     if (guest.sending) return
@@ -362,11 +408,21 @@ function ChatWorkspace() {
   const ask = (text: string, conversationId: string | null, asked: AskMode = mode) => {
     const value = text.trim()
     if (!ready || !value) return
-    if (guestMode && asked === "ask") {
+    // A reader whose session expired has an account: they sign in again rather than ask as a guest.
+    if (guestMode && asked === "ask" && !lapsed) {
       void sendGuest({ request_id: requestId(), content: value, locale })
       return
     }
-    gate("ask", () => void send(value, conversationId, asked))
+    signedIn(() => void send(value, conversationId, asked))
+  }
+
+  /**
+   * Runs `action` for a signed-in reader. A signed-out one gets the sign-in dialog and nothing runs after
+   * it (2026-12-14): the question stays in the box and they press Send again, whichever way they sign in.
+   */
+  const signedIn = (action: () => void) => {
+    if (isAuthenticated || DEMO_MODE) action()
+    else requireSignIn("ask")
   }
 
   // Links from the homepage box, Trends, shared reports and onboarding open a new chat with the question already asked.
@@ -390,7 +446,7 @@ function ChatWorkspace() {
    * start was refused before any report was made. The card names its report as soon as the run does.
    */
   const generate = (conversationId: string, kind: ReportKind, subject: string, from: { offerId?: string; cardId?: string; offerMessageId?: string } = {}) =>
-    gate("ask", () => {
+    signedIn(() => {
       const cardId = from.cardId ?? newMessageId()
       const offerId = from.offerId
       updateConversation(conversationId, (messages) => {
@@ -595,7 +651,9 @@ function ChatWorkspace() {
           )}
           </div>
         </div>
-        {guestMode && mode === "ask" ? (
+        {guestMode && lapsed ? (
+          <p className="mt-1.5 px-1 text-[11px] text-muted-foreground" role="status">{ta.errors.SIGNED_OUT as string}</p>
+        ) : guestMode && mode === "ask" ? (
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 px-1 text-xs text-muted-foreground" role="status">
             <span>{guestMessage}</span>
             {guest.chat?.pending && !guest.sending && !guest.signupOwner && (

@@ -1,5 +1,5 @@
 import { ApiError } from '../api'
-import { errorCode, isNetworkError } from '../api/client'
+import { errorCode, isNetworkError, isSignedOut } from '../api/client'
 import { StreamLostError } from '../api/run-stream'
 import type { RunError } from './chat'
 
@@ -19,6 +19,8 @@ export function runError(error: unknown): RunError {
   if (typeof window !== 'undefined') console.warn('[nichepop] run failed', error)
   if (error instanceof StreamLostError) return { code: 'STREAM_LOST' }
   if (isNetworkError(error)) return { code: 'OFFLINE' }
+  // Not "出错了": the session expired; the page says so and the question goes back in the box.
+  if (isSignedOut(error)) return { code: 'SIGNED_OUT' }
   const code = errorCode(error)
   const data = error instanceof ApiError ? (error.data as { need?: number; balance?: number; conversation_id?: string; run_id?: string; conversation_deleted?: boolean } | null) : null
   // The first message of a conversation refused: the backend deleted the conversation with it (#169).

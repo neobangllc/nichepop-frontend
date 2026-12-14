@@ -95,6 +95,46 @@ test("authenticated 401 clears only the stored matching session", async () => {
 
   await assert.rejects(api.getAccountProfile("stale-token"), api.ApiError);
   assert.equal(auth.readSession(), null);
+  // The page says "登录已过期，请重新登录" for it.
+  assert.equal(auth.readSessionExpired(), true);
+});
+
+test("signing out does not mark the session expired", async () => {
+  const values = new Map<string, string>();
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      localStorage: {
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => values.set(key, value),
+        removeItem: (key: string) => values.delete(key)
+      },
+      dispatchEvent: () => true
+    }
+  });
+  const api = loadApiModule();
+  const auth = require("../lib/auth") as typeof import("../lib/auth");
+  auth.writeSession({
+    token: "live-token",
+    expires_at: new Date(Date.now() + 60_000).toISOString(),
+    user: { id: "user_1", email: "user@example.com" }
+  });
+  globalThis.fetch = (async () => jsonResponse(200, { code: 200, msg: "ok", data: { ok: true } })) as typeof fetch;
+
+  await api.logout("live-token");
+  assert.equal(auth.readSession(), null);
+  assert.equal(auth.readSessionExpired(), false);
+
+  // The server had already dropped the token: still a sign-out, not an expiry (other tabs show no notice).
+  auth.writeSession({
+    token: "dead-token",
+    expires_at: new Date(Date.now() + 60_000).toISOString(),
+    user: { id: "user_1", email: "user@example.com" }
+  });
+  globalThis.fetch = (async () => jsonResponse(401, { code: 401, msg: "invalid token", data: null })) as typeof fetch;
+  await api.logout("dead-token");
+  assert.equal(auth.readSession(), null);
+  assert.equal(auth.readSessionExpired(), false);
 });
 
 test("apiRequest builds auth and json headers against normalized api base url", async () => {

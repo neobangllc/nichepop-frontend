@@ -13,6 +13,8 @@ const PLATFORM_SOURCES = [
   'dfs_backlinks', 'ai_search', 'site_tech',
   'reddit', 'hackernews', 'linkedin', 'youtube', 'tiktok', 'instagram', 'facebook', 'threads', 'bluesky',
   'producthunt', 'github', 'reviews', 'app_store', 'amazon', 'maps', 'web_page', 'web_search',
+  // The reader's own account (plan, points, usage): the backend's `nichepop.my_account` tool.
+  'my_account',
 ] as const
 
 /** The sources the page has a name for. */

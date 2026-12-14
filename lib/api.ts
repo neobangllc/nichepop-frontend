@@ -158,6 +158,8 @@ export class ApiError extends Error {
 
 type ApiRequestOptions = Omit<RequestInit, "body"> & {
   authToken?: string;
+  /** A 401 leaves the session to the caller (signing out: it is not the session expiring). */
+  keepSessionOn401?: boolean;
   next?: { revalidate: number };
   body?: BodyInit | null;
   json?: unknown;
@@ -202,7 +204,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
 
   if (!response.ok || bodyCode !== 200) {
     const error = new ApiError(message, response.status, bodyCode, envelope?.data, response.headers.get("x-request-id") || "");
-    if ((response.status === 401 || bodyCode === 401) && options.authToken) {
+    if ((response.status === 401 || bodyCode === 401) && options.authToken && !options.keepSessionOn401) {
       clearSessionIfToken(options.authToken);
     }
     throw error;
@@ -276,14 +278,16 @@ export async function logout(token: string): Promise<{ ok: boolean }> {
   try {
     const result = await apiRequest<{ ok: boolean }>("/auth/logout", {
       method: "POST",
-      authToken: token
+      authToken: token,
+      keepSessionOn401: true
     });
     if (!result.ok) throw new Error("Sign-out was not confirmed. Please try again.");
-    clearSessionIfToken(token);
+    // Signing out is not the session expiring: no "登录已过期" notice.
+    clearSessionIfToken(token, { expired: false });
     return result;
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
-      clearSessionIfToken(token);
+      clearSessionIfToken(token, { expired: false });
       return { ok: true };
     }
     throw error;

@@ -42,6 +42,7 @@
     "lib/resource-data.ts",
     "lib/operations-api.ts",
     "lib/page-return.ts",
+    "lib/auth-gate.ts",
     "lib/request-generation.ts",
     "lib/format.ts",
     "lib/pricing-subscription-cache.ts",

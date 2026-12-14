@@ -18,6 +18,14 @@ export type AuthSession = {
 export const SESSION_KEY = "go-modules.quickstart-nextjs.session";
 const REFERRAL_KEY = "go-modules.quickstart-nextjs.referral-code";
 export const SESSION_EVENT = "go-modules.quickstart-nextjs.session-change";
+/**
+ * Set when the session ended without the reader signing out: the API answered 401 to its token, or
+ * its `expires_at` passed. Signing in or out clears it. While it is set this browser's reader has an
+ * account and is not signed in: the page says "登录已过期，请重新登录" when it happens
+ * (hooks/use-account.tsx) and asks them to sign in rather than ask as a guest. Written before the
+ * session is removed, so another tab that hears the removal (a storage event) already finds it.
+ */
+export const SESSION_EXPIRED_KEY = "nichepop.session-expired";
 export const REFERRAL_EVENT = "go-modules.quickstart-nextjs.referral-change";
 
 function isBrowser(): boolean {
@@ -85,13 +93,7 @@ export function readSession(): AuthSession | null {
 
   const expiresAt = new Date(session.expires_at);
   if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
-    try {
-      window.localStorage.removeItem(SESSION_KEY);
-    } catch {
-      // Storage blocked or unavailable.
-    }
-    forgetAccountData();
-    emit(SESSION_EVENT);
+    endSession(true, session.user.id);
     return null;
   }
 
@@ -104,15 +106,11 @@ export function writeSession(session: AuthSession | null): void {
   }
 
   if (!session) {
-    try {
-      window.localStorage.removeItem(SESSION_KEY);
-    } catch {
-      // Storage blocked or unavailable.
-    }
-    forgetAccountData();
-    emit(SESSION_EVENT);
+    endSession(false);
     return;
   }
+
+  setExpiredMark(false);
 
   let previous: AuthSession | null = null;
   try {
@@ -129,7 +127,11 @@ export function writeSession(session: AuthSession | null): void {
   emit(SESSION_EVENT);
 }
 
-export function clearSessionIfToken(token: string): boolean {
+/**
+ * Ends the session if it still holds `token`. By default this is the API refusing the token (401):
+ * the session expired, and the page says so. Signing out passes `{ expired: false }`.
+ */
+export function clearSessionIfToken(token: string, { expired = true }: { expired?: boolean } = {}): boolean {
   if (!isBrowser()) {
     return false;
   }
@@ -139,8 +141,68 @@ export function clearSessionIfToken(token: string): boolean {
     return false;
   }
 
-  writeSession(null);
+  endSession(expired, session.user.id);
   return true;
+}
+
+/** The session ended without the reader signing out, and no one has signed in since (SESSION_EXPIRED_KEY). */
+export function readSessionExpired(): boolean {
+  if (!isBrowser()) {
+    return false;
+  }
+  try {
+    return window.localStorage.getItem(SESSION_EXPIRED_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The account whose session expired (SESSION_EXPIRED_KEY): "" when none expired, or it is not known.
+ * Signing in as another account must not carry anything of this one's over (an unsent question).
+ */
+export function readExpiredUser(): string {
+  if (!isBrowser()) {
+    return "";
+  }
+  try {
+    const user = safeParse<{ user?: unknown }>(window.localStorage.getItem(SESSION_EXPIRED_KEY))?.user;
+    return typeof user === "string" ? user : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Whether a change of session from `previous` to `next` (what the page had, what storage has now) is the
+ * session expiring under the reader: they were signed in, now are not, did not sign out themselves
+ * (`signingOut`), and the session ended by expiring (SESSION_EXPIRED_KEY). A page opened after its
+ * session expired had no `previous`: it just shows the signed-out page.
+ */
+export function expiredBetween(previous: AuthSession | null, next: AuthSession | null, signingOut: boolean): boolean {
+  return Boolean(previous) && !next && !signingOut && readSessionExpired();
+}
+
+function setExpiredMark(expired: boolean, userId = ""): void {
+  try {
+    if (expired) window.localStorage.setItem(SESSION_EXPIRED_KEY, JSON.stringify({ user: userId, at: new Date().toISOString() }));
+    else window.localStorage.removeItem(SESSION_EXPIRED_KEY);
+  } catch {
+    // Storage blocked or unavailable.
+  }
+}
+
+/** Removes the session and what this browser kept for its account; `expired` when the reader did not sign out. */
+function endSession(expired: boolean, userId = ""): void {
+  // The mark goes first: a tab hearing the session's removal reads it at once.
+  setExpiredMark(expired, userId);
+  try {
+    window.localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // Storage blocked or unavailable.
+  }
+  forgetAccountData();
+  emit(SESSION_EVENT);
 }
 
 export function readReferralCode(): string {

@@ -6,6 +6,7 @@ import { SpeedInsights } from "@vercel/speed-insights/next"
 import { GuestChatProvider } from "@/components/workspace/guest-chat-provider"
 import { QueryProvider } from "@/components/workspace/query-provider"
 import { AccountProvider } from "@/hooks/use-account"
+import { SessionExpiredDialog } from "@/components/auth/session-expired-dialog"
 import { Toaster } from "@/components/ui/sonner"
 import { getSiteUrl } from "@/lib/seo/site-url"
 import "./globals.css"
@@ -118,6 +119,7 @@ export default function RootLayout({
           <QueryProvider>
             <GuestChatProvider>{children}</GuestChatProvider>
           </QueryProvider>
+          <SessionExpiredDialog />
           <Toaster />
           <Analytics />
           <SpeedInsights />

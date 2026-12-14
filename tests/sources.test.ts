@@ -33,6 +33,10 @@ test("steps and sources are named by their data type, unknown ones neutrally", (
   assert.equal(sourceKey("nichepop.reddit_search", mainPricing), "reddit");
   assert.equal(sourceKey("hn_search", mainPricing), "hackernews");
   assert.equal(sourceKey("domain_backlinks", mainPricing), "dfs_backlinks");
+  // The reader's own account tool has its own name, not "数据查询".
+  assert.equal(sourceKey("nichepop.my_account"), "my_account");
+  assert.equal(getDictionary("zh").tools[sourceKey("nichepop.my_account")], "我的账户");
+  assert.equal(getDictionary("en").tools[sourceKey("nichepop.my_account")], "My account");
   assert.equal(sourceKey(undefined), "lookup");
   assert.equal(sourceKey(null), "lookup");
   // Not known: never the raw value, never another platform's name.
