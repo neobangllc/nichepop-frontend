@@ -153,6 +153,8 @@ function ChatWorkspace() {
   if (seenChat !== activeId) {
     setSeenChat(activeId)
     setPickedIn(null)
+    // Gone to a new chat (「新对话」): it starts on Ask AI, whatever the chat left was in.
+    if (!activeId) setMode("ask")
   }
   if (!activeId && modeFor !== null) {
     setModeFor(null)
@@ -347,10 +349,7 @@ function ChatWorkspace() {
       updateConversation(id, (messages) => [...messages, question, { id: replyId, role: "ai", type: "text", text: "", sources: [], ...newRun() }])
       starting.current = false
       // The chat goes into the address bar now, before its message is sent: a reload at once stays on it.
-      if (id !== activeId) {
-        pinChat(id)
-        router.replace(chatPath(id), { scroll: false })
-      }
+      if (id !== activeId) pinChat(id)
       const conversation = id
       // Refused for want of points as the first message: the backend deleted the conversation (#169).
       // It has left the sidebar; the page goes back to a new chat, the question back in the box and

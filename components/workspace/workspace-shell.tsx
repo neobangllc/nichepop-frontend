@@ -17,6 +17,7 @@ import { buttonStyles } from "@/components/radar/ui"
 import { DEMO_MODE } from "@/lib/demo"
 import { localizedHref } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
+import { followChatLink } from "@/lib/data/chat-url"
 import { RecentChats } from "./chat-list"
 import { useChatStore } from "./chat-store"
 
@@ -54,7 +55,15 @@ function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () =
       </div>
 
       <div className="px-3">
-        <Link href="/ask" onClick={onNavigate} className={cn(buttonStyles.secondary, "h-9 w-full justify-start")}>
+        <Link
+          href="/ask"
+          onClick={(e) => {
+            // On Ask AI already: a new chat at once, not after a round trip to the server (lib/data/chat-url.ts).
+            followChatLink(e, "/ask", pathname)
+            onNavigate?.()
+          }}
+          className={cn(buttonStyles.secondary, "h-9 w-full justify-start")}
+        >
           <Plus className="h-4 w-4" />
           {t.workspace.newChat}
         </Link>

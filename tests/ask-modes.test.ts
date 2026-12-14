@@ -377,12 +377,18 @@ test("the box's mode when a chat is opened: Ask AI, or the mode its latest messa
   assert.equal(modeOnOpen(saved), "ask");
   // Also read from the message itself.
   assert.equal(modeOnOpen(messagesFromServer([message({ id: "q", role: "user", content: "x", mode: "monitor" }), message({ id: "mo3", role: "assistant", type: "monitor_offer", payload: { subject: "Linear", prompt: "p" }, mode_done: true })])), "ask");
-  // A card without it (one from Feishu's /monitor thread): the backend did not end the mode, the button stays on.
-  const feishu = messagesFromServer([
+  // A card saved before rule 11 has no mode_done: a card after the latest monitor-mode message ends it all
+  // the same, built (it was off before the upgrade) or not (joint run, 2026-12-14).
+  const old = messagesFromServer([
     message({ id: "q", role: "user", content: "盯着 Linear", mode: "monitor" }),
     message({ id: "mo4", role: "assistant", type: "monitor_offer", payload: { subject: "Linear", prompt: "p" }, monitor: null }),
   ]);
-  assert.equal(modeOnOpen(feishu), "monitor");
+  assert.equal(modeOnOpen(old), "ask");
+  const oldBuilt = messagesFromServer([
+    message({ id: "q", role: "user", content: "盯着 Linear", mode: "monitor" }),
+    message({ id: "mo5", role: "assistant", type: "monitor_offer", payload: { subject: "Linear", prompt: "p" }, monitor: { id: "rcfg_1", name: "Linear", schedule: { frequency: "daily", hour: 9 }, status: "active" } }),
+  ]);
+  assert.equal(modeOnOpen(oldBuilt), "ask");
   // Kept in the browser's copy of the chat, so opening it from there says the same.
   assert.equal(modeOnOpen(fromStored([{ id: "c", messages: saved } as unknown as Conversation])[0].messages), "ask");
 });
@@ -464,8 +470,9 @@ test("a button clicked while the chat's messages were on their way stands once t
 test("a reload right after sending stays on the chat: its address is written before the message goes out (report-rare B-1)", async () => {
   const { chatPath, pinChat } = await import("../lib/data/chat-url");
   const calls: [unknown, string, string | URL | null | undefined][] = [];
-  pinChat("conv 1", { state: { keep: true }, replaceState: (data, unused, url) => void calls.push([data, unused, url]) });
-  assert.deepEqual(calls, [[{ keep: true }, "", "/ask?c=conv%201"]]);
+  // No state of its own: the app router takes it as its address at once (joint run 2026-12-14), no router.replace after it.
+  pinChat("conv 1", { replaceState: (data, unused, url) => void calls.push([data, unused, url]) });
+  assert.deepEqual(calls, [[null, "", "/ask?c=conv%201"]]);
   assert.equal(chatPath("c-9"), "/ask?c=c-9");
   // Outside a browser it does nothing.
   pinChat("x", undefined);
@@ -478,6 +485,36 @@ test("a reload right after sending stays on the chat: its address is written bef
   assert.ok(pinned > 0);
   assert.ok(pinned < page.indexOf("streamMessage(conversation, value"));
   assert.ok(page.indexOf("createConversation(titleFromQuestion(value))") < pinned);
+  assert.ok(!page.includes("router.replace(chatPath("));
+});
+
+test("「新对话」 or another chat while on Ask AI is followed at once through the browser's history, so what is typed next goes to the chat on screen (joint run 2026-12-14)", async () => {
+  const { followChatLink } = await import("../lib/data/chat-url");
+  const pushed: (string | URL | null | undefined)[] = [];
+  const history = { pushState: (_data: unknown, _unused: string, url?: string | URL | null) => void pushed.push(url) };
+  const click = (over: Partial<{ button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; defaultPrevented: boolean }> = {}) => {
+    const event = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false, prevented: false, preventDefault() { this.prevented = true } };
+    return Object.assign(event, over);
+  };
+  const plain = click();
+  assert.equal(followChatLink(plain, "/ask", "/ask", history), true);
+  assert.equal(plain.prevented, true);
+  assert.deepEqual(pushed, ["/ask"]);
+  // A new tab, another page, or outside a browser: the link's own navigation.
+  for (const [event, pathname] of [[click({ metaKey: true }), "/ask"], [click({ ctrlKey: true }), "/ask"], [click({ button: 1 }), "/ask"], [click(), "/reports"], [click({ defaultPrevented: true }), "/ask"]] as const) {
+    assert.equal(followChatLink(event, "/ask", pathname, history), false);
+    assert.equal(event.prevented, false);
+  }
+  assert.equal(followChatLink(click(), "/ask", "/ask", undefined), false);
+  assert.equal(pushed.length, 1);
+
+  // The sidebar's 「新对话」 and its chats use it; a new chat starts on Ask AI, whatever the chat left was in.
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
+  assert.match(read("components/workspace/workspace-shell.tsx"), /followChatLink\(e, "\/ask", pathname\)/);
+  assert.match(read("components/workspace/chat-list.tsx"), /followChatLink\(e, chatPath\(conversation\.id\), pathname\)/);
+  assert.match(read("app/(workspace)/ask/page.tsx"), /setPickedIn\(null\)\s*\/\/[^\n]*\n\s*if \(!activeId\) setMode\("ask"\)/);
 });
 
 test("after a reload the 「报告」 button is as it was: a turn that ended the mode with words only (saved mode_done) leaves it off (report-rare B-4)", () => {

@@ -25,6 +25,7 @@ import {
   isLeavingPage,
   keepPending,
   watchLeaving,
+  type ConfirmedSubject,
   type NewReportError,
 } from "@/lib/data/new-report"
 import { heldPoints } from "@/lib/data/run-error"
@@ -79,15 +80,19 @@ export function NewReportDialog({
   // Never gate report creation on browser-cached balance; wait for live /usage (backend checks on submit either way).
   const enough = canAfford(freshBalance, price)
 
-  /**
-   * Sends the description; with `confirm` (「是，生成」, rule 12) the confirmation the backend asked for.
-   * A confirmed send is its own request (its own id): the one asked about made nothing.
-   */
   // What 「是，生成」 sent last for this description: a confirmed send that failed (402, 503, timed out) is
   // tried again with it, from 「再试一次」, not asked about again. Dropped when the description changes.
-  const confirmed = useRef<unknown>(undefined)
-  const submit = async (confirm: unknown = confirmed.current) => {
+  const confirmed = useRef<ConfirmedSubject | undefined>(undefined)
+  // 「换一个」: the backend's 「分析谁」 question shows under the box until the next send.
+  const [askWho, setAskWho] = useState<string | null>(null)
+  /**
+   * Sends the description; with `confirm` (「是，生成」, rule 12) the `kind`, `subject` and `description`
+   * the backend named, as it gave them: the report is then written on them at once. The same request
+   * id as the send that was asked about (it made nothing; the backend takes it again).
+   */
+  const submit = async (confirm: ConfirmedSubject | undefined = confirmed.current) => {
     confirmed.current = confirm
+    setAskWho(null)
     const check = subjectProblem(description)
     setProblem(check)
     setFailure(null)
@@ -95,9 +100,15 @@ export function NewReportDialog({
       input.current?.focus()
       return
     }
-    const key = confirm === undefined ? description.trim() : `${description.trim()}\u0000${JSON.stringify(confirm)}`
+    const key = description.trim()
     if (request.current?.key !== key) request.current = { key, id: newRequestId() }
-    const sent = { description: description.trim(), request_id: request.current.id, locale, ...(confirm !== undefined ? { confirm } : {}) }
+    const sent = {
+      description: confirm?.description ?? key,
+      request_id: request.current.id,
+      locale,
+      ...(confirm?.kind ? { kind: confirm.kind } : {}),
+      ...(confirm?.subject ? { subject: confirm.subject } : {}),
+    }
     setBusy(true)
     // Kept only while it is on its way: a reload or a closed tab in between sends it again (same id) on the next visit.
     watchLeaving()
@@ -133,6 +144,7 @@ export function NewReportDialog({
   const asking = failure?.code === "CONFIRM_SUBJECT" ? failure : null
   const backToBox = () => {
     confirmed.current = undefined
+    setAskWho(asking?.askWho ?? t.askWho)
     setFailure(null)
     input.current?.focus()
     input.current?.select()
@@ -193,7 +205,7 @@ export function NewReportDialog({
               className="min-h-20 resize-none bg-card"
             />
             <p id="new-report-description-note" className={cn("mt-1.5 text-xs", fieldError ? "text-destructive" : "text-muted-foreground")}>
-              {fieldError ?? t.hint}
+              {fieldError ?? askWho ?? t.hint}
             </p>
           </div>
 
@@ -210,12 +222,12 @@ export function NewReportDialog({
             <div role="alert" className="space-y-3 rounded-lg border border-primary/30 bg-primary-soft/50 px-3 py-3 text-sm text-foreground">
               <p>{asking.message ?? t.confirmFallback}</p>
               <div className="flex flex-wrap gap-2">
-                <button type="button" disabled={busy} onClick={() => void submit(asking.confirm ?? true)} className={cn(buttonStyles.primary, "h-8")}>
+                <button type="button" disabled={busy} onClick={() => void submit(asking.confirmed)} className={cn(buttonStyles.primary, "h-8")}>
                   {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                  {t.confirmYes}
+                  {asking.options?.[0] ?? t.confirmYes}
                 </button>
                 <button type="button" disabled={busy} onClick={backToBox} className={cn(buttonStyles.secondary, "h-8")}>
-                  {t.confirmOther}
+                  {asking.options?.[1] ?? t.confirmOther}
                 </button>
               </div>
             </div>

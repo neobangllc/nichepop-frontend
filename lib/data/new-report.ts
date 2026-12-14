@@ -24,11 +24,19 @@ export interface NewReportRequest {
   request_id: string
   locale?: Locale
   /**
-   * Sent back when the reader said 「是，生成」 to the backend's question (2026-12-14, rule 12): the
-   * confirmation it handed over with 409 `CONFIRM_SUBJECT` (`data.confirm`), as it came. The report is
-   * then written on what that question named, without reading the description again.
+   * 「是，生成」 to the backend's question (2026-12-14, rule 12): the `kind` and `subject` it named with
+   * 409 `CONFIRM_SUBJECT`, sent back as they came (with its `description`). The report is then written on
+   * them, without reading the description again.
    */
-  confirm?: unknown
+  kind?: string
+  subject?: string
+}
+
+/** What 「是，生成」 sends back: the backend's own `kind`, `subject` and `description` (rule 12). */
+export interface ConfirmedSubject {
+  kind?: string
+  subject?: string
+  description?: string
 }
 
 /** Why a new report did not start. */
@@ -55,10 +63,11 @@ export type NewReportError =
   /**
    * 409 (2026-12-14, rule 12): who to analyse was worked out, not written by the reader (a product's
    * website, a kind of product named by the AI, one taken from earlier on): asked first, nothing made or
-   * charged. `message`: the question, for the reader («是要分析 Notion（notion.com）吗？»); `confirm`: what
-   * to send back with 「是，生成」 (NewReportRequest `confirm`).
+   * charged. `message`: the question, for the reader («是要分析 Notion（notion.com）吗？»); `confirmed`: the
+   * `kind`, `subject` and `description` to send back with 「是，生成」; `options`: the two choices' words
+   * (「是，生成」「换一个」); `askWho`: what to ask after 「换一个」 (「分析谁」).
    */
-  | { code: 'CONFIRM_SUBJECT'; message?: string; confirm?: unknown }
+  | { code: 'CONFIRM_SUBJECT'; message?: string; confirmed: ConfirmedSubject; options?: [string, string]; askWho?: string }
 
 /** How long "Generate report" waits for `POST /reports` to answer (it answers at once when the report starts). */
 export const NEW_REPORT_TIMEOUT_MS = 30_000
@@ -99,9 +108,18 @@ export function newReportError(error: unknown): NewReportError {
   if (code === 'BUSY') return { code, conversationId: data?.conversation_id || undefined, runId: data?.run_id || undefined }
   if (code === 'MODEL_UNAVAILABLE' || code === 'QUOTA_EXCEEDED' || code === 'REPORT_NOT_FAILED') return { code }
   if (code === 'CONFIRM_SUBJECT') {
-    const asked = error instanceof ApiError ? (error.data as { message?: unknown; confirm?: unknown } | null) : null
-    const message = typeof asked?.message === 'string' && asked.message.trim() ? asked.message.trim() : undefined
-    return { code, ...(message ? { message } : {}), ...(asked?.confirm !== undefined && asked.confirm !== null ? { confirm: asked.confirm } : {}) }
+    const asked = (error instanceof ApiError ? error.data : null) as Record<string, unknown> | null
+    const text = (key: string) => (typeof asked?.[key] === 'string' && (asked[key] as string).trim() ? (asked[key] as string).trim() : undefined)
+    const message = text('message')
+    const askWho = text('ask_who')
+    const confirmed: ConfirmedSubject = {}
+    for (const key of ['kind', 'subject', 'description'] as const) {
+      const value = text(key)
+      if (value) confirmed[key] = value
+    }
+    const raw = Array.isArray(asked?.options) ? asked.options.filter((o): o is string => typeof o === 'string' && o.trim() !== '').map((o) => o.trim()) : []
+    const options: [string, string] | undefined = raw.length === 2 ? [raw[0], raw[1]] : undefined
+    return { code, ...(message ? { message } : {}), confirmed, ...(options ? { options } : {}), ...(askWho ? { askWho } : {}) }
   }
   // A description the backend cannot use: a 400, with its reason for the reader when it gives one.
   if (error instanceof ApiError && error.status === 400) {

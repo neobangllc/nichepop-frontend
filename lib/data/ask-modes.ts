@@ -31,7 +31,7 @@ export const toggleMode = (current: AskMode, clicked: Exclude<AskMode, 'ask'>): 
 /**
  * The box's mode when a conversation is opened (a reload keeps it): the mode of its latest message,
  * unless that mode is over already. A report is over once a report card came after that message (it
- * started); a monitor once a card that ended it came after it (built or not; `mode_done`). Otherwise the reader was in the
+ * started); a monitor once a monitor card came after it (built or not). Otherwise the reader was in the
  * middle of it (the analyst asked who to analyse, or what to watch) and the button stays on.
  */
 export function modeOnOpen(messages: readonly ChatMessage[]): AskMode {
@@ -51,9 +51,11 @@ export function modeOnOpen(messages: readonly ChatMessage[]): AskMode {
   // still being written above): over too, as it was live.
   if (mode === 'report' && after.some((m) => m.role === 'ai' && m.type === 'text' && m.modeDone)) return 'ask'
   // The monitor mode is over once its card came (2026-12-14, rule 11: on the web the card ends it,
-  // built or not), as the backend says: `mode_done` saved on that card (or on the turn's reply while it
-  // is live). A turn that asked what to watch, or a card from Feishu's thread, has none: the button stays on.
-  if (mode === 'monitor' && after.some((m) => m.role === 'ai' && (m.type === 'monitor_offer' || m.type === 'text') && m.modeDone)) return 'ask'
+  // built or not). The backend saves `mode_done` on that card (or it is on the turn's reply while live);
+  // a card saved before rule 11 has none, and its chat reads the same: any card after the reader's latest
+  // monitor-mode message ends it (joint run, 2026-12-14). Only a turn that asked what to watch, with no
+  // card yet, leaves the button on.
+  if (mode === 'monitor' && after.some((m) => m.role === 'ai' && (m.type === 'monitor_offer' || (m.type === 'text' && m.modeDone)))) return 'ask'
   return mode
 }
 

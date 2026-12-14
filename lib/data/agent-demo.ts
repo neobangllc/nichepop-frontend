@@ -277,7 +277,7 @@ export function demoConfirmQuestion(subject: Subject, locale: Locale): string | 
   return locale === 'zh' ? `是要分析 ${subject.name}（${subject.subject}）吗？` : `Did you mean ${subject.name} (${subject.subject})?`
 }
 
-/** Demo builds: the confirmation sent back with 「是，生成」 from the new report dialog. */
+/** Demo builds: the kind and subject sent back with 「是，生成」 from the new report dialog. */
 export function readDemoConfirm(value: unknown): Subject | undefined {
   const v = value as { kind?: unknown; subject?: unknown } | null | undefined
   if (!v || (v.kind !== 'product' && v.kind !== 'market') || typeof v.subject !== 'string' || !v.subject) return undefined

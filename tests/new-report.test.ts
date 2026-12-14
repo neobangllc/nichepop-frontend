@@ -325,23 +325,24 @@ test("demo: a description the demo cannot place is refused with a reason to show
   });
 });
 
-test("rule 12: who to analyse worked out, not written, is asked first (409 CONFIRM_SUBJECT with the question and what to send back); 「是，生成」 sends it back as `confirm`", async () => {
+test("rule 12: who to analyse worked out, not written, is asked first (409 CONFIRM_SUBJECT with the question, kind, subject, description, the two choices and the 「分析谁」 question); 「是，生成」 sends kind, subject and description back", async () => {
   const { list, helpers, api } = load();
-  respond(409, { code: "CONFIRM_SUBJECT", message: " 是要分析 Notion（notion.com）吗？ ", confirm: { token: "cf_1", subject: "notion.com" } });
+  respond(409, { code: "CONFIRM_SUBJECT", message: " 是要分析 Notion（notion.com）吗？ ", kind: "product", subject: "notion.com", description: "看看 Notion", options: ["是，生成", "换一个"], ask_who: "想看哪个产品？" });
   let asked: ReturnType<typeof helpers.newReportError> | undefined;
   try {
-    await list.createReport({ description: "Notion", request_id: "r1", locale: "zh" });
+    await list.createReport({ description: "看看 Notion", request_id: "r1", locale: "zh" });
   } catch (error) {
     asked = helpers.newReportError(error);
   }
-  assert.deepEqual(asked, { code: "CONFIRM_SUBJECT", message: "是要分析 Notion（notion.com）吗？", confirm: { token: "cf_1", subject: "notion.com" } });
-  // Without a question of its own or anything to send back: still asked (the page's own words, and `true`).
-  respond(409, { code: "CONFIRM_SUBJECT" });
-  await assert.rejects(list.createReport({ description: "Notion", request_id: "r2" }), (error) => JSON.stringify(helpers.newReportError(error)) === JSON.stringify({ code: "CONFIRM_SUBJECT" }));
+  assert.deepEqual(asked, { code: "CONFIRM_SUBJECT", message: "是要分析 Notion（notion.com）吗？", confirmed: { kind: "product", subject: "notion.com", description: "看看 Notion" }, options: ["是，生成", "换一个"], askWho: "想看哪个产品？" });
+  // Bare: still a question to confirm (the page's own words and choices).
+  respond(409, { code: "CONFIRM_SUBJECT", options: ["only one"] });
+  await assert.rejects(list.createReport({ description: "Notion", request_id: "r2" }), (error) => JSON.stringify(helpers.newReportError(error)) === JSON.stringify({ code: "CONFIRM_SUBJECT", confirmed: {} }));
 
+  // 「是，生成」: the same request id may be sent again, with what the backend named.
   const calls = respond(202, { id: "rpt_2", kind: "product", subject: "notion.com", status: "generating", created_at: "2026-12-14T00:00:00Z" });
-  await list.createReport({ description: "Notion", request_id: "r3", locale: "zh", confirm: { token: "cf_1", subject: "notion.com" } });
-  assert.deepEqual(JSON.parse(String(calls[0].init?.body)), { description: "Notion", request_id: "r3", locale: "zh", confirm: { token: "cf_1", subject: "notion.com" } });
+  await list.createReport({ description: "看看 Notion", request_id: "r1", locale: "zh", kind: "product", subject: "notion.com" });
+  assert.deepEqual(JSON.parse(String(calls[0].init?.body)), { description: "看看 Notion", request_id: "r1", locale: "zh", kind: "product", subject: "notion.com" });
   // A request kept from before leaving the page and asked about when sent again made nothing: refused.
   assert.equal(helpers.resendOutcome(new api.ApiError("confirm", 409, 409, { code: "CONFIRM_SUBJECT" })).kind, "refused");
 });
@@ -356,24 +357,28 @@ test("demo, rule 12: a product's website worked out from its name is asked about
   }
   assert.ok(asked?.code === "CONFIRM_SUBJECT");
   assert.equal(asked.message, "是要分析 PagePulse（pagepulse.dev）吗？");
-  const made = await list.createReport({ description: "看看 PagePulse", request_id: "demo-confirm-2", locale: "zh", confirm: asked.confirm });
+  assert.deepEqual(asked.options, ["是，生成", "换一个"]);
+  assert.ok(asked.askWho?.includes("哪个产品"));
+  const made = await list.createReport({ description: asked.confirmed.description ?? "", request_id: "demo-confirm-1", locale: "zh", kind: asked.confirmed.kind, subject: asked.confirmed.subject });
   assert.deepEqual([made.kind, made.subject], ["product", "pagepulse.dev"]);
   const direct = await list.createReport({ description: "pagepulse.dev", request_id: "demo-confirm-3", locale: "zh" });
   assert.equal(direct.subject, "pagepulse.dev");
 });
 
-test("the new report dialog: a question to confirm shows its two choices in place of 「生成报告」; 「是，生成」 sends the confirmation, 「换一个」 goes back to the box", async () => {
+test("the new report dialog: a question to confirm shows its two choices in place of 「生成报告」; 「是，生成」 sends what the backend named, 「换一个」 goes back to the box with the 「分析谁」 question", async () => {
   const { readFileSync } = await import("node:fs");
   const path = await import("node:path");
   const dialog = readFileSync(path.join(process.cwd(), "components/daily-reports/new-report-dialog.tsx"), "utf8");
   assert.match(dialog, /const asking = failure\?\.code === "CONFIRM_SUBJECT" \? failure : null/);
-  assert.match(dialog, /onClick=\{\(\) => void submit\(asking\.confirm \?\? true\)\}/);
+  assert.match(dialog, /onClick=\{\(\) => void submit\(asking\.confirmed\)\}/);
   assert.match(dialog, /onClick=\{backToBox\}/);
+  assert.match(dialog, /setAskWho\(asking\?\.askWho \?\? t\.askWho\)/);
+  assert.match(dialog, /\{fieldError \?\? askWho \?\? t\.hint\}/);
   assert.match(dialog, /\{asking \? null : short \?/);
-  // A confirmed send that failed is tried again with its confirmation, not asked about again; a new description drops it.
-  assert.match(dialog, /const submit = async \(confirm: unknown = confirmed\.current\) => \{\s*confirmed\.current = confirm/);
+  assert.match(dialog, /description: confirm\?\.description \?\? key/);
+  // A confirmed send that failed is tried again with what was confirmed; a new description drops it.
+  assert.match(dialog, /const submit = async \(confirm: ConfirmedSubject \| undefined = confirmed\.current\) => \{\s*confirmed\.current = confirm/);
   assert.match(dialog, /setProblem\(null\)\s*confirmed\.current = undefined/);
-  // Changing the description drops the question: it is judged afresh.
   assert.match(dialog, /if \(failure\?\.code === "INVALID" \|\| failure\?\.code === "CONFIRM_SUBJECT"\) setFailure\(null\)/);
   const { zh } = await import("../lib/i18n/zh");
   assert.deepEqual([zh.dailyReports.create.confirmYes, zh.dailyReports.create.confirmOther], ["是，生成", "换一个"]);

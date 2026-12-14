@@ -94,7 +94,7 @@
 - 确认句固定带两个选项「是，生成」「换一个」（英文 "Yes, generate" / "Someone else"）。点「是，生成」→ 按确认句里的对象开始生成，不再读一遍、不再确认第二次；点「换一个」→ 问「分析谁」；不点、直接又说一句 → 当成新的描述，从头按本条判断。看不出对象 → 问「分析谁」（第 4 条，不变）。
 - 三个入口同一套规则：网页报告模式、报告页「新建报告」弹窗（下面 2 节 `POST /reports`）、飞书 `/report`（后端做）。不受影响：问 AI 模式下 AI 建议的报告卡片、飞书「要生成报告吗」卡片、重新生成、监控。
 - 确认句里对象的写法让用户看得懂：产品带网站，品类用品类名；不出现「产品报告 / 赛道报告」。
-- **网页报告模式怎么接**：确认句就是一条助手文字消息，沿用追问的做法：`message.completed` 带 `quick_replies: ["是，生成", "换一个"]`（存下的在 `payload.quick_replies`），`run.completed` 的 `mode_done: false`、`credits_charged: 0`。前端显示成回答下面的两个小按钮（只在最新一轮下面），点了等于在报告模式下发送这段文字，后端据此开始生成（照常 `report.started` + `mode_done: true`，按钮熄灭）或问「分析谁」。刷新后选项还在，按钮还亮着（那条回答没有 `mode_done`）。选项的文字按 `locale` 写，前端原样发回，后端按上一轮的确认认它。
+- **网页报告模式怎么接**（后端定的，没有新字段）：确认句就是第 9 条那条助手文字消息：`message.completed` 带 `quick_replies: ["是，生成", "换一个"]`（存下的在 `payload.quick_replies`，`payload` 里另有后端自己用的 `clarify: "mode:report-confirm"`、`confirm_kind`、`confirm_subject`，前端不读），`run.completed` 的 `mode_done: false`、`credits_charged: 0`。前端显示成回答下面的两个小按钮（只在最新一轮下面），点了等于在报告模式下发送这段文字，后端据此开始生成（照常 `report.started` + `mode_done: true`，按钮熄灭）或问「分析谁」。刷新后选项还在，按钮还亮着（那条回答没有 `mode_done`）。选项的文字按 `locale` 写，前端原样发回，后端按上一轮的确认认它。
 
 用户看得到的地方不再出现「产品报告 / 赛道报告」字样和类型选择：对话里的报告卡片（含问 AI 模式下 AI 自己建议的那张，它保留「点了才生成」，卡片上只能改对象，`kind` 用建议卡自己的）、报告页「新建报告」弹窗（一个输入框，见 2 节 `POST /reports`）、报告列表的标签和类型筛选、报告页和报告正文开头的类型名（都写「报告」）。旧的关键词、想法报告照旧显示自己的类型名；旧报告照常打开。
 
@@ -116,8 +116,8 @@
   - **飞书 `/monitor` 那一串建的卡片**：`payload` 不带 `mode_done`，照旧可以在飞书里回一句话原地改。用户从网页打开这个对话、再用监控模式说话，按网页规则出新卡片。飞书来的未建卡片在网页上同样可手动改、可点「建监控」。
   - **不再原地改卡片**：网页上的话不改已有的卡片，后端不会用已有卡片的 `message_id` 再发 `monitor.offer`；万一收到（比如事件重放），前端不动那张卡片、也不再插一张。已有卡片的值只在重新读对话时更新（飞书那一串里改过的）。
 - **「建监控」**：沿用 `POST /reports/monitors`，带 `offer_message_id`（见下面），请求体用卡片上当前显示的值（用户手动改过的就是改过的）。后端不看对话状态，同一张卡片重复点返回同一个监控。成功后卡片变「已建」，不需要后端字段；按钮在卡片出来时已经熄灭，建监控不再改按钮。对话里任何一张没建的卡片都能建，每张带自己的 `offer_message_id`。
-- **打开已有对话时按钮的状态**（刷新后不变）：看最后一条用户消息的 `mode`：`report` 且它后面有报告卡片，或它后面的助手文字消息带 `mode_done: true` → 已结束，问 AI；`monitor` 且它后面的监控卡片带 `mode_done: true`（建没建都算；飞书建的卡片不带，不算），或它后面的助手文字消息带 `mode_done: true` → 问 AI；其余按那条消息的 `mode`（AI 还在追问时保持亮着）。新对话是问 AI。从首页等处带问题打开（`/ask?q=`）按问 AI 发。用户在对话内容加载完之前点过按钮的，加载完成后不覆盖他的选择。
-- **新对话发出第一句时**：拿到对话 id 后、发出这句话之前，前端就把地址改成 `/ask?c=<id>`（直接改浏览器地址，不等页面跳转完成），所以发送后马上刷新也停在这个对话里（少见情况联调 B-1）。
+- **打开已有对话时按钮的状态**（刷新后不变）：看最后一条用户消息的 `mode`：`report` 且它后面有报告卡片，或它后面的助手文字消息带 `mode_done: true` → 已结束，问 AI；`monitor` 且它后面有监控卡片（建没建都算；新卡片的 `payload` 带 `mode_done: true`，第 11 条之前存下的老卡片没有这个字段，也算——2026-12-14 联调后定，飞书建的对话不会在网页出现，不考虑），或它后面的助手文字消息带 `mode_done: true` → 问 AI；其余按那条消息的 `mode`（AI 还在追问时保持亮着）。新对话是问 AI。从首页等处带问题打开（`/ask?q=`）按问 AI 发。用户在对话内容加载完之前点过按钮的，加载完成后不覆盖他的选择。
+- **新对话发出第一句时**：拿到对话 id 后、发出这句话之前，前端就把地址改成 `/ask?c=<id>`（直接改浏览器地址，不等页面跳转完成），所以发送后马上刷新也停在这个对话里（少见情况联调 B-1）。**2026-12-14 联调后**：地址用不带状态的 `history.replaceState` 改，页面马上跟着换到这个对话，不再另外调 `router.replace`（它要等服务器，慢的时候几秒才到，期间页面停在空白新对话，还可能在用户点了「新对话」之后才到、把页面拉回旧对话）。已经在问 AI 里时，点「新对话」或左侧的某个对话也是这样马上换，之后发的话进屏幕上的那个对话；去新对话时模式回到问 AI。
 - **追问选项** `quick_replies: string[]`（2026-12-11 起，可选）：实时在 `message.completed` 的 `data` 里；存下的回答在 `payload.quick_replies`。前端显示成回答下面的小按钮，点了等于在那句提问的模式下发送这段文字；只在最新一轮的回答下面显示。第二版的追问不要求给选项。
 - **只有卡片、没有文字的一轮**（后端 #232）：不发 `message.completed`，也不存文字消息；`run.completed` 的 `message_id` 是卡片消息的 id，`credits_charged` 为 0。这一轮模型可能先流出一些 `message.delta`，后端不保存：**前端以 `message.completed` 为准**，一轮以 `run.completed` 结束却没收到过 `message.completed` 时，丢掉已经流出的文字，刷新前后一致。所有有文字的回答都必须发 `message.completed`。
 - **问 AI 里 AI 自己建议的报告卡片**（`report.offer` / `report_offer`）：保留「点了才生成」。点「生成报告」照旧调 `POST …/conversations/:id/reports`，`kind` 是建议卡自己的（不显示、不能改），`subject` 是卡片上（可能改过的）值，另带可选 `offer_message_id`；后端优先按它关联建议卡。校验和错误码沿用：402 `INSUFFICIENT_CREDITS`、400（对象不能用）、409 `REPORT_SUBJECT_GENERATING`。点了之后报告卡片出现在建议卡原来的位置（建议卡收起），刷新后也一样：前端读 `report_request` 消息 `payload` 里的 `offer_message_id` 和 `report_id`，把那张报告卡片（连同它的追问建议）放到那张建议卡后面。
@@ -353,10 +353,12 @@
 
 - `description`：弹窗里唯一的输入框「描述想看什么」，用户原样写的话（前端去掉首尾空白，最长 200 字）。**不再带 `kind`**：后端自己判断要分析谁、用哪种写法（说的是一个具体产品且能确定网站 → 产品报告写法；一类产品、几个产品对比、或确定不了网站 → 赛道报告写法），并把原始描述存在报告记录上。后端仍兼容带 `kind` + `subject` 的旧请求。
 - 看不出要分析谁：400，`data` 带 `{ "code": "SUBJECT_UNCLEAR", "message": "看不出要分析谁。写清楚产品名、网址或一类产品，比如 notion.com 或 AI 笔记工具。" }`（`message` 按请求的 `locale` 写，给用户看）。前端把 `message` 原样显示在输入框下面；没有 `message` 时用自己的这句话。
-- **要先确认对象（2026-12-14 第 12 条）**：409，`data` 带 `{ "code": "CONFIRM_SUBJECT", "message": "是要分析 Notion（notion.com）吗？", "confirm": … }`，不生成、不扣点。`message` 是确认句（按 `locale` 写）；`confirm` 是后端要前端原样带回的确认信息（前端不读里面的内容，具体字段由后端定）。弹窗里在输入框下面显示 `message` 和「是，生成」「换一个」两个按钮，原来的「生成报告」按钮先收起：
-  - 「是，生成」：再发一次 `POST /reports`，带同样的 `description`、`locale`，加上 `"confirm": <原样的 confirm>`（后端没给 `confirm` 时发 `true`），**用新的 `request_id`**（被问的那次没有生成任何东西）。后端按确认句里的对象开始生成，不再读描述、不再确认，返回 202。
-  - 「换一个」：收起确认，光标回到输入框（文字保留并选中），用户改完再点「生成报告」。
-  - 用户改了描述：确认收起，按新描述从头判断。
+- **要先确认对象（2026-12-14 第 12 条，后端定的接口）**：409，不生成、不扣点，`data` 为
+  `{ "code": "CONFIRM_SUBJECT", "message": "是要分析 Notion（notion.com）吗？", "kind": "product", "subject": "notion.com", "description": "看看 Notion", "options": ["是，生成", "换一个"], "ask_who": "想看哪个产品，或者哪一类产品？比如 notion.com 或 AI 笔记工具。" }`
+  （`message`、`options`、`ask_who` 按 `locale` 写；第 9 条那种从上文取对象的确认以前回 400 `SUBJECT_UNCLEAR`，现在也是这个 409）。要不要确认完全由后端判断，前端不判断。弹窗里在输入框下面显示 `message` 和两个按钮（文字用 `options`，没有时用自己的「是，生成」「换一个」），原来的「生成报告」按钮先收起：
+  - 「是，生成」：把 `kind`、`subject`、`description` 原样再发一次 `POST /reports`（`{ description, kind, subject, request_id, locale }`，用同一个 `request_id`），后端直接按它们生成，不再读描述、不再确认，返回 202。这次没成功（402、503、超时）时，「再试一次」仍带上这组 `kind`、`subject`。
+  - 「换一个」：收起确认，输入框下面显示 `ask_who`（没有时用自己的问法），光标回到输入框（文字保留并选中）；用户改好后照旧只带 `description` 发。
+  - 用户改了描述：确认收起，按新描述从头判断。没有 token。
   - 补发（离开页面前没收到回答的请求）收到 `CONFIRM_SUBJECT`：当作被拒，横幅写"要分析谁需要先确认，请重新新建"，没有扣点。
 - 报告对象里仍可带内部的 `kind`（旧报告和版式要用），前端不再把它显示成类型名。
 - 不带 `conversation_id`：后端新建一个以主题命名的对话来写（运行、事件、报告都挂在它上面），**这个对话是隐藏的**（owner 2026-12-09）：问 AI 左侧的对话列表（和对话搜索）不返回它，用户在这份报告上点「问 AI」时才出现（见下面 `POST /reports/:id/conversation`）。（失败报告的「重新生成」不再走这个接口，见下面 `POST /reports/:id/retry`。）从问 AI 对话里生成的报告不变，仍在原对话里、照常可见。
@@ -374,7 +376,7 @@
 | 状态 | `data.code` | 前端显示 |
 |---|---|---|
 | 400 | `SUBJECT_UNCLEAR`（带 `message`；旧后端可能不带 code） | 输入框下面显示 `message`；没有时写"看不出要分析谁。写清楚产品名、网址或一类产品，比如 notion.com 或 AI 笔记工具。" |
-| 409 | `CONFIRM_SUBJECT`（带 `message`、`confirm`，2026-12-14 第 12 条） | 输入框下面显示 `message`（没有时写"是要分析这个吗？"）和「是，生成」「换一个」，见上 |
+| 409 | `CONFIRM_SUBJECT`（带 `message`、`kind`、`subject`、`description`、`options`、`ask_who`，2026-12-14 第 12 条） | 输入框下面显示 `message`（没有时写"是要分析这个吗？"）和「是，生成」「换一个」，见上 |
 | 503 | `MODEL_UNAVAILABLE`（读描述的模型暂时失败） | "出错了，请稍后再试"（可再试一次，同一个 `request_id`） |
 | 402 | `INSUFFICIENT_CREDITS`（带 `need`、`balance`） | 点数不够（`balance` 是扣掉进行中任务预留后的可用点数，后端 #156），按钮换成"获取更多点数" |
 | 409 | `BUSY`（带 `conversation_id`、`run_id`） | 只有旧后端会回：报告骨架第二步起发起报告不再因为对话忙被拒。前端照常显示通用说明和"在问 AI 里打开" |
@@ -819,7 +821,7 @@
 
 | 顺序 | 事项 | 不做的后果 |
 |---|---|---|
-| 0 | 报告先确认推断出来的对象（1 节第 12 条、2 节 `POST /reports`，2026-12-14）：报告模式的确认句带 `quick_replies`「是，生成」「换一个」、`mode_done: false`，收到选项文字后按确认的对象生成；`POST /reports` 需要确认时回 409 `CONFIRM_SUBJECT` 带 `message`、`confirm`，再收到带 `confirm` 的请求时直接生成 | 只给产品名时直接按猜的网站生成，用户来不及纠正；弹窗里没有确认这一步 |
+| 0 | 报告先确认推断出来的对象（1 节第 12 条、2 节 `POST /reports`，2026-12-14）：报告模式的确认句带 `quick_replies`「是，生成」「换一个」、`mode_done: false`，收到选项文字后按确认的对象生成；`POST /reports` 需要确认时回 409 `CONFIRM_SUBJECT` 带 `message`、`kind`、`subject`、`description`、`options`、`ask_who`，再收到带 `kind`、`subject` 的请求时直接生成 | 只给产品名时直接按猜的网站生成，用户来不及纠正；弹窗里没有确认这一步 |
 | 0 | 监控卡片一出来就结束监控模式（1 节"报告 / 监控模式"第 11 条，2026-12-14）：出卡片那一轮 `run.completed` 带 `mode_done: true`，存下的 `monitor_offer` 消息 `payload.mode_done: true`；网页上的话不再原地改已有卡片，每句监控模式的话出新卡片（或只追问「想盯什么」，`mode_done: false`）；飞书那一串里回复改卡片照旧 | 卡片出来后「监控」按钮仍亮着，刷新后也亮着，用户接着说的话又出一张新卡片；后端若仍用旧卡片的 `message_id` 改卡片，网页上看不到变化 |
 | 0 | 报告 / 监控模式第二版（1 节"报告 / 监控模式"，2026-12-12）：硬模式不回答问题；报告模式直接开始生成（`report.started` + `run.completed` 的 `mode_done: true`）或只追问一句「分析谁」，都 0 点；监控模式出卡片，未建时下一句用同一个 `message_id` 原地更新卡片；`POST /reports` 收 `description`（不要 `kind`），看不出对象回 400 带 `data.message` | 报告模式还是出待确认的卡片、按钮不会自己熄灭（前端兜底：收到 `mode_done` 会重读对话）；监控模式每句堆一张新卡片；报告页新建报告被 400 拒 |
 | 0 | 监控与推送按 12 条规则重整（3 节、1 节卡片、4 节邮件，2026-12-10）：监控 `status`/`actions`/`credit_skip`/`channel_issues`/`notices`/`minute`、运行的状态与 `deliveries`、停止和重跑接口、卡片关联 `offer_message_id` 与消息上的 `monitor`、`monitor.offer` 带 `message_id`、`/push/settings` 带 `daily_report` | 前端只按 `actions` 显示按钮：后端不给时监控和运行上没有按钮；运行状态、跳过和推送结果都看不到；卡片一直显示"去设监控" |
