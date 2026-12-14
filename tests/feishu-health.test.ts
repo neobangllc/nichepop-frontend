@@ -199,3 +199,15 @@ test("a monitor that sends to Feishu says Feishu is not connected when the last 
   assert.equal((reportMonitorsZh.issue as Record<string, unknown>).fixFEISHU_PROBLEM, undefined);
   assert.ok(reportMonitorsEn.issue.FEISHU_PROBLEM);
 });
+
+test("group conversations stay in Feishu (backend #255): the copy no longer sends people to Recent", () => {
+  for (const words of [channelsEn.feishu, channelsZh.feishu]) {
+    const hint = words.askHintConnected("Team");
+    assert.doesNotMatch(hint, /Recent|最近/);
+    assert.doesNotMatch(words.tryNote, /Feishu · name|飞书 · 名字/);
+  }
+  assert.match(channelsZh.feishu.askHintConnected("测试群"), /群里的对话只在飞书里；群里生成的报告和建的监控，在报告页、监控页能看到/);
+  assert.match(channelsZh.feishu.tryNote, /群里的对话只在飞书里；群里生成的报告和建的监控，在网页的报告页、监控页能看到/);
+  assert.match(channelsEn.feishu.askHintConnected("Team"), /stay in Feishu; reports and monitors made there show on the Reports and Monitors pages/);
+  assert.match(channelsEn.feishu.tryNote, /stay in Feishu/);
+});

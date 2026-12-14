@@ -122,7 +122,7 @@
 - **监控模式**（2026-12-14 第 11 条）：每一轮监控模式的话要么出一张**新的** `monitor.offer` / `monitor_offer` 卡片（字段见下面"监控卡片预填"和"`monitor.offer` 事件"），要么只追问一句「想盯什么」。
   - **出卡片**：发 `monitor.offer`（带新的 `message_id`），不发 `message.completed`；`run.completed` 带 `message_id`（卡片那条）、`credits_charged: 0`、`mode_done: true`。**存下的这条 `monitor_offer` 消息 `payload` 里带 `mode_done: true`**（和报告模式那条文字消息的 `payload.mode_done` 一样；前端也认消息顶层 `mode_done`），刷新后前端只按它判断按钮熄灭。前端在这一轮下面插卡片，熄灭「监控」按钮（用户在这期间已经换到「报告」的不动）。收到 `mode_done: true` 却没收到 `monitor.offer` 时，前端重新读一次这个对话（同报告的兜底）。
   - **追问**：一条助手文字消息（`message.completed`），`run.completed` 的 `mode_done: false`，按钮保持亮着。
-  - **飞书 `/monitor` 那一串建的卡片**：`payload` 不带 `mode_done`，照旧可以在飞书里回一句话原地改。用户从网页打开这个对话、再用监控模式说话，按网页规则出新卡片。飞书来的未建卡片在网页上同样可手动改、可点「建监控」。
+  - **飞书 `/monitor` 那一串建的卡片**：`payload` 不带 `mode_done`，照旧可以在飞书里回一句话原地改。后端 #255 起群里的对话不在网页上（旧的群对话由迁移标上，同样看不到），网页打不开这一串；原来「从网页打开这一串接着说、在网页上点这张卡片建监控」的处理前端留着不删，但用不到了。
   - **监控模式的话不改已有卡片**：每句监控模式的话出新卡片；不带 `changed` 的同一张卡片（比如事件重放）前端不动、也不再插一张。问 AI 里一句话改最新草稿卡片见第 13 条（带 `changed`）。重新读对话时卡片按后端存的值重来。
 - **「建监控」**：沿用 `POST /reports/monitors`，带 `offer_message_id`（见下面），请求体用卡片上当前显示的值（用户手动改过的就是改过的）。后端不看对话状态，同一张卡片重复点返回同一个监控。成功后卡片变「已建」，不需要后端字段；按钮在卡片出来时已经熄灭，建监控不再改按钮。对话里任何一张没建的卡片都能建，每张带自己的 `offer_message_id`。
 - **打开已有对话时按钮的状态**（刷新后不变）：看最后一条用户消息的 `mode`：`report` 且它后面有报告卡片，或它后面的助手文字消息带 `mode_done: true` → 已结束，问 AI；`monitor` 且它后面有监控卡片（建没建都算；新卡片的 `payload` 带 `mode_done: true`，第 11 条之前存下的老卡片没有这个字段，也算——2026-12-14 联调后定，飞书建的对话不会在网页出现，不考虑），或它后面的助手文字消息带 `mode_done: true` → 问 AI；其余按那条消息的 `mode`（AI 还在追问时保持亮着）。新对话是问 AI。从首页等处带问题打开（`/ask?q=`）按问 AI 发。用户在对话内容加载完之前点过按钮的，加载完成后不覆盖他的选择。
@@ -145,9 +145,11 @@
 - 报告卡片标题"报告 · 对象"（不再写产品报告 / 赛道报告），状态和按钮照报告骨架。
 - 监控卡片待确认：标题"新建监控"，旁边标签「草稿」；盯什么、关键词、在哪看、多久一次、推送到，按钮「建监控」「更多设置」，旁边"每次运行 5 点"。建好后卡片显示名称和标签「已建」、频率、正常/已暂停、去监控页。
 
+**群里的对话不在网页上**（后端 #255，2026-12-14）：飞书群里的对话只在飞书里。对话列表和搜索不返回群里的对话，用群对话的 id 访问对话接口一律 404。群里生成的报告和建的监控照常在报告页、监控页。问 AI 页和连接与推送页的飞书提示照这个写。下面对话上的 `requested_by` 因此用不到了，前端读法留着不删。
+
 **来自飞书**（2026-12-10 飞书重整，规则 4）：群里所有人都能问，扣 owner 的点数，网页上显示是谁问的。字段 `requested_by = { "channel": "feishu", "name": "张三" }`；网页上发起的没有这个字段或为 `null`；`name` 可能为空，空时只显示「飞书」。出现在：
 
-- 对话列表（`GET /agent/platform/conversations` 的每一项）和 `GET /agent/platform/conversations/:id` 的 `conversation`：这串里第一个提问的人。前端在左侧"最近"的对话名后面显示「飞书 · 名字」。
+- 对话列表（`GET /agent/platform/conversations` 的每一项）和 `GET /agent/platform/conversations/:id` 的 `conversation`：这串里第一个提问的人。前端在左侧"最近"的对话名后面显示「飞书 · 名字」。（#255 后列表里不再有群对话，这一条用不到。）
 - 消息：用户提问（`type: text`、`role: user`）和 `report_request` 的 `payload.requested_by`。前端在提问气泡上方显示（`report_request` 不显示，见上表）。
 - 报告：`GET /reports` 的每一行、`GET /reports/:id`。报告页的行上多一个「飞书 · 名字」标签，详情页标题上方的"类型 · 时间"后面跟「· 飞书 · 名字」。
 - 前端读法集中在 `lib/requested-by.ts`：`channel` 不是非空字符串、或是 `web` 时当作网页发起。
@@ -575,7 +577,7 @@
 - **`status`**（规则 2）：只有 `active`（正常）和 `paused`（已暂停）。标签只写"正常"或"已暂停"，不写原因；`over_plan` 的原因在监控详情里用一句话说明（2026-12-10 owner 定）。**`paused_reason`**（`paused` 时给）：`user`（用户自己停的）或 `over_plan`（超出套餐）。`paused` 时 **`next_run_at` 为 `null`**，前端不显示"下次运行"。旧字段 `paused`、`settings.paused` 前端只在没有 `status` 时兜底读；旧的 `paused_reason: "customer"` 按 `user` 显示，其他旧值（比如 `credits`）只显示"已暂停"。
 - **`actions`**（规则 2）：取值 `run_now`、`pause`、`resume`、`edit`、`delete`。**前端只按它显示按钮**（立即运行、暂停、恢复、修改、删除），不认识的值忽略；**没有这个字段时一个按钮都不显示**（旧数据由后端现算）。`over_plan` 暂停的监控给 `resume`，恢复时后端照常检查个数和频率（403 `MONITOR_LIMIT` / `TOO_FREQUENT`，前端提示并给升级）。
 - **`schedule`**（后端 2026-12-10 定）：监控对象另给一个 `{ frequency, hour?, minute, weekdays?, every_hours?, timezone }`，和问 AI 卡片 `monitor` 快照里的 `schedule` 同一结构。前端以 `settings` 为准，`settings` 缺的字段（比如老数据没有 `minute`）从它补。
-- **`settings.minute`**（规则 3）：0–59。`daily`、`weekly` 在 `hour:minute` 运行；`hourly` 从零点起每 `every_hours` 小时（1、2、3、4、6、8、12），前端存 `minute: 0`。**`timezone`** 是 IANA 时区，新建时前端填浏览器时区，用户可以改。
+- **`settings.minute`**（规则 3）：0–59。`daily`、`weekly` 在 `hour:minute` 运行；`hourly` 从零点起每 `every_hours` 小时（1、2、3、4、6、8、12），前端存 `minute: 0`。**`timezone`** 是 IANA 时区，新建时前端填浏览器时区，用户可以改。监控页和监控详情写频率时，`timezone` 和浏览器时区不同就在后面写出 IANA 名（「每周二 08:30（America/New_York）」），相同不写；每隔几小时的不写。原因：飞书群里建的监控用账号时区（后端 #255），可能和当前浏览器不同。「下次运行」仍按浏览器时区显示。
 - **`credit_skip`**（规则 8）：到点点数不够被跳过时给 `{ count, since }`：最近连续跳过的次数和第一次的时间；够了跑成功一次后为 `null`。前端在监控上写"点数不够，最近 N 次没有运行，点数够了会自动接着跑"，给「获取点数」链接。**不改监控状态，不暂停。**
 - **`channel_issues`**（规则 10、12）：选了但发不出去的渠道，`{ channel, code }`。`code`：`NOT_CONNECTED`（飞书没连上）、`UNSUBSCRIBED`（邮件已退订）、`NO_ADDRESS`（账号没有邮箱地址）；不认识的 code 写"现在发不出去"。前端不再单独写一行提示，渠道标签直接写"飞书 · 未连接""邮件 · 已退订""邮件 · 没有邮箱"，悬停显示一句说明；监控详情里这个标签链到连接与推送页（`/channels?tab=feishu` / `?tab=email`）。
 - **`notices`**（规则 5，前端定的字段）：后端自己改了监控、需要告诉用户的事。目前只有 `{ code: "SCHEDULE_SLOWED", from, at }`：套餐到期或降级后，频率超过新套餐的被自动放慢到允许的最快频率；`from` 是放慢前的时间设置（字段同 `schedule`，含 `timezone`；前端只用来写频率），前端写"套餐变了，已自动放慢到套餐允许的最快频率：每 6 小时（原来是每小时）"。用户下次保存（`PUT`）这个监控后清掉。超出个数的暂停不进 `notices`，只靠 `status` + `paused_reason: "over_plan"`。

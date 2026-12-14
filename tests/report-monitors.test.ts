@@ -358,6 +358,23 @@ test("schedules in a few words, in both languages", () => {
   assert.equal(reportMonitorsEn.schedule.hourly(1), "Every hour");
 });
 
+test("a schedule in another zone than the browser's says which zone; the same zone says nothing", () => {
+  const { describeSchedule } = require("../components/report-monitors/schedule") as typeof import("../components/report-monitors/schedule");
+  const ny = { frequency: "weekly" as const, weekdays: [2], hour: 8, minute: 30, timezone: "America/New_York" };
+  // A monitor made in a Feishu group runs in the account's zone, which may not be this browser's.
+  assert.equal(describeSchedule(ny, reportMonitorsZh.schedule, "Asia/Shanghai"), "每周二 08:30（America/New_York）");
+  assert.equal(describeSchedule(ny, reportMonitorsEn.schedule, "Asia/Shanghai"), "Every Tue 08:30 (America/New_York)");
+  assert.equal(describeSchedule({ frequency: "daily", hour: 9, minute: 0, timezone: "Asia/Shanghai" }, reportMonitorsZh.schedule, "Europe/Paris"), "每天 09:00（Asia/Shanghai）");
+  // Same zone: no suffix.
+  assert.equal(describeSchedule(ny, reportMonitorsZh.schedule, "America/New_York"), "每周二 08:30");
+  // Another name for the same zone: no suffix.
+  assert.equal(describeSchedule({ frequency: "daily", hour: 9, timezone: "Asia/Calcutta" }, reportMonitorsZh.schedule, "Asia/Kolkata"), "每天 09:00");
+  // Every few hours does not depend on the zone.
+  assert.equal(describeSchedule({ frequency: "hourly", every_hours: 6, timezone: "America/New_York" }, reportMonitorsZh.schedule, "Asia/Shanghai"), "每 6 小时");
+  // Without the browser's zone (cards in Ask AI, notices): as before.
+  assert.equal(describeSchedule(ny, reportMonitorsZh.schedule), "每周二 08:30");
+});
+
 test("waiting for runs: a failed read keeps waiting, a finished run reads the page again, a failed re-read tries again", async () => {
   const layer = loadLayer();
   let refreshes = 0;

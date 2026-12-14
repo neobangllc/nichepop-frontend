@@ -51,6 +51,7 @@ import { cn } from "@/lib/utils"
 import { MonitorForm, newMonitorSettings } from "./monitor-form"
 import { MonitorLimitPanel, NewMonitorLink } from "./monitor-limit"
 import { describeSchedule } from "./schedule"
+import { browserZone } from "@/lib/utils/timezones"
 
 export { describeSchedule } from "./schedule"
 
@@ -460,7 +461,7 @@ function MonitorCard({ monitor }: { monitor: ReportMonitor }) {
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1 rounded-md bg-subtle px-1.5 py-0.5 font-medium text-body ring-1 ring-border">
           <Clock className="h-3 w-3" />
-          {describeSchedule(s, t.schedule)}
+          {describeSchedule(s, t.schedule, browserZone())}
         </span>
         <StatusBadge monitor={monitor} />
         {/* Paused: no next run (rule 2). */}
@@ -890,7 +891,7 @@ export function MonitorPage({ id }: { id: string }) {
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               <span className="inline-flex items-center gap-1">
                 <Clock className="h-3.5 w-3.5" />
-                {describeSchedule(m.settings, t.schedule)}
+                {describeSchedule(m.settings, t.schedule, browserZone())}
               </span>
               <ChannelList monitor={m} chip={false} />
               {m.status === "active" && m.next_run_at && <span>{t.nextRun(formatMoment(m.next_run_at, locale))}</span>}
