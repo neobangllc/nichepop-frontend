@@ -1,7 +1,7 @@
 import type { AnyReport, ReportAction, ReportSnapshot } from '../api/report-list'
 import { reportActions } from '../api/report-list'
 import type { RadarReport } from '../types'
-import { queuePlace, startMayHaveHappened, type ChatMessage, type RunError } from './chat'
+import { followUpOf, queuePlace, startMayHaveHappened, type ChatMessage, type RunError } from './chat'
 
 /**
  * A report card in a conversation is a window on one report (owner's skeleton, 2026-12-09): it shows
@@ -89,6 +89,14 @@ export function cardView(message: ReportMessage, live: LiveReport = { data: unde
   if (status === 'canceled') return { kind: 'report', status, actions, ...run }
   const body = read?.report ?? message.report
   return { kind: 'report', status, actions, ...run, ...(body ? { body } : live.error ? { bodyError: true } : {}) }
+}
+
+/**
+ * The 「下一步建议」 drawn under a report card: its report's latest follow-ups, once the report is
+ * written. None while it is written (or written again), once it failed, was stopped or deleted.
+ */
+export function followUpUnder(messages: readonly ChatMessage[], card: ReportMessage, view: CardView | undefined) {
+  return view?.kind === 'report' && view.status === 'ready' ? followUpOf(messages, card.reportId) : undefined
 }
 
 /** The view is a report being written or waiting for a slot, or about to be. */

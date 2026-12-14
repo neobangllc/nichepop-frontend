@@ -39,8 +39,9 @@ import { forgetReportsFromCache } from "@/hooks/use-daily-reports"
 import { useReportActions, type ReportActionError } from "@/hooks/use-report-actions"
 import { useReportCards } from "@/hooks/use-report-cards"
 import { usePageShown } from "@/hooks/use-page-shown"
+import { useStickToBottom } from "@/hooks/use-stick-to-bottom"
 import { failureCode } from "@/lib/api/report-list"
-import { askBlockedBy, currentRunId, offerOpen, type CardView } from "@/lib/data/report-card"
+import { askBlockedBy, currentRunId, followUpUnder, offerOpen, type CardView } from "@/lib/data/report-card"
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { heldPoints, reportStartError, runError } from "@/lib/data/run-error"
 import { offerMonitorView, type OfferMonitor } from "@/lib/data/ask-intents"
@@ -112,7 +113,7 @@ function ChatWorkspace() {
     }
   }
   const [showPricing, setShowPricing] = useState(false)
-  const bottomRef = useRef<HTMLDivElement>(null)
+  const mainRef = useRef<HTMLElement>(null)
   const handledQuery = useRef<string | null>(null)
   const starting = useRef(false)
 
@@ -225,12 +226,13 @@ function ChatWorkspace() {
   // With flat prices (backend #94) a reply or a report costs one price: there is no per-task cap to show.
   const cap = pricing && !pricing.flat ? pricing.task_cap : null
 
-  // Follow the conversation as it grows: new messages, steps, text, and how a run ended.
-  const tail = active?.messages.at(-1)
-  const progress = `${active?.messages.length ?? 0}:${tail && isRunMessage(tail) ? `${tail.status}:${tail.steps.length}` : ""}:${tail?.role === "ai" && tail.type === "text" ? tail.text.length : 0}`
+  // Follow the conversation as it grows (new messages, steps, text, cards), only while the reader is at
+  // the bottom: one who scrolled up is left there, and the page never moves up by itself. Sending a
+  // question or opening a chat follows again.
+  const stickToBottom = useStickToBottom(mainRef)
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" })
-  }, [progress, guest.answer.length, guest.chat?.history.length, guest.asked])
+    stickToBottom()
+  }, [activeId, stickToBottom])
 
   /** Follows a run into the message it writes: once for the whole workspace (components/workspace/chat-store.tsx). */
   const follow = useCallback(
@@ -337,6 +339,8 @@ function ChatWorkspace() {
         return
       }
       const question: ChatMessage = { id: newMessageId(), role: "user", text: value, ...(asked !== "ask" ? { mode: asked } : {}) }
+      // Sent: the page follows the question and its reply down, wherever the reader had scrolled.
+      stickToBottom()
       const replyId = newMessageId()
       updateConversation(id, (messages) => [...messages, question, { id: replyId, role: "ai", type: "text", text: "", sources: [], ...newRun() }])
       starting.current = false
@@ -366,7 +370,7 @@ function ChatWorkspace() {
         })
       await follow(conversation, replyId, start, deleted)
     },
-    [activeId, follow, router, updateConversation],
+    [activeId, follow, router, stickToBottom, updateConversation],
   )
 
   // The session expired: the unsent question is kept for a Google sign-in, which leaves this page and
@@ -394,6 +398,7 @@ function ChatWorkspace() {
     }
     setGuestError(undefined)
     setDraft("")
+    stickToBottom()
     try {
       await guest.send(question, retry)
     } catch (error) {
@@ -496,7 +501,7 @@ function ChatWorkspace() {
   const guestAskBusy = guestMode && mode === "ask" && (guest.sending || Boolean(guest.chat?.pending))
 
   return (
-    <main className="mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-3xl flex-col px-4 pt-6 sm:px-6 lg:min-h-dvh lg:pt-10">
+    <main ref={mainRef} className="mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-3xl flex-col px-4 pt-6 sm:px-6 lg:min-h-dvh lg:pt-10">
       <div className="flex-1">
         {guest.importing && (
           <div className="mb-4 rounded-xl border border-rule bg-card p-3 text-sm text-body" role={guest.importFailed ? "alert" : "status"}>
@@ -526,7 +531,6 @@ function ChatWorkspace() {
                 )}
               </>
             )}
-            <div ref={bottomRef} />
           </div>
         ) : !active && activeId && failed?.gone ? (
           <EmptyState title={t.workspace.chatNotFound} action={<Link href="/ask" className={cn(buttonStyles.secondary, "h-9")}>{t.workspace.newChat}</Link>} />
@@ -586,7 +590,6 @@ function ChatWorkspace() {
                 readOnly={showingCached}
               />
             ))}
-            <div ref={bottomRef} />
           </div>
         )}
       </div>
@@ -688,6 +691,8 @@ function ChatWorkspace() {
           </p>
         )}
       </form>
+      {/* Phones: room for the bottom nav, so at the very bottom the box (sticky 3.5rem up) covers no message. */}
+      <div aria-hidden className="h-14 shrink-0 lg:hidden" />
 
       <PricingModal open={showPricing} onOpenChange={setShowPricing} feature={ta.balanceLabel} />
       <LoginDialog open={guestLogin && guestMode} reason={guestErrorCode === "GUEST_UNAVAILABLE" ? "ask" : "guest"} returnTo="/ask" onClose={() => setGuestLogin(false)} />
@@ -900,7 +905,18 @@ function MessageView(props: MessageViewProps) {
   if (message.role === "report") {
     // Refused before any report was made, from an offer still here: the offer says why and keeps waiting (rule 8).
     if (props.view?.kind === "refused" && message.offerId && messages.some((m) => m.id === message.offerId)) return null
-    return <ReportMessageView {...props} message={message} />
+    const card = <ReportMessageView {...props} message={message} />
+    // Its 「下一步建议」 go with it, right under the card, once the report is written (not while it is
+    // written or written again, nor once it was deleted).
+    const view = props.view
+    const followUp = followUpUnder(messages, message, view)
+    if (!followUp) return card
+    return (
+      <div className="space-y-3">
+        {card}
+        <FollowUpView message={followUp} report={view?.kind === "report" ? view.body ?? message.report : undefined} onAsk={props.onAsk} onUpgrade={props.onUpgrade} readOnly={props.readOnly || props.blocked} />
+      </div>
+    )
   }
   if (message.type === "offer") return <OfferCard {...props} message={message} />
   if (message.type === "monitor_offer") {
@@ -910,10 +926,8 @@ function MessageView(props: MessageViewProps) {
     // Under a reply: lined up with its text, as the rest of that reply (as a report offer is).
     return under ? <div className="-mt-2 space-y-3 pl-10">{card}</div> : <AiBubble>{card}</AiBubble>
   }
-  if (message.type === "followup") {
-    const report = messages.find((m): m is ReportMessage => m.role === "report" && m.reportId === message.reportId)?.report
-    return <FollowUpView message={message} report={report} onAsk={props.onAsk} onUpgrade={props.onUpgrade} readOnly={props.readOnly || props.blocked} />
-  }
+  // Drawn with its report's card (above).
+  if (message.type === "followup") return null
   // A reply: retrying sends the question it answered again.
   const index = messages.indexOf(message)
   // Asked for a report or a monitor outright: the offer under it is the answer. An empty reply that
