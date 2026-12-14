@@ -370,6 +370,9 @@ test("the new report dialog: a question to confirm shows its two choices in plac
   assert.match(dialog, /onClick=\{\(\) => void submit\(asking\.confirm \?\? true\)\}/);
   assert.match(dialog, /onClick=\{backToBox\}/);
   assert.match(dialog, /\{asking \? null : short \?/);
+  // A confirmed send that failed is tried again with its confirmation, not asked about again; a new description drops it.
+  assert.match(dialog, /const submit = async \(confirm: unknown = confirmed\.current\) => \{\s*confirmed\.current = confirm/);
+  assert.match(dialog, /setProblem\(null\)\s*confirmed\.current = undefined/);
   // Changing the description drops the question: it is judged afresh.
   assert.match(dialog, /if \(failure\?\.code === "INVALID" \|\| failure\?\.code === "CONFIRM_SUBJECT"\) setFailure\(null\)/);
   const { zh } = await import("../lib/i18n/zh");

@@ -83,7 +83,11 @@ export function NewReportDialog({
    * Sends the description; with `confirm` (「是，生成」, rule 12) the confirmation the backend asked for.
    * A confirmed send is its own request (its own id): the one asked about made nothing.
    */
-  const submit = async (confirm?: unknown) => {
+  // What 「是，生成」 sent last for this description: a confirmed send that failed (402, 503, timed out) is
+  // tried again with it, from 「再试一次」, not asked about again. Dropped when the description changes.
+  const confirmed = useRef<unknown>(undefined)
+  const submit = async (confirm: unknown = confirmed.current) => {
+    confirmed.current = confirm
     const check = subjectProblem(description)
     setProblem(check)
     setFailure(null)
@@ -128,6 +132,7 @@ export function NewReportDialog({
   // sends its confirmation back; 「换一个」 goes back to the box; changing the description drops the question.
   const asking = failure?.code === "CONFIRM_SUBJECT" ? failure : null
   const backToBox = () => {
+    confirmed.current = undefined
     setFailure(null)
     input.current?.focus()
     input.current?.select()
@@ -172,6 +177,7 @@ export function NewReportDialog({
               onChange={(e) => {
                 setDescription(e.target.value)
                 setProblem(null)
+                confirmed.current = undefined
                 if (failure?.code === "INVALID" || failure?.code === "CONFIRM_SUBJECT") setFailure(null)
               }}
               onKeyDown={(e) => {
