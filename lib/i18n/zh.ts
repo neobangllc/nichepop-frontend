@@ -307,7 +307,7 @@ export const zh: Dictionary = {
     },
     costHints: {
       report: (n: number | null) => `报告写完扣 ${n ?? 20} 点 · 开始生成后回到问 AI`,
-      monitor: (n: number | null) => `建监控不扣点${n ? ` · 每次运行 ${n} 点` : ''} · 建好后回到问 AI`,
+      monitor: (n: number | null) => `建监控不扣点${n ? ` · 每次运行 ${n} 点` : ''} · 出卡片后回到问 AI`,
     },
     reportOffer: {
       title: '生成报告',
@@ -448,6 +448,7 @@ export const zh: Dictionary = {
       create: '去设监控',
       note: '下一步 AI 会拆出要盯的内容让你确认，时间和推送渠道也可以改。',
       made: '已建',
+      draft: '草稿',
       toMonitor: '去监控页',
       deleted: '这个监控已删除。',
       createAgain: '重新设监控',

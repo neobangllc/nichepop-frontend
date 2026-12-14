@@ -12,7 +12,7 @@ import { MonitorOfferCard } from "@/components/chat/monitor-offer-card"
 import { ReportOfferCard } from "@/components/chat/report-offer-card"
 import { Button } from "@/components/ui/button"
 import { Toggle } from "@/components/ui/toggle"
-import { BOX_MODES, modeOnLoad, toggleMode, type AskMode } from "@/lib/data/ask-modes"
+import { BOX_MODES, isModeCard, modeOfTurn, modeOnLoad, toggleMode, type AskMode } from "@/lib/data/ask-modes"
 import { chatPath, pinChat } from "@/lib/data/chat-url"
 import { RunCard, RunNotices, RunSteps, RunWaiting, usePricing } from "@/components/chat/run-steps"
 import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnostics"
@@ -161,23 +161,25 @@ function ChatWorkspace() {
     setModeFor(activeId)
     setMode((current) => modeOnLoad(active.messages, current, pickedIn?.chat === activeId))
   }
-  // The report mode ended in this visit (run.completed `mode_done`): the report started, so the box goes
-  // back to Ask AI, once per turn (the reader may have turned it on again since).
+  // A mode ended in this visit (run.completed `mode_done`): the report started, or the monitor card came
+  // (2026-12-14, rule 11), so the box goes back to Ask AI, once per turn (the reader may have turned it
+  // on again since). Only the mode that turn was sent in goes off: one the reader switched to meanwhile stays.
   const [ended, setEnded] = useState<ReadonlySet<string>>(() => new Set())
   const modeDoneReply = liveActive?.messages.find((m) => m.role === "ai" && m.type === "text" && m.modeDone && !ended.has(m.id))
-  if (modeDoneReply) {
+  if (modeDoneReply && liveActive) {
     setEnded((previous) => new Set(previous).add(modeDoneReply.id))
-    setMode((current) => (current === "report" ? "ask" : current))
+    const turnMode = modeOfTurn(liveActive.messages, modeDoneReply.id)
+    setMode((current) => (current !== "ask" && current === turnMode ? "ask" : current))
   }
-  // A report card the stream did not bring (no report.started): read with the conversation, once. Not
-  // when the turn pointed to a report already shown here (the same subject still being written).
+  // A card the stream did not bring (no report.started, no monitor.offer): read with the conversation,
+  // once. Not when the turn pointed to a report already shown here (the same subject still being written).
   const cardMissing = DEMO_MODE || !liveActive
     ? undefined
     : liveActive.messages.find(
         (m, i) =>
           m.role === "ai" && m.type === "text" && m.modeDone &&
           !(m.modeReportId && liveActive.messages.some((n) => n.role === "report" && n.reportId === m.modeReportId)) &&
-          liveActive.messages.slice(i + 1).find((n) => n.role !== "ai" || n.type !== "text")?.role !== "report",
+          !isModeCard(liveActive.messages.slice(i + 1).find((n) => n.role !== "ai" || n.type !== "text")),
       )
   const missingId = cardMissing?.id
   const reloadedFor = useRef(new Set<string>())
@@ -470,9 +472,8 @@ function ChatWorkspace() {
 
   /** A monitor was made from a card (by its message here): the card shows it, as the backend will say when the chat is read again. */
   const monitorMade = (conversationId: string, cardId: string, monitor: OfferMonitor) => {
+    // The box is left as it is: the monitor mode ended when the card came (2026-12-14, rule 11).
     updateConversation(conversationId, (messages) => messages.map((m) => (m.id === cardId && m.role === "ai" && m.type === "monitor_offer" ? { ...m, monitor } : m)))
-    // Built: the monitor mode is over (2026-12-12), the box goes back to Ask AI.
-    setMode((current) => (current === "monitor" ? "ask" : current))
   }
 
   const stop = async (runId?: string) => {
@@ -921,7 +922,8 @@ function MessageView(props: MessageViewProps) {
   if (message.type === "offer") return <OfferCard {...props} message={message} />
   if (message.type === "monitor_offer") {
     const under = followsReply(messages, message)
-    // Changed in place by the monitor mode (2026-12-12): new values start the card afresh.
+    // On the web a card is changed by hand only (2026-12-14, rule 11); one changed by a reply in its
+    // Feishu thread comes with new values when the chat is read again, and starts afresh with them.
     const card = <MonitorOfferCard key={`${message.id}:${message.offerMessageId ?? ""}:${JSON.stringify(message.offer)}`} offer={message.offer} offerMessageId={message.offerMessageId} monitor={offerMonitorView(message.monitor, props.monitorList)} readOnly={props.readOnly} onCreated={props.onMonitorMade} onUpgrade={props.onUpgrade} />
     // Under a reply: lined up with its text, as the rest of that reply (as a report offer is).
     return under ? <div className="-mt-2 space-y-3 pl-10">{card}</div> : <AiBubble>{card}</AiBubble>
