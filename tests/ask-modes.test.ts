@@ -355,6 +355,31 @@ test("rule 13 on the page: the card keeps its place and what was changed by hand
   assert.equal(zh.ask.notCharged, "没有扣点");
 });
 
+test("a chat from before #254, whose last monitor-mode sentence changed the card above it in place (nothing saved after it), opens with the button off; a question about what to watch, or a reply still being written, keeps it on", () => {
+  const card: ChatMessage = { id: "mo", role: "ai", type: "monitor_offer", offer: { subject: "Notion", prompt: "p" }, offerMessageId: "mo", monitor: null };
+  const first: ChatMessage = { id: "q1", role: "user", text: "盯着 Notion", mode: "monitor" };
+  const changedInPlace: ChatMessage = { id: "q2", role: "user", text: "改成每周一", mode: "monitor" };
+  assert.equal(modeOnOpen([first, card, changedInPlace]), "ask");
+  // Built since, or not: the same.
+  assert.equal(modeOnOpen([first, { ...card, monitor: { id: "rcfg", name: "Notion", schedule: { frequency: "weekly" }, status: "active" } } as ChatMessage, changedInPlace]), "ask");
+  // As saved: the card-only turns kept no text.
+  const saved = messagesFromServer([
+    message({ id: "q1", role: "user", content: "盯着 Notion", mode: "monitor" }),
+    message({ id: "mo", role: "assistant", type: "monitor_offer", payload: { subject: "Notion", prompt: "p", schedule: "weekly", weekdays: [1] }, monitor: null }),
+    message({ id: "q2", role: "user", content: "改成每周一", mode: "monitor" }),
+  ]);
+  assert.equal(modeOnOpen(saved), "ask");
+
+  // The analyst asked what to watch (its words after the sentence): on, card above or not.
+  const asked: ChatMessage = { id: "a", role: "ai", type: "text", text: "想盯什么？", sources: [], status: "done", steps: [], notices: [], points: 0, refunded: 0 };
+  assert.equal(modeOnOpen([first, card, { ...changedInPlace, text: "帮我盯一下" }, asked]), "monitor");
+  assert.equal(modeOnOpen([{ ...changedInPlace, text: "帮我盯一下" }, asked]), "monitor");
+  // A monitor-mode sentence whose reply is still being written: on until it ends.
+  assert.equal(modeOnOpen([first, card, changedInPlace, { id: "r", role: "ai", type: "text", text: "", sources: [], ...newRun() }]), "monitor");
+  // No card anywhere and nothing after (sent, not answered yet): on, as before.
+  assert.equal(modeOnOpen([first]), "monitor");
+});
+
 test("the mode buttons: one click on, another off; neither on is Ask AI", () => {
   assert.equal(toggleMode("ask", "report"), "report");
   assert.equal(toggleMode("report", "report"), "ask");
