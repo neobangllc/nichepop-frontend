@@ -20,3 +20,22 @@ export function timeZones(current: string): string[] {
   }
   return zones.includes(current) ? zones : [current, ...zones]
 }
+
+/** A zone's canonical name ("Asia/Calcutta" → "Asia/Kolkata" where the browser knows it); the name itself otherwise. */
+function canonicalZone(zone: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone: zone }).resolvedOptions().timeZone || zone
+  } catch {
+    return zone
+  }
+}
+
+/**
+ * The monitor's zone when it is not the browser's, else null. A monitor made from a Feishu card uses the
+ * account's zone, which can differ from this browser's; its "08:30" then needs to say whose 08:30 it is.
+ */
+export function foreignZone(zone: string | null | undefined, here: string = browserZone()): string | null {
+  if (!zone) return null
+  if (zone === here || canonicalZone(zone) === canonicalZone(here)) return null
+  return zone
+}
