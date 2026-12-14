@@ -154,6 +154,8 @@ export const reportMonitorsEn = {
     hourly: (n: number) => (n === 1 ? 'Every hour' : `Every ${n} hours`),
     weekdaysShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
     listJoin: ', ',
+    /** The monitor runs in a zone other than this browser's. */
+    inZone: (when: string, zone: string) => `${when} (${zone})`,
   },
   form: {
     newTitle: 'New monitor',
@@ -380,6 +382,7 @@ export const reportMonitorsZh: typeof reportMonitorsEn = {
     hourly: (n: number) => (n === 1 ? '每小时' : `每 ${n} 小时`),
     weekdaysShort: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'],
     listJoin: '、',
+    inZone: (when: string, zone: string) => `${when}（${zone}）`,
   },
   form: {
     newTitle: '新建监控',
