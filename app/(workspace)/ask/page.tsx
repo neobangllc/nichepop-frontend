@@ -931,9 +931,9 @@ function MessageView(props: MessageViewProps) {
   if (message.type === "offer") return <OfferCard {...props} message={message} />
   if (message.type === "monitor_offer") {
     const under = followsReply(messages, message)
-    // On the web a card is changed by hand only (2026-12-14, rule 11); one changed by a reply in its
-    // Feishu thread comes with new values when the chat is read again, and starts afresh with them.
-    const card = <MonitorOfferCard key={`${message.id}:${message.offerMessageId ?? ""}:${JSON.stringify(message.offer)}`} offer={message.offer} offerMessageId={message.offerMessageId} monitor={offerMonitorView(message.monitor, props.monitorList)} readOnly={props.readOnly} onCreated={props.onMonitorMade} onUpgrade={props.onUpgrade} />
+    // The card keeps what the reader changed on it when new values come: a sentence in Ask AI changes
+    // only its parts (rule 13); the chat read again starts it afresh (lib/data/monitor-offer.ts).
+    const card = <MonitorOfferCard key={`${message.id}:${message.offerMessageId ?? ""}`} offer={message.offer} offerMessageId={message.offerMessageId} edit={message.edit} monitor={offerMonitorView(message.monitor, props.monitorList)} readOnly={props.readOnly} onCreated={props.onMonitorMade} onUpgrade={props.onUpgrade} />
     // Under a reply: lined up with its text, as the rest of that reply (as a report offer is).
     return under ? <div className="-mt-2 space-y-3 pl-10">{card}</div> : <AiBubble>{card}</AiBubble>
   }
@@ -1109,6 +1109,8 @@ function ReplyView({
       )}
       {(message.status === "failed" || message.status === "canceled") && <RunProblem message={message} onRetry={onRetry} onStop={onStop} onUpgrade={onUpgrade} />}
       {message.status === "done" && message.points > 0 && <p className="text-xs tabular-nums text-muted-foreground">{ta.spent(message.points)}</p>}
+      {/* Only changed a monitor draft (rule 13): nothing was charged, and it says so. */}
+      {message.status === "done" && message.points === 0 && message.cardEdit && <p className="text-xs text-muted-foreground">{ta.notCharged}</p>}
     </AiBubble>
   )
 }

@@ -15,3 +15,55 @@ export function monitorCardProblem(s: MonitorSettings, minIntervalHours = 1): Mo
   if (intervalHours(s) < minIntervalHours) return { code: 'TOO_FREQUENT' }
   return null
 }
+
+/**
+ * A part of a monitor card that a sentence in Ask AI can change (2026-12-14 rule 13): what it watches,
+ * the keywords, where, how often (time, days, interval together), where results go, and its name and
+ * sentence.
+ */
+export type CardPart = 'targets' | 'keywords' | 'platforms' | 'schedule' | 'channels' | 'subject' | 'prompt'
+
+/** The backend's names for what it changed (a card's own field names), as card parts; unknown ones are dropped. */
+const PART_OF: Record<string, CardPart> = {
+  targets: 'targets',
+  keywords: 'keywords',
+  platforms: 'platforms',
+  channels: 'channels',
+  schedule: 'schedule',
+  hour: 'schedule',
+  minute: 'schedule',
+  weekdays: 'schedule',
+  every: 'schedule',
+  subject: 'subject',
+  prompt: 'prompt',
+}
+
+export function readChangedParts(value: unknown): CardPart[] {
+  if (!Array.isArray(value)) return []
+  const parts = value.map((v) => (typeof v === 'string' ? PART_OF[v] : undefined)).filter((p): p is CardPart => Boolean(p))
+  return [...new Set(parts)]
+}
+
+/**
+ * The card after a sentence changed it (rule 13): only the parts it changed take the new values;
+ * everything else the reader may have changed by hand on the card, and not built yet, stays.
+ */
+export function applyCardEdit(current: MonitorSettings, fresh: MonitorSettings, changed: readonly CardPart[]): MonitorSettings {
+  const next = { ...current }
+  for (const part of changed) {
+    if (part === 'targets') next.targets = fresh.targets
+    else if (part === 'keywords') next.keywords = fresh.keywords
+    else if (part === 'platforms') next.platforms = fresh.platforms
+    else if (part === 'channels') next.channels = fresh.channels
+    else if (part === 'subject') next.name = fresh.name
+    else if (part === 'prompt') next.question = fresh.question
+    else {
+      next.frequency = fresh.frequency
+      next.hour = fresh.hour
+      next.minute = fresh.minute
+      next.weekdays = fresh.weekdays
+      next.every_hours = fresh.every_hours
+    }
+  }
+  return next
+}

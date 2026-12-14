@@ -416,6 +416,7 @@ export const en = {
     stopBusy: 'Stop the reply in progress',
     creditsRanOut: 'By the time its turn came, the points had been used elsewhere, so it did not start. Nothing was charged.',
     spent: (n: number) => `Used ${n} ${n === 1 ? 'point' : 'points'}`,
+    notCharged: 'No points used',
     after: {
       keyword: 'To keep following it, add it to monitors: you hear about new discussions and new products.',
       idea: 'Before building, you can monitor this space: new products, and people asking for a tool like this.',

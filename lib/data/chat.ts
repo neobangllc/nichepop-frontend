@@ -4,6 +4,7 @@ import type { Locale } from '../i18n'
 import { demoAnswer, demoReplySteps } from './ask-demo-answers'
 import { demoScheduleOffer } from './ask-demo-schedule'
 import { readMonitorOffer, readOfferMonitor, type OfferMonitor } from './ask-intents'
+import { readChangedParts, type CardPart } from './monitor-offer'
 import { readMode, readQuickReplies, type AskMode } from './ask-modes'
 import type { RadarReport, ReportKind } from '../types'
 import { OFFERED_KINDS, REPORT_PLANS, REPORT_PRICE, getFollowUps, offeredKind, reportFor } from './reports'
@@ -106,7 +107,7 @@ export type ChatMessage =
    * here (the same subject still being written) needs no reading of the conversation again.
    * `needsPoints`: the mode's turn did not start for want of points (message.completed `refused`).
    */
-  | ({ id: string; role: 'ai'; type: 'text'; text: string; sources: string[]; quickReplies?: string[]; final?: boolean; modeDone?: boolean; modeReportId?: string; needsPoints?: boolean } & RunState)
+  | ({ id: string; role: 'ai'; type: 'text'; text: string; sources: string[]; quickReplies?: string[]; final?: boolean; modeDone?: boolean; modeReportId?: string; needsPoints?: boolean; /** Its turn changed a monitor draft card (rule 13): a reply charged nothing says so. */ cardEdit?: boolean } & RunState)
   /**
    * The analyst suggests a report and what it costs; `kind` is the one picked. It follows the reply when
    * the question was about a product or a market, or stands alone when the reader asked for the report.
@@ -140,7 +141,21 @@ export type ChatMessage =
    * says (rule 1: the card remembers it); null or absent when none was made. `modeDone`: saved with
    * `mode_done` (2026-12-14 rule 11), the web's monitor mode ended with it.
    */
-  | { id: string; role: 'ai'; type: 'monitor_offer'; offer: MonitorOffer; offerMessageId?: string; monitor?: OfferMonitor | null; /** Saved with `mode_done` (2026-12-14 rule 11): the web's monitor mode ended with it. */ modeDone?: boolean }
+  | {
+      id: string
+      role: 'ai'
+      type: 'monitor_offer'
+      offer: MonitorOffer
+      offerMessageId?: string
+      monitor?: OfferMonitor | null
+      /** Saved with `mode_done` (2026-12-14 rule 11): the web's monitor mode ended with it. */
+      modeDone?: boolean
+      /**
+       * Changed by a sentence in Ask AI in this visit (2026-12-14 rule 13): `changed`, the parts it
+       * changed (only those take the new values on the card); `n` counts the changes, so each is applied once.
+       */
+      edit?: { n: number; changed: CardPart[] }
+    }
   /** After a report: follow-up questions and the offer to add it to monitors. */
   | { id: string; role: 'ai'; type: 'followup'; kind: ReportKind; reportId: string; followUps: string[] }
 
@@ -619,10 +634,27 @@ export function applyRunEvent(messages: ChatMessage[], messageId: string, event:
   // run.completed still marks it done with what it cost, and a stop or a failure still reaches it. A
   // reply left empty (an explicit request) is not shown: see isEmptyReply.
   if (event.type === 'monitor.offer' && message.role === 'ai') {
-    // A card saved as a message already here (a replayed event) is not shown again, nor changed: on the
-    // web a card is only changed by hand on it (2026-12-14, rule 11), and each card stands on its own.
+    // A card saved as a message already here is not shown again. A sentence in Ask AI may change the
+    // latest draft (2026-12-14 rule 13): the same card again with `changed`, the parts it changed; the
+    // card takes them where it is, and the reply of this turn says it was a change of the card. Without
+    // `changed` (a replayed event) nothing happens.
     const saved = idOf(event.data.message_id)
-    if (saved && messages.some((m) => m.role === 'ai' && m.type === 'monitor_offer' && m.offerMessageId === saved)) return messages
+    const at = saved ? messages.findIndex((m) => m.role === 'ai' && m.type === 'monitor_offer' && m.offerMessageId === saved) : -1
+    if (at >= 0) {
+      const card = messages[at]
+      const changed = readChangedParts(event.data.changed)
+      const fresh = readMonitorOffer(event.data)
+      if (card.role !== 'ai' || card.type !== 'monitor_offer' || !fresh || card.monitor || !Array.isArray(event.data.changed)) return messages
+      // Already so («卡片已经是…，没有变化。»): the card stays; the reply still is one about the card.
+      if (!changed.length) return messages.map((m, i) => (i === index && m.role === 'ai' && m.type === 'text' ? { ...m, cardEdit: true } : m))
+      // The same change again (a replayed event): applied once.
+      if (JSON.stringify(card.offer) === JSON.stringify(fresh) && JSON.stringify(card.edit?.changed) === JSON.stringify(changed)) return messages
+      return messages.map((m, i) => {
+        if (i === at && m.role === 'ai' && m.type === 'monitor_offer') return { ...m, offer: fresh, edit: { n: (m.edit?.n ?? 0) + 1, changed } }
+        if (i === index && m.role === 'ai' && m.type === 'text') return { ...m, cardEdit: true }
+        return m
+      })
+    }
   }
   if (event.type === 'report.started' && message.role === 'ai') {
     // The report mode started a report (2026-12-12): its card goes under the turn at once, a window on

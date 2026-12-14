@@ -231,7 +231,11 @@ export interface RunEventData {
    * built yet is changed by what is said next: the same `message_id` comes again with the new values,
    * and the card is updated where it is (no second card).
    */
-  'monitor.offer': MonitorOffer & { message_id?: string }
+  /**
+   * `changed` (2026-12-14 rule 13): a sentence in Ask AI changed the draft card saved as `message_id`;
+   * the card's fields it changed (`schedule`, `hour`, `platforms`…), [] when it was already so.
+   */
+  'monitor.offer': MonitorOffer & { message_id?: string; changed?: string[] }
   /**
    * The report mode started a report (2026-12-12): its card shows at once. `message_id`: the `report`
    * message it is saved as; `run_id`: the report's own run, followed as a report card's is.

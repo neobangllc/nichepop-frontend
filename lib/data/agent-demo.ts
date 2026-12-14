@@ -3,6 +3,7 @@ import type { AskMode } from './ask-modes'
 import type { Locale } from '../i18n'
 import type { ReportKind } from '../types'
 import { TASK_POINT_CAP } from './plans'
+import { demoDraftCard, rememberDemoCard } from './demo-offer-cards'
 import { cleanDomain, isDomain } from '../utils/domain'
 import { DEMO_GENERAL, demoAnswer, demoRecentAnswer, demoReplySteps } from './ask-demo-answers'
 import { demoNamed, demoScheduleOffer, demoWatchSubject, detectSchedule } from './ask-demo-schedule'
@@ -200,7 +201,19 @@ export function demoSendMessage(conversationId: string, content: string, options
     const seen = offered.get(conversationId) ?? new Set<string>([...(SEEDED[conversationId] ?? []), ...(storedOffers()[conversationId] ?? [])])
     offered.set(conversationId, seen)
     if (mode === 'report') return demoReportMode(run, conversationId, content, locale)
-    if (mode === 'monitor') return demoMonitorMode(run, content, locale)
+    if (mode === 'monitor') return demoMonitorMode(run, conversationId, content, locale)
+    // Rule 13: a sentence that changes the latest draft card (a time, days, platforms) changes it.
+    const draft = demoDraftCard(conversationId)
+    const change = draft ? demoCardChange(draft.offer, content, locale) : undefined
+    if (draft && change) {
+      rememberDemoCard(conversationId, draft.messageId, change.offer)
+      await run.wait(300)
+      run.emit('monitor.offer', { ...change.offer, message_id: draft.messageId, changed: change.changed })
+      await stream(run, change.reply)
+      run.emit('message.completed', { content: change.reply })
+      run.emit('run.completed', { credits_charged: 0 })
+      return
+    }
     const offer = (about: Subject) => {
       seen.add(subjectKey(about))
       storeOffers(conversationId, seen)
@@ -359,13 +372,56 @@ function scheduleOf(text: string, zh: boolean): Partial<MonitorOffer> {
   return schedule
 }
 
+const PLATFORM_NAMES: Record<string, string> = { x: 'X', reddit: 'Reddit', linkedin: 'LinkedIn', hn: 'Hacker News', bluesky: 'Bluesky', producthunt: 'Product Hunt' }
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
+/**
+ * Demo builds, rule 13 (2026-12-14): a sentence in Ask AI that names a time, days or platforms changes
+ * the latest draft card: the new values, the parts changed, and the reply the program writes from the
+ * difference («已把卡片改成每周一 09:00。»; the same as now: «卡片已经是…，没有变化。»). Anything else is
+ * not a change of the card.
+ */
+export function demoCardChange(offer: MonitorOffer, text: string, locale: Locale): { offer: MonitorOffer; changed: string[]; reply: string } | undefined {
+  const zh = locale === 'zh'
+  if (!/改|换成|加上|去掉|change|make it|switch|add /i.test(text)) return undefined
+  const when = scheduleOf(text, zh)
+  const platforms = platformsOf(text)
+  if (!when.schedule && !platforms.length) return undefined
+  const next: MonitorOffer = { ...offer }
+  const changed: string[] = []
+  const said: string[] = []
+  if (when.schedule) {
+    delete next.hour
+    delete next.minute
+    delete next.weekdays
+    delete next.every
+    Object.assign(next, when)
+    const time = `${pad2(next.hour ?? 9)}:${pad2(next.minute ?? 0)}`
+    const days = (zh ? ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'])
+    const label =
+      next.schedule === 'weekly' ? (zh ? `每${(next.weekdays ?? [1]).map((d) => days[d]).join('、')} ${time}` : `every ${(next.weekdays ?? [1]).map((d) => days[d]).join(', ')} at ${time}`)
+        : next.schedule === 'hourly' ? (zh ? `每 ${next.every ?? 6} 小时` : `every ${next.every ?? 6} hours`)
+          : zh ? `每天 ${time}` : `every day at ${time}`
+    if (JSON.stringify([offer.schedule ?? 'daily', offer.hour ?? 9, offer.minute ?? 0, offer.weekdays, offer.every]) !== JSON.stringify([next.schedule, next.hour ?? 9, next.minute ?? 0, next.weekdays, next.every])) changed.push('schedule')
+    said.push(label)
+  }
+  if (platforms.length) {
+    next.platforms = [...new Set([...(offer.platforms ?? []), ...platforms])]
+    if (next.platforms.length !== (offer.platforms ?? []).length) changed.push('platforms')
+    said.push((zh ? '在哪看：' : 'on ') + next.platforms.map((p) => PLATFORM_NAMES[p] ?? p).join(zh ? '、' : ', '))
+  }
+  const list = said.join(zh ? '；' : '; ')
+  if (!changed.length) return { offer, changed, reply: zh ? `卡片已经是${list}，没有变化。` : `The card is already ${list}; nothing changed.` }
+  return { offer: next, changed, reply: zh ? `已把卡片改成${list}。` : `Changed the card to ${list}.` }
+}
+
 /**
  * Monitor mode: a card prefilled from the description (every day at 09:00 unless it names a time, the
  * connected channels), and the mode is over (run.completed `mode_done`, 2026-12-14 rule 11). Each
  * description brings a new card; an earlier card is never changed by what is said. Nothing to watch
  * named: it asks once what, and the mode goes on. Nothing is charged.
  */
-async function demoMonitorMode(run: DemoRun, content: string, locale: Locale) {
+async function demoMonitorMode(run: DemoRun, conversationId: string, content: string, locale: Locale) {
   const zh = locale === 'zh'
   const text = content.trim()
   const watching = recentSubject(text) ?? demoNamed(text) ?? (Array.from(text).length >= 4 ? demoWatchSubject(text) : undefined)
@@ -386,6 +442,7 @@ async function demoMonitorMode(run: DemoRun, content: string, locale: Locale) {
     channels: ['email'],
   }
   const messageId = `demo-monitor-offer-${++sequence}`
+  rememberDemoCard(conversationId, messageId, offer)
   await run.wait(300)
   run.emit('monitor.offer', { ...offer, message_id: messageId })
   run.emit('run.completed', { credits_charged: 0, message_id: messageId, mode_done: true })

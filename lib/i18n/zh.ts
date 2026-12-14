@@ -408,6 +408,7 @@ export const zh: Dictionary = {
     stopBusy: '停止正在生成的回答',
     creditsRanOut: '轮到它的时候点数已经不够了（被其他任务用掉了），这次没有开始，没有扣点。',
     spent: (n: number) => `本次用了 ${n} 点`,
+    notCharged: '没有扣点',
     after: {
       keyword: '想持续跟进的话，可以把它加入监控：有新的讨论和新出现的产品时告诉你。',
       idea: '动手之前，可以先监控这个方向：新出现的产品，以及在找这类工具的人。',
