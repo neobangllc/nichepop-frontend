@@ -633,6 +633,8 @@ function ChatWorkspace() {
           </p>
         )}
       </form>
+      {/* Phones: room for the bottom nav, so at the very bottom the box (sticky 3.5rem up) covers no message. */}
+      <div aria-hidden className="h-14 shrink-0 lg:hidden" />
 
       <PricingModal open={showPricing} onOpenChange={setShowPricing} feature={ta.balanceLabel} />
       <LoginDialog open={guestLogin && guestMode} reason={guestErrorCode === "GUEST_UNAVAILABLE" ? "ask" : "guest"} returnTo="/ask" onClose={() => setGuestLogin(false)} />

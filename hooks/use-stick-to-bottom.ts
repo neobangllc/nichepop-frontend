@@ -19,9 +19,21 @@ export function followTarget(scrollTop: number, viewport: number, scrollHeight: 
 }
 
 /**
+ * Whether to keep following after a scroll from `lastTop` to `scrollTop`. Only the reader scrolling up
+ * stops it: the page's own scroll down, content growing under it, or the browser pulling the page up
+ * because it got shorter (it is then still at the very bottom) do not. Coming back to the bottom, or
+ * near it, follows again.
+ */
+export function stillPinned(pinned: boolean, lastTop: number, scrollTop: number, viewport: number, scrollHeight: number): boolean {
+  if (scrollTop < lastTop - 1 && !isNearBottom(scrollTop, viewport, scrollHeight, 1)) return false
+  if (scrollTop > lastTop + 1 && isNearBottom(scrollTop, viewport, scrollHeight)) return true
+  return pinned
+}
+
+/**
  * Keeps the window at the bottom while what is in `ref` grows (a reply being written, its steps, a
- * card loading), as long as the reader is at the bottom or near it. A reader who scrolled up is left
- * where they are; scrolling back down to the bottom follows again. `pin()` follows from now on (the
+ * card loading), as long as the reader stays there. A reader who scrolled up is left where they are;
+ * scrolling back down to the bottom (or near it) follows again. `pin()` follows from now on (the
  * reader sent something, or opened a chat).
  */
 export function useStickToBottom(ref: RefObject<HTMLElement | null>) {
@@ -35,9 +47,11 @@ export function useStickToBottom(ref: RefObject<HTMLElement | null>) {
   }, [])
 
   useEffect(() => {
+    const root = document.scrollingElement ?? document.documentElement
+    let lastTop = root.scrollTop
     const onScroll = () => {
-      const root = document.scrollingElement ?? document.documentElement
-      pinned.current = isNearBottom(root.scrollTop, window.innerHeight, root.scrollHeight)
+      pinned.current = stillPinned(pinned.current, lastTop, root.scrollTop, window.innerHeight, root.scrollHeight)
+      lastTop = root.scrollTop
     }
     window.addEventListener("scroll", onScroll, { passive: true })
     return () => window.removeEventListener("scroll", onScroll)
