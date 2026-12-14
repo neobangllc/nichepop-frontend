@@ -144,7 +144,7 @@ function ChatWorkspace() {
   const showingCached = Boolean(!liveActive && active)
   // The box's mode: a new chat starts on Ask AI; an open chat on the mode its latest message left it in,
   // once its messages are here (so a reload keeps it; lib/data/ask-modes.ts modeOnOpen). After that the
-  // reader turns it on and off, and it goes off by itself when the report starts or the monitor is built.
+  // reader turns it on and off, and it goes off by itself when the report starts or the monitor card comes.
   // A button the reader clicked in this chat before its messages came wins over them (they may take
   // seconds): `pickedIn` is the chat it was clicked in, forgotten when another chat is opened.
   const [modeFor, setModeFor] = useState<string | null>(null)
