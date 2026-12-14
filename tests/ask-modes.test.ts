@@ -203,6 +203,50 @@ test("demo, monitor mode: each description brings its own prefilled card and end
   assert.ok(!(nothing.events.at(-1)?.data as { mode_done?: boolean }).mode_done);
 });
 
+test("demo, report mode, rule 12: a website worked out from a product's name is asked about first, with 「是，生成」「换一个」, free, the mode on; 「是，生成」 starts what was asked, 「换一个」 asks who, anything else is a new description", async () => {
+  const asked = await demo("modes-12", "看看 PagePulse", "report");
+  assert.ok(!asked.types.includes("report.started"));
+  assert.equal(asked.completed?.content, "是要分析 PagePulse（pagepulse.dev）吗？");
+  assert.deepEqual(asked.completed?.quick_replies, ["是，生成", "换一个"]);
+  assert.equal(asked.charged, 0);
+  assert.ok(!(asked.events.at(-1)?.data as { mode_done?: boolean }).mode_done);
+  const yes = await demo("modes-12", "是，生成", "report");
+  const started = yes.events.find((e) => e.type === "report.started")?.data as { subject: string };
+  assert.equal(started?.subject, "pagepulse.dev");
+  assert.equal((yes.events.at(-1)?.data as { mode_done?: boolean }).mode_done, true);
+
+  await demo("modes-12b", "看看 PagePulse", "report");
+  const other = await demo("modes-12b", "换一个", "report");
+  assert.ok(!other.types.includes("report.started"));
+  assert.match(other.completed?.content ?? "", /想看哪个产品/);
+
+  await demo("modes-12c", "看看 PagePulse", "report");
+  const fresh = await demo("modes-12c", "notion.com", "report");
+  assert.equal((fresh.events.find((e) => e.type === "report.started")?.data as { subject: string }).subject, "notion.com");
+  // Written out: no question.
+  const written = await demo("modes-12d", "pagepulse.dev", "report");
+  assert.ok(written.types.includes("report.started"));
+});
+
+test("rule 12 in the chat: the question to confirm is a reply with two choices; the report button stays on, and after a reload too, choices and all", () => {
+  const ev = (type: RunEvent["type"], data: unknown, id: string) => ({ id, type, data }) as RunEvent;
+  let live: ChatMessage[] = [{ id: "q", role: "user", text: "看看 Notion", mode: "report" }, { id: "a", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  live = applyRunEvent(live, "a", ev("message.completed", { content: "是要分析 Notion（notion.com）吗？", quick_replies: ["是，生成", "换一个"] }, "1"));
+  live = applyRunEvent(live, "a", ev("run.completed", { credits_charged: 0, mode_done: false }, "2"));
+  const reply = live[1];
+  assert.ok(reply.role === "ai" && reply.type === "text");
+  assert.deepEqual([reply.quickReplies, reply.modeDone], [["是，生成", "换一个"], undefined]);
+  assert.equal(modeOnOpen(live), "report");
+  const saved = messagesFromServer([
+    message({ id: "q", role: "user", content: "看看 Notion", mode: "report" }),
+    message({ id: "a", role: "assistant", content: "是要分析 Notion（notion.com）吗？", payload: { quick_replies: ["是，生成", "换一个"] } }),
+  ]);
+  const again = saved[1];
+  assert.ok(again.role === "ai" && again.type === "text");
+  assert.deepEqual(again.quickReplies, ["是，生成", "换一个"]);
+  assert.equal(modeOnOpen(saved), "report");
+});
+
 test("the mode buttons: one click on, another off; neither on is Ask AI", () => {
   assert.equal(toggleMode("ask", "report"), "report");
   assert.equal(toggleMode("report", "report"), "ask");

@@ -38,7 +38,9 @@ export interface NewReportDraft {
 /**
  * "New report" on the Reports page (2026-12-12): one box to describe what to see, the price and the
  * balance, and start it. No kind to pick: the backend works out who to analyse and how, and when it
- * cannot tell, its reason shows under the box. The report then shows in the list as being generated.
+ * cannot tell, its reason shows under the box. When who to analyse was worked out rather than written
+ * (a product's website, a kind of product named by the AI; rule 12, 2026-12-14), the backend asks first:
+ * its question shows here with 「是，生成」 and 「换一个」. The report then shows in the list as being generated.
  * Not enough points turns the button into "Get more points", as the report card in Ask AI does.
  */
 export function NewReportDialog({
@@ -77,7 +79,11 @@ export function NewReportDialog({
   // Never gate report creation on browser-cached balance; wait for live /usage (backend checks on submit either way).
   const enough = canAfford(freshBalance, price)
 
-  const submit = async () => {
+  /**
+   * Sends the description; with `confirm` (「是，生成」, rule 12) the confirmation the backend asked for.
+   * A confirmed send is its own request (its own id): the one asked about made nothing.
+   */
+  const submit = async (confirm?: unknown) => {
     const check = subjectProblem(description)
     setProblem(check)
     setFailure(null)
@@ -85,9 +91,9 @@ export function NewReportDialog({
       input.current?.focus()
       return
     }
-    const key = description.trim()
+    const key = confirm === undefined ? description.trim() : `${description.trim()}\u0000${JSON.stringify(confirm)}`
     if (request.current?.key !== key) request.current = { key, id: newRequestId() }
-    const sent = { description: description.trim(), request_id: request.current.id, locale }
+    const sent = { description: description.trim(), request_id: request.current.id, locale, ...(confirm !== undefined ? { confirm } : {}) }
     setBusy(true)
     // Kept only while it is on its way: a reload or a closed tab in between sends it again (same id) on the next visit.
     watchLeaving()
@@ -118,9 +124,18 @@ export function NewReportDialog({
     }
   }
 
+  // Rule 12 (2026-12-14): who to analyse was worked out, not written; the backend asks first. 「是，生成」
+  // sends its confirmation back; 「换一个」 goes back to the box; changing the description drops the question.
+  const asking = failure?.code === "CONFIRM_SUBJECT" ? failure : null
+  const backToBox = () => {
+    setFailure(null)
+    input.current?.focus()
+    input.current?.select()
+  }
+
   const fieldError = problem === "empty" ? t.errors.empty : problem === "long" ? t.errors.long : failure?.code === "INVALID" ? (failure.message ?? t.errors.INVALID) : null
   const serverError =
-    failure && failure.code !== "INVALID"
+    failure && failure.code !== "INVALID" && failure.code !== "CONFIRM_SUBJECT"
       ? failure.code === "INSUFFICIENT_CREDITS"
         ? t.errors.INSUFFICIENT_CREDITS(failure.need ?? price ?? 0, failure.balance ?? balance ?? 0, heldPoints(failure.balance, balance))
         : t.errors[failure.code]
@@ -157,7 +172,7 @@ export function NewReportDialog({
               onChange={(e) => {
                 setDescription(e.target.value)
                 setProblem(null)
-                if (failure?.code === "INVALID") setFailure(null)
+                if (failure?.code === "INVALID" || failure?.code === "CONFIRM_SUBJECT") setFailure(null)
               }}
               onKeyDown={(e) => {
                 // Enter starts it, as a one-line box would; Shift+Enter breaks the line.
@@ -185,6 +200,21 @@ export function NewReportDialog({
             )}
           </div>
 
+          {asking && (
+            <div role="alert" className="space-y-3 rounded-lg border border-primary/30 bg-primary-soft/50 px-3 py-3 text-sm text-foreground">
+              <p>{asking.message ?? t.confirmFallback}</p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={busy} onClick={() => void submit(asking.confirm ?? true)} className={cn(buttonStyles.primary, "h-8")}>
+                  {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  {t.confirmYes}
+                </button>
+                <button type="button" disabled={busy} onClick={backToBox} className={cn(buttonStyles.secondary, "h-8")}>
+                  {t.confirmOther}
+                </button>
+              </div>
+            </div>
+          )}
+
           {serverError && (
             <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-subtle px-3 py-2.5 text-sm text-body">
               <span className="min-w-0 flex-1">{serverError}</span>
@@ -198,7 +228,7 @@ export function NewReportDialog({
             <button type="button" onClick={close} className={cn(buttonStyles.secondary, "h-9")}>
               {t.cancel}
             </button>
-            {short ? (
+            {asking ? null : short ? (
               <button type="button" onClick={onGetPoints} className={cn(buttonStyles.primary, "h-9")}>
                 {t.getPoints}
               </button>

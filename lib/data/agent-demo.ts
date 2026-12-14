@@ -261,6 +261,29 @@ export function demoSendMessage(conversationId: string, content: string, options
 
 /* ---------- The report and monitor modes (2026-12-12, second version) ---------- */
 
+/** Per conversation: what the report mode asked to confirm last turn (rule 12), until the next sentence. */
+const awaitingConfirm = new Map<string, Subject>()
+
+/** The two choices under a question asking to confirm who to analyse (rule 12, 2026-12-14). */
+export const confirmChoices = (locale: Locale): [string, string] => (locale === 'zh' ? ['是，生成', '换一个'] : ['Yes, generate', 'Someone else'])
+
+/**
+ * Demo builds, rule 12 (2026-12-14): what the reader wrote is used as it is; what was worked out is asked
+ * about first. The demo works out one thing: a known product's website from its name («是要分析
+ * PagePulse（pagepulse.dev）吗？»). A website or a kind of product written out starts at once.
+ */
+export function demoConfirmQuestion(subject: Subject, locale: Locale): string | undefined {
+  if (subject.kind !== 'product' || subject.name === subject.subject) return undefined
+  return locale === 'zh' ? `是要分析 ${subject.name}（${subject.subject}）吗？` : `Did you mean ${subject.name} (${subject.subject})?`
+}
+
+/** Demo builds: the confirmation sent back with 「是，生成」 from the new report dialog. */
+export function readDemoConfirm(value: unknown): Subject | undefined {
+  const v = value as { kind?: unknown; subject?: unknown } | null | undefined
+  if (!v || (v.kind !== 'product' && v.kind !== 'market') || typeof v.subject !== 'string' || !v.subject) return undefined
+  return { kind: v.kind, name: v.subject, subject: v.subject }
+}
+
 /** Reports the report mode started, by the run id the card follows (read by demoResumeReport). */
 const startedReports = new Map<string, { conversationId: string; kind: ReportKind; subject: string }>()
 
@@ -272,12 +295,27 @@ const startedReports = new Map<string, { conversationId: string; kind: ReportKin
  */
 async function demoReportMode(run: DemoRun, conversationId: string, content: string, locale: Locale) {
   const zh = locale === 'zh'
-  const subject = demoSubject(content.trim())
-  if (!subject) {
+  const text = content.trim()
+  // Rule 12 (2026-12-14): the answer to the question asked last turn. 「是，生成」 starts what it named,
+  // without reading anything again; 「换一个」 asks who; anything else is a new description.
+  const asked = awaitingConfirm.get(conversationId)
+  awaitingConfirm.delete(conversationId)
+  const [yes, other] = confirmChoices(locale)
+  const askWho = async () => {
     const question = zh ? '想看哪个产品，或者哪一类产品？比如 notion.com 或 AI 笔记工具。' : 'Which product, or which kind of product, should I look at? For example notion.com or AI note-taking apps.'
     await stream(run, question)
     run.emit('message.completed', { content: question })
     run.emit('run.completed', { credits_charged: 0 })
+  }
+  if (asked && text === other) return askWho()
+  const subject = asked && text === yes ? asked : demoSubject(text)
+  if (!subject) return askWho()
+  const question = subject === asked ? undefined : demoConfirmQuestion(subject, locale)
+  if (question) {
+    awaitingConfirm.set(conversationId, subject)
+    await stream(run, question)
+    run.emit('message.completed', { content: question, quick_replies: [yes, other] })
+    run.emit('run.completed', { credits_charged: 0, mode_done: false })
     return
   }
   lastSubject.set(conversationId, subject)
