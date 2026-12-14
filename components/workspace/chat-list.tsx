@@ -13,6 +13,7 @@ import { listAllReports } from "@/lib/api/report-list"
 import { readLiveReports } from "@/lib/data/ask-about-report"
 import { DEMO_MODE } from "@/lib/demo"
 import { requestedByLabel } from "@/lib/requested-by"
+import { chatPath, followChatLink } from "@/lib/data/chat-url"
 import { deleteFailureKind, deleteWaitsForServer } from "@/lib/data/chat-list"
 import { cn } from "@/lib/utils"
 import { useChatStore } from "./chat-store"
@@ -95,6 +96,7 @@ function ChatRow({
   const t = useT()
   const tw = t.workspace
   const locale = useLocale()
+  const pathname = usePathname()
   const { removeConversation, renameConversation, liveReports } = useChatStore()
   const pricing = usePricing()
   const [renaming, setRenaming] = useState(false)
@@ -194,8 +196,12 @@ function ChatRow({
       ) : (
         <>
           <Link
-            href={`/ask?c=${conversation.id}`}
-            onClick={onNavigate}
+            href={chatPath(conversation.id)}
+            onClick={(e) => {
+              // On Ask AI already: that chat at once (lib/data/chat-url.ts followChatLink).
+              followChatLink(e, chatPath(conversation.id), pathname)
+              onNavigate?.()
+            }}
             className={cn(shape, "pr-9 transition-colors", active ? "bg-raised font-medium text-foreground ring-1 ring-rule" : "text-body hover:bg-paper-3 hover:text-foreground")}
           >
             <ChatIcon conversation={conversation} />

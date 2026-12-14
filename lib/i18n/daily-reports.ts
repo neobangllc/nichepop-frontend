@@ -168,7 +168,14 @@ export const dailyReportsEn = {
       MODEL_UNAVAILABLE: 'Something went wrong. Please try again later.',
       TIMEOUT: 'Something went wrong. Please try again later.',
       generic: 'Something went wrong. Please try again later.',
+      CONFIRM_SUBJECT: 'Who should the report be about? Check it and generate it again.',
     },
+    /** Rule 12 (2026-12-14): the backend asks to confirm who to analyse; the question is its own (`message`). */
+    confirmFallback: 'Is this who the report should be about?',
+    confirmYes: 'Yes, write it',
+    confirmOther: 'Something else',
+    /** After 「换一个」 when the backend gave no `ask_who`. */
+    askWho: 'Which product, or which kind of product, should the report be about? For example notion.com or AI note-taking apps.',
     retry: 'Try again',
     openBusy: 'Open it in Ask AI',
     resendUnsure: (subject: string) => `The report you started before leaving the page (${subject}) is not confirmed yet. Look for it in the list in a moment before making it again: it may already be on its way.`,
@@ -177,6 +184,7 @@ export const dailyReportsEn = {
       INSUFFICIENT_CREDITS: 'there were not enough points.',
       BUSY: 'its conversation was still writing an answer. Make it again once that is done.',
       INVALID: 'what it was about could not be used.',
+      CONFIRM_SUBJECT: 'who to analyse needed confirming first. Make it again from New report.',
       QUOTA_EXCEEDED: 'this month’s AI quota is used up.',
       MODEL_UNAVAILABLE: 'Something went wrong. Please try again later.',
       generic: 'Something went wrong. Please try again later.',
@@ -415,7 +423,14 @@ export const dailyReportsZh: DailyReportsDictionary = {
       MODEL_UNAVAILABLE: '出错了，请稍后再试。',
       TIMEOUT: '出错了，请稍后再试。',
       generic: '出错了，请稍后再试。',
+      CONFIRM_SUBJECT: '要分析谁需要先确认，请检查后再生成。',
     },
+    /** 第 12 条（2026-12-14）：后端要先确认分析谁；问句用后端给的 `message`。 */
+    confirmFallback: '是要分析这个吗？',
+    confirmYes: '是，生成',
+    confirmOther: '换一个',
+    /** 「换一个」之后，后端没给 `ask_who` 时用。 */
+    askWho: '想看哪个产品，或者哪一类产品？比如 notion.com 或 AI 笔记工具。',
     retry: '再试一次',
     openBusy: '在问 AI 里打开',
     resendUnsure: (subject: string) => `离开页面前发出的报告（${subject}）还没确认。请稍后看列表：它可能已经在生成，出现了就不用再建。`,
@@ -423,6 +438,7 @@ export const dailyReportsZh: DailyReportsDictionary = {
     resendReasons: {
       BUSY: '当时它所在的对话里还有回答在生成，回答完成后可以再新建。',
       INVALID: '填的对象没法用。',
+      CONFIRM_SUBJECT: '要分析谁需要先确认，请重新新建。',
       QUOTA_EXCEEDED: '本月的 AI 额度已经用完。',
       MODEL_UNAVAILABLE: '出错了，请稍后再试。',
       generic: '出错了，请稍后再试。',

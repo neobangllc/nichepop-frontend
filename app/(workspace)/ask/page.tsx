@@ -13,7 +13,7 @@ import { ReportOfferCard } from "@/components/chat/report-offer-card"
 import { Button } from "@/components/ui/button"
 import { Toggle } from "@/components/ui/toggle"
 import { BOX_MODES, isModeCard, modeOfTurn, modeOnLoad, toggleMode, type AskMode } from "@/lib/data/ask-modes"
-import { chatPath, pinChat } from "@/lib/data/chat-url"
+import { CHAT_LINK_EVENT, pinChat } from "@/lib/data/chat-url"
 import { RunCard, RunNotices, RunSteps, RunWaiting, usePricing } from "@/components/chat/run-steps"
 import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnostics"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
@@ -123,6 +123,14 @@ function ChatWorkspace() {
   useEffect(() => {
     activeRef.current = activeId
   }, [activeId])
+  // Counts the chat links the reader followed (「新对话」, a chat in the sidebar): a send that was waiting
+  // for its new conversation when one was followed leaves the page where the reader went.
+  const chatLinks = useRef(0)
+  useEffect(() => {
+    const followed = () => void (chatLinks.current += 1)
+    window.addEventListener(CHAT_LINK_EVENT, followed)
+    return () => window.removeEventListener(CHAT_LINK_EVENT, followed)
+  }, [])
   const found = conversations.find((c) => c.id === activeId) ?? null
   // The conversation the link names that could not be read: `gone` when the backend says there is no
   // such conversation (404); otherwise the network or the service failed, and it is still there.
@@ -153,6 +161,8 @@ function ChatWorkspace() {
   if (seenChat !== activeId) {
     setSeenChat(activeId)
     setPickedIn(null)
+    // Gone to a new chat (「新对话」): it starts on Ask AI, whatever the chat left was in.
+    if (!activeId) setMode("ask")
   }
   if (!activeId && modeFor !== null) {
     setModeFor(null)
@@ -332,6 +342,7 @@ function ChatWorkspace() {
       // held behind the sign-in dialog runs from the gate's effect, before the restore effect reads it.
       keepLapsedDraft(tabStorage(), "", "")
       let id = conversationId
+      const linksBefore = chatLinks.current
       try {
         id ??= (await createConversation(titleFromQuestion(value))).id
       } catch (error) {
@@ -347,10 +358,8 @@ function ChatWorkspace() {
       updateConversation(id, (messages) => [...messages, question, { id: replyId, role: "ai", type: "text", text: "", sources: [], ...newRun() }])
       starting.current = false
       // The chat goes into the address bar now, before its message is sent: a reload at once stays on it.
-      if (id !== activeId) {
-        pinChat(id)
-        router.replace(chatPath(id), { scroll: false })
-      }
+      // Not when the reader went elsewhere while the conversation was being made: the page stays there.
+      if (id !== activeId && chatLinks.current === linksBefore) pinChat(id)
       const conversation = id
       // Refused for want of points as the first message: the backend deleted the conversation (#169).
       // It has left the sidebar; the page goes back to a new chat, the question back in the box and
@@ -922,9 +931,9 @@ function MessageView(props: MessageViewProps) {
   if (message.type === "offer") return <OfferCard {...props} message={message} />
   if (message.type === "monitor_offer") {
     const under = followsReply(messages, message)
-    // On the web a card is changed by hand only (2026-12-14, rule 11); one changed by a reply in its
-    // Feishu thread comes with new values when the chat is read again, and starts afresh with them.
-    const card = <MonitorOfferCard key={`${message.id}:${message.offerMessageId ?? ""}:${JSON.stringify(message.offer)}`} offer={message.offer} offerMessageId={message.offerMessageId} monitor={offerMonitorView(message.monitor, props.monitorList)} readOnly={props.readOnly} onCreated={props.onMonitorMade} onUpgrade={props.onUpgrade} />
+    // The card keeps what the reader changed on it when new values come: a sentence in Ask AI changes
+    // only its parts (rule 13); the chat read again starts it afresh (lib/data/monitor-offer.ts).
+    const card = <MonitorOfferCard key={`${message.id}:${message.offerMessageId ?? ""}`} offer={message.offer} offerMessageId={message.offerMessageId} edit={message.edit} monitor={offerMonitorView(message.monitor, props.monitorList)} readOnly={props.readOnly} onCreated={props.onMonitorMade} onUpgrade={props.onUpgrade} />
     // Under a reply: lined up with its text, as the rest of that reply (as a report offer is).
     return under ? <div className="-mt-2 space-y-3 pl-10">{card}</div> : <AiBubble>{card}</AiBubble>
   }
@@ -1100,6 +1109,8 @@ function ReplyView({
       )}
       {(message.status === "failed" || message.status === "canceled") && <RunProblem message={message} onRetry={onRetry} onStop={onStop} onUpgrade={onUpgrade} />}
       {message.status === "done" && message.points > 0 && <p className="text-xs tabular-nums text-muted-foreground">{ta.spent(message.points)}</p>}
+      {/* Only changed a monitor draft (rule 13): nothing was charged, and it says so. */}
+      {message.status === "done" && message.points === 0 && message.cardEdit && <p className="text-xs text-muted-foreground">{ta.notCharged}</p>}
     </AiBubble>
   )
 }

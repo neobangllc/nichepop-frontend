@@ -7,7 +7,7 @@
 
 import { ApiError } from '../api'
 import { demoReport } from '../data/daily-reports'
-import { demoSubject } from '../data/agent-demo'
+import { demoConfirmQuestion, demoSubject, readDemoConfirm } from '../data/agent-demo'
 import type { NewReportRequest } from '../data/new-report'
 import { OFFERED_KINDS, findReport, getReports, reportFor } from '../data/reports'
 import { demoOr } from '../demo'
@@ -281,10 +281,25 @@ export function createReport(request: NewReportRequest): Promise<OneOffReport> {
     () => {
       const list = demoMade()
       const known = list.find((m) => m.request_id === request.request_id)
-      const about = known ? undefined : demoSubject(request.description.trim())
+      const confirmed = readDemoConfirm(request)
+      const about = known ? undefined : confirmed ?? demoSubject(request.description.trim())
       if (!known && !about) {
         const message = request.locale === 'zh' ? '看不出要分析谁。写清楚产品名、网址或一类产品，比如 notion.com 或 AI 笔记工具。' : 'Who should the report be about? Name a product, a website or a kind of product, e.g. notion.com or AI note-taking apps.'
         throw new ApiError(message, 400, 400, { code: 'SUBJECT_UNCLEAR', message })
+      }
+      // Rule 12 (2026-12-14): a website the demo worked out from a product's name is asked about first.
+      const question = !known && !confirmed && about ? demoConfirmQuestion(about, request.locale === 'zh' ? 'zh' : 'en') : undefined
+      if (question && about) {
+        const zh = request.locale === 'zh'
+        throw new ApiError(question, 409, 409, {
+          code: 'CONFIRM_SUBJECT',
+          message: question,
+          kind: about.kind,
+          subject: about.subject,
+          description: request.description.trim(),
+          options: zh ? ['是，生成', '换一个'] : ['Yes, write it', 'Something else'],
+          ask_who: zh ? '想看哪个产品，或者哪一类产品？比如 notion.com 或 AI 笔记工具。' : 'Which product, or which kind of product, should I look at? For example notion.com or AI note-taking apps.',
+        })
       }
       const made: DemoMade = known ?? {
         id: `rpt-demo-${request.request_id.slice(0, 8)}`,
@@ -304,6 +319,9 @@ export function createReport(request: NewReportRequest): Promise<OneOffReport> {
         description: request.description.trim(),
         request_id: request.request_id,
         ...withLocale(request.locale),
+        // 「是，生成」 after a 409 CONFIRM_SUBJECT (rule 12): the kind and subject the backend named, as it gave them.
+        ...(request.kind ? { kind: request.kind } : {}),
+        ...(request.subject ? { subject: request.subject } : {}),
       }),
   )
 }

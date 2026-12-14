@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { ArrowRight, CalendarClock, Clock, SlidersHorizontal } from "lucide-react"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
@@ -16,7 +16,7 @@ import type { MonitorOffer } from "@/lib/api/agent"
 import { REPORT_PLATFORMS, type ReportPlatform } from "@/lib/api/daily-reports"
 import { createMonitor, EVERY_HOURS, limitCode, MONITOR_CHANNELS, MONITOR_LIMITS, type MonitorChannel, type MonitorFrequency, type MonitorSettings } from "@/lib/api/report-monitors"
 import { monitorPrefillHref, offerMonitorOf, offerSettings, settingsPrefill, type OfferMonitor } from "@/lib/data/ask-intents"
-import { monitorCardProblem, type MonitorCardProblem } from "@/lib/data/monitor-offer"
+import { applyCardEdit, monitorCardProblem, type CardPart, type MonitorCardProblem } from "@/lib/data/monitor-offer"
 import { canChoose, withoutMissing } from "@/lib/monitor-channels"
 import { cn } from "@/lib/utils"
 import { browserZone } from "@/lib/utils/timezones"
@@ -44,11 +44,14 @@ export function MonitorOfferCard({
   offerMessageId,
   monitor,
   readOnly,
+  edit,
   onCreated,
   onUpgrade,
 }: {
   offer: MonitorOffer
   offerMessageId?: string
+  /** Changed by a sentence in Ask AI (rule 13): which parts, and a count so each change is applied once. */
+  edit?: { n: number; changed: CardPart[] }
   monitor: OfferMonitor | null
   readOnly?: boolean
   /** A monitor was made from the card: it shows it from now on. */
@@ -88,7 +91,7 @@ export function MonitorOfferCard({
     )
   }
 
-  return <MonitorDraft offer={offer} offerMessageId={offerMessageId} deleted={Boolean(monitor?.deleted)} readOnly={readOnly} onCreated={onCreated} onUpgrade={onUpgrade} />
+  return <MonitorDraft offer={offer} offerMessageId={offerMessageId} edit={edit} deleted={Boolean(monitor?.deleted)} readOnly={readOnly} onCreated={onCreated} onUpgrade={onUpgrade} />
 }
 
 /** The card's state, said in one word (2026-12-14): 「草稿」 while no monitor is made from it, 「已建」 once one is. */
@@ -96,13 +99,52 @@ function StateTag({ built, children }: { built?: boolean; children: ReactNode })
   return <span className={cn("shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium", built ? "bg-primary-soft text-primary" : "bg-muted text-muted-foreground")}>{children}</span>
 }
 
-function MonitorDraft({ offer, offerMessageId, deleted, readOnly, onCreated, onUpgrade }: { offer: MonitorOffer; offerMessageId?: string; deleted: boolean; readOnly?: boolean; onCreated: (monitor: OfferMonitor) => void; onUpgrade: () => void }) {
+function MonitorDraft({
+  offer,
+  offerMessageId,
+  edit,
+  deleted,
+  readOnly,
+  onCreated,
+  onUpgrade,
+}: {
+  offer: MonitorOffer
+  offerMessageId?: string
+  edit?: { n: number; changed: CardPart[] }
+  deleted: boolean
+  readOnly?: boolean
+  onCreated: (monitor: OfferMonitor) => void
+  onUpgrade: () => void
+}) {
   const dict = useT()
   const locale = useLocale()
   const t = dict.ask.monitorOffer
   const tm = dict.reportMonitors
   const tf = tm.form
   const [s, setS] = useState<MonitorSettings>(() => offerSettings(offer, locale, browserZone()))
+  // New values from the backend. Changed by a sentence in Ask AI (rule 13): only the parts it changed
+  // take them, what the reader changed by hand stays, and those parts light up for a moment. Otherwise
+  // (the chat read again, e.g. changed from Feishu): the card starts afresh on what the backend has.
+  const [seen, setSeen] = useState({ n: edit?.n ?? 0, offer: JSON.stringify(offer) })
+  const [lit, setLit] = useState<{ parts: CardPart[]; n: number } | null>(null)
+  const offerKey = JSON.stringify(offer)
+  if (edit && edit.n !== seen.n) {
+    setSeen({ n: edit.n, offer: offerKey })
+    setS((previous) => applyCardEdit(previous, offerSettings(offer, locale, browserZone()), edit.changed))
+    setLit({ parts: edit.changed, n: edit.n })
+  } else if (offerKey !== seen.offer) {
+    setSeen({ n: edit?.n ?? 0, offer: offerKey })
+    setS(offerSettings(offer, locale, browserZone()))
+  } else if (!edit && seen.n !== 0) {
+    // Read again with the chat (no change counted any more): the next change, counted from 1, is still one.
+    setSeen({ n: 0, offer: offerKey })
+  }
+  useEffect(() => {
+    if (!lit) return
+    const timer = setTimeout(() => setLit(null), 2000)
+    return () => clearTimeout(timer)
+  }, [lit])
+  const glows = (part: CardPart) => Boolean(lit?.parts.includes(part))
   const [problem, setProblem] = useState<MonitorCardProblem | null>(null)
   const [saving, setSaving] = useState(false)
   const list = useReportMonitors()
@@ -162,13 +204,13 @@ function MonitorDraft({ offer, offerMessageId, deleted, readOnly, onCreated, onU
           <StateTag>{t.draft}</StateTag>
         </p>
         <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-3 text-sm">
-          <Row label={t.targets} invalid={problem?.code === "plan"}>
+          <Row label={t.targets} invalid={problem?.code === "plan"} lit={glows("targets")}>
             <TagInput disabled={readOnly} values={s.targets.map((target) => target.name)} max={MONITOR_LIMITS.targets} placeholder={t.targetsPlaceholder} normalize={(v) => v.trim().slice(0, MONITOR_LIMITS.target)} onChange={(names) => update({ targets: names.map((name) => s.targets.find((target) => target.name === name) ?? { name }) })} />
           </Row>
-          <Row label={t.keywords}>
+          <Row label={t.keywords} lit={glows("keywords")}>
             <TagInput disabled={readOnly} values={s.keywords} max={MONITOR_LIMITS.keywords} placeholder={t.keywordsPlaceholder} normalize={(v) => v.trim().slice(0, MONITOR_LIMITS.keyword)} onChange={(keywords) => update({ keywords })} />
           </Row>
-          <Row label={t.platforms} invalid={problem?.code === "platforms"}>
+          <Row label={t.platforms} invalid={problem?.code === "platforms"} lit={glows("platforms")}>
             <ToggleGroup type="multiple" variant="outline" size="sm" value={s.platforms} disabled={readOnly} onValueChange={(platforms) => update({ platforms: REPORT_PLATFORMS.filter((p) => platforms.includes(p)) as ReportPlatform[] })} className="flex-wrap gap-1.5" aria-label={t.platforms}>
               {REPORT_PLATFORMS.map((platform) => (
                 <ToggleGroupItem key={platform} value={platform} className={CHIP}>
@@ -177,10 +219,10 @@ function MonitorDraft({ offer, offerMessageId, deleted, readOnly, onCreated, onU
               ))}
             </ToggleGroup>
           </Row>
-          <Row label={t.frequency} invalid={problem?.code === "weekdays"}>
+          <Row label={t.frequency} invalid={problem?.code === "weekdays"} lit={glows("schedule")}>
             <Schedule s={s} minInterval={minInterval} disabled={readOnly} onChange={update} />
           </Row>
-          <Row label={t.channels}>
+          <Row label={t.channels} lit={glows("channels")}>
             <ToggleGroup type="multiple" variant="outline" size="sm" value={s.channels} disabled={readOnly} onValueChange={(channels) => update({ channels: MONITOR_CHANNELS.filter((c) => channels.includes(c)) })} className="flex-wrap gap-1.5" aria-label={t.channels}>
               {MONITOR_CHANNELS.map((channel) => (
                 <ToggleGroupItem key={channel} value={channel} disabled={!s.channels.includes(channel) && !canChoose(channelStates[channel])} className={CHIP}>
@@ -227,11 +269,14 @@ function MonitorDraft({ offer, offerMessageId, deleted, readOnly, onCreated, onU
   )
 }
 
-function Row({ label, invalid, children }: { label: string; invalid?: boolean; children: ReactNode }) {
+/** A line of the card; `lit`: just changed by a sentence in Ask AI (rule 13), shown for a moment. */
+function Row({ label, invalid, lit, children }: { label: string; invalid?: boolean; lit?: boolean; children: ReactNode }) {
   return (
     <>
-      <span className={cn("pt-1.5 text-muted-foreground", invalid && "text-destructive")}>{label}</span>
-      <div className="min-w-0">{children}</div>
+      <span className={cn("pt-1.5 text-muted-foreground transition-colors duration-500", invalid && "text-destructive", lit && "font-medium text-primary")}>{label}</span>
+      <div className={cn("-mx-1.5 min-w-0 rounded-md px-1.5 transition-colors duration-500", lit && "bg-primary-soft")} data-lit={lit ? "" : undefined}>
+        {children}
+      </div>
     </>
   )
 }

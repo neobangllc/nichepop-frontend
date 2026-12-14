@@ -203,6 +203,158 @@ test("demo, monitor mode: each description brings its own prefilled card and end
   assert.ok(!(nothing.events.at(-1)?.data as { mode_done?: boolean }).mode_done);
 });
 
+test("demo, report mode, rule 12: a website worked out from a product's name is asked about first, with 「是，生成」「换一个」, free, the mode on; 「是，生成」 starts what was asked, 「换一个」 asks who, anything else is a new description", async () => {
+  const asked = await demo("modes-12", "看看 PagePulse", "report");
+  assert.ok(!asked.types.includes("report.started"));
+  assert.equal(asked.completed?.content, "是要分析 PagePulse（pagepulse.dev）吗？");
+  assert.deepEqual(asked.completed?.quick_replies, ["是，生成", "换一个"]);
+  assert.equal(asked.charged, 0);
+  assert.ok(!(asked.events.at(-1)?.data as { mode_done?: boolean }).mode_done);
+  const yes = await demo("modes-12", "是，生成", "report");
+  const started = yes.events.find((e) => e.type === "report.started")?.data as { subject: string };
+  assert.equal(started?.subject, "pagepulse.dev");
+  assert.equal((yes.events.at(-1)?.data as { mode_done?: boolean }).mode_done, true);
+
+  await demo("modes-12b", "看看 PagePulse", "report");
+  const other = await demo("modes-12b", "换一个", "report");
+  assert.ok(!other.types.includes("report.started"));
+  assert.match(other.completed?.content ?? "", /想看哪个产品/);
+
+  await demo("modes-12c", "看看 PagePulse", "report");
+  const fresh = await demo("modes-12c", "notion.com", "report");
+  assert.equal((fresh.events.find((e) => e.type === "report.started")?.data as { subject: string }).subject, "notion.com");
+  // Written out: no question.
+  const written = await demo("modes-12d", "pagepulse.dev", "report");
+  assert.ok(written.types.includes("report.started"));
+});
+
+test("rule 12 in the chat: the question to confirm is a reply with two choices; the report button stays on, and after a reload too, choices and all", () => {
+  const ev = (type: RunEvent["type"], data: unknown, id: string) => ({ id, type, data }) as RunEvent;
+  let live: ChatMessage[] = [{ id: "q", role: "user", text: "看看 Notion", mode: "report" }, { id: "a", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  live = applyRunEvent(live, "a", ev("message.completed", { content: "是要分析 Notion（notion.com）吗？", quick_replies: ["是，生成", "换一个"] }, "1"));
+  live = applyRunEvent(live, "a", ev("run.completed", { credits_charged: 0, mode_done: false }, "2"));
+  const reply = live[1];
+  assert.ok(reply.role === "ai" && reply.type === "text");
+  assert.deepEqual([reply.quickReplies, reply.modeDone], [["是，生成", "换一个"], undefined]);
+  assert.equal(modeOnOpen(live), "report");
+  const saved = messagesFromServer([
+    message({ id: "q", role: "user", content: "看看 Notion", mode: "report" }),
+    message({ id: "a", role: "assistant", content: "是要分析 Notion（notion.com）吗？", payload: { quick_replies: ["是，生成", "换一个"] } }),
+  ]);
+  const again = saved[1];
+  assert.ok(again.role === "ai" && again.type === "text");
+  assert.deepEqual(again.quickReplies, ["是，生成", "换一个"]);
+  assert.equal(modeOnOpen(saved), "report");
+});
+
+test("rule 13: a sentence in Ask AI changes the latest draft card in place; only the parts it changed take the new values, what the reader changed by hand stays", async () => {
+  const { applyCardEdit, readChangedParts } = await import("../lib/data/monitor-offer");
+  assert.deepEqual(readChangedParts(["hour", "weekdays", "schedule", "platforms", "nonsense", 3]), ["schedule", "platforms"]);
+  assert.deepEqual(readChangedParts(undefined), []);
+  assert.deepEqual(readChangedParts([]), []);
+  // Changed, but under names this page does not know: the whole card takes the new values.
+  assert.equal(readChangedParts(["frequency"]).length, 7);
+  const before = offerSettings({ subject: "Notion", prompt: "Notion 的讨论", platforms: ["reddit"] }, "zh", "Asia/Shanghai");
+  // By hand on the card: a keyword added, and email only.
+  const byHand = { ...before, keywords: ["定价"], channels: ["email" as const] };
+  const fresh = offerSettings({ subject: "Notion", prompt: "Notion 的讨论", platforms: ["reddit", "x"], schedule: "weekly", hour: 9, minute: 0, weekdays: [1] }, "zh", "Asia/Shanghai");
+  const after = applyCardEdit(byHand, fresh, ["schedule", "platforms"]);
+  assert.deepEqual([after.frequency, after.weekdays, after.hour, after.platforms], ["weekly", [1], 9, ["reddit", "x"]]);
+  assert.deepEqual([after.keywords, after.channels], [["定价"], ["email"]]);
+});
+
+test("rule 13 live: monitor.offer naming a draft card here with `changed` updates it where it is (no new card), counts the change once, and marks the turn's reply as a change of the card", () => {
+  const ev = (type: RunEvent["type"], data: unknown, id: string) => ({ id, type, data }) as RunEvent;
+  let messages: ChatMessage[] = [
+    { id: "mo", role: "ai", type: "monitor_offer", offer: { subject: "Notion", prompt: "p", platforms: ["reddit"] }, offerMessageId: "mo", monitor: null },
+    { id: "q", role: "user", text: "改成每周一，再加上 X" },
+    { id: "a", role: "ai", type: "text", text: "", sources: [], ...newRun() },
+  ];
+  const changedEvent = ev("monitor.offer", { subject: "Notion", prompt: "p", platforms: ["reddit", "x"], schedule: "weekly", weekdays: [1], message_id: "mo", changed: ["schedule", "weekdays", "platforms"] }, "1");
+  messages = applyRunEvent(messages, "a", changedEvent);
+  // Replayed: applied once.
+  const again = applyRunEvent(messages, "a", changedEvent);
+  assert.equal(again, messages);
+  messages = applyRunEvent(messages, "a", ev("message.completed", { content: "已把卡片改成每周一 09:00；在哪看：Reddit、X。" }, "2"));
+  messages = applyRunEvent(messages, "a", ev("run.completed", { credits_charged: 0 }, "3"));
+  assert.equal(messages.filter((m) => m.role === "ai" && m.type === "monitor_offer").length, 1);
+  const card = messages[0];
+  assert.ok(card.role === "ai" && card.type === "monitor_offer");
+  assert.deepEqual([card.offer.schedule, card.offer.platforms, card.edit], ["weekly", ["reddit", "x"], { n: 1, changed: ["schedule", "platforms"] }]);
+  const reply = messages[2];
+  assert.ok(reply.role === "ai" && reply.type === "text");
+  assert.deepEqual([reply.cardEdit, reply.points, reply.text], [true, 0, "已把卡片改成每周一 09:00；在哪看：Reddit、X。"]);
+
+  // Already so: the card stays, the reply is still one about the card.
+  let same: ChatMessage[] = [messages[0], { id: "b", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  same = applyRunEvent(same, "b", ev("monitor.offer", { subject: "Notion", prompt: "p", platforms: ["reddit", "x"], schedule: "weekly", weekdays: [1], message_id: "mo", changed: [] }, "1"));
+  assert.equal(same[0], messages[0]);
+  assert.ok(same[1].role === "ai" && same[1].type === "text" && same[1].cardEdit);
+  // Without `changed` (the turn that made it, replayed), or once built: nothing changes.
+  const plain = applyRunEvent([messages[0], { id: "c", role: "ai", type: "text", text: "", sources: [], ...newRun() }], "c", ev("monitor.offer", { subject: "X", prompt: "p", message_id: "mo" }, "1"));
+  assert.equal(plain[0], messages[0]);
+  const built: ChatMessage = { ...(messages[0] as Extract<ChatMessage, { type: "monitor_offer" }>), monitor: { id: "rcfg", name: "Notion", schedule: { frequency: "daily" }, status: "active" } };
+  const kept = applyRunEvent([built, { id: "d", role: "ai", type: "text", text: "", sources: [], ...newRun() }], "d", changedEvent);
+  assert.equal(kept[0], built);
+});
+
+test("rule 13 after a reload and on run.completed: a reply naming the card it changed (card_edit_message_id) is one about the card; others are not", () => {
+  const saved = messagesFromServer([
+    message({ id: "q", role: "user", content: "改成每周一" }),
+    message({ id: "a", role: "assistant", content: "已把卡片改成每周一 09:00。", payload: { status: "completed", credits_charged: 0, card_edit_message_id: "mo" } }),
+    message({ id: "q2", role: "user", content: "Notion 的竞品？" }),
+    message({ id: "b", role: "assistant", content: "主要有 …", payload: { status: "completed", credits_charged: 1 } }),
+  ]);
+  const edited = saved.find((m) => m.id === "a");
+  const plain = saved.find((m) => m.id === "b");
+  assert.ok(edited?.role === "ai" && edited.type === "text" && plain?.role === "ai" && plain.type === "text");
+  assert.deepEqual([edited.cardEdit, edited.points], [true, 0]);
+  assert.equal(plain.cardEdit, undefined);
+
+  const ev = (type: RunEvent["type"], data: unknown, id: string) => ({ id, type, data }) as RunEvent;
+  let live: ChatMessage[] = [{ id: "c", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  live = applyRunEvent(live, "c", ev("message.completed", { content: "卡片没有变化。推送渠道没有改：飞书还没连上。" }, "1"));
+  live = applyRunEvent(live, "c", ev("run.completed", { credits_charged: 0, card_edit_message_id: "mo" }, "2"));
+  assert.ok(live[0].role === "ai" && live[0].type === "text");
+  assert.deepEqual([live[0].cardEdit, live[0].points], [true, 0]);
+});
+
+test("demo, rule 13: in Ask AI a sentence naming a time or platforms changes the latest draft card, free, with the reply written from the difference; once built, no", async () => {
+  const made = await demo("modes-13", "帮我盯着 Reddit 上关于 Notion 的讨论", "monitor");
+  const card = made.events.find((e) => e.type === "monitor.offer")?.data as { message_id: string };
+  const ask = async (content: string) => {
+    const events: RunEvent[] = [];
+    await demoSendMessage("modes-13", content, { locale: "zh", onEvent: (event) => events.push(event) }, "ask");
+    return events;
+  };
+  const changed = await ask("改成每周一，再加上 X");
+  const edit = changed.find((e) => e.type === "monitor.offer")?.data as { message_id: string; changed: string[]; schedule: string; platforms: string[] };
+  assert.equal(edit.message_id, card.message_id);
+  assert.deepEqual([edit.changed, edit.schedule, edit.platforms], [["schedule", "platforms"], "weekly", ["reddit", "x"]]);
+  assert.equal((changed.find((e) => e.type === "message.completed")?.data as { content: string }).content, "已把卡片改成每周一 09:00；在哪看：Reddit、X。");
+  assert.equal((changed.at(-1)?.data as { credits_charged: number }).credits_charged, 0);
+  const same = await ask("改成每周一，再加上 X");
+  assert.match((same.find((e) => e.type === "message.completed")?.data as { content: string }).content, /^卡片已经是每周一 09:00；在哪看：Reddit、X，没有变化。$/);
+  const { markDemoCardBuilt } = await import("../lib/data/demo-offer-cards");
+  markDemoCardBuilt(card.message_id);
+  const after = await ask("改成每周二");
+  assert.ok(!after.some((e) => e.type === "monitor.offer"));
+});
+
+test("rule 13 on the page: the card keeps its place and what was changed by hand (key without its values), and a reply that only changed a card says nothing was charged", async () => {
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const page = readFileSync(path.join(process.cwd(), "app/(workspace)/ask/page.tsx"), "utf8");
+  assert.match(page, /<MonitorOfferCard key=\{`\$\{message\.id\}:\$\{message\.offerMessageId \?\? ""\}`\}[^>]*edit=\{message\.edit\}/);
+  assert.match(page, /message\.points === 0 && message\.cardEdit && <p[^>]*>\{ta\.notCharged\}/);
+  const card = readFileSync(path.join(process.cwd(), "components/chat/monitor-offer-card.tsx"), "utf8");
+  assert.match(card, /setS\(\(previous\) => applyCardEdit\(previous, offerSettings\(offer, locale, browserZone\(\)\), edit\.changed\)\)/);
+  // A card read again with the chat (no change counted) counts afresh, so the next change still applies by parts.
+  assert.match(card, /\} else if \(!edit && seen\.n !== 0\) \{[\s\S]*?setSeen\(\{ n: 0, offer: offerKey \}\)/);
+  const { zh } = await import("../lib/i18n/zh");
+  assert.equal(zh.ask.notCharged, "没有扣点");
+});
+
 test("the mode buttons: one click on, another off; neither on is Ask AI", () => {
   assert.equal(toggleMode("ask", "report"), "report");
   assert.equal(toggleMode("report", "report"), "ask");
@@ -333,12 +485,18 @@ test("the box's mode when a chat is opened: Ask AI, or the mode its latest messa
   assert.equal(modeOnOpen(saved), "ask");
   // Also read from the message itself.
   assert.equal(modeOnOpen(messagesFromServer([message({ id: "q", role: "user", content: "x", mode: "monitor" }), message({ id: "mo3", role: "assistant", type: "monitor_offer", payload: { subject: "Linear", prompt: "p" }, mode_done: true })])), "ask");
-  // A card without it (one from Feishu's /monitor thread): the backend did not end the mode, the button stays on.
-  const feishu = messagesFromServer([
+  // A card saved before rule 11 has no mode_done: a card after the latest monitor-mode message ends it all
+  // the same, built (it was off before the upgrade) or not (joint run, 2026-12-14).
+  const old = messagesFromServer([
     message({ id: "q", role: "user", content: "盯着 Linear", mode: "monitor" }),
     message({ id: "mo4", role: "assistant", type: "monitor_offer", payload: { subject: "Linear", prompt: "p" }, monitor: null }),
   ]);
-  assert.equal(modeOnOpen(feishu), "monitor");
+  assert.equal(modeOnOpen(old), "ask");
+  const oldBuilt = messagesFromServer([
+    message({ id: "q", role: "user", content: "盯着 Linear", mode: "monitor" }),
+    message({ id: "mo5", role: "assistant", type: "monitor_offer", payload: { subject: "Linear", prompt: "p" }, monitor: { id: "rcfg_1", name: "Linear", schedule: { frequency: "daily", hour: 9 }, status: "active" } }),
+  ]);
+  assert.equal(modeOnOpen(oldBuilt), "ask");
   // Kept in the browser's copy of the chat, so opening it from there says the same.
   assert.equal(modeOnOpen(fromStored([{ id: "c", messages: saved } as unknown as Conversation])[0].messages), "ask");
 });
@@ -420,8 +578,9 @@ test("a button clicked while the chat's messages were on their way stands once t
 test("a reload right after sending stays on the chat: its address is written before the message goes out (report-rare B-1)", async () => {
   const { chatPath, pinChat } = await import("../lib/data/chat-url");
   const calls: [unknown, string, string | URL | null | undefined][] = [];
-  pinChat("conv 1", { state: { keep: true }, replaceState: (data, unused, url) => void calls.push([data, unused, url]) });
-  assert.deepEqual(calls, [[{ keep: true }, "", "/ask?c=conv%201"]]);
+  // No state of its own: the app router takes it as its address at once (joint run 2026-12-14), no router.replace after it.
+  pinChat("conv 1", { replaceState: (data, unused, url) => void calls.push([data, unused, url]) });
+  assert.deepEqual(calls, [[null, "", "/ask?c=conv%201"]]);
   assert.equal(chatPath("c-9"), "/ask?c=c-9");
   // Outside a browser it does nothing.
   pinChat("x", undefined);
@@ -434,6 +593,56 @@ test("a reload right after sending stays on the chat: its address is written bef
   assert.ok(pinned > 0);
   assert.ok(pinned < page.indexOf("streamMessage(conversation, value"));
   assert.ok(page.indexOf("createConversation(titleFromQuestion(value))") < pinned);
+  assert.ok(!page.includes("router.replace(chatPath("));
+});
+
+test("「新对话」 or another chat while on Ask AI is followed at once through the browser's history, so what is typed next goes to the chat on screen (joint run 2026-12-14)", async () => {
+  const { followChatLink } = await import("../lib/data/chat-url");
+  const pushed: (string | URL | null | undefined)[] = [];
+  const history = { pushState: (_data: unknown, _unused: string, url?: string | URL | null) => void pushed.push(url) };
+  const click = (over: Partial<{ button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; defaultPrevented: boolean }> = {}) => {
+    const event = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false, prevented: false, preventDefault() { this.prevented = true } };
+    return Object.assign(event, over);
+  };
+  const plain = click();
+  assert.equal(followChatLink(plain, "/ask", "/ask", history), true);
+  assert.equal(plain.prevented, true);
+  assert.deepEqual(pushed, ["/ask"]);
+  // A new tab, another page, or outside a browser: the link's own navigation.
+  for (const [event, pathname] of [[click({ metaKey: true }), "/ask"], [click({ ctrlKey: true }), "/ask"], [click({ button: 1 }), "/ask"], [click(), "/reports"], [click({ defaultPrevented: true }), "/ask"]] as const) {
+    assert.equal(followChatLink(event, "/ask", pathname, history), false);
+    assert.equal(event.prevented, false);
+  }
+  assert.equal(followChatLink(click(), "/ask", "/ask", undefined), false);
+  assert.equal(pushed.length, 1);
+
+  // The sidebar's 「新对话」 and its chats use it; a new chat starts on Ask AI, whatever the chat left was in.
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
+  assert.match(read("components/workspace/workspace-shell.tsx"), /followChatLink\(e, "\/ask", pathname\)/);
+  assert.match(read("components/workspace/chat-list.tsx"), /followChatLink\(e, chatPath\(conversation\.id\), pathname\)/);
+  assert.match(read("app/(workspace)/ask/page.tsx"), /setPickedIn\(null\)\s*\/\/[^\n]*\n\s*if \(!activeId\) setMode\("ask"\)/);
+  // A chat link followed is announced, even when the address stays /ask; a send still waiting for its new
+  // conversation then does not move the page to it.
+  const events: string[] = [];
+  const listener = (e: Event) => void events.push(e.type);
+  const { CHAT_LINK_EVENT } = await import("../lib/data/chat-url");
+  const g = globalThis as unknown as { window?: unknown };
+  const before = g.window;
+  const target = new EventTarget();
+  g.window = target;
+  try {
+    target.addEventListener(CHAT_LINK_EVENT, listener);
+    assert.equal(followChatLink(click(), "/ask", "/ask", history), true);
+    assert.deepEqual(events, [CHAT_LINK_EVENT]);
+  } finally {
+    if (before === undefined) delete g.window;
+    else g.window = before;
+  }
+  const page = read("app/(workspace)/ask/page.tsx");
+  assert.match(page, /const linksBefore = chatLinks\.current/);
+  assert.match(page, /if \(id !== activeId && chatLinks\.current === linksBefore\) pinChat\(id\)/);
 });
 
 test("after a reload the 「报告」 button is as it was: a turn that ended the mode with words only (saved mode_done) leaves it off (report-rare B-4)", () => {

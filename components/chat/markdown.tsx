@@ -1,8 +1,11 @@
 import { Fragment, type ReactNode } from "react"
-import { parseMarkdown } from "@/lib/markdown"
+import Link from "next/link"
+import { linkTarget, parseMarkdown } from "@/lib/markdown"
 import { cn } from "@/lib/utils"
 
 // Renders the blocks of lib/markdown.ts as React elements: no HTML from the model reaches the page.
+
+const LINK = "font-medium text-primary underline-offset-2 hover:underline"
 
 const INLINE = /(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\[[^\]]+\]\([^)\s]+\)|\*[^*\s][^*]*\*)/
 
@@ -17,13 +20,23 @@ function inline(text: string): ReactNode[] {
     }
     const link = part.match(/^\[([^\]]+)\]\(([^)\s]+)\)$/)
     if (link) {
-      return /^https?:\/\//.test(link[2]) ? (
-        <a key={i} href={link[2]} target="_blank" rel="noreferrer noopener" className="font-medium text-primary underline-offset-2 hover:underline">
-          {link[1]}
-        </a>
-      ) : (
-        <Fragment key={i}>{link[1]}</Fragment>
-      )
+      const target = linkTarget(link[2])
+      if (target === "external") {
+        return (
+          <a key={i} href={link[2]} target="_blank" rel="noreferrer noopener" className={LINK}>
+            {link[1]}
+          </a>
+        )
+      }
+      // A page of this site (/monitors): followed inside the app, in the same tab.
+      if (target === "internal") {
+        return (
+          <Link key={i} href={link[2]} className={LINK}>
+            {link[1]}
+          </Link>
+        )
+      }
+      return <Fragment key={i}>{link[1]}</Fragment>
     }
     if (part.length > 2 && part.startsWith("*") && part.endsWith("*")) return <em key={i}>{inline(part.slice(1, -1))}</em>
     return <Fragment key={i}>{part}</Fragment>
