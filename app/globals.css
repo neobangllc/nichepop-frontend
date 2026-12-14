@@ -142,6 +142,19 @@
   body {
     overflow-x: clip;
   }
+  /*
+   * Modal Radix popups (menus, dialogs, selects) lock scrolling through react-remove-scroll:
+   * it marks <body> with data-scroll-locked and gives it overflow: hidden plus a scrollbar-wide
+   * margin-right. Because <html> is overflow-x: clip, body's overflow never reaches the viewport,
+   * so the page scrollbar stays and that margin only narrowed the page: content jumped left while
+   * a popup was open, and sticky elements came unstuck. Undo both; wheel and touch scrolling
+   * behind the popup stay blocked by react-remove-scroll's event handlers.
+   */
+  html body[data-scroll-locked] {
+    overflow-x: clip !important;
+    overflow-y: visible !important;
+    margin-right: 0 !important;
+  }
   body {
     @apply bg-background text-foreground;
     font-feature-settings: "ss01" on, "cv11" on;
