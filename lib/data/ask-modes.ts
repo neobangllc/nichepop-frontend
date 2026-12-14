@@ -56,6 +56,11 @@ export function modeOnOpen(messages: readonly ChatMessage[]): AskMode {
   // monitor-mode message ends it (joint run, 2026-12-14). Only a turn that asked what to watch, with no
   // card yet, leaves the button on.
   if (mode === 'monitor' && after.some((m) => m.role === 'ai' && (m.type === 'monitor_offer' || (m.type === 'text' && m.modeDone)))) return 'ask'
+  // A chat from before 2026-12-14 (backend #254): a monitor-mode sentence then changed the card above it
+  // in place, saving nothing after it. Nothing at all came after the latest message, and a card is
+  // already above it: that turn is over too. A turn that asked what to watch has its words after it
+  // (still on); one still being written has its reply after it (on until it ends).
+  if (mode === 'monitor' && !after.some((m) => m.role === 'ai') && messages.slice(0, at).some((m) => m.role === 'ai' && m.type === 'monitor_offer')) return 'ask'
   return mode
 }
 
