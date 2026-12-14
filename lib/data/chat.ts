@@ -225,9 +225,12 @@ export function messagesFromServer(messages: Message[]): ChatMessage[] {
         ...(raw === null ? { deleted: true } : {}),
       })
     } else if (message.type === 'report_followup') {
-      const report = [...out].reverse().find((m) => m.role === 'report')
+      // Saved when its report was done, after whatever came meanwhile (another report, more questions):
+      // it belongs to the report it names, never to the card just above it. Placed under it below.
+      const reportId = idOf(payload.report_id) ?? idOf(message.report_id)
+      const report = reportId ? out.find((m) => m.role === 'report' && m.reportId === reportId) : undefined
       const followUps = Array.isArray(payload.follow_ups) ? payload.follow_ups.map(String) : message.content.split('\n').filter(Boolean)
-      if (report && report.role === 'report' && report.reportId) out.push({ id: message.id, role: 'ai', type: 'followup', kind: report.kind, reportId: report.reportId, followUps })
+      if (reportId && report && report.role === 'report') out.push({ id: message.id, role: 'ai', type: 'followup', kind: report.kind, reportId, followUps })
     } else if (message.role === 'user') {
       const requestedBy = readRequestedBy(payload.requested_by)
       const mode = readMode(message.mode ?? payload.mode)
@@ -246,7 +249,33 @@ export function messagesFromServer(messages: Message[]): ChatMessage[] {
       else if (message.content || quick.length) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, sources: [], runId: message.run_id, ...done(), ...quickReplies, ...ended, final: true })
     }
   }
-  return atOffers(out, offerOf)
+  return atOffers(followUpsUnderReports(out), offerOf)
+}
+
+/**
+ * Each report's follow-ups (「下一步建议」) right under its card, one per report: the latest (a report
+ * generated again in place gets new ones). Follow-ups whose card is not here are left out. The page
+ * draws them with their card (see the ask page), so this only keeps the list in the same order.
+ */
+export function followUpsUnderReports(messages: ChatMessage[]): ChatMessage[] {
+  const latest = new Map<string, ChatMessage>()
+  for (const m of messages) if (m.role === 'ai' && m.type === 'followup') latest.set(m.reportId, m)
+  const out: ChatMessage[] = []
+  for (const m of messages) {
+    if (m.role === 'ai' && m.type === 'followup') continue
+    out.push(m)
+    const followUp = m.role === 'report' && m.reportId ? latest.get(m.reportId) : undefined
+    if (followUp && !out.includes(followUp)) out.push(followUp)
+  }
+  return out
+}
+
+/** The follow-ups to show under a report card: its report's latest, if any. */
+export function followUpOf(messages: readonly ChatMessage[], reportId: string | undefined): Extract<ChatMessage, { type: 'followup' }> | undefined {
+  if (!reportId) return undefined
+  let found: Extract<ChatMessage, { type: 'followup' }> | undefined
+  for (const m of messages) if (m.role === 'ai' && m.type === 'followup' && m.reportId === reportId) found = m
+  return found
 }
 
 /**
@@ -635,11 +664,20 @@ export function applyRunEvent(messages: ChatMessage[], messageId: string, event:
     while (at < messages.length && messages[at].id.startsWith(`${message.id}-offer-`)) at++
     return [...messages.slice(0, at), offer, ...messages.slice(at)]
   }
-  if (event.type === 'report.followup' && message.role === 'report') {
-    const id = `${message.id}-followup`
-    if (messages.some((m) => m.id === id)) return messages
-    const followUp: ChatMessage = { id, role: 'ai', type: 'followup', kind: message.kind, reportId: event.data.report_id, followUps: event.data.follow_ups ?? [] }
-    return [...messages.slice(0, index + 1), followUp, ...messages.slice(index + 1)]
+  if (event.type === 'report.followup') {
+    // Under the card of the report it names, as after a reload (saved as its own message, it names the
+    // report). A report generated again in place brings new ones: they take the old ones' place.
+    const reportId = idOf(event.data.report_id) ?? (message.role === 'report' ? message.reportId : undefined)
+    const card = message.role === 'report' && (!message.reportId || message.reportId === reportId) ? message : messages.find((m) => m.role === 'report' && m.reportId === reportId)
+    if (!reportId || !card || card.role !== 'report') return messages
+    const followUps = event.data.follow_ups ?? []
+    const id = idOf(event.data.message_id) ?? `${card.id}-followup`
+    const old = followUpOf(messages, reportId)
+    if (old && old.id === id && JSON.stringify(old.followUps) === JSON.stringify(followUps)) return messages
+    const followUp: ChatMessage = { id, role: 'ai', type: 'followup', kind: card.kind, reportId, followUps }
+    const rest = messages.filter((m) => !(m.role === 'ai' && m.type === 'followup' && m.reportId === reportId))
+    const at = rest.indexOf(card) + 1
+    return [...rest.slice(0, at), followUp, ...rest.slice(at)]
   }
   const next = foldRun(message, event)
   if (next === message) return messages

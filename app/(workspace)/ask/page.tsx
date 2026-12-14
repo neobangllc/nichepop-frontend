@@ -42,7 +42,7 @@ import { askBlockedBy, currentRunId, offerOpen, type CardView } from "@/lib/data
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { heldPoints, reportStartError, runError } from "@/lib/data/run-error"
 import { offerMonitorView, type OfferMonitor } from "@/lib/data/ask-intents"
-import { SCHEDULE_EXAMPLE, applyRunEvent, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
+import { SCHEDULE_EXAMPLE, applyRunEvent, followUpOf, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import type { RunKind } from "@/lib/data/run-followers"
 import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
@@ -842,7 +842,18 @@ function MessageView(props: MessageViewProps) {
   if (message.role === "report") {
     // Refused before any report was made, from an offer still here: the offer says why and keeps waiting (rule 8).
     if (props.view?.kind === "refused" && message.offerId && messages.some((m) => m.id === message.offerId)) return null
-    return <ReportMessageView {...props} message={message} />
+    const card = <ReportMessageView {...props} message={message} />
+    // Its 「下一步建议」 go with it, right under the card, once the report is written (not while it is
+    // written or written again, nor once it was deleted).
+    const view = props.view
+    const followUp = view?.kind === "report" && view.status === "ready" ? followUpOf(messages, message.reportId) : undefined
+    if (!followUp) return card
+    return (
+      <div className="space-y-3">
+        {card}
+        <FollowUpView message={followUp} report={view?.kind === "report" ? view.body ?? message.report : undefined} onAsk={props.onAsk} onUpgrade={props.onUpgrade} readOnly={props.readOnly || props.blocked} />
+      </div>
+    )
   }
   if (message.type === "offer") return <OfferCard {...props} message={message} />
   if (message.type === "monitor_offer") {
@@ -852,10 +863,8 @@ function MessageView(props: MessageViewProps) {
     // Under a reply: lined up with its text, as the rest of that reply (as a report offer is).
     return under ? <div className="-mt-2 space-y-3 pl-10">{card}</div> : <AiBubble>{card}</AiBubble>
   }
-  if (message.type === "followup") {
-    const report = messages.find((m): m is ReportMessage => m.role === "report" && m.reportId === message.reportId)?.report
-    return <FollowUpView message={message} report={report} onAsk={props.onAsk} onUpgrade={props.onUpgrade} readOnly={props.readOnly || props.blocked} />
-  }
+  // Drawn with its report's card (above).
+  if (message.type === "followup") return null
   // A reply: retrying sends the question it answered again.
   const index = messages.indexOf(message)
   // Asked for a report or a monitor outright: the offer under it is the answer. An empty reply that
