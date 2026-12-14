@@ -312,7 +312,7 @@ export const en = {
     },
     costHints: {
       report: (n: number | null) => `A report costs ${n ?? 20} points once written · back to Ask AI when it starts`,
-      monitor: (n: number | null) => `Building a monitor is free${n ? ` · ${n} points per run` : ''} · back to Ask AI once built`,
+      monitor: (n: number | null) => `Building a monitor is free${n ? ` · ${n} points per run` : ''} · back to Ask AI once the card is out`,
     },
     reportOffer: {
       title: 'Generate a report',
@@ -459,6 +459,7 @@ export const en = {
       create: 'Set up the monitor',
       note: 'On the next step the AI works out what to watch for you to confirm, and you can change the time and where results go.',
       made: 'Built',
+      draft: 'Draft',
       toMonitor: 'Go to the monitor',
       deleted: 'This monitor was deleted.',
       createAgain: 'Set it up again',

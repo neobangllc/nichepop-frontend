@@ -137,9 +137,10 @@ export type ChatMessage =
   /**
    * `offerMessageId`: the saved monitor_offer message (its id, or `message_id` of the live event),
    * sent when a monitor is made from the card. `monitor`: the monitor made from it, as the backend
-   * says (rule 1: the card remembers it); null or absent when none was made.
+   * says (rule 1: the card remembers it); null or absent when none was made. `modeDone`: saved with
+   * `mode_done` (2026-12-14 rule 11), the web's monitor mode ended with it.
    */
-  | { id: string; role: 'ai'; type: 'monitor_offer'; offer: MonitorOffer; offerMessageId?: string; monitor?: OfferMonitor | null }
+  | { id: string; role: 'ai'; type: 'monitor_offer'; offer: MonitorOffer; offerMessageId?: string; monitor?: OfferMonitor | null; /** Saved with `mode_done` (2026-12-14 rule 11): the web's monitor mode ended with it. */ modeDone?: boolean }
   /** After a report: follow-up questions and the offer to add it to monitors. */
   | { id: string; role: 'ai'; type: 'followup'; kind: ReportKind; reportId: string; followUps: string[] }
 
@@ -208,7 +209,10 @@ export function messagesFromServer(messages: Message[]): ChatMessage[] {
       out.push({ id: message.id, role: 'ai', type: 'offer', offer: { ...offer, kinds: offer.kinds ?? [] }, kind: offeredKind(offer.kind), offerMessageId: message.id, ...(taken ? { reportId: taken } : {}) })
     } else if (message.type === 'monitor_offer') {
       const offer = readMonitorOffer(payload)
-      if (offer) out.push({ id: message.id, role: 'ai', type: 'monitor_offer', offer, offerMessageId: message.id, monitor: readOfferMonitor(message.monitor) })
+      // Made by the web's monitor mode, it ended that mode (`mode_done`, 2026-12-14 rule 11): the box stays
+      // off after a reload. A card from Feishu's /monitor thread has none.
+      const ended = (message.mode_done ?? payload.mode_done) === true ? { modeDone: true } : {}
+      if (offer) out.push({ id: message.id, role: 'ai', type: 'monitor_offer', offer, offerMessageId: message.id, monitor: readOfferMonitor(message.monitor), ...ended })
     } else if (message.type === 'report' && isKind(payload.kind) && typeof payload.report_id === 'string') {
       // The report as it is now: on the message (or, leniently, in its payload); null once deleted.
       const raw = 'report' in message ? message.report : payload.report
@@ -615,15 +619,10 @@ export function applyRunEvent(messages: ChatMessage[], messageId: string, event:
   // run.completed still marks it done with what it cost, and a stop or a failure still reaches it. A
   // reply left empty (an explicit request) is not shown: see isEmptyReply.
   if (event.type === 'monitor.offer' && message.role === 'ai') {
-    // The monitor mode changes a card not built yet where it is (2026-12-12): the same saved message comes again.
+    // A card saved as a message already here (a replayed event) is not shown again, nor changed: on the
+    // web a card is only changed by hand on it (2026-12-14, rule 11), and each card stands on its own.
     const saved = idOf(event.data.message_id)
-    const monitor = readMonitorOffer(event.data)
-    const at = saved && monitor ? messages.findIndex((m) => m.role === 'ai' && m.type === 'monitor_offer' && m.offerMessageId === saved) : -1
-    if (at >= 0 && monitor) {
-      const card = messages[at]
-      if (card.role === 'ai' && card.type === 'monitor_offer' && JSON.stringify(card.offer) === JSON.stringify(monitor)) return messages
-      return messages.map((m, i) => (i === at && m.role === 'ai' && m.type === 'monitor_offer' ? { ...m, offer: monitor } : m))
-    }
+    if (saved && messages.some((m) => m.role === 'ai' && m.type === 'monitor_offer' && m.offerMessageId === saved)) return messages
   }
   if (event.type === 'report.started' && message.role === 'ai') {
     // The report mode started a report (2026-12-12): its card goes under the turn at once, a window on
@@ -824,10 +823,10 @@ export function fromStored(conversations: Conversation[]): Conversation[] {
         // A broken entry is dropped on its own, not the whole list with it.
         if (!m || typeof m !== 'object') return []
         if (m.role !== 'ai' || m.type !== 'monitor_offer') return [m]
-        const old = m as unknown as { offer?: unknown; offerMessageId?: unknown; monitor?: unknown; prefill?: { prompt?: unknown } & Record<string, unknown> }
+        const old = m as unknown as { offer?: unknown; offerMessageId?: unknown; monitor?: unknown; modeDone?: unknown; prefill?: { prompt?: unknown } & Record<string, unknown> }
         const offer = readMonitorOffer(old.offer ?? (old.prefill && { ...old.prefill, subject: old.prefill.prompt }))
         if (!offer) return []
-        return [{ id: m.id, role: 'ai', type: 'monitor_offer', offer, ...(typeof old.offerMessageId === 'string' && old.offerMessageId ? { offerMessageId: old.offerMessageId } : {}), monitor: readOfferMonitor(old.monitor) }]
+        return [{ id: m.id, role: 'ai', type: 'monitor_offer', offer, ...(typeof old.offerMessageId === 'string' && old.offerMessageId ? { offerMessageId: old.offerMessageId } : {}), monitor: readOfferMonitor(old.monitor), ...(old.modeDone === true ? { modeDone: true } : {}) }]
       }),
     }))
 }

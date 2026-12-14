@@ -29,9 +29,11 @@ const SELECT = "h-8 rounded-lg px-2.5 text-xs shadow-none"
 
 /**
  * The card to confirm a monitor (monitor_offer). It is only a way in (rule 1 of monitors): the
- * monitor, once made, is its own thing. While none is made, every part of it can be changed here
- * (2026-12-11): what it watches, the keywords, where, how often and where results go. The changes stay
- * on this page (not saved: a reload shows the analyst's draft). 「建监控」 makes it at once with what
+ * monitor, once made, is its own thing. While none is made it is a draft (tagged so) and every part of
+ * it can be changed here by hand (2026-12-11): what it watches, the keywords, where, how often and
+ * where results go. Every draft in the chat stays so, the latest or not, each on its own: on the web
+ * nothing said in the chat changes a card (2026-12-14, rule 11). The changes stay on this page (not
+ * saved: a reload shows the analyst's draft). 「建监控」 makes it at once with what
  * the card says (POST /reports/monitors with the card's `offer_message_id`); 「更多设置」 opens the new
  * monitor form prefilled with it. A refusal (all the plan's monitors in use, too often, no points) is
  * said on the card, which keeps waiting. Once a monitor was made from it the card shows that monitor
@@ -64,8 +66,10 @@ export function MonitorOfferCard({
     return (
       <Card className="flex-col gap-3 py-0 p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <p className="text-xs text-muted-foreground">{t.made}</p>
-          <p className="mt-0.5 truncate text-sm font-semibold text-foreground">{monitor.name || offer.subject}</p>
+          <p className="flex items-center gap-2">
+            <span className="truncate text-sm font-semibold text-foreground">{monitor.name || offer.subject}</span>
+            <StateTag built>{t.made}</StateTag>
+          </p>
           <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1">
               <Clock className="size-3" />
@@ -85,6 +89,11 @@ export function MonitorOfferCard({
   }
 
   return <MonitorDraft offer={offer} offerMessageId={offerMessageId} deleted={Boolean(monitor?.deleted)} readOnly={readOnly} onCreated={onCreated} onUpgrade={onUpgrade} />
+}
+
+/** The card's state, said in one word (2026-12-14): 「草稿」 while no monitor is made from it, 「已建」 once one is. */
+function StateTag({ built, children }: { built?: boolean; children: ReactNode }) {
+  return <span className={cn("shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium", built ? "bg-primary-soft text-primary" : "bg-muted text-muted-foreground")}>{children}</span>
 }
 
 function MonitorDraft({ offer, offerMessageId, deleted, readOnly, onCreated, onUpgrade }: { offer: MonitorOffer; offerMessageId?: string; deleted: boolean; readOnly?: boolean; onCreated: (monitor: OfferMonitor) => void; onUpgrade: () => void }) {
@@ -148,7 +157,10 @@ function MonitorDraft({ offer, offerMessageId, deleted, readOnly, onCreated, onU
     <div className="space-y-2">
       {deleted && <p className="text-sm text-muted-foreground">{t.deleted}</p>}
       <Card className="gap-0 py-0 p-4">
-        <p className="mb-3 text-sm font-semibold text-foreground">{t.newTitle}</p>
+        <p className="mb-3 flex items-center gap-2">
+          <span className="text-sm font-semibold text-foreground">{t.newTitle}</span>
+          <StateTag>{t.draft}</StateTag>
+        </p>
         <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-3 text-sm">
           <Row label={t.targets} invalid={problem?.code === "plan"}>
             <TagInput disabled={readOnly} values={s.targets.map((target) => target.name)} max={MONITOR_LIMITS.targets} placeholder={t.targetsPlaceholder} normalize={(v) => v.trim().slice(0, MONITOR_LIMITS.target)} onChange={(names) => update({ targets: names.map((name) => s.targets.find((target) => target.name === name) ?? { name }) })} />

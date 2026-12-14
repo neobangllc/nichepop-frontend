@@ -3,16 +3,15 @@ import { test } from "node:test";
 
 // The report and monitor modes of the Ask AI box (owner, 2026-12-12, second version; docs/frontend-api.md
 // "报告 / 监控模式"): the mode kept on each message and where it stands when a chat is opened, the report
-// started at once (report.started, run.completed mode_done), the monitor card changed in place, the cards
+// started at once (report.started, run.completed mode_done), the monitor card ending the mode (2026-12-14 rule 11), the cards
 // that can be changed before they are confirmed, and the demo analyst playing all of it.
 
 import { ApiError } from "../lib/api";
 import type { Message, RunEvent } from "../lib/api/agent";
 import { demoResumeReport, demoSendMessage } from "../lib/data/agent-demo";
 import { monitorPrefillHref, offerSettings, parseMonitorPrefill, readMonitorOffer, settingsPrefill } from "../lib/data/ask-intents";
-import { modeOnLoad, modeOnOpen, readMode, readQuickReplies, toggleMode } from "../lib/data/ask-modes";
-import { applyRunEvent, isEmptyReply, isHiddenReply, messagesFromServer, newRun, type ChatMessage } from "../lib/data/chat";
-import { markDemoCardBuilt } from "../lib/data/demo-offer-cards";
+import { isModeCard, modeOfTurn, modeOnLoad, modeOnOpen, readMode, readQuickReplies, toggleMode } from "../lib/data/ask-modes";
+import { applyRunEvent, fromStored, isEmptyReply, isHiddenReply, messagesFromServer, newRun, type ChatMessage, type Conversation } from "../lib/data/chat";
 import { monitorCardProblem } from "../lib/data/monitor-offer";
 import { offerProblem, startProblem } from "../lib/data/report-offer";
 import { reportStartError } from "../lib/data/run-error";
@@ -181,29 +180,27 @@ test("demo, report mode: a clear subject starts the report at once and ends the 
   assert.equal(answered.charged, 0);
 });
 
-test("demo, monitor mode: a description brings a prefilled card; until it is built what is said next changes that card in place; once built a new one comes", async () => {
+test("demo, monitor mode: each description brings its own prefilled card and ends the mode; an earlier card is never changed; nothing named is asked about once and the mode goes on", async () => {
   const first = await demo("modes-3", "帮我盯着 Reddit 上关于 Notion 的讨论", "monitor");
   const card = first.events.find((e) => e.type === "monitor.offer")?.data as { message_id: string; platforms: string[]; schedule?: string };
   assert.ok(card?.message_id);
   assert.deepEqual(card.platforms, ["reddit"]);
   assert.equal(card.schedule, undefined); // every day at 09:00 on the card
   assert.equal(first.charged, 0);
+  assert.deepEqual(first.events.at(-1)?.data, { credits_charged: 0, message_id: card.message_id, mode_done: true });
 
-  const changed = await demo("modes-3", "改成每周一，再加上 X", "monitor");
-  const again = changed.events.find((e) => e.type === "monitor.offer")?.data as { message_id: string; platforms: string[]; schedule?: string; weekdays?: number[] };
-  assert.equal(again.message_id, card.message_id);
-  assert.equal(again.schedule, "weekly");
-  assert.deepEqual(again.platforms, ["reddit", "x"]);
-  assert.equal(changed.charged, 0);
-
-  markDemoCardBuilt(card.message_id);
-  const next = await demo("modes-3", "再盯一下 Linear", "monitor");
-  const fresh = next.events.find((e) => e.type === "monitor.offer")?.data as { message_id: string };
+  // Not built, and a new sentence in the monitor mode: a new card, not the old one changed (2026-12-14, rule 11).
+  const next = await demo("modes-3", "每周一盯一下 Linear，再加上 X", "monitor");
+  const fresh = next.events.find((e) => e.type === "monitor.offer")?.data as { message_id: string; schedule?: string; platforms: string[] };
   assert.notEqual(fresh.message_id, card.message_id);
+  assert.equal(fresh.schedule, "weekly");
+  assert.deepEqual(fresh.platforms, ["x"]);
+  assert.equal((next.events.at(-1)?.data as { mode_done?: boolean }).mode_done, true);
 
   const nothing = await demo("modes-4", "嗯", "monitor");
   assert.ok(!nothing.types.includes("monitor.offer"));
   assert.match(nothing.completed?.content ?? "", /想盯什么/);
+  assert.ok(!(nothing.events.at(-1)?.data as { mode_done?: boolean }).mode_done);
 });
 
 test("the mode buttons: one click on, another off; neither on is Ask AI", () => {
@@ -257,24 +254,56 @@ test("live: report.started puts the report's card under the turn at once, once; 
   assert.equal(asked[0].modeDone, undefined);
 });
 
-test("live: a monitor.offer naming a card already here changes that card in place; a new one goes under its turn", () => {
+test("live: a monitor card ends the monitor mode (mode_done), built or not; a card already here is never changed by a later turn, and each new one goes under its own turn", () => {
   const ev = (type: RunEvent["type"], data: unknown, id: string) => ({ id, type, data }) as RunEvent;
-  let messages: ChatMessage[] = [{ id: "a", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  let messages: ChatMessage[] = [{ id: "q1", role: "user", text: "盯着 Notion", mode: "monitor" }, { id: "a", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
   messages = applyRunEvent(messages, "a", ev("monitor.offer", { subject: "Notion", prompt: "Notion 的讨论", platforms: ["reddit"], message_id: "mo" }, "1"));
-  messages = [...messages, { id: "q2", role: "user", text: "改成每周一", mode: "monitor" }, { id: "b", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  messages = applyRunEvent(messages, "a", ev("run.completed", { credits_charged: 0, message_id: "mo", mode_done: true }, "2"));
+  const at = messages.findIndex((m) => m.id === "a");
+  const reply = messages[at];
+  assert.ok(reply.role === "ai" && reply.type === "text");
+  assert.equal(reply.modeDone, true);
+  assert.equal(modeOfTurn(messages, "a"), "monitor");
+  // The card is what ended the turn: nothing to read again, and the empty reply is not shown.
+  assert.equal(isModeCard(messages[at + 1]), true);
+  assert.equal(isHiddenReply(messages, at), true);
+  // Not built, and opened again: the mode is over all the same.
+  assert.equal(modeOnOpen(messages), "ask");
+
+  // The same saved card again (a replayed event, or a backend changing it in place): left as it is.
+  messages = [...messages, { id: "q2", role: "user", text: "每周一盯 Linear", mode: "monitor" }, { id: "b", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
   messages = applyRunEvent(messages, "b", ev("monitor.offer", { subject: "Notion", prompt: "Notion 的讨论", platforms: ["reddit"], schedule: "weekly", weekdays: [1], message_id: "mo" }, "1"));
-  messages = applyRunEvent(messages, "b", ev("run.completed", { credits_charged: 0 }, "2"));
-  const cards = messages.filter((m) => m.role === "ai" && m.type === "monitor_offer");
+  let cards = messages.filter((m) => m.role === "ai" && m.type === "monitor_offer");
   assert.equal(cards.length, 1);
-  const card = cards[0];
-  assert.ok(card.role === "ai" && card.type === "monitor_offer");
-  assert.deepEqual([card.offerMessageId, card.offer.schedule, card.offer.weekdays], ["mo", "weekly", [1]]);
-  // The turn that changed it shows nothing of its own.
-  assert.equal(isHiddenReply(messages, messages.findIndex((m) => m.id === "b")), true);
-  // Not built: still in the monitor mode when the chat is opened again; built, it is over.
+  assert.ok(cards[0].role === "ai" && cards[0].type === "monitor_offer");
+  assert.equal(cards[0].offer.schedule, undefined);
+  // Asked again before its card came: still in the monitor mode.
   assert.equal(modeOnOpen(messages), "monitor");
-  const built = messages.map((m) => (m.role === "ai" && m.type === "monitor_offer" ? { ...m, monitor: { id: "rcfg", name: "Notion", schedule: { frequency: "daily" as const }, status: "active" as const } } : m));
-  assert.equal(modeOnOpen(built as ChatMessage[]), "ask");
+
+  // A new card of its own: under its turn, the first one kept as it was.
+  messages = applyRunEvent(messages, "b", ev("monitor.offer", { subject: "Linear", prompt: "Linear 的讨论", schedule: "weekly", weekdays: [1], message_id: "mo2" }, "2"));
+  messages = applyRunEvent(messages, "b", ev("run.completed", { credits_charged: 0, message_id: "mo2", mode_done: true }, "3"));
+  cards = messages.filter((m) => m.role === "ai" && m.type === "monitor_offer");
+  assert.deepEqual(cards.map((m) => (m.role === "ai" && m.type === "monitor_offer" ? m.offerMessageId : "")), ["mo", "mo2"]);
+  assert.ok(messages.findIndex((m) => m.id === "b") < messages.findIndex((m) => m.role === "ai" && m.type === "monitor_offer" && m.offerMessageId === "mo2"));
+  assert.equal(modeOnOpen(messages), "ask");
+});
+
+test("a turn's mode: that of the reader's message it answers; a report's card or a monitor card is what a mode-ending turn brings", () => {
+  const done = { sources: [], status: "done" as const, steps: [], notices: [], points: 0, refunded: 0 };
+  const messages: ChatMessage[] = [
+    { id: "a0", role: "ai", type: "text", text: "hi", ...done },
+    { id: "q", role: "user", text: "notion.com", mode: "report" },
+    { id: "a", role: "ai", type: "text", text: "", ...done },
+    { id: "q2", role: "user", text: "hi" },
+    { id: "b", role: "ai", type: "text", text: "", ...done },
+  ];
+  assert.equal(modeOfTurn(messages, "a"), "report");
+  assert.equal(modeOfTurn(messages, "b"), "ask");
+  assert.equal(modeOfTurn(messages, "a0"), "ask");
+  assert.equal(isModeCard({ id: "r", role: "report", kind: "product", subject: "x", ...newRun() }), true);
+  assert.equal(isModeCard(messages[0]), false);
+  assert.equal(isModeCard(undefined), false);
 });
 
 test("the box's mode when a chat is opened: Ask AI, or the mode its latest message was still in", () => {
@@ -293,6 +322,25 @@ test("the box's mode when a chat is opened: Ask AI, or the mode its latest messa
     { id: "a", role: "ai", type: "text", text: "想盯什么？", sources: [], status: "done", steps: [], notices: [], points: 0, refunded: 0 },
   ];
   assert.equal(modeOnOpen(later), "monitor");
+  // The card came after that turn, not built, saved with mode_done: the mode ended with it (2026-12-14, rule 11).
+  const saved = messagesFromServer([
+    message({ id: "q", role: "user", content: "盯着 Linear", mode: "monitor" }),
+    message({ id: "mo2", role: "assistant", type: "monitor_offer", payload: { subject: "Linear", prompt: "p", mode_done: true }, monitor: null }),
+  ]);
+  const card = saved.find((m) => m.id === "mo2");
+  assert.ok(card?.role === "ai" && card.type === "monitor_offer");
+  assert.equal(card.modeDone, true);
+  assert.equal(modeOnOpen(saved), "ask");
+  // Also read from the message itself.
+  assert.equal(modeOnOpen(messagesFromServer([message({ id: "q", role: "user", content: "x", mode: "monitor" }), message({ id: "mo3", role: "assistant", type: "monitor_offer", payload: { subject: "Linear", prompt: "p" }, mode_done: true })])), "ask");
+  // A card without it (one from Feishu's /monitor thread): the backend did not end the mode, the button stays on.
+  const feishu = messagesFromServer([
+    message({ id: "q", role: "user", content: "盯着 Linear", mode: "monitor" }),
+    message({ id: "mo4", role: "assistant", type: "monitor_offer", payload: { subject: "Linear", prompt: "p" }, monitor: null }),
+  ]);
+  assert.equal(modeOnOpen(feishu), "monitor");
+  // Kept in the browser's copy of the chat, so opening it from there says the same.
+  assert.equal(modeOnOpen(fromStored([{ id: "c", messages: saved } as unknown as Conversation])[0].messages), "ask");
 });
 
 test("a round that only confirms: text streamed without message.completed is dropped once the run completes (backend #232)", () => {
@@ -364,6 +412,8 @@ test("a button clicked while the chat's messages were on their way stands once t
   const page = readFileSync(path.join(process.cwd(), "app/(workspace)/ask/page.tsx"), "utf8");
   assert.match(page, /setPickedIn\(\{ chat: activeId \}\)/);
   assert.match(page, /modeOnLoad\(active\.messages, current, pickedIn\?\.chat === activeId\)/);
+  // mode_done turns off the mode that turn was sent in (a report's or a monitor's), not one picked since.
+  assert.match(page, /const turnMode = modeOfTurn\(liveActive\.messages, modeDoneReply\.id\)\s*setMode\(\(current\) => \(current !== "ask" && current === turnMode \? "ask" : current\)\)/);
   assert.match(page, /if \(seenChat !== activeId\) \{\s*setSeenChat\(activeId\)\s*setPickedIn\(null\)/);
 });
 

@@ -7,8 +7,10 @@ import type { ChatMessage } from './chat'
  * description, never a question to answer.
  * - Report: the backend starts the report at once (the report's card shows in the chat and the button
  *   goes off by itself: `mode_done` on run.completed), or asks once who to analyse (the button stays on).
- * - Monitor: a monitor card prefilled from the description; while it is not built, what is said next
- *   changes that same card. 「建监控」 builds it and the button goes off.
+ * - Monitor: a monitor card prefilled from the description, and the button goes off with it (`mode_done`
+ *   on run.completed, 2026-12-14 rule 11), built or not; or the analyst asks once what to watch (the
+ *   button stays on). Every card not built stays a draft that can be changed and built by hand; a new
+ *   monitor-mode sentence brings a new card, never changes an old one.
  * The mode is sent with each message (`mode` of POST …/messages) and kept on it: a message sent in the
  * report or monitor mode carries a small tag in the history.
  */
@@ -29,8 +31,8 @@ export const toggleMode = (current: AskMode, clicked: Exclude<AskMode, 'ask'>): 
 /**
  * The box's mode when a conversation is opened (a reload keeps it): the mode of its latest message,
  * unless that mode is over already. A report is over once a report card came after that message (it
- * started); a monitor once the latest monitor card after it was built. Otherwise the reader was in the
- * middle of it (the analyst asked who to analyse, or the card is waiting) and the button stays on.
+ * started); a monitor once a card that ended it came after it (built or not; `mode_done`). Otherwise the reader was in the
+ * middle of it (the analyst asked who to analyse, or what to watch) and the button stays on.
  */
 export function modeOnOpen(messages: readonly ChatMessage[]): AskMode {
   let at = -1
@@ -48,16 +50,25 @@ export function modeOnOpen(messages: readonly ChatMessage[]): AskMode {
   // A turn that ended the mode with words only (`mode_done` saved on its reply: the same report is
   // still being written above): over too, as it was live.
   if (mode === 'report' && after.some((m) => m.role === 'ai' && m.type === 'text' && m.modeDone)) return 'ask'
-  if (mode === 'monitor') {
-    // The analyst asked what to watch: no card came of the message, only words; still in the mode.
-    const asked = after.some((m) => m.role === 'ai' && m.type === 'text' && m.text.trim() !== '')
-    if (asked && !after.some((m) => m.role === 'ai' && m.type === 'monitor_offer')) return mode
-    // Otherwise the card it made or changed (changed in place, it may sit above the message): built, the mode is over.
-    const card = [...messages].reverse().find((m) => m.role === 'ai' && m.type === 'monitor_offer')
-    if (card && card.role === 'ai' && card.type === 'monitor_offer' && card.monitor && !card.monitor.deleted) return 'ask'
-  }
+  // The monitor mode is over once its card came (2026-12-14, rule 11: on the web the card ends it,
+  // built or not), as the backend says: `mode_done` saved on that card (or on the turn's reply while it
+  // is live). A turn that asked what to watch, or a card from Feishu's thread, has none: the button stays on.
+  if (mode === 'monitor' && after.some((m) => m.role === 'ai' && (m.type === 'monitor_offer' || m.type === 'text') && m.modeDone)) return 'ask'
   return mode
 }
+
+/** The mode a reply's turn was sent in: that of the reader's latest message before it (Ask AI when none). */
+export function modeOfTurn(messages: readonly ChatMessage[], replyId: string): AskMode {
+  const at = messages.findIndex((m) => m.id === replyId)
+  for (let i = at - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m.role === 'user') return 'mode' in m && m.mode ? m.mode : 'ask'
+  }
+  return 'ask'
+}
+
+/** The card a turn that ended its mode brings: a report's (it started) or a monitor card (2026-12-14, rule 11). */
+export const isModeCard = (message: ChatMessage | undefined) => message?.role === 'report' || (message?.role === 'ai' && message.type === 'monitor_offer')
 
 /**
  * The box's mode once an opened conversation's messages are here. A button the reader clicked in that

@@ -68,7 +68,7 @@ export interface Message {
   mode?: string
   /** Assistant replies: the choices offered under a follow-up question (also read from `payload.quick_replies`). */
   quick_replies?: unknown
-  /** Assistant replies: the report mode's turn ended with it (2026-12-12; also read from `payload.mode_done`). */
+  /** Assistant replies and monitor cards: the report or monitor mode's turn ended with it (2026-12-12, 2026-12-14; also read from `payload.mode_done`). */
   mode_done?: unknown
 }
 
@@ -240,7 +240,7 @@ export interface RunEventData {
   'report.completed': { report_id: string; message_id?: string; report: RadarReport; unknown_fields?: string[] }
   'report.followup': { report_id: string; follow_ups: string[] | null; monitor_draft?: unknown; message_id?: string }
   'suggestion.report': unknown
-  /** `mode_done` (2026-12-12): the report mode started its report, so the box goes back to Ask AI. */
+  /** `mode_done`: the report mode started its report (2026-12-12), or the monitor mode's card came (2026-12-14): the box goes back to Ask AI. */
   'run.completed': { message_id?: string; report_id?: string; credits_charged?: number; balance?: number; mode_done?: boolean }
   'run.failed': RunEndData
   'run.canceled': RunEndData

@@ -6,7 +6,6 @@ import { TASK_POINT_CAP } from './plans'
 import { cleanDomain, isDomain } from '../utils/domain'
 import { DEMO_GENERAL, demoAnswer, demoRecentAnswer, demoReplySteps } from './ask-demo-answers'
 import { demoNamed, demoScheduleOffer, demoWatchSubject, detectSchedule } from './ask-demo-schedule'
-import { isDemoCardBuilt } from './demo-offer-cards'
 import { OFFERED_KINDS, REPORT_KINDS, REPORT_PLANS, REPORT_PRICE, getFollowUps, isReportSubject, reportFor, subjectOf } from './reports'
 
 // Demo builds only (lib/demo.ts): the AI analyst played from the sample reports, as the same
@@ -201,7 +200,7 @@ export function demoSendMessage(conversationId: string, content: string, options
     const seen = offered.get(conversationId) ?? new Set<string>([...(SEEDED[conversationId] ?? []), ...(storedOffers()[conversationId] ?? [])])
     offered.set(conversationId, seen)
     if (mode === 'report') return demoReportMode(run, conversationId, content, locale)
-    if (mode === 'monitor') return demoMonitorMode(run, conversationId, content, locale)
+    if (mode === 'monitor') return demoMonitorMode(run, content, locale)
     const offer = (about: Subject) => {
       seen.add(subjectKey(about))
       storeOffers(conversationId, seen)
@@ -262,8 +261,6 @@ export function demoSendMessage(conversationId: string, content: string, options
 
 /* ---------- The report and monitor modes (2026-12-12, second version) ---------- */
 
-/** Per conversation: the monitor card the monitor mode made last (its saved message id and values), changed in place until built. */
-const monitorCards = new Map<string, { messageId: string; offer: MonitorOffer }>()
 /** Reports the report mode started, by the run id the card follows (read by demoResumeReport). */
 const startedReports = new Map<string, { conversationId: string; kind: ReportKind; subject: string }>()
 
@@ -326,35 +323,13 @@ function scheduleOf(text: string, zh: boolean): Partial<MonitorOffer> {
 
 /**
  * Monitor mode: a card prefilled from the description (every day at 09:00 unless it names a time, the
- * connected channels). While that card is not built, what is said next changes it in place: the same
- * `message_id` again with the new values. Nothing to watch named: it asks once what. Nothing is charged.
+ * connected channels), and the mode is over (run.completed `mode_done`, 2026-12-14 rule 11). Each
+ * description brings a new card; an earlier card is never changed by what is said. Nothing to watch
+ * named: it asks once what, and the mode goes on. Nothing is charged.
  */
-async function demoMonitorMode(run: DemoRun, conversationId: string, content: string, locale: Locale) {
+async function demoMonitorMode(run: DemoRun, content: string, locale: Locale) {
   const zh = locale === 'zh'
   const text = content.trim()
-  const open = monitorCards.get(conversationId)
-  if (open && !isDemoCardBuilt(open.messageId)) {
-    const when = scheduleOf(text, zh)
-    const platforms = platformsOf(text)
-    const named = demoNamed(text)
-    const offer: MonitorOffer = { ...open.offer }
-    if (when.schedule) {
-      delete offer.hour
-      delete offer.minute
-      delete offer.weekdays
-      delete offer.every
-      Object.assign(offer, when)
-    }
-    if (platforms.length) offer.platforms = [...new Set([...(offer.platforms ?? []), ...platforms])]
-    if (named) offer.targets = [...(offer.targets ?? []), ...named.split(' / ').map((name) => ({ name }))].slice(0, 6)
-    // Nothing the demo can place: the sentence is kept as a keyword to look out for.
-    if (!when.schedule && !platforms.length && !named) offer.keywords = [...(offer.keywords ?? []), Array.from(text).slice(0, 30).join('')]
-    monitorCards.set(conversationId, { messageId: open.messageId, offer })
-    await run.wait(300)
-    run.emit('monitor.offer', { ...offer, message_id: open.messageId })
-    run.emit('run.completed', { credits_charged: 0 })
-    return
-  }
   const watching = recentSubject(text) ?? demoNamed(text) ?? (Array.from(text).length >= 4 ? demoWatchSubject(text) : undefined)
   if (!watching) {
     const question = zh ? '想盯什么？告诉我产品名、网址或者一类产品，比如 notion.com 或 AI 笔记工具。' : 'What should I watch? Tell me a product name, a website or a kind of product, for example notion.com or AI note-taking apps.'
@@ -373,10 +348,9 @@ async function demoMonitorMode(run: DemoRun, conversationId: string, content: st
     channels: ['email'],
   }
   const messageId = `demo-monitor-offer-${++sequence}`
-  monitorCards.set(conversationId, { messageId, offer })
   await run.wait(300)
   run.emit('monitor.offer', { ...offer, message_id: messageId })
-  run.emit('run.completed', { credits_charged: 0 })
+  run.emit('run.completed', { credits_charged: 0, message_id: messageId, mode_done: true })
 }
 
 /** Walks the kind's planned steps, then answers with the sample report; the flat price is charged once it is delivered. */
