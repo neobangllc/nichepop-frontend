@@ -251,6 +251,9 @@ test("rule 13: a sentence in Ask AI changes the latest draft card in place; only
   const { applyCardEdit, readChangedParts } = await import("../lib/data/monitor-offer");
   assert.deepEqual(readChangedParts(["hour", "weekdays", "schedule", "platforms", "nonsense", 3]), ["schedule", "platforms"]);
   assert.deepEqual(readChangedParts(undefined), []);
+  assert.deepEqual(readChangedParts([]), []);
+  // Changed, but under names this page does not know: the whole card takes the new values.
+  assert.equal(readChangedParts(["frequency"]).length, 7);
   const before = offerSettings({ subject: "Notion", prompt: "Notion 的讨论", platforms: ["reddit"] }, "zh", "Asia/Shanghai");
   // By hand on the card: a keyword added, and email only.
   const byHand = { ...before, keywords: ["定价"], channels: ["email" as const] };
@@ -325,6 +328,8 @@ test("rule 13 on the page: the card keeps its place and what was changed by hand
   assert.match(page, /message\.points === 0 && message\.cardEdit && <p[^>]*>\{ta\.notCharged\}/);
   const card = readFileSync(path.join(process.cwd(), "components/chat/monitor-offer-card.tsx"), "utf8");
   assert.match(card, /setS\(\(previous\) => applyCardEdit\(previous, offerSettings\(offer, locale, browserZone\(\)\), edit\.changed\)\)/);
+  // A card read again with the chat (no change counted) counts afresh, so the next change still applies by parts.
+  assert.match(card, /\} else if \(!edit && seen\.n !== 0\) \{[\s\S]*?setSeen\(\{ n: 0, offer: offerKey \}\)/);
   const { zh } = await import("../lib/i18n/zh");
   assert.equal(zh.ask.notCharged, "没有扣点");
 });

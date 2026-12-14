@@ -38,9 +38,13 @@ const PART_OF: Record<string, CardPart> = {
   prompt: 'prompt',
 }
 
+const ALL_PARTS: CardPart[] = ['targets', 'keywords', 'platforms', 'schedule', 'channels', 'subject', 'prompt']
+
+/** Something was changed but none of its names is known (a name this page does not have yet): every part takes the new values. */
 export function readChangedParts(value: unknown): CardPart[] {
   if (!Array.isArray(value)) return []
   const parts = value.map((v) => (typeof v === 'string' ? PART_OF[v] : undefined)).filter((p): p is CardPart => Boolean(p))
+  if (!parts.length && value.length) return ALL_PARTS
   return [...new Set(parts)]
 }
 

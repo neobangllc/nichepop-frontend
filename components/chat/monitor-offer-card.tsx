@@ -133,8 +133,11 @@ function MonitorDraft({
     setS((previous) => applyCardEdit(previous, offerSettings(offer, locale, browserZone()), edit.changed))
     setLit({ parts: edit.changed, n: edit.n })
   } else if (offerKey !== seen.offer) {
-    setSeen({ n: edit?.n ?? seen.n, offer: offerKey })
+    setSeen({ n: edit?.n ?? 0, offer: offerKey })
     setS(offerSettings(offer, locale, browserZone()))
+  } else if (!edit && seen.n !== 0) {
+    // Read again with the chat (no change counted any more): the next change, counted from 1, is still one.
+    setSeen({ n: 0, offer: offerKey })
   }
   useEffect(() => {
     if (!lit) return
