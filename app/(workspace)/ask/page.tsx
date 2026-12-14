@@ -310,6 +310,9 @@ function ChatWorkspace() {
       starting.current = true
       setComposerError(null)
       setDraft("")
+      // Being sent: the copy kept for a Google sign-in (below) must not come back into the box. A send
+      // held behind the sign-in dialog runs from the gate's effect, before the restore effect reads it.
+      keepLapsedDraft(tabStorage(), "", "")
       let id = conversationId
       try {
         id ??= (await createConversation(titleFromQuestion(value))).id
