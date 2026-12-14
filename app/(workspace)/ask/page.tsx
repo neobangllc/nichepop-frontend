@@ -13,7 +13,7 @@ import { ReportOfferCard } from "@/components/chat/report-offer-card"
 import { Button } from "@/components/ui/button"
 import { Toggle } from "@/components/ui/toggle"
 import { BOX_MODES, isModeCard, modeOfTurn, modeOnLoad, toggleMode, type AskMode } from "@/lib/data/ask-modes"
-import { chatPath, pinChat } from "@/lib/data/chat-url"
+import { CHAT_LINK_EVENT, pinChat } from "@/lib/data/chat-url"
 import { RunCard, RunNotices, RunSteps, RunWaiting, usePricing } from "@/components/chat/run-steps"
 import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnostics"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
@@ -123,6 +123,14 @@ function ChatWorkspace() {
   useEffect(() => {
     activeRef.current = activeId
   }, [activeId])
+  // Counts the chat links the reader followed (「新对话」, a chat in the sidebar): a send that was waiting
+  // for its new conversation when one was followed leaves the page where the reader went.
+  const chatLinks = useRef(0)
+  useEffect(() => {
+    const followed = () => void (chatLinks.current += 1)
+    window.addEventListener(CHAT_LINK_EVENT, followed)
+    return () => window.removeEventListener(CHAT_LINK_EVENT, followed)
+  }, [])
   const found = conversations.find((c) => c.id === activeId) ?? null
   // The conversation the link names that could not be read: `gone` when the backend says there is no
   // such conversation (404); otherwise the network or the service failed, and it is still there.
@@ -334,6 +342,7 @@ function ChatWorkspace() {
       // held behind the sign-in dialog runs from the gate's effect, before the restore effect reads it.
       keepLapsedDraft(tabStorage(), "", "")
       let id = conversationId
+      const linksBefore = chatLinks.current
       try {
         id ??= (await createConversation(titleFromQuestion(value))).id
       } catch (error) {
@@ -349,7 +358,8 @@ function ChatWorkspace() {
       updateConversation(id, (messages) => [...messages, question, { id: replyId, role: "ai", type: "text", text: "", sources: [], ...newRun() }])
       starting.current = false
       // The chat goes into the address bar now, before its message is sent: a reload at once stays on it.
-      if (id !== activeId) pinChat(id)
+      // Not when the reader went elsewhere while the conversation was being made: the page stays there.
+      if (id !== activeId && chatLinks.current === linksBefore) pinChat(id)
       const conversation = id
       // Refused for want of points as the first message: the backend deleted the conversation (#169).
       // It has left the sidebar; the page goes back to a new chat, the question back in the box and

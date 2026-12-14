@@ -515,6 +515,26 @@ test("「新对话」 or another chat while on Ask AI is followed at once throug
   assert.match(read("components/workspace/workspace-shell.tsx"), /followChatLink\(e, "\/ask", pathname\)/);
   assert.match(read("components/workspace/chat-list.tsx"), /followChatLink\(e, chatPath\(conversation\.id\), pathname\)/);
   assert.match(read("app/(workspace)/ask/page.tsx"), /setPickedIn\(null\)\s*\/\/[^\n]*\n\s*if \(!activeId\) setMode\("ask"\)/);
+  // A chat link followed is announced, even when the address stays /ask; a send still waiting for its new
+  // conversation then does not move the page to it.
+  const events: string[] = [];
+  const listener = (e: Event) => void events.push(e.type);
+  const { CHAT_LINK_EVENT } = await import("../lib/data/chat-url");
+  const g = globalThis as unknown as { window?: unknown };
+  const before = g.window;
+  const target = new EventTarget();
+  g.window = target;
+  try {
+    target.addEventListener(CHAT_LINK_EVENT, listener);
+    assert.equal(followChatLink(click(), "/ask", "/ask", history), true);
+    assert.deepEqual(events, [CHAT_LINK_EVENT]);
+  } finally {
+    if (before === undefined) delete g.window;
+    else g.window = before;
+  }
+  const page = read("app/(workspace)/ask/page.tsx");
+  assert.match(page, /const linksBefore = chatLinks\.current/);
+  assert.match(page, /if \(id !== activeId && chatLinks\.current === linksBefore\) pinChat\(id\)/);
 });
 
 test("after a reload the 「报告」 button is as it was: a turn that ended the mode with words only (saved mode_done) leaves it off (report-rare B-4)", () => {

@@ -106,6 +106,9 @@ test("a request kept until its answer: read back while recent, dropped when old 
   const now = Date.now();
   helpers.savePending(key, { description: "raycast.com", request_id: "req-1", locale: "en" }, "user-a", now, storage);
   assert.deepEqual(helpers.readPending(key, "user-a", now + 1_000, storage), { description: "raycast.com", request_id: "req-1", locale: "en", sent_at: now, user_id: "user-a" });
+  // Sent with 「是，生成」 (rule 12): what was confirmed is kept, so the resend is not asked about again.
+  helpers.savePending("confirmed", { description: "看看 Notion", request_id: "req-c", locale: "zh", kind: "product", subject: "notion.com" }, "user-a", now, storage);
+  assert.deepEqual(helpers.readPending("confirmed", "user-a", now + 1_000, storage), { description: "看看 Notion", request_id: "req-c", locale: "zh", kind: "product", subject: "notion.com", sent_at: now, user_id: "user-a" });
   // Clearing another request leaves this one.
   helpers.clearPending(key, "req-other", storage);
   assert.ok(storage.getItem(key));

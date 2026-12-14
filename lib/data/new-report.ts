@@ -276,7 +276,9 @@ export function readPending(key: string, userId: string, now = Date.now(), stora
       storage?.removeItem(key)
       return null
     }
-    return { description, request_id: value.request_id, sent_at: value.sent_at, user_id: value.user_id, ...(value.locale ? { locale: value.locale } : {}) }
+    // Sent with 「是，生成」 (rule 12): what was confirmed goes again with it, so the resend is not asked about again.
+    const confirmed = typeof value.description === 'string' && typeof value.kind === 'string' && typeof value.subject === 'string' && value.subject ? { kind: value.kind, subject: value.subject } : {}
+    return { description, request_id: value.request_id, sent_at: value.sent_at, user_id: value.user_id, ...(value.locale ? { locale: value.locale } : {}), ...confirmed }
   } catch {
     return null
   }

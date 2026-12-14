@@ -36,5 +36,13 @@ export function followChatLink(
   if (!history || pathname !== '/ask' || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false
   event.preventDefault()
   history.pushState(null, '', href)
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(CHAT_LINK_EVENT))
   return true
 }
+
+/**
+ * Fired when a chat link was followed (followChatLink): the reader went to another chat, or to a new
+ * one, even when the address did not change (「新对话」 on a new chat). A send still waiting for its new
+ * conversation then does not move the page to it.
+ */
+export const CHAT_LINK_EVENT = 'nichepop:chat-link'
