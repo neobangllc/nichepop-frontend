@@ -90,3 +90,16 @@ export function parseMarkdown(text: string): MarkdownBlock[] {
   flush()
   return blocks
 }
+
+/**
+ * Where a Markdown link in a reply may go: an `external` http(s) address (a new tab, as before), or an
+ * `internal` path of this site (2026-12-14 joint run: «已建的监控请到[监控页](/monitors)修改。»), followed
+ * inside the app. Internal is only a path that starts with one `/`: not `//host` (another site), not
+ * one with a backslash (`/\host` is taken as `//host` by browsers), not one with blanks or control
+ * characters. Anything else (javascript:, mailto:, relative words) is no link: its text is shown.
+ */
+export function linkTarget(href: string): 'external' | 'internal' | null {
+  if (/^https?:\/\//i.test(href)) return 'external'
+  if (/^\/(?![\/\\])[^\\\s\u0000-\u001f\u007f]*$/.test(href)) return 'internal'
+  return null
+}

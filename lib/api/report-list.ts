@@ -297,7 +297,7 @@ export function createReport(request: NewReportRequest): Promise<OneOffReport> {
           kind: about.kind,
           subject: about.subject,
           description: request.description.trim(),
-          options: zh ? ['是，生成', '换一个'] : ['Yes, generate', 'Someone else'],
+          options: zh ? ['是，生成', '换一个'] : ['Yes, write it', 'Something else'],
           ask_who: zh ? '想看哪个产品，或者哪一类产品？比如 notion.com 或 AI 笔记工具。' : 'Which product, or which kind of product, should I look at? For example notion.com or AI note-taking apps.',
         })
       }

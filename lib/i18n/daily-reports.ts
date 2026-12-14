@@ -172,8 +172,8 @@ export const dailyReportsEn = {
     },
     /** Rule 12 (2026-12-14): the backend asks to confirm who to analyse; the question is its own (`message`). */
     confirmFallback: 'Is this who the report should be about?',
-    confirmYes: 'Yes, generate',
-    confirmOther: 'Someone else',
+    confirmYes: 'Yes, write it',
+    confirmOther: 'Something else',
     /** After 「换一个」 when the backend gave no `ask_who`. */
     askWho: 'Which product, or which kind of product, should the report be about? For example notion.com or AI note-taking apps.',
     retry: 'Try again',

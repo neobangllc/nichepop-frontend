@@ -278,7 +278,7 @@ export function demoSendMessage(conversationId: string, content: string, options
 const awaitingConfirm = new Map<string, Subject>()
 
 /** The two choices under a question asking to confirm who to analyse (rule 12, 2026-12-14). */
-export const confirmChoices = (locale: Locale): [string, string] => (locale === 'zh' ? ['是，生成', '换一个'] : ['Yes, generate', 'Someone else'])
+export const confirmChoices = (locale: Locale): [string, string] => (locale === 'zh' ? ['是，生成', '换一个'] : ['Yes, write it', 'Something else'])
 
 /**
  * Demo builds, rule 12 (2026-12-14): what the reader wrote is used as it is; what was worked out is asked
