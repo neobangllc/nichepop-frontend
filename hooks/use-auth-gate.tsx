@@ -10,11 +10,15 @@ export type GateReason = "save" | "ask" | "monitor"
 
 /**
  * Runs an action that needs an account. Signed-out readers get the login dialog first;
- * after an in-page (email) sign-in the action runs automatically (lib/auth-gate.ts).
- * Google sign-in leaves the page, so callers keep drafts in localStorage.
+ * after an in-page (email) sign-in the action runs automatically (lib/auth-gate.ts), unless another
+ * account than the one whose session expired signed in. Google sign-in leaves the page, so callers keep
+ * drafts in localStorage.
+ *
+ * `requireSignIn` only opens the dialog: nothing runs after the sign-in (Ask AI, 2026-12-14: what the
+ * reader typed stays in the box and they press Send themselves, the same after any way of signing in).
  */
 export function useAuthGate() {
-  const { isAuthenticated } = useAccount()
+  const { isAuthenticated, user, lapsedUser } = useAccount()
   const [reason, setReason] = useState<GateReason | null>(null)
   const pending = useRef(new GatedAction())
 
@@ -24,18 +28,20 @@ export function useAuthGate() {
         action()
         return
       }
-      pending.current.hold(action)
+      pending.current.hold(action, lapsedUser)
       setReason(why)
     },
-    [isAuthenticated],
+    [isAuthenticated, lapsedUser],
   )
+
+  const requireSignIn = useCallback((why: GateReason) => setReason(why), [])
 
   useEffect(() => {
     if (!isAuthenticated || !pending.current.waiting) return
-    const action = pending.current.take()
+    const action = pending.current.take(user?.id ?? "")
     setReason(null)
     action?.()
-  }, [isAuthenticated])
+  }, [isAuthenticated, user])
 
   const dialog = (
     <LoginDialog
@@ -49,5 +55,5 @@ export function useAuthGate() {
     />
   )
 
-  return { gate, dialog }
+  return { gate, requireSignIn, dialog }
 }

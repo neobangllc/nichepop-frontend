@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, FileText, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Square, Trash2, type LucideIcon } from "lucide-react"
@@ -28,7 +28,7 @@ import { ApiError } from "@/lib/api"
 import { isSignedOut } from "@/lib/api/client"
 import { DEMO_MODE } from "@/lib/demo"
 import { useAuthGate } from "@/hooks/use-auth-gate"
-import { keepLapsedDraft, tabStorage, takeLapsedDraft } from "@/lib/data/lapsed-draft"
+import { boxOwnerChanged, keepLapsedDraft, tabStorage, takeLapsedDraft } from "@/lib/data/lapsed-draft"
 import { requestedByLabel } from "@/lib/requested-by"
 import { useFeishuBinding, useReportMonitors } from "@/hooks/use-report-monitors"
 import { useChatStore } from "@/components/workspace/chat-store"
@@ -76,8 +76,9 @@ function ChatWorkspace() {
   const t = useT()
   const locale = useLocale()
   const ta = t.ask
-  const { ready, isAuthenticated, lapsed } = useAccount()
-  const { gate, dialog } = useAuthGate()
+  const { ready, isAuthenticated, user, lapsed, lapsedUser } = useAccount()
+  // Signing in never sends anything by itself (2026-12-14): what the reader typed stays in the box.
+  const { requireSignIn, dialog } = useAuthGate()
   const { conversations, updateConversation, openConversation, peekCachedConversation, spent, followRun, isFollowing, forgetReports, reloadConversation } = useChatStore()
   const pricing = usePricing()
   const guest = useGuestChat()
@@ -96,6 +97,19 @@ function ChatWorkspace() {
   if (errorAccount !== isAuthenticated) {
     setErrorAccount(isAuthenticated)
     setComposerError(null)
+  }
+  // The account the box's text belongs to: the signed-in one, or the one whose session expired ("" for a
+  // guest). Another account signing in starts with an empty box: an unsent question of the previous one
+  // is never sent, or left to send, under it (lib/data/lapsed-draft.ts boxOwnerChanged).
+  const boxAccount = user?.id || lapsedUser
+  const [boxOwner, setBoxOwner] = useState(boxAccount)
+  if (boxOwner !== boxAccount) {
+    setBoxOwner(boxAccount)
+    if (boxOwnerChanged(boxOwner, boxAccount)) {
+      setDraft("")
+      setComposerError(null)
+      keepLapsedDraft(tabStorage(), "", "")
+    }
   }
   const [showPricing, setShowPricing] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -355,25 +369,18 @@ function ChatWorkspace() {
     [activeId, follow, router, updateConversation],
   )
 
-  // The latest `send`, for an action held behind the sign-in dialog: it runs after the page re-renders
-  // signed in, and the `send` of the click (signed out) would follow the run for no account (no balance
-  // refresh, no caches). Updated before effects run, so the gate's effect sees this render's.
-  const latestSend = useRef(send)
-  useLayoutEffect(() => {
-    latestSend.current = send
-  }, [send])
-
   // The session expired: the unsent question is kept for a Google sign-in, which leaves this page and
-  // comes back to it (lib/data/lapsed-draft.ts); signed in here again, it goes back in the box.
+  // comes back to it (lib/data/lapsed-draft.ts); the same account signed in here again, it goes back in the box.
   useEffect(() => {
-    if (lapsed) keepLapsedDraft(tabStorage(), `${window.location.pathname}${window.location.search}`, draft)
-  }, [lapsed, draft])
+    if (lapsed) keepLapsedDraft(tabStorage(), `${window.location.pathname}${window.location.search}`, draft, lapsedUser)
+  }, [lapsed, lapsedUser, draft])
+  const signedInAs = user?.id ?? ""
   useEffect(() => {
-    if (!ready || !isAuthenticated) return
-    const kept = takeLapsedDraft(tabStorage(), `${window.location.pathname}${window.location.search}`)
+    if (!ready || !signedInAs) return
+    const kept = takeLapsedDraft(tabStorage(), `${window.location.pathname}${window.location.search}`, signedInAs)
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (kept) setDraft((current) => current || kept)
-  }, [ready, isAuthenticated])
+  }, [ready, signedInAs])
 
   const sendGuest = async (question: GuestQuestion, retry = false) => {
     if (guest.sending) return
@@ -401,13 +408,21 @@ function ChatWorkspace() {
   const ask = (text: string, conversationId: string | null, asked: AskMode = mode) => {
     const value = text.trim()
     if (!ready || !value) return
-    // A reader whose session expired has an account: they sign in again (the dialog keeps the question
-    // and sends it after an email sign-in) rather than ask as a guest.
+    // A reader whose session expired has an account: they sign in again rather than ask as a guest.
     if (guestMode && asked === "ask" && !lapsed) {
       void sendGuest({ request_id: requestId(), content: value, locale })
       return
     }
-    gate("ask", () => void latestSend.current(value, conversationId, asked))
+    signedIn(() => void send(value, conversationId, asked))
+  }
+
+  /**
+   * Runs `action` for a signed-in reader. A signed-out one gets the sign-in dialog and nothing runs after
+   * it (2026-12-14): the question stays in the box and they press Send again, whichever way they sign in.
+   */
+  const signedIn = (action: () => void) => {
+    if (isAuthenticated || DEMO_MODE) action()
+    else requireSignIn("ask")
   }
 
   // Links from the homepage box, Trends, shared reports and onboarding open a new chat with the question already asked.
@@ -431,7 +446,7 @@ function ChatWorkspace() {
    * start was refused before any report was made. The card names its report as soon as the run does.
    */
   const generate = (conversationId: string, kind: ReportKind, subject: string, from: { offerId?: string; cardId?: string; offerMessageId?: string } = {}) =>
-    gate("ask", () => {
+    signedIn(() => {
       const cardId = from.cardId ?? newMessageId()
       const offerId = from.offerId
       updateConversation(conversationId, (messages) => {

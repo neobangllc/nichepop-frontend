@@ -26,6 +26,8 @@ test("the expired notice reads 登录已过期，请重新登录 in Chinese and 
   assert.equal(zh.login.expired.title, "登录已过期，请重新登录");
   assert.equal(zh.login.expired.signIn, "重新登录");
   assert.ok(en.login.expired.title.length > 0 && en.login.expired.signIn.length > 0);
-  // The sign-in dialog no longer promises to run the analysis by itself after a sign-in Google takes off the page.
-  assert.equal(zh.login.reasons.ask.startsWith("登录后即可运行这次分析"), true);
+  // Nothing is sent by itself after signing in: the dialog says the text stays and Send is pressed again.
+  assert.doesNotMatch(zh.login.reasons.ask, /运行/);
+  assert.match(zh.login.reasons.ask, /再按一次发送/);
+  assert.match(en.login.reasons.ask, /press Send again/);
 });

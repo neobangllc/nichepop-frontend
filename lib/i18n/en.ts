@@ -894,7 +894,7 @@ export const en = {
     reasons: {
       guest: "Sign up to save this guest conversation to your new account automatically. Already have an account? Sign in to keep using Ask AI.",
       save: 'Sign in to save your setup.',
-      ask: 'Sign in to run this analysis. You get 100 points when you sign up.',
+      ask: 'Sign in, then press Send again: what you typed stays in the box. You get 100 points when you sign up.',
       monitor: 'Sign in to start this monitor.',
     } as Record<string, string>,
     expired: {

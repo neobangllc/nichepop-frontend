@@ -9,11 +9,17 @@
 export class GatedAction {
   private action: (() => void) | null = null
   private signedIn = false
+  private owner = ""
 
-  /** Holds the action until the reader signs in. A later one replaces it. */
-  hold(action: () => void): void {
+  /**
+   * Holds the action until the reader signs in. A later one replaces it. `owner`: the account whose
+   * session expired, when it did (hooks/use-account.tsx `lapsedUser`); another account signing in does
+   * not get the action.
+   */
+  hold(action: () => void, owner = ""): void {
     this.action = action
     this.signedIn = false
+    this.owner = owner
   }
 
   /** The dialog signed the reader in: the action waits for the page to see the account. */
@@ -26,11 +32,15 @@ export class GatedAction {
     if (!this.signedIn) this.action = null
   }
 
-  /** The page sees the account: the action to run, once (null when there is none). */
-  take(): (() => void) | null {
-    const action = this.action
+  /**
+   * The page sees the account `user`: the action to run, once (null when there is none, or it was
+   * asked for under another account whose session expired: dropped).
+   */
+  take(user = ""): (() => void) | null {
+    const action = this.owner && this.owner !== user ? null : this.action
     this.action = null
     this.signedIn = false
+    this.owner = ""
     return action
   }
 

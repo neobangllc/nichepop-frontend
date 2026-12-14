@@ -156,6 +156,8 @@ test("a session refused by the API (401) is marked expired; signing out is not",
   auth.writeSession(liveSession("a"));
   assert.equal(auth.clearSessionIfToken("a"), true);
   assert.equal(auth.readSessionExpired(), true);
+  // Which account expired: another one signing in gets nothing of it.
+  assert.equal(auth.readExpiredUser(), "user_1");
 
   // Signing in again clears the mark.
   auth.writeSession(liveSession("b"));
@@ -177,6 +179,7 @@ test("a session whose time ran out is marked expired", () => {
 
   assert.equal(auth.readSession(), null);
   assert.equal(auth.readSessionExpired(), true);
+  assert.equal(auth.readExpiredUser(), "user_1");
   assert.equal(windowMock.localStorage.getItem(auth.SESSION_KEY), null);
 
   // Kept across reloads until the reader signs in or out.

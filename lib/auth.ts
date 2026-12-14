@@ -93,7 +93,7 @@ export function readSession(): AuthSession | null {
 
   const expiresAt = new Date(session.expires_at);
   if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
-    endSession(true);
+    endSession(true, session.user.id);
     return null;
   }
 
@@ -141,7 +141,7 @@ export function clearSessionIfToken(token: string, { expired = true }: { expired
     return false;
   }
 
-  endSession(expired);
+  endSession(expired, session.user.id);
   return true;
 }
 
@@ -158,6 +158,22 @@ export function readSessionExpired(): boolean {
 }
 
 /**
+ * The account whose session expired (SESSION_EXPIRED_KEY): "" when none expired, or it is not known.
+ * Signing in as another account must not carry anything of this one's over (an unsent question).
+ */
+export function readExpiredUser(): string {
+  if (!isBrowser()) {
+    return "";
+  }
+  try {
+    const user = safeParse<{ user?: unknown }>(window.localStorage.getItem(SESSION_EXPIRED_KEY))?.user;
+    return typeof user === "string" ? user : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
  * Whether a change of session from `previous` to `next` (what the page had, what storage has now) is the
  * session expiring under the reader: they were signed in, now are not, did not sign out themselves
  * (`signingOut`), and the session ended by expiring (SESSION_EXPIRED_KEY). A page opened after its
@@ -167,9 +183,9 @@ export function expiredBetween(previous: AuthSession | null, next: AuthSession |
   return Boolean(previous) && !next && !signingOut && readSessionExpired();
 }
 
-function setExpiredMark(expired: boolean): void {
+function setExpiredMark(expired: boolean, userId = ""): void {
   try {
-    if (expired) window.localStorage.setItem(SESSION_EXPIRED_KEY, new Date().toISOString());
+    if (expired) window.localStorage.setItem(SESSION_EXPIRED_KEY, JSON.stringify({ user: userId, at: new Date().toISOString() }));
     else window.localStorage.removeItem(SESSION_EXPIRED_KEY);
   } catch {
     // Storage blocked or unavailable.
@@ -177,9 +193,9 @@ function setExpiredMark(expired: boolean): void {
 }
 
 /** Removes the session and what this browser kept for its account; `expired` when the reader did not sign out. */
-function endSession(expired: boolean): void {
+function endSession(expired: boolean, userId = ""): void {
   // The mark goes first: a tab hearing the session's removal reads it at once.
-  setExpiredMark(expired);
+  setExpiredMark(expired, userId);
   try {
     window.localStorage.removeItem(SESSION_KEY);
   } catch {

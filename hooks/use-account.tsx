@@ -9,7 +9,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { logout } from "@/lib/api"
 import { homeAfterSignOut } from "@/lib/sign-out"
-import { expiredBetween, readSession, readSessionExpired, SESSION_EVENT, SESSION_KEY, writeSession, type AuthSession, type SessionUser } from "@/lib/auth"
+import { expiredBetween, readExpiredUser, readSession, readSessionExpired, SESSION_EVENT, SESSION_KEY, writeSession, type AuthSession, type SessionUser } from "@/lib/auth"
 import { getUsage, planTier, type PlanId, type Usage } from "@/lib/account"
 import { browserStorage, readUsageCache, writeUsageCache } from "@/lib/data/workspace-cache"
 import { DEMO_MODE } from "@/lib/demo"
@@ -40,6 +40,8 @@ type AccountContextValue = {
    * kept across reloads): the reader has an account, so the page asks them to sign in, not to try as a guest.
    */
   lapsed: boolean
+  /** While `lapsed`: the account whose session expired ("" when not known). Another account signing in gets nothing of it. */
+  lapsedUser: string
 }
 
 const AccountContext = createContext<AccountContextValue | undefined>(undefined)
@@ -53,6 +55,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   const generation = useRef(0)
   const [expired, setExpired] = useState(false)
   const [lapsed, setLapsed] = useState(false)
+  const [lapsedUser, setLapsedUser] = useState("")
   // The session the page last had, and whether the reader is signing out (no "expired" notice then).
   const current = useRef<AuthSession | null>(null)
   const signingOut = useRef(false)
@@ -73,6 +76,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
       if (next) setExpired(false)
       else if (expiredBetween(previous, next, signingOut.current)) setExpired(true)
       setLapsed(!next && readSessionExpired())
+      setLapsedUser(next ? "" : readExpiredUser())
       setSession((prev) => {
         if (prev === next) return prev
         if (prev && next && prev.token === next.token && prev.user.id === next.user.id && prev.expires_at === next.expires_at) return prev
@@ -156,7 +160,8 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     expired,
     dismissExpired,
     lapsed,
-  }), [ready, session, usage, usageFresh, usageError, refresh, signOut, expired, dismissExpired, lapsed])
+    lapsedUser,
+  }), [ready, session, usage, usageFresh, usageError, refresh, signOut, expired, dismissExpired, lapsed, lapsedUser])
 
   return <AccountContext.Provider value={value}>{children}</AccountContext.Provider>
 }
