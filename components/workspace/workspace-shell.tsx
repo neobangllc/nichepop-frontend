@@ -169,7 +169,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="radar-theme min-h-dvh bg-radar-bg text-radar-text">
-      {/* Fixed, not sticky: opening the account menu or a dialog locks scrolling on <body>, which unsticks sticky elements and let the sidebar slide away on a scrolled page. */}
+      {/* Fixed, not sticky: the sidebar stays put however far the page scrolls. (Popup scroll locks used to unstick sticky elements; app/globals.css now keeps <body> as it is while one is open.) */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-rule bg-paper-2 lg:block">
         <SidebarContent onUpgrade={() => setShowPricing(true)} onSignIn={() => setShowLogin(true)} />
       </aside>
