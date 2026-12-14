@@ -568,6 +568,7 @@ export const en = {
     maps: 'Maps and local businesses',
     web_page: 'Page content',
     web_search: 'Web search',
+    my_account: 'My account',
     community: 'Community discussions',
     web: 'Web pages',
     gsc: 'Search Console',

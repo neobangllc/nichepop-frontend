@@ -28,6 +28,7 @@ import { ApiError } from "@/lib/api"
 import { isSignedOut } from "@/lib/api/client"
 import { DEMO_MODE } from "@/lib/demo"
 import { useAuthGate } from "@/hooks/use-auth-gate"
+import { keepLapsedDraft, tabStorage, takeLapsedDraft } from "@/lib/data/lapsed-draft"
 import { requestedByLabel } from "@/lib/requested-by"
 import { useFeishuBinding, useReportMonitors } from "@/hooks/use-report-monitors"
 import { useChatStore } from "@/components/workspace/chat-store"
@@ -75,7 +76,7 @@ function ChatWorkspace() {
   const t = useT()
   const locale = useLocale()
   const ta = t.ask
-  const { ready, isAuthenticated } = useAccount()
+  const { ready, isAuthenticated, lapsed } = useAccount()
   const { gate, dialog } = useAuthGate()
   const { conversations, updateConversation, openConversation, peekCachedConversation, spent, followRun, isFollowing, forgetReports, reloadConversation } = useChatStore()
   const pricing = usePricing()
@@ -359,6 +360,18 @@ function ChatWorkspace() {
     latestSend.current = send
   }, [send])
 
+  // The session expired: the unsent question is kept for a Google sign-in, which leaves this page and
+  // comes back to it (lib/data/lapsed-draft.ts); signed in here again, it goes back in the box.
+  useEffect(() => {
+    if (lapsed) keepLapsedDraft(tabStorage(), `${window.location.pathname}${window.location.search}`, draft)
+  }, [lapsed, draft])
+  useEffect(() => {
+    if (!ready || !isAuthenticated) return
+    const kept = takeLapsedDraft(tabStorage(), `${window.location.pathname}${window.location.search}`)
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (kept) setDraft((current) => current || kept)
+  }, [ready, isAuthenticated])
+
   const sendGuest = async (question: GuestQuestion, retry = false) => {
     if (guest.sending) return
     if (new TextEncoder().encode(question.content).length > 4000) {
@@ -385,7 +398,9 @@ function ChatWorkspace() {
   const ask = (text: string, conversationId: string | null, asked: AskMode = mode) => {
     const value = text.trim()
     if (!ready || !value) return
-    if (guestMode && asked === "ask") {
+    // A reader whose session expired has an account: they sign in again (the dialog keeps the question
+    // and sends it after an email sign-in) rather than ask as a guest.
+    if (guestMode && asked === "ask" && !lapsed) {
       void sendGuest({ request_id: requestId(), content: value, locale })
       return
     }
@@ -618,7 +633,9 @@ function ChatWorkspace() {
           )}
           </div>
         </div>
-        {guestMode && mode === "ask" ? (
+        {guestMode && lapsed ? (
+          <p className="mt-1.5 px-1 text-[11px] text-muted-foreground" role="status">{ta.errors.SIGNED_OUT as string}</p>
+        ) : guestMode && mode === "ask" ? (
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 px-1 text-xs text-muted-foreground" role="status">
             <span>{guestMessage}</span>
             {guest.chat?.pending && !guest.sending && !guest.signupOwner && (

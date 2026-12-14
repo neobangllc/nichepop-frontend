@@ -557,6 +557,7 @@ export const zh: Dictionary = {
     maps: '地图和商家',
     web_page: '网页内容',
     web_search: '网页搜索',
+    my_account: '我的账户',
     community: '社区讨论',
     web: '网页',
     gsc: 'Search Console',

@@ -124,6 +124,17 @@ test("signing out does not mark the session expired", async () => {
   await api.logout("live-token");
   assert.equal(auth.readSession(), null);
   assert.equal(auth.readSessionExpired(), false);
+
+  // The server had already dropped the token: still a sign-out, not an expiry (other tabs show no notice).
+  auth.writeSession({
+    token: "dead-token",
+    expires_at: new Date(Date.now() + 60_000).toISOString(),
+    user: { id: "user_1", email: "user@example.com" }
+  });
+  globalThis.fetch = (async () => jsonResponse(401, { code: 401, msg: "invalid token", data: null })) as typeof fetch;
+  await api.logout("dead-token");
+  assert.equal(auth.readSession(), null);
+  assert.equal(auth.readSessionExpired(), false);
 });
 
 test("apiRequest builds auth and json headers against normalized api base url", async () => {

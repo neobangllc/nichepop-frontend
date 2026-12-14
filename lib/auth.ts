@@ -20,9 +20,10 @@ const REFERRAL_KEY = "go-modules.quickstart-nextjs.referral-code";
 export const SESSION_EVENT = "go-modules.quickstart-nextjs.session-change";
 /**
  * Set when the session ended without the reader signing out: the API answered 401 to its token, or
- * its `expires_at` passed. The page uses it to say "登录已过期，请重新登录" once (hooks/use-account.tsx);
- * signing out or in clears it. Written before the session is removed, so another tab that hears the
- * removal (a storage event) already finds it.
+ * its `expires_at` passed. Signing in or out clears it. While it is set this browser's reader has an
+ * account and is not signed in: the page says "登录已过期，请重新登录" when it happens
+ * (hooks/use-account.tsx) and asks them to sign in rather than ask as a guest. Written before the
+ * session is removed, so another tab that hears the removal (a storage event) already finds it.
  */
 export const SESSION_EXPIRED_KEY = "nichepop.session-expired";
 export const REFERRAL_EVENT = "go-modules.quickstart-nextjs.referral-change";
@@ -164,11 +165,6 @@ export function readSessionExpired(): boolean {
  */
 export function expiredBetween(previous: AuthSession | null, next: AuthSession | null, signingOut: boolean): boolean {
   return Boolean(previous) && !next && !signingOut && readSessionExpired();
-}
-
-/** The reader has seen the "登录已过期" notice (or signed in or out): it is not shown again for this ending. */
-export function clearSessionExpired(): void {
-  if (isBrowser()) setExpiredMark(false);
 }
 
 function setExpiredMark(expired: boolean): void {

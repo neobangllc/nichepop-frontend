@@ -9,7 +9,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { logout } from "@/lib/api"
 import { homeAfterSignOut } from "@/lib/sign-out"
-import { clearSessionExpired, expiredBetween, readSession, SESSION_EVENT, SESSION_KEY, writeSession, type AuthSession, type SessionUser } from "@/lib/auth"
+import { expiredBetween, readSession, readSessionExpired, SESSION_EVENT, SESSION_KEY, writeSession, type AuthSession, type SessionUser } from "@/lib/auth"
 import { getUsage, planTier, type PlanId, type Usage } from "@/lib/account"
 import { browserStorage, readUsageCache, writeUsageCache } from "@/lib/data/workspace-cache"
 import { DEMO_MODE } from "@/lib/demo"
@@ -35,6 +35,11 @@ type AccountContextValue = {
   expired: boolean
   /** The reader closed the "登录已过期" notice: it is not shown again for this expiry. */
   dismissExpired: () => void
+  /**
+   * Signed out because the session expired, not signed in or out since (lib/auth.ts SESSION_EXPIRED_KEY,
+   * kept across reloads): the reader has an account, so the page asks them to sign in, not to try as a guest.
+   */
+  lapsed: boolean
 }
 
 const AccountContext = createContext<AccountContextValue | undefined>(undefined)
@@ -47,6 +52,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState<Loaded>({ owner: "", usage: null, error: null })
   const generation = useRef(0)
   const [expired, setExpired] = useState(false)
+  const [lapsed, setLapsed] = useState(false)
   // The session the page last had, and whether the reader is signing out (no "expired" notice then).
   const current = useRef<AuthSession | null>(null)
   const signingOut = useRef(false)
@@ -66,6 +72,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
       // Signed in (again): the notice of an earlier expiry has done its job.
       if (next) setExpired(false)
       else if (expiredBetween(previous, next, signingOut.current)) setExpired(true)
+      setLapsed(!next && readSessionExpired())
       setSession((prev) => {
         if (prev === next) return prev
         if (prev && next && prev.token === next.token && prev.user.id === next.user.id && prev.expires_at === next.expires_at) return prev
@@ -123,10 +130,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     if (typeof window !== "undefined") window.location.replace(homeAfterSignOut(document.cookie))
   }, [])
 
-  const dismissExpired = useCallback(() => {
-    clearSessionExpired()
-    setExpired(false)
-  }, [])
+  const dismissExpired = useCallback(() => setExpired(false), [])
 
   // Another account's usage is never shown, even for a moment after switching.
   // Before the first live GET /usage returns, hydrate display-only usage from this account's browser cache.
@@ -151,7 +155,8 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     signOut,
     expired,
     dismissExpired,
-  }), [ready, session, usage, usageFresh, usageError, refresh, signOut, expired, dismissExpired])
+    lapsed,
+  }), [ready, session, usage, usageFresh, usageError, refresh, signOut, expired, dismissExpired, lapsed])
 
   return <AccountContext.Provider value={value}>{children}</AccountContext.Provider>
 }

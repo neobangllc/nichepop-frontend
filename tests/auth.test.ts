@@ -179,8 +179,10 @@ test("a session whose time ran out is marked expired", () => {
   assert.equal(auth.readSessionExpired(), true);
   assert.equal(windowMock.localStorage.getItem(auth.SESSION_KEY), null);
 
-  // Seen: the notice is not shown again for this ending.
-  auth.clearSessionExpired();
+  // Kept across reloads until the reader signs in or out.
+  assert.equal(auth.readSession(), null);
+  assert.equal(auth.readSessionExpired(), true);
+  auth.writeSession(liveSession("again"));
   assert.equal(auth.readSessionExpired(), false);
 });
 
