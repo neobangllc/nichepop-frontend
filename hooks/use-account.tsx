@@ -3,12 +3,13 @@
 // YOURS. The signed-in account for every NichePop page, on the template's
 // session (lib/auth.ts): who is signed in, their plan and points (GET
 // /usage). A 401 from any call clears the session, and pages fall back to
-// the signed-out state.
+// the signed-out state; when the reader did not sign out themselves, `expired`
+// turns on and components/auth/session-expired-dialog.tsx says so, once.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { logout } from "@/lib/api"
 import { homeAfterSignOut } from "@/lib/sign-out"
-import { readSession, SESSION_EVENT, SESSION_KEY, writeSession, type AuthSession, type SessionUser } from "@/lib/auth"
+import { clearSessionExpired, expiredBetween, readSession, SESSION_EVENT, SESSION_KEY, writeSession, type AuthSession, type SessionUser } from "@/lib/auth"
 import { getUsage, planTier, type PlanId, type Usage } from "@/lib/account"
 import { browserStorage, readUsageCache, writeUsageCache } from "@/lib/data/workspace-cache"
 import { DEMO_MODE } from "@/lib/demo"
@@ -30,6 +31,10 @@ type AccountContextValue = {
   /** Reloads usage, e.g. after a payment or an AI task. */
   refresh: () => Promise<void>
   signOut: () => Promise<void>
+  /** The session expired under the reader (a 401, or its time ran out) and they have not dismissed the notice or signed in again. */
+  expired: boolean
+  /** The reader closed the "登录已过期" notice: it is not shown again for this expiry. */
+  dismissExpired: () => void
 }
 
 const AccountContext = createContext<AccountContextValue | undefined>(undefined)
@@ -41,6 +46,10 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<AuthSession | null>(null)
   const [loaded, setLoaded] = useState<Loaded>({ owner: "", usage: null, error: null })
   const generation = useRef(0)
+  const [expired, setExpired] = useState(false)
+  // The session the page last had, and whether the reader is signing out (no "expired" notice then).
+  const current = useRef<AuthSession | null>(null)
+  const signingOut = useRef(false)
 
   useEffect(() => {
     // The old sign-in's token no longer works with the API; don't keep it around.
@@ -52,6 +61,11 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     }
     const sync = () => {
       const next = readSession()
+      const previous = current.current
+      current.current = next
+      // Signed in (again): the notice of an earlier expiry has done its job.
+      if (next) setExpired(false)
+      else if (expiredBetween(previous, next, signingOut.current)) setExpired(true)
       setSession((prev) => {
         if (prev === next) return prev
         if (prev && next && prev.token === next.token && prev.user.id === next.user.id && prev.expires_at === next.expires_at) return prev
@@ -100,12 +114,18 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   }, [refresh])
 
   const signOut = useCallback(async () => {
+    signingOut.current = true
     const current = readSession()
     // Revokes the token on the API; this browser is signed out either way.
     if (current) await logout(current.token).catch(() => undefined)
     writeSession(null)
     // Off the page the previous account was on: to the home page, replacing it in the history (lib/sign-out.ts).
     if (typeof window !== "undefined") window.location.replace(homeAfterSignOut(document.cookie))
+  }, [])
+
+  const dismissExpired = useCallback(() => {
+    clearSessionExpired()
+    setExpired(false)
   }, [])
 
   // Another account's usage is never shown, even for a moment after switching.
@@ -129,7 +149,9 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     plan: planTier(usage?.plan),
     refresh,
     signOut,
-  }), [ready, session, usage, usageFresh, usageError, refresh, signOut])
+    expired,
+    dismissExpired,
+  }), [ready, session, usage, usageFresh, usageError, refresh, signOut, expired, dismissExpired])
 
   return <AccountContext.Provider value={value}>{children}</AccountContext.Provider>
 }

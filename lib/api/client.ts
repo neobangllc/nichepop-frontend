@@ -90,6 +90,15 @@ export const apiClient = new ApiClient();
 /** One path segment, escaped. */
 export const segment = (value: string) => encodeURIComponent(value);
 
+/**
+ * The API refused the request as signed out (401): the session expired, or the request went without
+ * one because it had just expired here (lib/auth.ts). The page has already gone to its signed-out
+ * state and says "登录已过期，请重新登录" (components/auth/session-expired-dialog.tsx).
+ */
+export function isSignedOut(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 401 || error.code === 401);
+}
+
 /** NichePop's reason for a refusal, from `data.code`: e.g. PLAN_LIMIT_REACHED, DUPLICATE, BUSY, INSUFFICIENT_CREDITS; "" otherwise. */
 /** The request never reached the backend: offline, or the connection dropped (fetch throws a TypeError). */
 export function isNetworkError(error: unknown): boolean {

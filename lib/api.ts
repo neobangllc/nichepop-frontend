@@ -279,11 +279,12 @@ export async function logout(token: string): Promise<{ ok: boolean }> {
       authToken: token
     });
     if (!result.ok) throw new Error("Sign-out was not confirmed. Please try again.");
-    clearSessionIfToken(token);
+    // Signing out is not the session expiring: no "登录已过期" notice.
+    clearSessionIfToken(token, { expired: false });
     return result;
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
-      clearSessionIfToken(token);
+      clearSessionIfToken(token, { expired: false });
       return { ok: true };
     }
     throw error;

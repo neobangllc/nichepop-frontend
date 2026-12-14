@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, FileText, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Square, Trash2, type LucideIcon } from "lucide-react"
@@ -25,6 +25,7 @@ import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { EmptyState } from "@/components/workspace/resource-states"
 import { useAccount } from "@/hooks/use-account"
 import { ApiError } from "@/lib/api"
+import { isSignedOut } from "@/lib/api/client"
 import { DEMO_MODE } from "@/lib/demo"
 import { useAuthGate } from "@/hooks/use-auth-gate"
 import { requestedByLabel } from "@/lib/requested-by"
@@ -88,6 +89,13 @@ function ChatWorkspace() {
   // itself once the report starts or the monitor is built.
   const [mode, setMode] = useState<AskMode>("ask")
   const [composerError, setComposerError] = useState<RunError | null>(null)
+  // Why the last send failed belongs to the account it was sent for: signing out (or the session
+  // expiring) and in again starts the box clean, not on a stale "登录已过期" or "出错了".
+  const [errorAccount, setErrorAccount] = useState(isAuthenticated)
+  if (errorAccount !== isAuthenticated) {
+    setErrorAccount(isAuthenticated)
+    setComposerError(null)
+  }
   const [showPricing, setShowPricing] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
   const handledQuery = useRef<string | null>(null)
@@ -331,10 +339,25 @@ function ChatWorkspace() {
         setComposerError(problem)
         router.replace("/ask", { scroll: false })
       }
-      await follow(conversation, replyId, (options) => streamMessage(conversation, value, requestId(), options, asked), deleted)
+      // Refused as signed out (the session expired; the page has gone to its signed-out state and says
+      // so): the question was not sent, so it goes back in the box for after signing in again.
+      const start = (options: StreamOptions) =>
+        streamMessage(conversation, value, requestId(), options, asked).catch((error: unknown) => {
+          if (isSignedOut(error)) setDraft((current) => current || value)
+          throw error
+        })
+      await follow(conversation, replyId, start, deleted)
     },
     [activeId, follow, router, updateConversation],
   )
+
+  // The latest `send`, for an action held behind the sign-in dialog: it runs after the page re-renders
+  // signed in, and the `send` of the click (signed out) would follow the run for no account (no balance
+  // refresh, no caches). Updated before effects run, so the gate's effect sees this render's.
+  const latestSend = useRef(send)
+  useLayoutEffect(() => {
+    latestSend.current = send
+  }, [send])
 
   const sendGuest = async (question: GuestQuestion, retry = false) => {
     if (guest.sending) return
@@ -366,7 +389,7 @@ function ChatWorkspace() {
       void sendGuest({ request_id: requestId(), content: value, locale })
       return
     }
-    gate("ask", () => void send(value, conversationId, asked))
+    gate("ask", () => void latestSend.current(value, conversationId, asked))
   }
 
   // Links from the homepage box, Trends, shared reports and onboarding open a new chat with the question already asked.

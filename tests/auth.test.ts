@@ -121,7 +121,7 @@ test("readSession clears expired sessions and emits only once", () => {
   emitted = 0;
 
   assert.equal(auth.readSession(), null);
-  assert.equal(windowMock.localStorage.length, 0);
+  assert.equal(windowMock.localStorage.getItem(auth.SESSION_KEY), null);
   assert.equal(emitted, 1);
 
   assert.equal(auth.readSession(), null);
@@ -140,7 +140,101 @@ test("clearSessionIfToken does not clear a newer session", () => {
   assert.equal(auth.clearSessionIfToken("old-token"), false);
   assert.equal(auth.readSession()?.token, "new-token");
   assert.equal(auth.clearSessionIfToken("new-token"), true);
-  assert.equal(windowMock.localStorage.length, 0);
+  assert.equal(windowMock.localStorage.getItem(auth.SESSION_KEY), null);
+});
+
+const liveSession = (token = "jwt", userId = "user_1") => ({
+  token,
+  expires_at: new Date(Date.now() + 60_000).toISOString(),
+  user: { id: userId, email: `${userId}@example.com` }
+});
+
+test("a session refused by the API (401) is marked expired; signing out is not", () => {
+  installWindow();
+  const auth = loadAuthModule();
+
+  auth.writeSession(liveSession("a"));
+  assert.equal(auth.clearSessionIfToken("a"), true);
+  assert.equal(auth.readSessionExpired(), true);
+
+  // Signing in again clears the mark.
+  auth.writeSession(liveSession("b"));
+  assert.equal(auth.readSessionExpired(), false);
+
+  // Signing out (logout's own clear, then writeSession(null)) never marks it.
+  assert.equal(auth.clearSessionIfToken("b", { expired: false }), true);
+  assert.equal(auth.readSessionExpired(), false);
+  auth.writeSession(liveSession("c"));
+  auth.writeSession(null);
+  assert.equal(auth.readSessionExpired(), false);
+});
+
+test("a session whose time ran out is marked expired", () => {
+  const windowMock = installWindow();
+  const auth = loadAuthModule();
+  auth.writeSession({ ...liveSession(), expires_at: new Date(Date.now() - 1_000).toISOString() });
+  assert.equal(auth.readSessionExpired(), false);
+
+  assert.equal(auth.readSession(), null);
+  assert.equal(auth.readSessionExpired(), true);
+  assert.equal(windowMock.localStorage.getItem(auth.SESSION_KEY), null);
+
+  // Seen: the notice is not shown again for this ending.
+  auth.clearSessionExpired();
+  assert.equal(auth.readSessionExpired(), false);
+});
+
+test("signing out after a 401 leaves no mark (writeSession(null) clears it)", () => {
+  installWindow();
+  const auth = loadAuthModule();
+  auth.writeSession(liveSession("revoked"));
+  // apiRequest's own 401 handling clears with the default (expired) before logout() catches it.
+  auth.clearSessionIfToken("revoked");
+  assert.equal(auth.readSessionExpired(), true);
+  auth.writeSession(null);
+  assert.equal(auth.readSessionExpired(), false);
+});
+
+test("the expired mark is written before the session is removed, so other tabs see it with the removal", () => {
+  const windowMock = installWindow();
+  const auth = loadAuthModule();
+  auth.writeSession(liveSession("a"));
+  const order: string[] = [];
+  const storage = windowMock.localStorage;
+  const setItem = storage.setItem.bind(storage);
+  const removeItem = storage.removeItem.bind(storage);
+  storage.setItem = (key: string, value: string) => {
+    order.push(`set ${key}`);
+    setItem(key, value);
+  };
+  storage.removeItem = (key: string) => {
+    order.push(`remove ${key}`);
+    removeItem(key);
+  };
+  auth.clearSessionIfToken("a");
+  assert.ok(order.indexOf(`set ${auth.SESSION_EXPIRED_KEY}`) >= 0);
+  assert.ok(order.indexOf(`set ${auth.SESSION_EXPIRED_KEY}`) < order.indexOf(`remove ${auth.SESSION_KEY}`));
+});
+
+test("expiredBetween: only a signed-in page losing its session to an expiry, not a sign-out or a fresh visit", () => {
+  installWindow();
+  const auth = loadAuthModule();
+  const session = liveSession();
+  auth.writeSession(session);
+  auth.clearSessionIfToken(session.token);
+
+  assert.equal(auth.expiredBetween(session, null, false), true);
+  // Signing out in this tab.
+  assert.equal(auth.expiredBetween(session, null, true), false);
+  // Opened after the session had already expired: nothing private was on screen, no notice.
+  assert.equal(auth.expiredBetween(null, null, false), false);
+  // Still (or again) signed in.
+  assert.equal(auth.expiredBetween(session, liveSession("new"), false), false);
+
+  // Signed out (another tab's sign-out clears the mark): no notice.
+  auth.writeSession(liveSession("x"));
+  auth.writeSession(null);
+  assert.equal(auth.expiredBetween(session, null, false), false);
 });
 
 test("referral helpers trim, persist, clear, and emit", () => {
