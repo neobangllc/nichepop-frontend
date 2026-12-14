@@ -298,6 +298,27 @@ test("rule 13 live: monitor.offer naming a draft card here with `changed` update
   assert.equal(kept[0], built);
 });
 
+test("rule 13 after a reload and on run.completed: a reply naming the card it changed (card_edit_message_id) is one about the card; others are not", () => {
+  const saved = messagesFromServer([
+    message({ id: "q", role: "user", content: "改成每周一" }),
+    message({ id: "a", role: "assistant", content: "已把卡片改成每周一 09:00。", payload: { status: "completed", credits_charged: 0, card_edit_message_id: "mo" } }),
+    message({ id: "q2", role: "user", content: "Notion 的竞品？" }),
+    message({ id: "b", role: "assistant", content: "主要有 …", payload: { status: "completed", credits_charged: 1 } }),
+  ]);
+  const edited = saved.find((m) => m.id === "a");
+  const plain = saved.find((m) => m.id === "b");
+  assert.ok(edited?.role === "ai" && edited.type === "text" && plain?.role === "ai" && plain.type === "text");
+  assert.deepEqual([edited.cardEdit, edited.points], [true, 0]);
+  assert.equal(plain.cardEdit, undefined);
+
+  const ev = (type: RunEvent["type"], data: unknown, id: string) => ({ id, type, data }) as RunEvent;
+  let live: ChatMessage[] = [{ id: "c", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  live = applyRunEvent(live, "c", ev("message.completed", { content: "卡片没有变化。推送渠道没有改：飞书还没连上。" }, "1"));
+  live = applyRunEvent(live, "c", ev("run.completed", { credits_charged: 0, card_edit_message_id: "mo" }, "2"));
+  assert.ok(live[0].role === "ai" && live[0].type === "text");
+  assert.deepEqual([live[0].cardEdit, live[0].points], [true, 0]);
+});
+
 test("demo, rule 13: in Ask AI a sentence naming a time or platforms changes the latest draft card, free, with the reply written from the difference; once built, no", async () => {
   const made = await demo("modes-13", "帮我盯着 Reddit 上关于 Notion 的讨论", "monitor");
   const card = made.events.find((e) => e.type === "monitor.offer")?.data as { message_id: string };

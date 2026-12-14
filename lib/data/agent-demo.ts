@@ -211,7 +211,7 @@ export function demoSendMessage(conversationId: string, content: string, options
       run.emit('monitor.offer', { ...change.offer, message_id: draft.messageId, changed: change.changed })
       await stream(run, change.reply)
       run.emit('message.completed', { content: change.reply })
-      run.emit('run.completed', { credits_charged: 0 })
+      run.emit('run.completed', { credits_charged: 0, card_edit_message_id: draft.messageId })
       return
     }
     const offer = (about: Subject) => {

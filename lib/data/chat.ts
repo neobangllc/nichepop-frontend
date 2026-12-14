@@ -263,9 +263,11 @@ export function messagesFromServer(messages: Message[]): ChatMessage[] {
       // written"): the box stays off after a reload, as it went off live.
       const doneReport = idOf(payload.report_id)
       const ended = (message.mode_done ?? payload.mode_done) === true ? { modeDone: true, ...(doneReport ? { modeReportId: doneReport } : {}) } : {}
+      // Its turn changed a monitor draft card (rule 13, `card_edit_message_id`): a reply charged nothing says so after a reload too.
+      const cardEdit = idOf(payload.card_edit_message_id) ? { cardEdit: true } : {}
       // Its text is what the backend saved (`final`).
-      if (saved) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, runId: message.run_id, ...saved, ...quickReplies, ...ended, final: true })
-      else if (message.content || quick.length) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, sources: [], runId: message.run_id, ...done(), ...quickReplies, ...ended, final: true })
+      if (saved) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, runId: message.run_id, ...saved, ...quickReplies, ...ended, ...cardEdit, final: true })
+      else if (message.content || quick.length) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, sources: [], runId: message.run_id, ...done(), ...quickReplies, ...ended, ...cardEdit, final: true })
     }
   }
   return atOffers(followUpsUnderReports(out), offerOf)
@@ -561,8 +563,10 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
       const unsaved = message.role === 'ai' && message.type === 'text' && !message.final && message.text !== '' ? { text: '' } : {}
       const doneReport = idOf(event.data.report_id)
       const modeDone = message.role === 'ai' && event.data.mode_done === true ? { modeDone: true, ...(doneReport ? { modeReportId: doneReport } : {}) } : {}
+      // The turn changed a monitor draft card (rule 13): named on run.completed too, in case its monitor.offer was missed.
+      const cardEdit = message.role === 'ai' && message.type === 'text' && idOf(event.data.card_edit_message_id) ? { cardEdit: true } : {}
       // A step the provider never reported as finished is finished with the run.
-      return { ...leftQueue(message), ...unsaved, ...modeDone, status: 'done', points: event.data.credits_charged ?? message.points, steps: message.steps.map((step) => (step.status === 'running' ? { ...step, status: 'done' } : step)) }
+      return { ...leftQueue(message), ...unsaved, ...modeDone, ...cardEdit, status: 'done', points: event.data.credits_charged ?? message.points, steps: message.steps.map((step) => (step.status === 'running' ? { ...step, status: 'done' } : step)) }
     }
     case 'run.failed':
     case 'run.canceled': {

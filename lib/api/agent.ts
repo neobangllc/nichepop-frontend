@@ -245,7 +245,8 @@ export interface RunEventData {
   'report.followup': { report_id: string; follow_ups: string[] | null; monitor_draft?: unknown; message_id?: string }
   'suggestion.report': unknown
   /** `mode_done`: the report mode started its report (2026-12-12), or the monitor mode's card came (2026-12-14): the box goes back to Ask AI. */
-  'run.completed': { message_id?: string; report_id?: string; credits_charged?: number; balance?: number; mode_done?: boolean }
+  /** `card_edit_message_id` (2026-12-14 rule 13): the monitor draft card this turn changed in Ask AI. */
+  'run.completed': { message_id?: string; report_id?: string; credits_charged?: number; balance?: number; mode_done?: boolean; card_edit_message_id?: string }
   'run.failed': RunEndData
   'run.canceled': RunEndData
 }
