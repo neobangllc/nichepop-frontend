@@ -21,8 +21,13 @@ test("typing a website brings it; a name is a name; a tag reads back to its targ
   assert.deepEqual(targetFromInput("Notion AI"), { name: "Notion AI" });
   assert.deepEqual(targetFromInput("AI 笔记工具"), { name: "AI 笔记工具" });
   assert.deepEqual(targetFromInput("Notion · notion.so"), { name: "Notion", domain: "notion.so" });
-  // A dot alone does not make a website.
+  // A dot alone does not make a website, nor does a framework's name (review of task #46).
   assert.deepEqual(targetFromInput("v1.2"), { name: "v1.2" });
+  assert.deepEqual(targetFromInput("Next.js"), { name: "Next.js" });
+  assert.deepEqual(targetFromInput("Node.js"), { name: "Node.js" });
+  // Written as a website, it is one.
+  assert.deepEqual(targetFromInput("https://vuejs.org"), { name: "vuejs", domain: "vuejs.org" });
+  assert.deepEqual(targetFromInput("socket.io"), { name: "socket", domain: "socket.io" });
   assert.equal(targetFromInput("   "), null);
   assert.equal(siteOf("hello world.com"), "");
 });

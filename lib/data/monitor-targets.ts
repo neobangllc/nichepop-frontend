@@ -10,10 +10,21 @@ const JOIN = ' · '
 /** A website as typed or given: a host with a dot and letters after it, a scheme and a path allowed. */
 const SITE = /^(?:https?:\/\/)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63})(?::\d+)?(?:[/?#]\S*)?$/i
 
+/**
+ * Endings that name a file type or a framework rather than a website (「Next.js」, 「Vue.js」, 「Node.js」):
+ * read as a website only when written as one (`https://`, `www.` or a path).
+ */
+const NOT_SITE_ENDINGS = new Set(['js', 'ts', 'jsx', 'tsx', 'mjs', 'py', 'rb', 'rs', 'md', 'json', 'css', 'html', 'txt', 'pdf', 'png', 'jpg', 'exe'])
+
 /** The host of a website (`https://www.Nichepop.app/pricing` → `nichepop.app`), or '' when it is not one. */
 export function siteOf(text: string): string {
-  const match = SITE.exec(text.trim())
-  return match ? match[1].toLowerCase().replace(/^www\./, '') : ''
+  const value = text.trim()
+  const match = SITE.exec(value)
+  if (!match) return ''
+  const host = match[1].toLowerCase()
+  const written = /^https?:\/\//i.test(value) || host.startsWith('www.') || value.length > match[1].length
+  if (!written && NOT_SITE_ENDINGS.has(host.slice(host.lastIndexOf('.') + 1))) return ''
+  return host.replace(/^www\./, '')
 }
 
 /** The tag of a target: `name · domain`, or the name alone. */
