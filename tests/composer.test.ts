@@ -83,7 +83,7 @@ test("a guest's question is held to 4000 characters, not UTF-8 bytes (backend #2
 test("wording the owner approved (2026-12-15): plain words in Chinese and English", async () => {
   const { getDictionary } = await import("../lib/i18n");
   const zhD = getDictionary("zh"), enD = getDictionary("en");
-  assert.equal(zhD.ask.welcomeText, "问你的产品、一个竞品或一个赛道。要出报告或定时盯着，点下面的「报告」「监控」。");
+  assert.equal(zhD.ask.welcomeText, "问你的产品、一个竞品或一个赛道。要出报告或定时盯着，点下面的「生成报告」「创建监控」。");
   assert.equal(zhD.ask.reportOffer.subject, "分析谁");
   assert.equal(enD.ask.reportOffer.subject, "Who to analyse");
   assert.equal(zhD.ask.queuedNote, "轮到后自动开始，排队不扣点。");
@@ -117,4 +117,19 @@ test("monitor history and a run's page: quiet runs say one thing; a skip that sa
   assert.equal(sayingItAll(run({ status: "skipped", skip_reason: "NO_CREDITS" })), false);
   const page = readFileSync(path.join(process.cwd(), "components/report-monitors/pages.tsx"), "utf8");
   assert.match(page, /\{r\.status !== "ready" && <span className="font-medium text-foreground">\{runLabel\(r, t\)\}<\/span>\}/);
+});
+
+test("the mode buttons say what they do (owner, 2026-12-15): 生成报告 / 创建监控; the tag on a sent message stays 报告 / 监控", async () => {
+  const { getDictionary } = await import("../lib/i18n");
+  const zhD = getDictionary("zh"), enD = getDictionary("en");
+  assert.deepEqual(zhD.ask.modeButtons, { report: "生成报告", monitor: "创建监控" });
+  assert.deepEqual(enD.ask.modeButtons, { report: "Create report", monitor: "Create monitor" });
+  assert.deepEqual([zhD.ask.modes.report, zhD.ask.modes.monitor], ["报告", "监控"]);
+  assert.match(zhD.ask.welcomeText, /「生成报告」「创建监控」/);
+  assert.match(enD.ask.welcomeText, /Create report or Create monitor/);
+  // The monitor card's own button is unchanged.
+  assert.equal(zhD.ask.monitorOffer.build, "建监控");
+  const page = readFileSync(path.join(process.cwd(), "app/(workspace)/ask/page.tsx"), "utf8");
+  assert.match(page, /<Icon className="size-3\.5 max-\[399px\]:hidden" \/>\s*\{ta\.modeButtons\[m\]\}/);
+  assert.match(page, /\{ta\.modes\[message\.mode\]\}<\/span>/);
 });

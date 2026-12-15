@@ -301,10 +301,12 @@ export const en = {
     newChat: 'New chat',
     chats: 'Chats',
     welcomeTitle: 'What do you want to figure out?',
-    welcomeText: 'Ask about your product, a competitor or a market. For a report, or to keep watching something on a schedule, tap Report or Monitor below.',
+    welcomeText: 'Ask about your product, a competitor or a market. For a report, or to keep watching something on a schedule, tap Create report or Create monitor below.',
     placeholder: 'Ask anything…',
     tooLong: (max: number, n: number) => `Too long: at most ${max.toLocaleString('en-US')} characters, now ${n.toLocaleString('en-US')}. Shorten it to send.`,
     modes: { ask: 'Ask AI', report: 'Report', monitor: 'Monitor' },
+    /** The two buttons under the box (owner, 2026-12-15); `modes` stays the small tag on a sent message. */
+    modeButtons: { report: 'Create report', monitor: 'Create monitor' },
     modeLabel: 'Mode',
     placeholders: {
       ask: 'Ask anything, e.g. who are Notion’s main competitors?',
