@@ -16,3 +16,13 @@ export function sendsOnEnter(event: { key: string; shiftKey: boolean; isComposin
  * their limit they say so and do not send.
  */
 export const charCount = (text: string) => [...text.trim()].length
+
+/**
+ * The longest question the backend takes, in characters (backend #266: counted as characters, not
+ * UTF-8 bytes): 20000 signed in, 4000 for a guest. Over it, the box says so and does not send.
+ */
+export const MAX_QUESTION = 20_000
+export const GUEST_MAX_QUESTION = 4000
+
+/** Longer than `max` characters (as charCount counts them). */
+export const overLimit = (text: string, max: number) => charCount(text) > max

@@ -28,7 +28,7 @@
 | 方法 | 地址 | 认证及数据 |
 |---|---|---|
 | POST | `/agent/guest/session` | 无账号认证，入参 `{}`。返回 `{ guest_token, conversation_id, remaining, expires_at }`。 |
-| POST | `/agent/guest/messages` | `Authorization: Bearer <guest_token>`，入参 `{ content, request_id, locale?, history }`。问题最多 4000 个 UTF-8 字节。 |
+| POST | `/agent/guest/messages` | `Authorization: Bearer <guest_token>`，入参 `{ content, request_id, locale?, history }`。问题最多 4000 个字符（后端 #266 起按字符数算，不再按 UTF-8 字节；前端同样按字符数算，超过时输入框下面提示、不发送）。 |
 | POST | `/agent/platform/guest-import` | 账号 Bearer token，入参 `{ guest_token, history }`。成功返回 `{ conversation_id }`，同账号重试返回同一 ID。 |
 
 - `history` 按成功轮次排序，每轮为 `{ request_id, content, answer, receipt }`，可省略没有收到完整回执的轮次。

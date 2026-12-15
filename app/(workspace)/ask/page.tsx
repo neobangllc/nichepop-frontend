@@ -51,7 +51,7 @@ import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
 import { OFFERED_KINDS } from "@/lib/data/reports"
 import { cn } from "@/lib/utils"
-import { charCount, sendsOnEnter } from "@/lib/composer-keys"
+import { GUEST_MAX_QUESTION, MAX_QUESTION, charCount, overLimit, sendsOnEnter } from "@/lib/composer-keys"
 import { useAutoGrow } from "@/hooks/use-auto-grow"
 import type { RadarReport, ReportKind } from "@/lib/types"
 
@@ -407,7 +407,8 @@ function ChatWorkspace() {
 
   const sendGuest = async (question: GuestQuestion, retry = false) => {
     if (guest.sending) return
-    if (new TextEncoder().encode(question.content).length > 4000) {
+    // Counted in characters as the backend counts them (#266), not UTF-8 bytes: 4000 Chinese characters go.
+    if (overLimit(question.content, GUEST_MAX_QUESTION)) {
       setGuestError(new GuestAskError("GUEST_INPUT_INVALID"))
       return
     }
@@ -842,8 +843,6 @@ function followsReply(messages: ChatMessage[], offer: ChatMessage) {
  * a 402 says how much of it other runs hold, so its smaller number reads right beside it.
  */
 /** The longest question the backend takes (it refuses more with a 400). */
-const MAX_QUESTION = 20_000
-const GUEST_MAX_QUESTION = 4000
 
 function problemText(ta: AskCopy, error: RunError, balance: number | null) {
   // A run that waited its turn and found the points spent elsewhere (backend #156) ends with
