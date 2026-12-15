@@ -45,6 +45,8 @@ test("the tag box: kept tags keep their target, a new one is read from what was 
 test("a card's targets keep their website as a host; one that is not a website is dropped", () => {
   const offer = readMonitorOffer({ subject: "nichepop", prompt: "盯 nichepop", targets: [{ name: "nichepop", domain: "https://www.nichepop.app/" }, { name: "Foo", domain: "not a site" }] });
   assert.deepEqual(offer?.targets, [{ name: "nichepop", domain: "nichepop.app" }, { name: "Foo" }]);
+  // A site the backend found is kept, whatever it ends in (docs.rs); only what is typed in the box is read as a name.
+  assert.deepEqual(readMonitorOffer({ subject: "docs", prompt: "盯 docs.rs", targets: [{ name: "docs.rs", domain: "docs.rs" }] })?.targets, [{ name: "docs.rs", domain: "docs.rs" }]);
 });
 
 test("a frequency monitors cannot run at: the card says what it runs at instead, until the reader changes it", () => {

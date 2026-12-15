@@ -16,14 +16,17 @@ const SITE = /^(?:https?:\/\/)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63
  */
 const NOT_SITE_ENDINGS = new Set(['js', 'ts', 'jsx', 'tsx', 'mjs', 'py', 'rb', 'rs', 'md', 'json', 'css', 'html', 'txt', 'pdf', 'png', 'jpg', 'exe'])
 
-/** The host of a website (`https://www.Nichepop.app/pricing` → `nichepop.app`), or '' when it is not one. */
-export function siteOf(text: string): string {
+/**
+ * The host of a website (`https://www.Nichepop.app/pricing` → `nichepop.app`), or '' when it is not one.
+ * `typed`: what the reader typed in the tag box, where 「Next.js」 is a name; a site the backend gives is taken as one.
+ */
+export function siteOf(text: string, typed = false): string {
   const value = text.trim()
   const match = SITE.exec(value)
   if (!match) return ''
   const host = match[1].toLowerCase()
   const written = /^https?:\/\//i.test(value) || host.startsWith('www.') || value.length > match[1].length
-  if (!written && NOT_SITE_ENDINGS.has(host.slice(host.lastIndexOf('.') + 1))) return ''
+  if (typed && !written && NOT_SITE_ENDINGS.has(host.slice(host.lastIndexOf('.') + 1))) return ''
   return host.replace(/^www\./, '')
 }
 
@@ -43,10 +46,10 @@ export function targetFromInput(raw: string): MonitorTarget | null {
   const at = text.lastIndexOf(JOIN.trim())
   if (at > 0) {
     const name = text.slice(0, at).trim()
-    const domain = siteOf(text.slice(at + 1))
+    const domain = siteOf(text.slice(at + 1), true)
     if (name && domain) return { name: name.slice(0, MONITOR_LIMITS.target), domain }
   }
-  const domain = siteOf(text)
+  const domain = siteOf(text, true)
   if (domain) return { name: domain.split('.')[0].slice(0, MONITOR_LIMITS.target), domain }
   return { name: text.slice(0, MONITOR_LIMITS.target) }
 }
