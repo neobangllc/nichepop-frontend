@@ -35,6 +35,14 @@ export interface NewReportRequest {
    */
   kind?: string
   subject?: string
+  /** 「是，生成」: what the backend's question said it would be compared with (rule 14), sent back as it came. */
+  compare_with?: string[]
+  /**
+   * An answer to the backend's 「没找到…的网站」 question (409 `ASK_SITE`, rule 14): `description` is then
+   * the answer, `earlier` the description it asked about, `asked` the question as it was shown.
+   */
+  earlier?: string
+  asked?: string
 }
 
 /** What 「是，生成」 sends back: the backend's own `kind`, `subject` and `description` (rule 12). */
@@ -42,6 +50,8 @@ export interface ConfirmedSubject {
   kind?: string
   subject?: string
   description?: string
+  /** Who it is compared with, as the question says (rule 14); [] or absent when no one. */
+  compare_with?: string[]
 }
 
 /** Why a new report did not start. */
@@ -73,6 +83,13 @@ export type NewReportError =
    * (「是，生成」「换一个」); `askWho`: what to ask after 「换一个」 (「分析谁」).
    */
   | { code: 'CONFIRM_SUBJECT'; message?: string; confirmed: ConfirmedSubject; options?: [string, string]; askWho?: string }
+  /**
+   * 409 (2026-12-15, rule 14): a product the AI does not know, whose site it could not find. Nothing
+   * made or charged; the backend asks for its website or what it does (`message`, shown as it is).
+   * `product`: the name as written; `description`: the reader's description it asked about, sent back
+   * as `earlier` with the answer.
+   */
+  | { code: 'ASK_SITE'; message?: string; product?: string; description?: string }
 
 /** How long "Generate report" waits for `POST /reports` to answer (it answers at once when the report starts). */
 export const NEW_REPORT_TIMEOUT_MS = 30_000
@@ -122,9 +139,17 @@ export function newReportError(error: unknown): NewReportError {
       const value = text(key)
       if (value) confirmed[key] = value
     }
+    const compare = Array.isArray(asked?.compare_with) ? asked.compare_with.filter((c): c is string => typeof c === 'string' && c.trim() !== '').map((c) => c.trim()) : []
+    if (compare.length) confirmed.compare_with = compare
     const raw = Array.isArray(asked?.options) ? asked.options.filter((o): o is string => typeof o === 'string' && o.trim() !== '').map((o) => o.trim()) : []
     const options: [string, string] | undefined = raw.length === 2 ? [raw[0], raw[1]] : undefined
     return { code, ...(message ? { message } : {}), confirmed, ...(options ? { options } : {}), ...(askWho ? { askWho } : {}) }
+  }
+  if (code === 'ASK_SITE') {
+    const asked = (error instanceof ApiError ? error.data : null) as Record<string, unknown> | null
+    const text = (key: string) => (typeof asked?.[key] === 'string' && (asked[key] as string).trim() ? (asked[key] as string).trim() : undefined)
+    const message = text('message'), product = text('product'), description = text('description')
+    return { code, ...(message ? { message } : {}), ...(product ? { product } : {}), ...(description ? { description } : {}) }
   }
   // A description the backend cannot use: a 400, with its reason for the reader when it gives one.
   if (error instanceof ApiError && error.status === 400) {
@@ -213,7 +238,7 @@ export function keepPending(error: unknown, pageLeaving: boolean): boolean {
 export type ResendOutcome = { kind: 'refused'; error: NewReportError } | { kind: 'unsure' }
 
 // A request sent again that the backend wants confirmed first made nothing: refused too (the reader starts it again from the dialog).
-const REFUSALS = new Set(['INVALID', 'INSUFFICIENT_CREDITS', 'BUSY', 'QUOTA_EXCEEDED', 'MODEL_UNAVAILABLE', 'CONFIRM_SUBJECT'])
+const REFUSALS = new Set(['INVALID', 'INSUFFICIENT_CREDITS', 'BUSY', 'QUOTA_EXCEEDED', 'MODEL_UNAVAILABLE', 'CONFIRM_SUBJECT', 'ASK_SITE'])
 
 export function resendOutcome(error: unknown): ResendOutcome {
   const reason = newReportError(error)
@@ -270,7 +295,7 @@ export function readPending(key: string, userId: string, now = Date.now(), stora
   try {
     const raw = storage?.getItem(key)
     if (!raw) return null
-    const value = JSON.parse(raw) as Partial<PendingRequest> & { kind?: unknown; subject?: unknown }
+    const value = JSON.parse(raw) as Partial<PendingRequest> & { kind?: unknown; subject?: unknown; compare_with?: unknown; earlier?: unknown; asked?: unknown }
     // One kept by the page before 2026-12-12 has a kind and a subject: its subject is its description.
     const description = typeof value.description === 'string' ? value.description : isNewReportKind(value.kind) && typeof value.subject === 'string' ? value.subject : undefined
     if (description === undefined || typeof value.request_id !== 'string' || typeof value.sent_at !== 'number' || typeof value.user_id !== 'string' || !value.user_id) {
@@ -283,7 +308,10 @@ export function readPending(key: string, userId: string, now = Date.now(), stora
     }
     // Sent with 「是，生成」 (rule 12): what was confirmed goes again with it, so the resend is not asked about again.
     const confirmed = typeof value.description === 'string' && typeof value.kind === 'string' && typeof value.subject === 'string' && value.subject ? { kind: value.kind, subject: value.subject } : {}
-    return { description, request_id: value.request_id, sent_at: value.sent_at, user_id: value.user_id, ...(value.locale ? { locale: value.locale } : {}), ...confirmed }
+    // And what it compared with, or the question it answered (rule 14): the resend is the same request.
+    const compare = Array.isArray(value.compare_with) && value.compare_with.every((c) => typeof c === 'string') ? { compare_with: value.compare_with as string[] } : {}
+    const answered = typeof value.earlier === 'string' && typeof value.asked === 'string' ? { earlier: value.earlier, asked: value.asked } : {}
+    return { description, request_id: value.request_id, sent_at: value.sent_at, user_id: value.user_id, ...(value.locale ? { locale: value.locale } : {}), ...confirmed, ...compare, ...answered }
   } catch {
     return null
   }

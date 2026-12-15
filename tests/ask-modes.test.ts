@@ -203,29 +203,34 @@ test("demo, monitor mode: each description brings its own prefilled card and end
   assert.ok(!(nothing.events.at(-1)?.data as { mode_done?: boolean }).mode_done);
 });
 
-test("demo, report mode, rule 12: a website worked out from a product's name is asked about first, with 「是，生成」「换一个」, free, the mode on; 「是，生成」 starts what was asked, 「换一个」 asks who, anything else is a new description", async () => {
-  const asked = await demo("modes-12", "看看 PagePulse", "report");
+test("demo, report mode, rules 12 and 15: a site the model only guessed (no search) is asked about first, with 「是，生成」「换一个」, free, the mode on; 「是，生成」 starts what was asked, 「换一个」 asks who, anything else is a new description", async () => {
+  const asked = await demo("modes-12", "看看 Statusly", "report");
   assert.ok(!asked.types.includes("report.started"));
-  assert.equal(asked.completed?.content, "是要分析 PagePulse（pagepulse.dev）吗？");
+  assert.equal(asked.completed?.content, "是要分析 Statusly（statusly.io）吗？");
   assert.deepEqual(asked.completed?.quick_replies, ["是，生成", "换一个"]);
   assert.equal(asked.charged, 0);
   assert.ok(!(asked.events.at(-1)?.data as { mode_done?: boolean }).mode_done);
   const yes = await demo("modes-12", "是，生成", "report");
   const started = yes.events.find((e) => e.type === "report.started")?.data as { subject: string };
-  assert.equal(started?.subject, "pagepulse.dev");
+  assert.equal(started?.subject, "statusly.io");
   assert.equal((yes.events.at(-1)?.data as { mode_done?: boolean }).mode_done, true);
 
-  await demo("modes-12b", "看看 PagePulse", "report");
+  await demo("modes-12b", "看看 Statusly", "report");
   const other = await demo("modes-12b", "换一个", "report");
   assert.ok(!other.types.includes("report.started"));
   assert.match(other.completed?.content ?? "", /想看哪个产品/);
 
-  await demo("modes-12c", "看看 PagePulse", "report");
+  await demo("modes-12c", "看看 Statusly", "report");
   const fresh = await demo("modes-12c", "notion.com", "report");
   assert.equal((fresh.events.find((e) => e.type === "report.started")?.data as { subject: string }).subject, "notion.com");
   // Written out: no question.
   const written = await demo("modes-12d", "pagepulse.dev", "report");
   assert.ok(written.types.includes("report.started"));
+  // Rule 15: a product whose site a search found starts at once, and so does a comparison with a main subject.
+  const found = await demo("modes-15a", "看看 PagePulse", "report");
+  assert.equal((found.events.find((e) => e.type === "report.started")?.data as { subject: string }).subject, "pagepulse.dev");
+  const compared = await demo("modes-15b", "PagePulse 和 Pingward 比一下", "report");
+  assert.equal((compared.events.find((e) => e.type === "report.started")?.data as { subject: string }).subject, "pagepulse.dev");
 });
 
 test("rule 12 in the chat: the question to confirm is a reply with two choices; the report button stays on, and after a reload too, choices and all", () => {
@@ -378,6 +383,30 @@ test("a chat from before #254, whose last monitor-mode sentence changed the card
   assert.equal(modeOnOpen([first, card, changedInPlace, { id: "r", role: "ai", type: "text", text: "", sources: [], ...newRun() }]), "monitor");
   // No card anywhere and nothing after (sent, not answered yet): on, as before.
   assert.equal(modeOnOpen([first]), "monitor");
+});
+
+test("rule 14 in the chat: 「没找到…的网站」 is a plain reply (clarify mode:report-site) that leaves the report button on, live and after a reload; the demo asks it, and a website answer starts the report", async () => {
+  const ev = (type: RunEvent["type"], data: unknown, id: string) => ({ id, type, data }) as RunEvent;
+  let live: ChatMessage[] = [{ id: "q", role: "user", text: "看看 nichepop", mode: "report" }, { id: "a", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  live = applyRunEvent(live, "a", ev("message.completed", { content: "没找到 nichepop 的网站，发一下网址，或者说一句它是做什么的。" }, "1"));
+  live = applyRunEvent(live, "a", ev("run.completed", { credits_charged: 0, mode_done: false }, "2"));
+  assert.equal(modeOnOpen(live), "report");
+  const saved = messagesFromServer([
+    message({ id: "q", role: "user", content: "看看 nichepop", mode: "report" }),
+    message({ id: "a", role: "assistant", content: "没找到 nichepop 的网站，发一下网址，或者说一句它是做什么的。", payload: { status: "completed", credits_charged: 0, clarify: "mode:report-site" } }),
+  ]);
+  assert.equal(modeOnOpen(saved), "report");
+
+  const asked = await demo("modes-14", "帮我看看 Nichepop 这个产品", "report");
+  assert.equal(asked.completed?.content, "没找到 Nichepop 的网站，发一下网址，或者说一句它是做什么的。");
+  assert.ok(!asked.types.includes("report.started"));
+  assert.ok(!(asked.events.at(-1)?.data as { mode_done?: boolean }).mode_done);
+  const answered = await demo("modes-14", "nichepop.com", "report");
+  assert.equal((answered.events.find((e) => e.type === "report.started")?.data as { subject: string }).subject, "nichepop.com");
+  await demo("modes-14b", "帮我看看 Nichepop 这个产品", "report");
+  const what = await demo("modes-14b", "利基市场调研工具", "report");
+  assert.equal(what.completed?.content, "按「利基市场调研工具」这一类来写，可以吗？");
+  assert.deepEqual(what.completed?.quick_replies, ["是，生成", "换一个"]);
 });
 
 test("the mode buttons: one click on, another off; neither on is Ask AI", () => {

@@ -7,10 +7,10 @@
 
 import { ApiError } from '../api'
 import { demoReport } from '../data/daily-reports'
-import { demoConfirmQuestion, demoSubject, readDemoConfirm } from '../data/agent-demo'
+import { demoAskSite, demoCompareWith, demoConfirmQuestion, demoSiteAnswer, demoSubject, readDemoConfirm } from '../data/agent-demo'
 import type { NewReportRequest } from '../data/new-report'
 import { OFFERED_KINDS, findReport, getReports, reportFor } from '../data/reports'
-import { demoOr } from '../demo'
+import { DEMO_MODE, demoOr } from '../demo'
 import type { Locale } from '../i18n'
 import { DEMO_REPORTS_KEY } from '../storageKeys'
 import type { RadarReport, ReportKind } from '../types'
@@ -276,29 +276,69 @@ function madeRow(made: DemoMade): ReportRow {
  * 2026-12-12: only the reader's `description` is sent; the backend works out who to analyse and how
  * (a 400 with `data.message` when it cannot tell).
  */
-export function createReport(request: NewReportRequest): Promise<OneOffReport> {
+/**
+ * `signal` (joint run 2026-12-15): aborting it while the backend still reads the description or looks for
+ * the site drops the request, and the backend does not start the report. Once it answered 202 the report
+ * has started and stays.
+ */
+export function createReport(request: NewReportRequest, options: { signal?: AbortSignal } = {}): Promise<OneOffReport> {
+  // Demo builds in a browser: a moment of "reading the description", which Cancel cuts short like the real one.
+  if (DEMO_MODE && typeof window !== 'undefined') return demoPause(DEMO_READ_MS, options.signal).then(() => createReportNow(request, options))
+  return createReportNow(request, options)
+}
+
+/** Demo builds: how long the backend takes to read a description (it searches for sites: 5–20 s for real). */
+const DEMO_READ_MS = 2500
+
+/** Waits `ms`, or rejects with an AbortError as soon as `signal` is aborted. */
+function demoPause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const aborted = () => reject(new DOMException('The request was cancelled.', 'AbortError'))
+    if (signal?.aborted) return aborted()
+    const timer = setTimeout(resolve, ms)
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timer)
+      aborted()
+    })
+  })
+}
+
+function createReportNow(request: NewReportRequest, options: { signal?: AbortSignal }): Promise<OneOffReport> {
   return demoOr(
     () => {
       const list = demoMade()
       const known = list.find((m) => m.request_id === request.request_id)
       const confirmed = readDemoConfirm(request)
-      const about = known ? undefined : confirmed ?? demoSubject(request.description.trim())
+      const zhDemo = request.locale === 'zh'
+      const confirmChoices = zhDemo ? ['是，生成', '换一个'] : ['Yes, write it', 'Something else']
+      const askWho = zhDemo ? '想看哪个产品，或者哪一类产品？比如 notion.com 或 AI 笔记工具。' : 'Which product, or which kind of product, should I look at? For example notion.com or AI note-taking apps.'
+      // Rule 14: the answer to 「没找到…的网站」 (`earlier`, `asked`): a website starts it; what it does is confirmed as a category.
+      const answered = !known && !confirmed && request.earlier !== undefined ? demoSiteAnswer(request.description, zhDemo ? 'zh' : 'en') : undefined
+      if (answered && 'confirm' in answered) {
+        throw new ApiError(answered.question, 409, 409, { code: 'CONFIRM_SUBJECT', message: answered.question, kind: 'market', subject: answered.confirm.subject, description: request.earlier, compare_with: [], options: confirmChoices, ask_who: askWho })
+      }
+      const about = known ? undefined : confirmed ?? (answered ? answered.start : request.earlier !== undefined ? undefined : demoSubject(request.description.trim()))
+      const siteQuestion = !known && !confirmed && !answered && about ? demoAskSite(about, zhDemo ? 'zh' : 'en') : undefined
+      if (siteQuestion && about) {
+        throw new ApiError(siteQuestion, 409, 409, { code: 'ASK_SITE', message: siteQuestion, product: about.name, description: request.description.trim() })
+      }
       if (!known && !about) {
         const message = request.locale === 'zh' ? '看不出要分析谁。写清楚产品名、网址或一类产品，比如 notion.com 或 AI 笔记工具。' : 'Who should the report be about? Name a product, a website or a kind of product, e.g. notion.com or AI note-taking apps.'
         throw new ApiError(message, 400, 400, { code: 'SUBJECT_UNCLEAR', message })
       }
       // Rule 12 (2026-12-14): a website the demo worked out from a product's name is asked about first.
-      const question = !known && !confirmed && about ? demoConfirmQuestion(about, request.locale === 'zh' ? 'zh' : 'en') : undefined
+      const compareWith = about ? demoCompareWith(request.description, about) : []
+      const question = !known && !confirmed && !answered && about ? demoConfirmQuestion(about, zhDemo ? 'zh' : 'en', compareWith) : undefined
       if (question && about) {
-        const zh = request.locale === 'zh'
         throw new ApiError(question, 409, 409, {
           code: 'CONFIRM_SUBJECT',
           message: question,
           kind: about.kind,
           subject: about.subject,
           description: request.description.trim(),
-          options: zh ? ['是，生成', '换一个'] : ['Yes, write it', 'Something else'],
-          ask_who: zh ? '想看哪个产品，或者哪一类产品？比如 notion.com 或 AI 笔记工具。' : 'Which product, or which kind of product, should I look at? For example notion.com or AI note-taking apps.',
+          compare_with: compareWith,
+          options: confirmChoices,
+          ask_who: askWho,
         })
       }
       const made: DemoMade = known ?? {
@@ -322,7 +362,11 @@ export function createReport(request: NewReportRequest): Promise<OneOffReport> {
         // 「是，生成」 after a 409 CONFIRM_SUBJECT (rule 12): the kind and subject the backend named, as it gave them.
         ...(request.kind ? { kind: request.kind } : {}),
         ...(request.subject ? { subject: request.subject } : {}),
-      }),
+        ...(request.compare_with ? { compare_with: request.compare_with } : {}),
+        // The answer to 「没找到…的网站」 (409 ASK_SITE, rule 14): the description it asked about and the question.
+        ...(request.earlier !== undefined ? { earlier: request.earlier } : {}),
+        ...(request.asked !== undefined ? { asked: request.asked } : {}),
+      }, options),
   )
 }
 

@@ -354,22 +354,25 @@ test("rule 12: who to analyse worked out, not written, is asked first (409 CONFI
   assert.equal(helpers.resendOutcome(new api.ApiError("confirm", 409, 409, { code: "CONFIRM_SUBJECT" })).kind, "refused");
 });
 
-test("demo, rule 12: a product's website worked out from its name is asked about first; confirmed, it is made on what was asked; a website written out starts at once", async () => {
+test("demo, rules 12 and 15: a site the model only guessed is asked about first; confirmed, it is made on what was asked; a website written out starts at once", async () => {
   const { list, helpers } = load({ demo: true });
   let asked: ReturnType<typeof helpers.newReportError> | undefined;
   try {
-    await list.createReport({ description: "看看 PagePulse", request_id: "demo-confirm-1", locale: "zh" });
+    await list.createReport({ description: "看看 Statusly", request_id: "demo-confirm-1", locale: "zh" });
   } catch (error) {
     asked = helpers.newReportError(error);
   }
   assert.ok(asked?.code === "CONFIRM_SUBJECT");
-  assert.equal(asked.message, "是要分析 PagePulse（pagepulse.dev）吗？");
+  assert.equal(asked.message, "是要分析 Statusly（statusly.io）吗？");
   assert.deepEqual(asked.options, ["是，生成", "换一个"]);
   assert.ok(asked.askWho?.includes("哪个产品"));
   const made = await list.createReport({ description: asked.confirmed.description ?? "", request_id: "demo-confirm-1", locale: "zh", kind: asked.confirmed.kind, subject: asked.confirmed.subject });
-  assert.deepEqual([made.kind, made.subject], ["product", "pagepulse.dev"]);
+  assert.deepEqual([made.kind, made.subject], ["product", "statusly.io"]);
   const direct = await list.createReport({ description: "pagepulse.dev", request_id: "demo-confirm-3", locale: "zh" });
   assert.equal(direct.subject, "pagepulse.dev");
+  // Rule 15: a site a search found (a known product's name) starts at once.
+  const found = await list.createReport({ description: "看看 PagePulse", request_id: "demo-confirm-4", locale: "zh" });
+  assert.equal(found.subject, "pagepulse.dev");
 });
 
 test("the new report dialog: a question to confirm shows its two choices in place of 「生成报告」; 「是，生成」 sends what the backend named, 「换一个」 goes back to the box with the 「分析谁」 question", async () => {
@@ -382,13 +385,151 @@ test("the new report dialog: a question to confirm shows its two choices in plac
   assert.match(dialog, /setAskWho\(asking\?\.askWho \?\? t\.askWho\)/);
   assert.match(dialog, /\{fieldError \?\? askWho \?\? t\.hint\}/);
   assert.match(dialog, /\{asking \? null : short \?/);
-  assert.match(dialog, /description: confirm\?\.description \?\? key/);
+  assert.match(dialog, /description: confirm\?\.description \?\? text\.trim\(\)/);
   // A confirmed send that failed is tried again with what was confirmed; a new description drops it.
-  assert.match(dialog, /const submit = async \(confirm: ConfirmedSubject \| undefined = confirmed\.current\) => \{\s*confirmed\.current = confirm/);
+  assert.match(dialog, /const submit = async \(confirm: ConfirmedSubject \| undefined = confirmed\.current\) => \{\s*if \(sending\.current\) return\s*confirmed\.current = confirm/);
   assert.match(dialog, /setProblem\(null\)\s*confirmed\.current = undefined/);
   assert.match(dialog, /if \(failure\?\.code === "INVALID" \|\| failure\?\.code === "CONFIRM_SUBJECT"\) setFailure\(null\)/);
   const { zh } = await import("../lib/i18n/zh");
   assert.deepEqual([zh.dailyReports.create.confirmYes, zh.dailyReports.create.confirmOther], ["是，生成", "换一个"]);
+});
+
+test("rule 14: the confirmation names who it is compared with (compare_with), sent back with 「是，生成」; no site found is asked about (409 ASK_SITE), and the answer goes with the description and the question", async () => {
+  const { list, helpers, api } = load();
+  respond(409, { code: "CONFIRM_SUBJECT", message: "是要分析 PagePulse（pagepulse.dev），和 Pingward 比吗？", kind: "product", subject: "pagepulse.dev", description: "PagePulse 和 Pingward 比一下", compare_with: ["Pingward", " ", 3], options: ["是，生成", "换一个"] });
+  let asked: ReturnType<typeof helpers.newReportError> | undefined;
+  try {
+    await list.createReport({ description: "PagePulse 和 Pingward 比一下", request_id: "r1", locale: "zh" });
+  } catch (error) {
+    asked = helpers.newReportError(error);
+  }
+  assert.ok(asked?.code === "CONFIRM_SUBJECT");
+  assert.deepEqual(asked.confirmed, { kind: "product", subject: "pagepulse.dev", description: "PagePulse 和 Pingward 比一下", compare_with: ["Pingward"] });
+  let calls = respond(202, { id: "rpt_1", kind: "product", subject: "pagepulse.dev", status: "generating", created_at: "" });
+  await list.createReport({ description: "PagePulse 和 Pingward 比一下", request_id: "r1", locale: "zh", kind: "product", subject: "pagepulse.dev", compare_with: ["Pingward"] });
+  assert.deepEqual(JSON.parse(String(calls[0].init?.body)).compare_with, ["Pingward"]);
+  // Without anyone to compare with: no compare_with is sent.
+  calls = respond(202, { id: "rpt_2", kind: "product", subject: "notion.so", status: "generating", created_at: "" });
+  await list.createReport({ description: "Notion", request_id: "r2", kind: "product", subject: "notion.so" });
+  assert.equal("compare_with" in JSON.parse(String(calls[0].init?.body)), false);
+
+  respond(409, { code: "ASK_SITE", message: " 没找到 nichepop 的网站，发一下网址，或者说一句它是做什么的。 ", product: "nichepop", description: "看看 nichepop" });
+  let site: ReturnType<typeof helpers.newReportError> | undefined;
+  try {
+    await list.createReport({ description: "看看 nichepop", request_id: "r3", locale: "zh" });
+  } catch (error) {
+    site = helpers.newReportError(error);
+  }
+  assert.deepEqual(site, { code: "ASK_SITE", message: "没找到 nichepop 的网站，发一下网址，或者说一句它是做什么的。", product: "nichepop", description: "看看 nichepop" });
+  calls = respond(202, { id: "rpt_3", kind: "product", subject: "nichepop.com", status: "generating", created_at: "" });
+  await list.createReport({ description: "nichepop.com", request_id: "r4", locale: "zh", earlier: "看看 nichepop", asked: "没找到 nichepop 的网站，发一下网址，或者说一句它是做什么的。" });
+  assert.deepEqual(JSON.parse(String(calls[0].init?.body)), { description: "nichepop.com", request_id: "r4", locale: "zh", earlier: "看看 nichepop", asked: "没找到 nichepop 的网站，发一下网址，或者说一句它是做什么的。" });
+  // Asked when sent again after leaving the page: made nothing, refused.
+  assert.equal(helpers.resendOutcome(new api.ApiError("site", 409, 409, { code: "ASK_SITE" })).kind, "refused");
+  // Kept for after a reload with its question, or with what it compared with.
+  const storage = new MemoryStorage();
+  helpers.savePending("p", { description: "nichepop.com", request_id: "r4", earlier: "看看 nichepop", asked: "q" }, "u", 1, storage);
+  assert.deepEqual(helpers.readPending("p", "u", 2, storage), { description: "nichepop.com", request_id: "r4", earlier: "看看 nichepop", asked: "q", sent_at: 1, user_id: "u" });
+  helpers.savePending("c", { description: "d", request_id: "r5", kind: "product", subject: "pagepulse.dev", compare_with: ["Pingward"] }, "u", 1, storage);
+  assert.deepEqual(helpers.readPending("c", "u", 2, storage)?.compare_with, ["Pingward"]);
+});
+
+test("demo, rules 14 and 15: an unknown product is asked about; a website answer starts it, what it does is confirmed as a category, nothing usable is 分析谁; a found comparison starts, a guessed one is confirmed with who it is compared with", async () => {
+  const { list, helpers } = load({ demo: true });
+  const ask = async (request: Parameters<typeof list.createReport>[0]) => {
+    try {
+      return { made: await list.createReport(request) };
+    } catch (error) {
+      return { error: helpers.newReportError(error) };
+    }
+  };
+  const first = await ask({ description: "帮我看看 Nichepop 这个产品", request_id: "d14-1", locale: "zh" });
+  assert.ok(first.error?.code === "ASK_SITE");
+  assert.equal(first.error.message, "没找到 Nichepop 的网站，发一下网址，或者说一句它是做什么的。");
+  const bySite = await ask({ description: "nichepop.com", request_id: "d14-2", locale: "zh", earlier: first.error.description, asked: first.error.message });
+  assert.equal(bySite.made?.subject, "nichepop.com");
+  const byWhat = await ask({ description: "利基市场调研工具", request_id: "d14-3", locale: "zh", earlier: first.error.description, asked: first.error.message });
+  assert.ok(byWhat.error?.code === "CONFIRM_SUBJECT");
+  assert.equal(byWhat.error.message, "按「利基市场调研工具」这一类来写，可以吗？");
+  assert.deepEqual([byWhat.error.confirmed.kind, byWhat.error.confirmed.subject], ["market", "利基市场调研工具"]);
+  const confirmed = await ask({ description: byWhat.error.confirmed.description ?? "", request_id: "d14-3", locale: "zh", kind: "market", subject: "利基市场调研工具" });
+  assert.equal(confirmed.made?.subject, "利基市场调研工具");
+  const nothing = await ask({ description: "嗯", request_id: "d14-4", locale: "zh", earlier: first.error.description, asked: first.error.message });
+  assert.equal(nothing.error?.code, "INVALID");
+  // Rule 15: a comparison with a main subject whose site a search found starts at once; one guessed is
+  // confirmed, and the question says who it is compared with.
+  const compare = await ask({ description: "PagePulse 和 Pingward 比一下", request_id: "d14-5", locale: "zh" });
+  assert.equal(compare.made?.subject, "pagepulse.dev");
+  const guessed = await ask({ description: "Statusly 和 Pingward 比一下", request_id: "d14-6", locale: "zh" });
+  assert.ok(guessed.error?.code === "CONFIRM_SUBJECT");
+  assert.equal(guessed.error.message, "是要分析 Statusly（statusly.io），和 Pingward 比吗？");
+  assert.deepEqual(guessed.error.confirmed.compare_with, ["Pingward"]);
+});
+
+test("the new report dialog, rule 14: the site question opens an answer box (same Enter, limit and growth as the description), keeps the description and goes back to it; one send at a time", async () => {
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const dialog = readFileSync(path.join(process.cwd(), "components/daily-reports/new-report-dialog.tsx"), "utf8");
+  assert.match(dialog, /if \(reason\.code === "ASK_SITE"\) \{\s*\/\/[^\n]*\n\s*setSite\(\{ message: reason\.message \?\? t\.errors\.ASK_SITE, description: reason\.description \?\? text\.trim\(\) \}\)/);
+  assert.match(dialog, /\.\.\.\(site && !confirm \? \{ earlier: site\.description, asked: site\.message \} : \{\}\)/);
+  assert.match(dialog, /\.\.\.\(confirm\?\.compare_with\?\.length \? \{ compare_with: confirm\.compare_with \} : \{\}\)/);
+  assert.match(dialog, /useAutoGrow\(answerBox, answer\)/);
+  assert.match(dialog, /id="new-report-site-answer"[\s\S]*?if \(sendsOnEnter\(e\)\)/);
+  assert.match(dialog, /const length = charCount\(site \? answer : description\)/);
+  assert.match(dialog, /onClick=\{editDescription\}/);
+  assert.match(dialog, /if \(sending\.current\) return/);
+  // The backend's question is shown as it is.
+  assert.match(dialog, /<p role="status" className="text-sm text-foreground">\{site\.message\}<\/p>/);
+});
+
+test("cancelling a new report drops its request (joint run 2026-12-15): the signal reaches fetch, and an aborted request makes nothing; a 202 that came first stays", async () => {
+  const { list } = load();
+  const seen: (AbortSignal | null | undefined)[] = [];
+  globalThis.fetch = ((_url: string, init?: RequestInit) => {
+    seen.push(init?.signal);
+    return new Promise<Response>((resolve, reject) => {
+      const answer = setTimeout(() => resolve(new Response(JSON.stringify({ code: 200, msg: "ok", data: { id: "rpt_x", status: "generating" } }), { status: 202, headers: { "content-type": "application/json" } })), 50);
+      init?.signal?.addEventListener("abort", () => {
+        clearTimeout(answer);
+        reject(new DOMException("aborted", "AbortError"));
+      });
+    });
+  }) as typeof fetch;
+  // Cancelled while the backend reads: rejected, nothing comes back.
+  const controller = new AbortController();
+  const cancelled = list.createReport({ description: "看看 Superlist", request_id: "c1" }, { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(cancelled, (error) => (error as Error).name === "AbortError");
+  assert.equal(seen[0], controller.signal);
+  // Answered 202 before any cancel: the report has started and is returned.
+  const kept = new AbortController();
+  const made = await list.createReport({ description: "看看 Superlist", request_id: "c2" }, { signal: kept.signal });
+  kept.abort();
+  assert.equal(made.id, "rpt_x");
+});
+
+test("the new report dialog drops its request on Cancel, Esc, a click outside, the close button or leaving the page, and the reports page reads the list again in case it had just started; nothing is kept to send again", async () => {
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const dialog = readFileSync(path.join(process.cwd(), "components/daily-reports/new-report-dialog.tsx"), "utf8");
+  // Every close of the dialog (Cancel, Esc, outside, ×) goes through close(), which aborts.
+  assert.match(dialog, /const close = \(\) => \{\s*closed\.current = true\s*abandonRequest\(inFlight, abandonedHook\.current\)\s*onClose\(\)/);
+  assert.match(dialog, /<Dialog open onOpenChange=\{\(next\) => !next && close\(\)\}>/);
+  assert.match(dialog, /<button type="button" onClick=\{close\}/);
+  // Leaving the page unmounts it: the same.
+  assert.match(dialog, /return \(\) => abandonRequest\(request, hook\.current\)/);
+  // Every send (the description, the answer to the site question, 「是，生成」) carries the signal.
+  assert.match(dialog, /const started = createReport\(sent, \{ signal: controller\.signal \}\)/);
+  assert.match(dialog, /if \(controller\.signal\.aborted \|\| closed\.current\) return/);
+  // No longer kept to be sent again on the next visit.
+  assert.ok(!/savePending\(/.test(dialog));
+  // The button shows it is on its way while the backend reads (5–20 s).
+  assert.match(dialog, /\{busy \? <Loader2 className="h-3\.5 w-3\.5 animate-spin" \/>/);
+  const page = readFileSync(path.join(process.cwd(), "components/daily-reports/pages.tsx"), "utf8");
+  assert.match(page, /onAbandoned=\{\(\) => \{\s*void refresh\(\)/);
+  // An old record sent again is dropped when the page is left, too.
+  assert.match(page, /const sent = createReport\(pending, \{ signal: controller\.signal \}\)/);
+  assert.match(page, /useEffect\(\(\) => \(\) => resendAbort\.current\?\.abort\(\), \[\]\)/);
 });
 
 /* ---------- Generating a failed or stopped report again, in place: POST /reports/:id/retry ---------- */

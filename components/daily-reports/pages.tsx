@@ -12,12 +12,9 @@ import { DEMO_MODE } from "@/lib/demo"
 import { usePoll } from "@/hooks/use-report-monitors"
 import {
   clearPending,
-  isLeavingPage,
-  keepPending,
   listedSince,
   readPending,
   resendOutcome,
-  watchLeaving,
   withTimeout,
   type NewReportError,
   type ResendOutcome,
@@ -61,20 +58,23 @@ function History() {
     if (linked) router.replace("/reports")
   }
 
-  // A request still on its way when the page was reloaded or closed (the browser aborted it, so its
-  // answer never reached the reader): sent again, by the account that sent it, with the same request id,
-  // so its report is in the list and made once. Whatever answer comes back clears the record; only
-  // another reload in the middle keeps it (the same id again, so still one report).
+  // A request still on its way when the page was reloaded or closed, kept by an earlier version of this
+  // page: sent again once, by the account that sent it, with the same request id. New requests are no
+  // longer kept (2026-12-15: leaving the page cancels them). Leaving the page while this one is on its
+  // way drops it too; its record is cleared either way.
   const resent = useRef(false)
+  const resendAbort = useRef<AbortController | null>(null)
+  useEffect(() => () => resendAbort.current?.abort(), [])
   const [resend, setResend] = useState<{ description: string; sentAt: number; outcome: ResendOutcome } | null>(null)
   useEffect(() => {
     if (!userId || resent.current) return
     resent.current = true
     const pending = readPending(PENDING_REPORT_KEY, userId)
     if (!pending) return
-    watchLeaving()
     const about = { description: pending.description, sentAt: pending.sent_at }
-    const sent = createReport(pending)
+    const controller = new AbortController()
+    resendAbort.current = controller
+    const sent = createReport(pending, { signal: controller.signal })
     // Answered, even after the wait: the report is in the list, and nothing more needs saying.
     void sent.then(
       () => {
@@ -89,8 +89,8 @@ function History() {
       },
     )
     withTimeout(sent).catch((error) => {
-      if (keepPending(error, isLeavingPage())) return
       clearPending(PENDING_REPORT_KEY, pending.request_id)
+      if (controller.signal.aborted) return
       const outcome = resendOutcome(error)
       setResend({ ...about, outcome })
       // It may well have started: look at the list now, not only on the next poll.
@@ -140,6 +140,11 @@ function History() {
           draft={shown.draft}
           onClose={close}
           onCreated={created}
+          // Dropped on its way: it had perhaps just started (202 crossing the cancel); the list says.
+          onAbandoned={() => {
+            void refresh()
+            setTimeout(() => void refresh(), 2000)
+          }}
           onGetPoints={() => {
             close()
             setPricing(true)
