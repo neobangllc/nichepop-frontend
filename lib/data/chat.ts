@@ -37,11 +37,29 @@ export interface RunStep {
  */
 export const STEP_PAGES = 'urls'
 
-/** A step's result pages: web addresses only, each once, at most 8. */
+/**
+ * A page's address as one page: without its `#anchor` (the same page found twice, at `#1` and `#2`, is
+ * one page; joint run of task #46, item 5). Not a web address: null.
+ */
+export function pageUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || !/^https?:\/\/\S+$/i.test(value.trim())) return null
+  const page = value.trim().replace(/#.*$/, '')
+  try {
+    new URL(page)
+    return page
+  } catch {
+    return null
+  }
+}
+
+/** Web addresses, each page once (anchors dropped). */
+export const pageUrls = (values: readonly unknown[]): string[] => [...new Set(values.map(pageUrl).filter((v): v is string => v !== null))]
+
+/** A step's result pages: web addresses only, each page once, at most 8. */
 export function stepPages(data: unknown): string[] {
   const raw = data && typeof data === 'object' ? (data as Record<string, unknown>)[STEP_PAGES] : undefined
   if (!Array.isArray(raw)) return []
-  return [...new Set(raw.filter((v): v is string => typeof v === 'string' && /^https?:\/\/\S+$/i.test(v.trim())).map((v) => v.trim()))].slice(0, 8)
+  return pageUrls(raw).slice(0, 8)
 }
 
 /**
@@ -374,7 +392,7 @@ export function savedReply(value: unknown): (RunState & { sources: string[] }) |
     const queued = code === 'TIMEOUT' && typeof error.message === 'string' && QUEUE_TIMEOUT_MESSAGE.test(error.message)
     run.error = { code: queued ? QUEUE_TIMEOUT : code }
   }
-  return { ...run, sources: strings(payload.sources) }
+  return { ...run, sources: pageUrls(Array.isArray(payload.sources) ? payload.sources : []) }
 }
 
 /**
@@ -612,8 +630,11 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
         const short = event.data.refused?.code === 'INSUFFICIENT_CREDITS' ? { needsPoints: true } : {}
         return { ...message, text: event.data.content, final: true, ...(quick.length ? { quickReplies: quick } : {}), ...short }
       }
-      case 'source.added':
-        return message.sources.includes(event.data.url) ? message : { ...message, sources: [...message.sources, event.data.url] }
+      case 'source.added': {
+        // Each page once: the same page at another `#anchor` is not another source.
+        const url = pageUrl(event.data.url)
+        return !url || message.sources.includes(url) ? message : { ...message, sources: [...message.sources, url] }
+      }
     }
   }
   if (message.role === 'report' && event.type === 'report.completed') return { ...message, reportId: event.data.report_id, report: event.data.report }

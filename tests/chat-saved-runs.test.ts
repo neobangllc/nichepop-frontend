@@ -248,3 +248,29 @@ test("task #46 A: a web search step shows what it searched, and the pages it fou
   );
   assert.deepEqual(saved.steps[0].pages, ["https://www.nichepop.app/"]);
 });
+
+test("joint run of task #46, item 5: the same page at another #anchor is one page, under a step and among the sources, live and after a reload", () => {
+  const ev = (type: RunEvent["type"], data: unknown) => ({ id: type, type, data }) as RunEvent;
+  const doc = "https://cursor.com/docs/models-and-pricing.md";
+  const events: RunEvent[] = [
+    ev("tool.started", { id: "ws_1", tool: "web_search", detail: "" }),
+    ev("tool.completed", { id: "ws_1", tool: "web_search", detail: "cursor pricing", urls: [`${doc}#1`, `${doc}#2`, "https://cursor.com/pricing"] }),
+    ev("source.added", { url: `${doc}#1` }),
+    ev("source.added", { url: `${doc}#2` }),
+    ev("source.added", { url: "https://cursor.com/pricing" }),
+    ev("message.completed", { content: "Answer." }),
+    ev("run.completed", { credits_charged: 1 }),
+  ];
+  let live: ChatMessage[] = [{ id: "m", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  for (const event of events) live = applyRunEvent(live, "m", event);
+  const answer = reply(live);
+  assert.deepEqual(answer.steps[0].pages, [doc, "https://cursor.com/pricing"]);
+  assert.deepEqual(answer.sources, [doc, "https://cursor.com/pricing"]);
+  const saved = reply(
+    messagesFromServer([
+      msg(2, { id: "m", content: "Answer.", payload: { status: "completed", credits_charged: 1, sources: [`${doc}#1`, `${doc}#2`], notices: [], steps: [{ id: "ws_1", tool: "web_search", detail: "cursor pricing", status: "done", urls: [`${doc}#1`, `${doc}#2`] }] } }),
+    ]),
+  );
+  assert.deepEqual(saved.steps[0].pages, [doc]);
+  assert.deepEqual(saved.sources, [doc]);
+});
