@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { usePathname } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { useAccount } from "@/hooks/use-account"
-import type { GuestQuestion } from "@/lib/api/guest-ask"
+import { GUEST_DAILY_LIMIT, GuestAskError, type GuestQuestion } from "@/lib/api/guest-ask"
 import { readSession } from "@/lib/auth"
 import { chatListKey } from "@/lib/data/chat-list"
 import type { ChatMessage } from "@/lib/data/chat"
@@ -45,9 +45,14 @@ function useGuestChatState() {
     inFlight.current = true
     setSending(true)
     try {
-      await submitGuestQuestion(question, retry, setAsked, setLive)
-      // Answered: today's free questions were not all used after all (a new day, task #46).
-      setAvailability((state) => (state === "daily" ? "available" : state))
+      const counted = await submitGuestQuestion(question, retry, setAsked, setLive)
+      // A counted answer: today's free questions on the site were not all used after all (a new day). An
+      // account question's fixed answer is free and says nothing about them (task #46 joint run, item 4).
+      if (counted) setAvailability((state) => (state === "daily" ? "available" : state))
+    } catch (error) {
+      // Today's free questions on the site all used: said until a counted answer comes, whatever else is asked meanwhile.
+      if (error instanceof GuestAskError && error.code === GUEST_DAILY_LIMIT) setAvailability("daily")
+      throw error
     } finally {
       inFlight.current = false
       setSending(false)

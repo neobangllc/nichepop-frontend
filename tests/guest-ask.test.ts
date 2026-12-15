@@ -28,7 +28,7 @@ guestTiming.lostLimitMs = 300
 type Server = {
   answers: Map<string, GuestTurn>
   /** What the next request for a request ID does instead of answering. */
-  next: Map<string, Array<'busy' | 'drop' | 'failed' | 'incomplete' | 'cards' | 'limited' | 'daily'>>
+  next: Map<string, Array<'busy' | 'drop' | 'failed' | 'incomplete' | 'cards' | 'limited' | 'daily' | 'free'>>
   requests: Array<{ request_id: string; history: GuestTurn[] }>
   imports: Array<{ token: string; body: unknown }>
   importReply: (body: unknown) => Response
@@ -67,7 +67,8 @@ function setUp(t: TestContext): Server {
         ? sse('report.offer', { kind: 'product', subject: 'PagePulse', estimate_credits: [20, 20], kinds: ['product'], message_id: `offer-${input.request_id}` })
           + sse('monitor.offer', { subject: 'PagePulse', prompt: 'Watch PagePulse', message_id: `monitor-${input.request_id}` })
         : ''
-      server.answers.set(input.request_id, answer)
+      // 'free': an account question's fixed answer (task #46), not counted.
+      if (step !== 'free') server.answers.set(input.request_id, answer)
       const used = [...server.answers.values()].length
       return new Response(start + sse('message.delta', { delta: 'rest' }) + sse('message.completed', {
         conversation_id: credential.conversation_id, message_id: 'message', request_id: input.request_id,
@@ -394,6 +395,11 @@ test('task #46: the site\'s free questions for today all used: its own words wit
   // Nothing kept: the page puts the question back in the box.
   assert.deepEqual(guestEntries(readGuestChat()), [])
   assert.equal(readGuestChat()?.pending, undefined)
+  // Joint run, item 4: an account question's fixed answer meanwhile is free, and says nothing about the
+  // site's limit; only a counted answer does.
+  server.next.set('request-3', ['free'])
+  assert.equal(await send(3), false)
+  assert.equal(await send(4), true)
   assert.equal(zh.ask.guest.dailyLimit, '今天的免费名额用完了，登录后可以继续问 AI。')
   assert.equal(en.ask.guest.dailyLimit, "Today's free questions are used up. Sign in to keep using Ask AI.")
   const page = readFileSync(join(process.cwd(), 'app/(workspace)/ask/page.tsx'), 'utf8')
@@ -405,7 +411,9 @@ test('task #46: the site\'s free questions for today all used: its own words wit
   assert.match(page, /\{guestMode && !lapsed && mode === "ask" && !guest\.checking && !guestDaily && \(/)
   // An answer that comes after all (a new day) takes back what Ask AI knew when it opened.
   const provider = readFileSync(join(process.cwd(), 'components/workspace/guest-chat-provider.tsx'), 'utf8')
-  assert.match(provider, /await submitGuestQuestion\(question, retry, setAsked, setLive\)\s*\/\/[^\n]*\n\s*setAvailability\(\(state\) => \(state === "daily" \? "available" : state\)\)/)
+  assert.match(provider, /const counted = await submitGuestQuestion\(question, retry, setAsked, setLive\)[\s\S]{0,300}?if \(counted\) setAvailability\(\(state\) => \(state === "daily" \? "available" : state\)\)/)
+  // A daily limit from a question sent is kept the same way, until a counted answer.
+  assert.match(provider, /if \(error instanceof GuestAskError && error\.code === GUEST_DAILY_LIMIT\) setAvailability\("daily"\)/)
   assert.match(provider, /dailyLimit: guest && availability === "daily"/)
   assert.match(page, /if \(!incomplete\) setDraft\(\(current\) => current \|\| question\.content\)/)
 })
