@@ -674,17 +674,19 @@ export const zh: Dictionary = {
     metaDescription: 'NichePop 的 AI 营销智能体有 Starter、Growth、Team 三档套餐，按每月点数、监控个数和检查频率区分，按年付更省。首次订阅可以先免费试用，试用结束前取消不扣费。',
     eyebrow: '价格',
     title: '按阶段选套餐，首次订阅可先免费试用。',
-    subtitle: '所有套餐的报告内容、数据平台和推送方式都一样，区别在每月点数、能建几个监控和监控多久跑一次。',
+    subtitle: '所有套餐的报告内容、数据平台和推送方式都一样；更高档位提供更多点数与监控额度，并陆续开放 AI 增长计划、MCP / API 与团队协作。',
     billingPeriod: '付费周期',
     monthly: '按月',
     yearly: '按年',
     yearlySave: (pct: number) => `省 ${pct}%`,
     mostPopular: '最受欢迎',
+    comingSoon: '即将开放',
+    comingSoonNotice: '该套餐即将开放，当前可先订阅 Starter。',
     perMonth: '/月',
     billedYearly: (total: string) => `按年付费，每年 ${total}`,
     billedMonthlyNote: '按月付费',
     processing: '处理中...',
-    trialCta: (days: number) => (days > 0 ? `免费试用 ${days} 天` : '订阅'),
+    trialCta: (days: number) => (days > 0 ? `开启 ${days} 天免费试用` : '订阅'),
     trialNote: (days: number) =>
       days <= 0
         ? ''
@@ -723,6 +725,10 @@ export const zh: Dictionary = {
     points: (n: number) => `每月 ${n.toLocaleString('en-US')} 点`,
     monitorsUpTo: (n: number) => `最多 ${n} 个监控`,
     fastest: (every: string) => `监控最快${every}跑一次`,
+    tierFeatures: {
+      growth: ['AI 增长计划（单产品）', 'MCP / API 接入'],
+      team: ['多成员共享工作区', '多产品并发增长计划', '更高 MCP / API 配额'],
+    } as Record<string, string[]>,
     pointCosts: (c: { report: number; monitor_run: number; ask: number }) =>
       `一份报告 ${c.report} 点，监控每运行一次 ${c.monitor_run} 点，AI 提问每次 ${c.ask} 点。套餐点数每次扣款后发放，到下次扣款日到期（按年付每月发一次）；升级时按本期剩余时间补发差额。`,
     enterprise: {
@@ -746,6 +752,12 @@ export const zh: Dictionary = {
       points: '每月点数',
       monitors: '监控个数',
       frequency: '监控最快频率',
+      growthPlan: 'AI 增长计划',
+      growthPlanValues: { starter: '—', growth: '单产品', team: '多产品并发' } as Record<string, string>,
+      mcpApi: 'MCP / API 接入',
+      mcpApiValues: { starter: '—', growth: '支持', team: '更高配额' } as Record<string, string>,
+      sharedWorkspace: '多成员共享工作区',
+      sharedWorkspaceValues: { starter: '—', growth: '—', team: '支持' } as Record<string, string>,
       trial: '首次订阅免费试用',
       trialDays: (days: number) => `${days} 天 · 试用含全部功能，点数使用注册赠送的 100 点`,
       included: [

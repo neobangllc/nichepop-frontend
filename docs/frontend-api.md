@@ -855,7 +855,7 @@
 - `trial_credits`（后端 #201 / #210，2026-12-14 口径为 0）：试用期不额外赠送试用点数，档位的 `monthly_credits` 在第一笔扣款成功后才发。定价页和套餐弹窗的试用说明、对比表的试用行及常见问题统一写明「试用含全部功能，点数使用注册赠送的 100 点」（不再宣传试用期额外送点数，也不会因 `trial_credits: 0` 出现「含 0 点」）。
 - 卡片上的"每月 N 点"保留（年付也是每月发一次）。说明写"套餐点数每次扣款后发放，到下次扣款日到期（按年付每月发一次）；升级时按本期剩余时间补发差额"（后端 #210）。
 - 按年"省 N%"按两种价格都有的套餐 `yearly_usd / monthly_usd` 算，取最小的那个。
-- **能不能买**再看 `GET /capabilities` 的 `billing.offers.subscriptions`：某档的某种计费方式不在里面（或 `billing.enabled` 为 false），按钮不能点，写"暂时不能购买"。读不到 `/capabilities` 时不拦，点击时结账流程会再查一次。
+- **能不能买**再看 M1 阶段开放状态（`lib/plans.ts` 的 `isComingSoonPlan`）：M1 阶段仅开放 Starter 订阅购买，Growth（`pro`）和 Team（`premium`）在定价页、套餐弹窗与账单页均展示为「即将开放 / Coming soon」并禁用购买入口，不会跳转 Checkout。开放档位再看 `GET /capabilities` 的 `billing.offers.subscriptions`：某档的某种计费方式不在里面（或 `billing.enabled` 为 false），按钮不能点，写"暂时不能购买"。读不到 `/capabilities` 时不拦，点击时结账流程会再查一次。
 - **试用**：后端对订阅过的用户不再给试用（go-modules `HasUsedTrial`，看用户有没有过 trialing / active / canceling / canceled / past_due 的订阅）。前端只能从 `GET /stripe/subscription` 的 `status` 看到当前这一份订阅：是上面这几种时，按钮写"订阅"、说明写"你之前订阅过，这次订阅没有免费试用"；其他情况看不出来，所以文案一律写"首次订阅可免费试用"。**需要后端加一个字段**（比如 `/stripe/subscription` 或 `/usage` 里的 `trial_available`），前端才能对每个人说准。
 - 缺 `billing_plan` 或价格的套餐不显示；一个都没有、或接口读不到时，页面显示"暂时读不到套餐和价格"和重试按钮，**不显示任何价格**。
 - 示例模式（`NEXT_PUBLIC_DEMO_MODE=true`）不请求接口，用 `lib/data/plans.ts` 里的 `DEMO_PLANS`（和 2026-12-05 的真实返回一致，有测试对照）。

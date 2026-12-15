@@ -21,6 +21,7 @@ import { readReferralCode, readSession, type AuthSession } from "@/lib/auth"
 import { subscriptionRestrictionText } from "@/lib/billing-presentation"
 import type { BillingIntent } from "@/lib/billing-intent"
 import { appUrl } from "@/lib/env"
+import { isComingSoonPlan } from "@/lib/plans"
 import { preparePricingCheckout, pricingCheckoutFailure, pricingCheckoutURLs, pricingPurchaseHref, readPricingPurchase, type PricingCheckoutResult } from "@/lib/pricing-checkout"
 import { subscriptionChangeBlocker } from "@/lib/subscription-change"
 
@@ -46,6 +47,10 @@ export function usePlanCheckout() {
 
   const run = useCallback(async (intent: SubscriptionIntent, signedIn: AuthSession) => {
     if (inFlight.current) return
+    if (isComingSoonPlan(intent.plan)) {
+      setFeedback({ tone: "info", message: t.comingSoonNotice })
+      return
+    }
     inFlight.current = true
     setBusy(true)
     setProcessingTier(intent.plan)
@@ -86,6 +91,10 @@ export function usePlanCheckout() {
     const selection = readPricingPurchase(window.location.search)
     if (selection?.intent.product === "subscription") {
       setIsYearly(selection.intent.interval === "yearly")
+      if (isComingSoonPlan(selection.intent.plan)) {
+        setFeedback({ tone: "info", message: t.comingSoonNotice })
+        return
+      }
       let resume: string | null = null
       try {
         resume = window.sessionStorage.getItem(RESUME_KEY)
@@ -105,11 +114,11 @@ export function usePlanCheckout() {
     return () => {
       mounted.current = false
     }
-  }, [run])
+  }, [run, t.comingSoonNotice])
 
   /** Starts buying the plan checkout knows as `billingPlan` (GET /plans `billing_plan`). */
   const handleUpgrade = (billingPlan: string) => {
-    if (inFlight.current || !billingPlan) return
+    if (inFlight.current || !billingPlan || isComingSoonPlan(billingPlan)) return
     const intent: SubscriptionIntent = { product: "subscription", plan: billingPlan, interval: isYearly ? "yearly" : "monthly" }
     const signedIn = readSession()
     if (signedIn) {

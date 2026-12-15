@@ -260,3 +260,20 @@ test("Ask AI copy reflects 5 points per question", () => {
   assert.match(zh.pricing.pointCosts({ report: 20, monitor_run: 5, ask: 5 }), /AI 提问每次 5 点/);
   assert.match(en.pricing.pointCosts({ report: 20, monitor_run: 5, ask: 5 }), /each AI question 5 points\./);
 });
+
+test("M1 pricing copy marks Growth and Team as coming soon with their roadmap features", () => {
+  assert.equal(zh.pricing.comingSoon, "即将开放");
+  assert.equal(en.pricing.comingSoon, "Coming soon");
+  assert.equal(zh.pricing.trialCta(3), "开启 3 天免费试用");
+  assert.equal(en.pricing.trialCta(3), "Start 3-day free trial");
+  assert.match(zh.pricing.tierFeatures.growth.join(" "), /AI 增长计划（单产品）/);
+  assert.match(zh.pricing.tierFeatures.growth.join(" "), /MCP \/ API/);
+  assert.match(zh.pricing.tierFeatures.team.join(" "), /多成员共享工作区/);
+  assert.match(zh.pricing.tierFeatures.team.join(" "), /多产品并发增长计划/);
+  assert.match(zh.pricing.tierFeatures.team.join(" "), /更高 MCP \/ API 配额/);
+  assert.match(en.pricing.tierFeatures.growth.join(" "), /AI growth plan/i);
+  assert.match(en.pricing.tierFeatures.growth.join(" "), /MCP \/ API/i);
+  assert.match(en.pricing.tierFeatures.team.join(" "), /multi-member workspace/i);
+  assert.match(en.pricing.tierFeatures.team.join(" "), /multi-product growth plans/i);
+  assert.match(en.pricing.tierFeatures.team.join(" "), /Higher MCP \/ API quota/i);
+});

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CapabilitiesView, CheckoutPayload, SubscriptionView } from "../lib/api";
 import { DEMO_PLANS } from "../lib/data/plans";
-import { everyLabel, examplePoints, hadSubscription, monthlyExample, planAction, planPrice, readPlans, soldPlanName, subscriberNote, unavailableReason, yearlySavingPercent } from "../lib/plans";
+import { everyLabel, examplePoints, hadSubscription, isComingSoonPlan, monthlyExample, planAction, planPrice, readPlans, soldPlanName, subscriberNote, unavailableReason, yearlySavingPercent } from "../lib/plans";
 import { en } from "../lib/i18n/en";
 import { zh } from "../lib/i18n/zh";
 import { dailyReportsEn, dailyReportsZh } from "../lib/i18n/daily-reports";
@@ -61,7 +61,7 @@ test("each card's month example spends no more than the plan's points", () => {
     assert.ok(plan.monthly_credits - examplePoints(example, plan, view.costs) < view.costs.report, `${plan.plan} uses most of its points`);
   }
   assert.deepEqual(view.plans.map((p) => monthlyExample(p, view.costs)), [
-    { monitors: 1, reports: 8, questions: 38 },
+    { monitors: 1, reports: 10, questions: 30 },
     { monitors: 1, reports: 35, questions: 140 },
     { monitors: 1, reports: 60, questions: 240 },
   ]);
@@ -98,20 +98,28 @@ test("each price is checked on its own: a missing or 0 price is not sold that wa
   assert.equal(planPrice(starter, "yearly"), null);
   assert.equal(unavailableReason(starter, "yearly", null), "no_price");
   assert.equal(unavailableReason(starter, "monthly", null), null);
-  assert.equal(unavailableReason(growth, "monthly", null), "no_price");
-  assert.equal(unavailableReason(growth, "yearly", null), null);
-  assert.equal(unavailableReason(team, "yearly", null), "no_price");
+  assert.equal(planPrice(growth, "monthly"), null);
+  assert.equal(unavailableReason(growth, "monthly", null), "coming_soon");
+  assert.equal(unavailableReason(growth, "yearly", null), "coming_soon");
+  assert.equal(unavailableReason(team, "yearly", null), "coming_soon");
   assert.equal(yearlySavingPercent(plans), 0, "no plan is sold both ways: no discount promised");
 });
 
-test("a plan checkout does not sell is not buyable; unknown capabilities do not block", () => {
-  const growth = readPlans(LIVE).plans[1];
+test("M1 opens Starter only; Growth and Team are coming soon, and unknown capabilities do not block Starter", () => {
+  const [starter, growth, team] = readPlans(LIVE).plans;
   const caps = (enabled: boolean, subscriptions: { plan: string; intervals: string[] }[]): CapabilitiesView => ({ account: { enabled: true }, referral: { enabled: true }, billing: { enabled, provider: "stripe", offers: { subscriptions, lifetime: false, credits: false } } });
-  assert.equal(unavailableReason(growth, "yearly", caps(true, [{ plan: "pro", intervals: ["monthly", "yearly"] }])), null);
-  assert.equal(unavailableReason(growth, "yearly", caps(true, [{ plan: "pro", intervals: ["monthly"] }])), "not_on_sale");
-  assert.equal(unavailableReason(growth, "monthly", caps(true, [{ plan: "starter", intervals: ["monthly"] }])), "not_on_sale");
-  assert.equal(unavailableReason(growth, "monthly", caps(false, [])), "not_on_sale", "payments off: nothing is on sale");
-  assert.equal(unavailableReason(growth, "monthly", null), null);
+  assert.equal(isComingSoonPlan(starter), false);
+  assert.equal(isComingSoonPlan(growth), true);
+  assert.equal(isComingSoonPlan(team), true);
+  assert.equal(isComingSoonPlan("pro"), true);
+  assert.equal(isComingSoonPlan("premium"), true);
+  assert.equal(unavailableReason(growth, "monthly", caps(true, [{ plan: "pro", intervals: ["monthly", "yearly"] }])), "coming_soon");
+  assert.equal(unavailableReason(team, "yearly", caps(true, [{ plan: "premium", intervals: ["monthly", "yearly"] }])), "coming_soon");
+  assert.equal(unavailableReason(starter, "yearly", caps(true, [{ plan: "starter", intervals: ["monthly", "yearly"] }])), null);
+  assert.equal(unavailableReason(starter, "yearly", caps(true, [{ plan: "starter", intervals: ["monthly"] }])), "not_on_sale");
+  assert.equal(unavailableReason(starter, "monthly", caps(true, [{ plan: "pro", intervals: ["monthly"] }])), "not_on_sale");
+  assert.equal(unavailableReason(starter, "monthly", caps(false, [])), "not_on_sale", "payments off: nothing is on sale");
+  assert.equal(unavailableReason(starter, "monthly", null), null);
 });
 
 test("a reader who has had a subscription gets no trial; anything else is not known", () => {
