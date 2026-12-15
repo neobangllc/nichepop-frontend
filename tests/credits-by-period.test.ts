@@ -160,9 +160,9 @@ test("the plan points status follows the subscription and the grants", () => {
 test("point copy speaks of billing periods, not the 1st of the month; X posts stay by calendar month", () => {
   const points = [
     en.usage.intro, en.usage.leftHint(2000, "Jan 15"), en.usage.leftHintTrial(2000), en.usage.leftHintFree, en.usage.usedThisPeriod,
-    en.pricing.pointCosts({ report: 20, monitor_run: 5, ask: 1 }), en.pricing.trialNote(3), en.account.credits.historyNote,
+    en.pricing.pointCosts({ report: 20, monitor_run: 5, ask: 5 }), en.pricing.trialNote(3), en.account.credits.historyNote,
     zh.usage.intro, zh.usage.leftHint(2000, "1月15日"), zh.usage.leftHintTrial(2000), zh.usage.leftHintFree, zh.usage.usedThisPeriod,
-    zh.pricing.pointCosts({ report: 20, monitor_run: 5, ask: 1 }), zh.pricing.trialNote(3), zh.account.credits.historyNote,
+    zh.pricing.pointCosts({ report: 20, monitor_run: 5, ask: 5 }), zh.pricing.trialNote(3), zh.account.credits.historyNote,
     ...Object.values(billingEn.points).map((f) => (typeof f === "function" ? (f as (a: number, b: string) => string)(2000, "Jan 15") : f)),
     ...Object.values(billingZh.points).map((f) => (typeof f === "function" ? (f as (a: number, b: string) => string)(2000, "1月15日") : f)),
   ];
@@ -250,4 +250,13 @@ test("referral copy states 100 points each on sign-up and no first-payment rewar
   assert.match(referralsZh.invite.steps[1].text, /100 点/);
   assert.match(referralsZh.invite.steps[1].text, /无首次付费奖励/);
   assert.match(referralsEn.invite.steps[1].text, /100 more points/i);
+});
+
+test("Ask AI copy reflects 5 points per question", () => {
+  assert.match(zh.home.ctaText, /问一次 5 点/);
+  assert.match(en.home.ctaText, /a question costs 5\b/);
+  assert.equal(zh.ask.followUpCost(), "每次约 5 点");
+  assert.equal(en.ask.followUpCost(), "~5 points each");
+  assert.match(zh.pricing.pointCosts({ report: 20, monitor_run: 5, ask: 5 }), /AI 提问每次 5 点/);
+  assert.match(en.pricing.pointCosts({ report: 20, monitor_run: 5, ask: 5 }), /each AI question 5 points\./);
 });

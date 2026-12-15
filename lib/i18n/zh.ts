@@ -93,7 +93,7 @@ export const zh: Dictionary = {
       { title: '要持续就设成监控', text: '说一句“每天帮我盯着”，它就建好监控，按你定的时间去查，把新的客户线索、舆情和竞品动态推到邮箱或飞书。' },
     ],
     ctaTitle: '先问一句，看看谁在找你这样的产品。',
-    ctaText: '注册送 100 点，问一次 1 点。要定时监控和更多点数时再选套餐：首次订阅可免费试用（需绑卡），试用结束前取消不扣费。',
+    ctaText: '注册送 100 点，问一次 5 点。要定时监控和更多点数时再选套餐：首次订阅可免费试用（需绑卡），试用结束前取消不扣费。',
     ctaPricing: '查看价格',
   },
   plans: {
@@ -427,7 +427,7 @@ export const zh: Dictionary = {
       market: '这是现在的情况。把这个赛道加入监控，有新产品和新的讨论时会按你定的时间发给你。',
     },
     followUps: '接着问',
-    followUpCost: '每次约 1 点',
+    followUpCost: (n = 5) => `每次约 ${n} 点`,
     addMonitor: '加入监控',
     monitorAdded: '已加入监控',
     viewMonitor: '打开监控',

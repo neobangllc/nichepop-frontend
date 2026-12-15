@@ -849,6 +849,7 @@ function ChatWorkspace() {
                 balance={freshBalance}
                 cap={cap}
                 flat={Boolean(pricing?.flat)}
+                replyPrice={pricing?.reply}
                 reportPrice={pricing?.report_analysis}
                 estimates={pricing?.estimates}
                 onGenerate={(kind, subject, from) => generate(active.id, kind, subject, from)}
@@ -985,7 +986,7 @@ function ChatWorkspace() {
               ? ta.costHints.report(pricing?.report_analysis ?? null)
               : mode === "monitor"
                 ? ta.costHints.monitor(monitorQuery.data?.limits?.run_credits ?? null)
-                : ta.costHint(DEMO_MODE || isAuthenticated ? balance : undefined, pricing?.reply ?? 1)}
+                : ta.costHint(DEMO_MODE || isAuthenticated ? balance : undefined, pricing?.reply ?? 5)}
           </p>
         )}
       </form>
@@ -1142,6 +1143,8 @@ interface MessageViewProps {
   cap: number | null
   /** Prices are flat (GET /pricing `flat`): one price per reply and per report, lookups not charged on their own. */
   flat: boolean
+  /** What an Ask AI reply costs (GET /pricing `reply`). */
+  replyPrice?: number
   /** What a report costs (GET /pricing `report_analysis`). */
   reportPrice?: number
   estimates?: Partial<Record<ReportKind, [number, number]>>
@@ -1223,7 +1226,7 @@ function MessageView(props: MessageViewProps) {
     return (
       <div className="space-y-3">
         {card}
-        <FollowUpView message={followUp} report={view?.kind === "report" ? view.body ?? message.report : undefined} onAsk={props.onAsk} onUpgrade={props.onUpgrade} readOnly={props.readOnly || props.blocked} />
+        <FollowUpView message={followUp} report={view?.kind === "report" ? view.body ?? message.report : undefined} replyPrice={props.replyPrice} onAsk={props.onAsk} onUpgrade={props.onUpgrade} readOnly={props.readOnly || props.blocked} />
       </div>
     )
   }
@@ -1646,7 +1649,7 @@ function CardActionError({ error, onUpgrade }: { error: ReportActionError; onUpg
 }
 
 /** After a report: offer to keep watching its subject (a new monitor with the sentence filled in), and the follow-ups the analyst suggests. */
-function FollowUpView({ message, report, onAsk, readOnly }: { message: FollowUpMessage; report?: RadarReport; onAsk: (text: string) => void; onUpgrade: () => void; readOnly?: boolean }) {
+function FollowUpView({ message, report, replyPrice, onAsk, readOnly }: { message: FollowUpMessage; report?: RadarReport; replyPrice?: number; onAsk: (text: string) => void; onUpgrade: () => void; readOnly?: boolean }) {
   const ta = useT().ask
   const watch = report ? (report.kind === "product" ? ta.watchPrompt.product(report.query) : ta.watchPrompt.market(report.query)) : ""
   return (
@@ -1661,7 +1664,7 @@ function FollowUpView({ message, report, onAsk, readOnly }: { message: FollowUpM
       {message.followUps.length > 0 && (
         <div>
           <p className="mb-1.5 text-xs text-muted-foreground">
-            {ta.followUps} · {ta.followUpCost}
+            {ta.followUps} · {ta.followUpCost(replyPrice ?? 5)}
           </p>
           <div className="flex flex-wrap gap-2">
             {message.followUps.map((question, index) => (

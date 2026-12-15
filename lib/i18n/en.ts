@@ -92,7 +92,7 @@ export const en = {
       { title: 'Set a monitor to keep going', text: 'Say “keep an eye on this every day” and it sets up a monitor that checks on your schedule and sends new leads, mentions and competitor moves to email or Feishu.' },
     ],
     ctaTitle: 'Ask one question and see who is looking for a product like yours.',
-    ctaText: 'You get 100 points when you sign up, and a question costs 1. Choose a plan when you want monitors on a schedule and more points: your first subscription starts with a free trial (card required), and cancelling before it ends costs nothing.',
+    ctaText: 'You get 100 points when you sign up, and a question costs 5. Choose a plan when you want monitors on a schedule and more points: your first subscription starts with a free trial (card required), and cancelling before it ends costs nothing.',
     ctaPricing: 'See pricing',
   },
   plans: {
@@ -435,7 +435,7 @@ export const en = {
       market: 'That is where it stands now. Add this market to monitors and you hear, at the time you choose, about new products and new discussions.',
     } as Record<string, string>,
     followUps: 'Ask next',
-    followUpCost: '~1 point each',
+    followUpCost: (n = 5) => `~${n} ${n === 1 ? 'point' : 'points'} each`,
     addMonitor: 'Add to monitors',
     monitorAdded: 'Added to monitors',
     viewMonitor: 'Open monitor',

@@ -10,7 +10,7 @@ import { preparePricingCheckout } from "../lib/pricing-checkout";
 
 // GET /api/v1/plans as the backend (origin/main 16789d8) answers it, read on 2026-12-05.
 const LIVE = {
-  costs: { ask: 1, monitor_run: 5, report: 20 },
+  costs: { ask: 5, monitor_run: 5, report: 20 },
   plans: [
     { plan: "starter", billing_plan: "starter", monthly_usd: 49, yearly_usd: 39, monthly_credits: 500, monitors: 3, monitor_every_seconds: 86400, x_posts: 0, mentions: true, realtime: false, api_keys: 0, agent_units: 500 },
     { plan: "growth", billing_plan: "pro", monthly_usd: 149, yearly_usd: 119, monthly_credits: 2000, monitors: 10, monitor_every_seconds: 21600, x_posts: 2000, mentions: true, realtime: true, api_keys: 0, agent_units: 2000 },
@@ -31,7 +31,7 @@ test("GET /plans is read as the backend gives it, and the demo copy matches it",
   assert.equal(view.trial_days, 3);
   assert.equal(view.trial_credits, 0);
   assert.equal(readPlans({ ...LIVE, trial_credits: 100 }).trial_credits, 100);
-  assert.deepEqual(view.costs, { ask: 1, monitor_run: 5, report: 20 });
+  assert.deepEqual(view.costs, { ask: 5, monitor_run: 5, report: 20 });
   assert.deepEqual(DEMO_PLANS, view);
 });
 
@@ -61,9 +61,9 @@ test("each card's month example spends no more than the plan's points", () => {
     assert.ok(plan.monthly_credits - examplePoints(example, plan, view.costs) < view.costs.report, `${plan.plan} uses most of its points`);
   }
   assert.deepEqual(view.plans.map((p) => monthlyExample(p, view.costs)), [
-    { monitors: 1, reports: 8, questions: 190 },
-    { monitors: 1, reports: 35, questions: 700 },
-    { monitors: 1, reports: 60, questions: 1200 },
+    { monitors: 1, reports: 8, questions: 38 },
+    { monitors: 1, reports: 35, questions: 140 },
+    { monitors: 1, reports: 60, questions: 240 },
   ]);
   // A monitor at the fastest check that costs more than the month's points is left out.
   assert.equal(monthlyExample({ monthly_credits: 100, monitors: 1, monitor_every_seconds: 3600 }, view.costs).monitors, 0);
