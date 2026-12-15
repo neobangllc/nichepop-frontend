@@ -7,7 +7,7 @@
 
 import { ApiError } from '../api'
 import { demoReport } from '../data/daily-reports'
-import { demoConfirmQuestion, demoSubject, readDemoConfirm } from '../data/agent-demo'
+import { demoAskSite, demoCompareWith, demoConfirmQuestion, demoSiteAnswer, demoSubject, readDemoConfirm } from '../data/agent-demo'
 import type { NewReportRequest } from '../data/new-report'
 import { OFFERED_KINDS, findReport, getReports, reportFor } from '../data/reports'
 import { demoOr } from '../demo'
@@ -282,23 +282,36 @@ export function createReport(request: NewReportRequest): Promise<OneOffReport> {
       const list = demoMade()
       const known = list.find((m) => m.request_id === request.request_id)
       const confirmed = readDemoConfirm(request)
-      const about = known ? undefined : confirmed ?? demoSubject(request.description.trim())
+      const zhDemo = request.locale === 'zh'
+      const confirmChoices = zhDemo ? ['是，生成', '换一个'] : ['Yes, write it', 'Something else']
+      const askWho = zhDemo ? '想看哪个产品，或者哪一类产品？比如 notion.com 或 AI 笔记工具。' : 'Which product, or which kind of product, should I look at? For example notion.com or AI note-taking apps.'
+      // Rule 14: the answer to 「没找到…的网站」 (`earlier`, `asked`): a website starts it; what it does is confirmed as a category.
+      const answered = !known && !confirmed && request.earlier !== undefined ? demoSiteAnswer(request.description, zhDemo ? 'zh' : 'en') : undefined
+      if (answered && 'confirm' in answered) {
+        throw new ApiError(answered.question, 409, 409, { code: 'CONFIRM_SUBJECT', message: answered.question, kind: 'market', subject: answered.confirm.subject, description: request.earlier, compare_with: [], options: confirmChoices, ask_who: askWho })
+      }
+      const about = known ? undefined : confirmed ?? (answered ? answered.start : request.earlier !== undefined ? undefined : demoSubject(request.description.trim()))
+      const siteQuestion = !known && !confirmed && !answered && about ? demoAskSite(about, zhDemo ? 'zh' : 'en') : undefined
+      if (siteQuestion && about) {
+        throw new ApiError(siteQuestion, 409, 409, { code: 'ASK_SITE', message: siteQuestion, product: about.name, description: request.description.trim() })
+      }
       if (!known && !about) {
         const message = request.locale === 'zh' ? '看不出要分析谁。写清楚产品名、网址或一类产品，比如 notion.com 或 AI 笔记工具。' : 'Who should the report be about? Name a product, a website or a kind of product, e.g. notion.com or AI note-taking apps.'
         throw new ApiError(message, 400, 400, { code: 'SUBJECT_UNCLEAR', message })
       }
       // Rule 12 (2026-12-14): a website the demo worked out from a product's name is asked about first.
-      const question = !known && !confirmed && about ? demoConfirmQuestion(about, request.locale === 'zh' ? 'zh' : 'en') : undefined
+      const compareWith = about ? demoCompareWith(request.description, about) : []
+      const question = !known && !confirmed && !answered && about ? demoConfirmQuestion(about, zhDemo ? 'zh' : 'en', compareWith) : undefined
       if (question && about) {
-        const zh = request.locale === 'zh'
         throw new ApiError(question, 409, 409, {
           code: 'CONFIRM_SUBJECT',
           message: question,
           kind: about.kind,
           subject: about.subject,
           description: request.description.trim(),
-          options: zh ? ['是，生成', '换一个'] : ['Yes, write it', 'Something else'],
-          ask_who: zh ? '想看哪个产品，或者哪一类产品？比如 notion.com 或 AI 笔记工具。' : 'Which product, or which kind of product, should I look at? For example notion.com or AI note-taking apps.',
+          compare_with: compareWith,
+          options: confirmChoices,
+          ask_who: askWho,
         })
       }
       const made: DemoMade = known ?? {
@@ -322,6 +335,10 @@ export function createReport(request: NewReportRequest): Promise<OneOffReport> {
         // 「是，生成」 after a 409 CONFIRM_SUBJECT (rule 12): the kind and subject the backend named, as it gave them.
         ...(request.kind ? { kind: request.kind } : {}),
         ...(request.subject ? { subject: request.subject } : {}),
+        ...(request.compare_with ? { compare_with: request.compare_with } : {}),
+        // The answer to 「没找到…的网站」 (409 ASK_SITE, rule 14): the description it asked about and the question.
+        ...(request.earlier !== undefined ? { earlier: request.earlier } : {}),
+        ...(request.asked !== undefined ? { asked: request.asked } : {}),
       }),
   )
 }

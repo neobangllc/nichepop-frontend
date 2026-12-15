@@ -380,6 +380,30 @@ test("a chat from before #254, whose last monitor-mode sentence changed the card
   assert.equal(modeOnOpen([first]), "monitor");
 });
 
+test("rule 14 in the chat: 「没找到…的网站」 is a plain reply (clarify mode:report-site) that leaves the report button on, live and after a reload; the demo asks it, and a website answer starts the report", async () => {
+  const ev = (type: RunEvent["type"], data: unknown, id: string) => ({ id, type, data }) as RunEvent;
+  let live: ChatMessage[] = [{ id: "q", role: "user", text: "看看 nichepop", mode: "report" }, { id: "a", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  live = applyRunEvent(live, "a", ev("message.completed", { content: "没找到 nichepop 的网站，发一下网址，或者说一句它是做什么的。" }, "1"));
+  live = applyRunEvent(live, "a", ev("run.completed", { credits_charged: 0, mode_done: false }, "2"));
+  assert.equal(modeOnOpen(live), "report");
+  const saved = messagesFromServer([
+    message({ id: "q", role: "user", content: "看看 nichepop", mode: "report" }),
+    message({ id: "a", role: "assistant", content: "没找到 nichepop 的网站，发一下网址，或者说一句它是做什么的。", payload: { status: "completed", credits_charged: 0, clarify: "mode:report-site" } }),
+  ]);
+  assert.equal(modeOnOpen(saved), "report");
+
+  const asked = await demo("modes-14", "帮我看看 Nichepop 这个产品", "report");
+  assert.equal(asked.completed?.content, "没找到 Nichepop 的网站，发一下网址，或者说一句它是做什么的。");
+  assert.ok(!asked.types.includes("report.started"));
+  assert.ok(!(asked.events.at(-1)?.data as { mode_done?: boolean }).mode_done);
+  const answered = await demo("modes-14", "nichepop.com", "report");
+  assert.equal((answered.events.find((e) => e.type === "report.started")?.data as { subject: string }).subject, "nichepop.com");
+  await demo("modes-14b", "帮我看看 Nichepop 这个产品", "report");
+  const what = await demo("modes-14b", "利基市场调研工具", "report");
+  assert.equal(what.completed?.content, "按「利基市场调研工具」这一类来写，可以吗？");
+  assert.deepEqual(what.completed?.quick_replies, ["是，生成", "换一个"]);
+});
+
 test("the mode buttons: one click on, another off; neither on is Ask AI", () => {
   assert.equal(toggleMode("ask", "report"), "report");
   assert.equal(toggleMode("report", "report"), "ask");

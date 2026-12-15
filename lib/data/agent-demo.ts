@@ -276,6 +276,8 @@ export function demoSendMessage(conversationId: string, content: string, options
 
 /** Per conversation: what the report mode asked to confirm last turn (rule 12), until the next sentence. */
 const awaitingConfirm = new Map<string, Subject>()
+/** Per conversation: the report mode asked for a product's site last turn (rule 14), until the next sentence. */
+const awaitingSite = new Set<string>()
 
 /** The two choices under a question asking to confirm who to analyse (rule 12, 2026-12-14). */
 export const confirmChoices = (locale: Locale): [string, string] => (locale === 'zh' ? ['是，生成', '换一个'] : ['Yes, write it', 'Something else'])
@@ -285,9 +287,48 @@ export const confirmChoices = (locale: Locale): [string, string] => (locale === 
  * about first. The demo works out one thing: a known product's website from its name («是要分析
  * PagePulse（pagepulse.dev）吗？»). A website or a kind of product written out starts at once.
  */
-export function demoConfirmQuestion(subject: Subject, locale: Locale): string | undefined {
+export function demoConfirmQuestion(subject: Subject, locale: Locale, compareWith: string[] = []): string | undefined {
   if (subject.kind !== 'product' || subject.name === subject.subject) return undefined
+  // Rule 14: the question says who it is compared with.
+  if (compareWith.length) {
+    return locale === 'zh'
+      ? `是要分析 ${subject.name}（${subject.subject}），和 ${compareWith.join('、')} 比吗？`
+      : `Did you mean ${subject.name} (${subject.subject}), compared with ${compareWith.join(', ')}?`
+  }
   return locale === 'zh' ? `是要分析 ${subject.name}（${subject.subject}）吗？` : `Did you mean ${subject.name} (${subject.subject})?`
+}
+
+/** Demo builds, rule 14: the other known products a description names besides its subject ("PagePulse 和 Pingward 比一下"). */
+export function demoCompareWith(text: string, subject: Subject): string[] {
+  const words = text.match(/[A-Za-z][\w-]*/g) ?? []
+  const names = words.filter((w) => KNOWN_PRODUCTS[w.toLowerCase()] && KNOWN_PRODUCTS[w.toLowerCase()] !== subject.subject)
+  return [...new Set(names)]
+}
+
+/**
+ * Demo builds, rule 14 (2026-12-15): a product the demo does not know and whose site it cannot find
+ * (a name written without a website) is not guessed at: the reader is asked for its site or what it does.
+ */
+export function demoAskSite(subject: Subject, locale: Locale): string | undefined {
+  if (subject.kind !== 'product' || subject.name !== subject.subject || isDomain(subject.subject)) return undefined
+  return locale === 'zh' ? `没找到 ${subject.name} 的网站，发一下网址，或者说一句它是做什么的。` : `Couldn't find ${subject.name}'s website. Send its address, or say in a sentence what it does.`
+}
+
+/**
+ * Demo builds, rule 14: the answer to that question. A website starts the report on it; a sentence of
+ * what it does becomes a category, asked about first («按「…」这一类来写，可以吗？»). Nothing usable: none.
+ */
+export function demoSiteAnswer(answer: string, locale: Locale): { start: Subject } | { confirm: Subject; question: string } | undefined {
+  const text = answer.trim()
+  const domain = text.match(/(https?:\/\/)?[\w-]+(\.[\w-]+)*\.[a-z]{2,}\b/i)
+  if (domain && isDomain(domain[0])) {
+    const site = cleanDomain(domain[0])
+    return { start: { kind: 'product', name: site, subject: site } }
+  }
+  const category = text.replace(/^(它|这个|这是|是)?(是|做|一个|一款)*/u, '').replace(/^(it'?s|it is|a|an)\s+/iu, '').replace(/[。.!！]+$/u, '').trim()
+  if ([...category].length < 2) return undefined
+  const question = locale === 'zh' ? `按「${category}」这一类来写，可以吗？` : `Write it about the category "${category}"?`
+  return { confirm: { kind: 'market', name: category, subject: category }, question }
 }
 
 /** Demo builds: the kind and subject sent back with 「是，生成」 from the new report dialog. */
@@ -321,9 +362,29 @@ async function demoReportMode(run: DemoRun, conversationId: string, content: str
     run.emit('run.completed', { credits_charged: 0 })
   }
   if (asked && text === other) return askWho()
-  const subject = asked && text === yes ? asked : demoSubject(text)
+  // Rule 14: the answer to 「没找到…的网站」: a website starts it; what it does is asked about as a category.
+  const siteAsked = awaitingSite.delete(conversationId)
+  const answered = siteAsked && !(asked && text === yes) ? demoSiteAnswer(text, locale) : undefined
+  if (answered && 'confirm' in answered) {
+    awaitingConfirm.set(conversationId, answered.confirm)
+    await stream(run, answered.question)
+    run.emit('message.completed', { content: answered.question, quick_replies: [yes, other] })
+    run.emit('run.completed', { credits_charged: 0, mode_done: false })
+    return
+  }
+  if (siteAsked && !answered && !(asked && text === yes)) return askWho()
+  const subject = asked && text === yes ? asked : answered ? answered.start : demoSubject(text)
   if (!subject) return askWho()
-  const question = subject === asked ? undefined : demoConfirmQuestion(subject, locale)
+  const siteQuestion = subject === asked || answered ? undefined : demoAskSite(subject, locale)
+  if (siteQuestion) {
+    // A plain question in the chat (clarify mode:report-site on the backend): the button stays on.
+    awaitingSite.add(conversationId)
+    await stream(run, siteQuestion)
+    run.emit('message.completed', { content: siteQuestion })
+    run.emit('run.completed', { credits_charged: 0, mode_done: false })
+    return
+  }
+  const question = subject === asked || answered ? undefined : demoConfirmQuestion(subject, locale, demoCompareWith(text, subject))
   if (question) {
     awaitingConfirm.set(conversationId, subject)
     await stream(run, question)

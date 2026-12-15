@@ -96,6 +96,12 @@
 - **后端定下的细节（2026-12-14）**：`changed` 的值只用卡片 `payload` 的字段名：`subject`、`targets`、`keywords`、`platforms`、`channels`、`schedule`、`prompt`（`hour`/`minute`/`weekdays`/`every` 都算 `schedule`；改了盯什么时 `subject`、`prompt` 也在里面）。没改动任何一项时照样发一次，`changed: []`。说的是已建的监控、或对话里没有草稿时不发 `monitor.offer`，只回一句固定的话加监控页链接。存下的 `monitor_offer` 消息同步更新（`content` 和 `payload`），`payload.mode_done` 保留。
 - 飞书不变。
 
+**第 14 条（owner 2026-12-15 定，改第 12 条的 d 和比较两处；任务 #34）**：
+- AI 不认识、又找不到网站的产品：不再猜品类，问一句「没找到 nichepop 的网站，发一下网址，或者说一句它是做什么的。」（0 点）。回网址就直接生成；回「它是做什么的」先确认一句「按『…』这一类来写，可以吗？」再生成；仍看不出就回到「分析谁」，不反复问。
+- 比较：有主要对象的按那个产品写，没有主次的按品类写；确认句都写出和谁比。
+- **网页报告模式**：这一问是一条普通助手消息（`payload.clarify` 为 `mode:report-site`），`mode_done: false`，不加新控件，用户直接在输入框回答。「报告」按钮保持亮着，刷新后也亮着（这条回答没有 `mode_done`，前端原有的判断就这样认，不读 `clarify`）。
+- **报告页「新建报告」弹窗**：见 2 节 `POST /reports` 的 409 `ASK_SITE` 和 `compare_with`。
+
 **第 12 条（owner 2026-12-14 定，替换「只给产品名时网站是猜的、产品还是赛道由 AI 选，暂时不管」，细化第 9 条）：报告里，用户原话里有的直接用；AI 推断出来的，先确认一句再生成。** 要不要确认由固定规则决定（后端判定），不看 AI 有没有把握：
 
 - 直接生成：a. 这句话里写了网址或域名（notion.com）；b. 写了一类产品，且品类名能在原话里找到（整理空格、大小写、去掉「这类 / 这种 / 软件怎么样」等虚词后），如「AI 笔记工具」「AI 番茄钟这类软件怎么样」。
@@ -371,6 +377,12 @@
   - 「换一个」：收起确认，输入框下面显示 `ask_who`（没有时用自己的问法），光标回到输入框（文字保留并选中）；用户改好后照旧只带 `description` 发。
   - 用户改了描述：确认收起，按新描述从头判断。没有 token。
   - 补发（离开页面前没收到回答的请求）收到 `CONFIRM_SUBJECT`：当作被拒，横幅写"要分析谁需要先确认，请重新新建"，没有扣点。
+- **确认句带比较对象（2026-12-15 第 14 条）**：409 `CONFIRM_SUBJECT` 的 `data` 多 `compare_with: string[]`（没有时为 `[]`），确认句后端已写好、前端原样显示。点「是，生成」时把 `compare_with` 和 `kind`、`subject`、`description` 一起原样回传（`compare_with` 为空时不带）。
+- **没找到网站时问一句（2026-12-15 第 14 条）**：409，不生成、不扣点，`data` 为 `{ "code": "ASK_SITE", "message": "没找到 nichepop 的网站，发一下网址，或者说一句它是做什么的。", "product": "nichepop", "description": "<用户原话>" }`。弹窗：
+  - 上面一块「你写的」显示原来的描述和「改描述」按钮（回到描述框，原话不丢，问句和回答丢掉）；下面原样显示 `message`（没有时用前端自己的问法），再下面一个「你的回答」输入框（换行、字数上限 2000、回车发送 / Shift+回车换行、输入法选词回车不发，都和描述框一样），按钮写「发送」。
+  - 发送：`POST /reports { description: <回答>, earlier: data.description, asked: data.message, request_id: <新的>, locale }`。之后：202 → 关弹窗、列表出现；409 `CONFIRM_SUBJECT` → 照上面「要先确认对象」处理（确认面板出现在回答下面，「换一个」回到描述框并显示「分析谁」）；400 `SUBJECT_UNCLEAR` → 回到描述框（原话还在），下面显示 `message`，同现在「分析谁」的做法；其他错误照旧在弹窗里显示，回答还在。
+  - 取消：不发请求、不生成、不扣点。连点两次或连按回车只发一次（请求在路上时不再发）。
+  - 补发（离开页面前没收到回答的请求）带着 `earlier`、`asked`（或 `compare_with`）原样补发；补发收到 `ASK_SITE` 当作被拒，横幅写"没找到它的网站，请重新新建并回答那一句"。
 - 报告对象里仍可带内部的 `kind`（旧报告和版式要用），前端不再把它显示成类型名。
 - 不带 `conversation_id`：后端新建一个以主题命名的对话来写（运行、事件、报告都挂在它上面），**这个对话是隐藏的**（owner 2026-12-09）：问 AI 左侧的对话列表（和对话搜索）不返回它，用户在这份报告上点「问 AI」时才出现（见下面 `POST /reports/:id/conversation`）。（失败报告的「重新生成」不再走这个接口，见下面 `POST /reports/:id/retry`。）从问 AI 对话里生成的报告不变，仍在原对话里、照常可见。
 - 前端先检查不为空、不超长，其余由后端判断。超过 2000 字时，粘贴的内容不截掉，输入框下面马上写「描述太长：最多 2000 字，现在 N 字，请缩短后再生成。」，「生成报告」按钮不可点。问 AI 输入框同一做法：超过 20000 字（游客 4000 字）时写「问题太长：最多 … 字，现在 … 字，请缩短后再发送。」，不发送。注意后端问 AI 的这两个上限按字节算（`len(content)`），中文超过约 6666 字（游客约 1333 字）后端仍会拒，需要后端改成按字符算。
@@ -387,7 +399,8 @@
 | 状态 | `data.code` | 前端显示 |
 |---|---|---|
 | 400 | `SUBJECT_UNCLEAR`（带 `message`；旧后端可能不带 code） | 输入框下面显示 `message`；没有时写"看不出要分析谁。写清楚产品名、网址或一类产品，比如 notion.com 或 AI 笔记工具。" |
-| 409 | `CONFIRM_SUBJECT`（带 `message`、`kind`、`subject`、`description`、`options`、`ask_who`，2026-12-14 第 12 条） | 输入框下面显示 `message`（没有时写"是要分析这个吗？"）和「是，生成」「换一个」，见上 |
+| 409 | `ASK_SITE`（带 `message`、`product`、`description`，2026-12-15 第 14 条） | 显示 `message` 和「你的回答」输入框，见上 |
+| 409 | `CONFIRM_SUBJECT`（带 `message`、`kind`、`subject`、`description`、`compare_with`、`options`、`ask_who`，2026-12-14 第 12 条、12-15 第 14 条） | 输入框下面显示 `message`（没有时写"是要分析这个吗？"）和「是，生成」「换一个」，见上 |
 | 503 | `MODEL_UNAVAILABLE`（读描述的模型暂时失败） | "出错了，请稍后再试"（可再试一次，同一个 `request_id`） |
 | 402 | `INSUFFICIENT_CREDITS`（带 `need`、`balance`） | 点数不够（`balance` 是扣掉进行中任务预留后的可用点数，后端 #156），按钮换成"获取更多点数" |
 | 409 | `BUSY`（带 `conversation_id`、`run_id`） | 只有旧后端会回：报告骨架第二步起发起报告不再因为对话忙被拒。前端照常显示通用说明和"在问 AI 里打开" |
@@ -833,6 +846,7 @@
 | 顺序 | 事项 | 不做的后果 |
 |---|---|---|
 | 0 | 问 AI 里一句话改最新草稿卡片（1 节第 13 条，2026-12-14）：只改最新未建卡片；回应由程序按差异写；只改卡片的一轮 0 点；流里用同一个 `message_id` 再发 `monitor.offer` 并带 `changed` | 网页上说「改成每周一」只得到一段普通回答，卡片不变 |
+| 0 | 没找到网站先问、确认句写出和谁比（1 节第 14 条、2 节 `POST /reports`，2026-12-15，任务 #34）：报告模式回一条普通助手消息（`clarify: mode:report-site`、`mode_done: false`）；`POST /reports` 回 409 `ASK_SITE`，收 `earlier`、`asked`；`CONFIRM_SUBJECT` 带 `compare_with`，再收到时原样接受 | 不认识的产品按猜的品类直接生成；弹窗里收到 `ASK_SITE` 只能显示通用错误 |
 | 0 | 报告先确认推断出来的对象（1 节第 12 条、2 节 `POST /reports`，2026-12-14）：报告模式的确认句带 `quick_replies`「是，生成」「换一个」、`mode_done: false`，收到选项文字后按确认的对象生成；`POST /reports` 需要确认时回 409 `CONFIRM_SUBJECT` 带 `message`、`kind`、`subject`、`description`、`options`、`ask_who`，再收到带 `kind`、`subject` 的请求时直接生成 | 只给产品名时直接按猜的网站生成，用户来不及纠正；弹窗里没有确认这一步 |
 | 0 | 监控卡片一出来就结束监控模式（1 节"报告 / 监控模式"第 11 条，2026-12-14）：出卡片那一轮 `run.completed` 带 `mode_done: true`，存下的 `monitor_offer` 消息 `payload.mode_done: true`；网页上的话不再原地改已有卡片，每句监控模式的话出新卡片（或只追问「想盯什么」，`mode_done: false`）；飞书那一串里回复改卡片照旧 | 卡片出来后「监控」按钮仍亮着，刷新后也亮着，用户接着说的话又出一张新卡片；后端若仍用旧卡片的 `message_id` 改卡片，网页上看不到变化 |
 | 0 | 报告 / 监控模式第二版（1 节"报告 / 监控模式"，2026-12-12）：硬模式不回答问题；报告模式直接开始生成（`report.started` + `run.completed` 的 `mode_done: true`）或只追问一句「分析谁」，都 0 点；监控模式出卡片，未建时下一句用同一个 `message_id` 原地更新卡片；`POST /reports` 收 `description`（不要 `kind`），看不出对象回 400 带 `data.message` | 报告模式还是出待确认的卡片、按钮不会自己熄灭（前端兜底：收到 `mode_done` 会重读对话）；监控模式每句堆一张新卡片；报告页新建报告被 400 拒 |
