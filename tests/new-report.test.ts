@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { zh } from "../lib/i18n/zh";
+import { en } from "../lib/i18n/en";
 
 // "New report" on the Reports page and deleting from the list (frontend #55): lib/data/new-report.ts
 // and the calls in lib/api/report-list.ts.
@@ -389,7 +391,7 @@ test("the new report dialog: a question to confirm shows its two choices in plac
   // A confirmed send that failed is tried again with what was confirmed; a new description drops it.
   assert.match(dialog, /const submit = async \(confirm: ConfirmedSubject \| undefined = confirmed\.current\) => \{\s*if \(sending\.current\) return\s*confirmed\.current = confirm/);
   assert.match(dialog, /setProblem\(null\)\s*confirmed\.current = undefined/);
-  assert.match(dialog, /if \(failure\?\.code === "INVALID" \|\| failure\?\.code === "CONFIRM_SUBJECT"\) setFailure\(null\)/);
+  assert.match(dialog, /if \(failure\?\.code === "INVALID" \|\| failure\?\.code === "CONFIRM_SUBJECT" \|\| failure\?\.code === "ASK_SITE"\) setFailure\(null\)/);
   const { zh } = await import("../lib/i18n/zh");
   assert.deepEqual([zh.dailyReports.create.confirmYes, zh.dailyReports.create.confirmOther], ["是，生成", "换一个"]);
 });
@@ -434,7 +436,7 @@ test("rule 14: the confirmation names who it is compared with (compare_with), se
   assert.deepEqual(helpers.readPending("c", "u", 2, storage)?.compare_with, ["Pingward"]);
 });
 
-test("demo, rules 14 and 15: an unknown product is asked about; a website answer starts it, what it does is confirmed as a category, nothing usable is 分析谁; a found comparison starts, a guessed one is confirmed with who it is compared with", async () => {
+test("demo, rules 14, 15 and 17 (task #46 C, D): an unknown product is asked about; the description changed to carry its website, or to say what it is, starts it; nothing usable is 分析谁; two products side by side start at once under their names; a found comparison starts, a guessed one is confirmed with who it is compared with", async () => {
   const { list, helpers } = load({ demo: true });
   const ask = async (request: Parameters<typeof list.createReport>[0]) => {
     try {
@@ -446,16 +448,19 @@ test("demo, rules 14 and 15: an unknown product is asked about; a website answer
   const first = await ask({ description: "帮我看看 Nichepop 这个产品", request_id: "d14-1", locale: "zh" });
   assert.ok(first.error?.code === "ASK_SITE");
   assert.equal(first.error.message, "没找到 Nichepop 的网站，发一下网址，或者说一句它是做什么的。");
-  const bySite = await ask({ description: "nichepop.com", request_id: "d14-2", locale: "zh", earlier: first.error.description, asked: first.error.message });
+  assert.equal(first.error.product, "Nichepop");
+  // Task #46 D: the whole changed description comes again, no `earlier` or `asked`.
+  const bySite = await ask({ description: "帮我看看 Nichepop 这个产品，nichepop.com", request_id: "d14-2", locale: "zh" });
   assert.equal(bySite.made?.subject, "nichepop.com");
-  const byWhat = await ask({ description: "利基市场调研工具", request_id: "d14-3", locale: "zh", earlier: first.error.description, asked: first.error.message });
-  assert.ok(byWhat.error?.code === "CONFIRM_SUBJECT");
-  assert.equal(byWhat.error.message, "按「利基市场调研工具」这一类来写，可以吗？");
-  assert.deepEqual([byWhat.error.confirmed.kind, byWhat.error.confirmed.subject], ["market", "利基市场调研工具"]);
-  const confirmed = await ask({ description: byWhat.error.confirmed.description ?? "", request_id: "d14-3", locale: "zh", kind: "market", subject: "利基市场调研工具" });
-  assert.equal(confirmed.made?.subject, "利基市场调研工具");
-  const nothing = await ask({ description: "嗯", request_id: "d14-4", locale: "zh", earlier: first.error.description, asked: first.error.message });
+  const byWhat = await ask({ description: "分析 Vexorlumi 这个产品，一个 AI 记账工具", request_id: "d14-3", locale: "zh" });
+  assert.equal(byWhat.made?.subject, "Vexorlumi");
+  const nothing = await ask({ description: "嗯", request_id: "d14-4", locale: "zh" });
   assert.equal(nothing.error?.code, "INVALID");
+  // Rule 17 (task #46 C): no main one, both named: it starts at once, titled with the two names.
+  const pair = await ask({ description: "Figma 和 Sketch 选哪个", request_id: "d17-1", locale: "zh" });
+  assert.equal(pair.made?.subject, "Figma 和 Sketch");
+  const pairEn = await ask({ description: "Figma or Sketch for a small team?", request_id: "d17-2", locale: "en" });
+  assert.equal(pairEn.made?.subject, "Figma and Sketch");
   // Rule 15: a comparison with a main subject whose site a search found starts at once; one guessed is
   // confirmed, and the question says who it is compared with.
   const compare = await ask({ description: "PagePulse 和 Pingward 比一下", request_id: "d14-5", locale: "zh" });
@@ -466,20 +471,25 @@ test("demo, rules 14 and 15: an unknown product is asked about; a website answer
   assert.deepEqual(guessed.error.confirmed.compare_with, ["Pingward"]);
 });
 
-test("the new report dialog, rule 14: the site question opens an answer box (same Enter, limit and growth as the description), keeps the description and goes back to it; one send at a time", async () => {
+test("the new report dialog, task #46 D: 「没找到网站」 shows in red under the description, as 「看不出分析谁」 does; no answer box, no 「你写的 / 改描述」; the changed description is sent whole, without earlier/asked; one send at a time", async () => {
   const { readFileSync } = await import("node:fs");
   const path = await import("node:path");
   const dialog = readFileSync(path.join(process.cwd(), "components/daily-reports/new-report-dialog.tsx"), "utf8");
-  assert.match(dialog, /if \(reason\.code === "ASK_SITE"\) \{\s*\/\/[^\n]*\n\s*setSite\(\{ message: reason\.message \?\? t\.errors\.ASK_SITE, description: reason\.description \?\? text\.trim\(\) \}\)/);
-  assert.match(dialog, /\.\.\.\(site && !confirm \? \{ earlier: site\.description, asked: site\.message \} : \{\}\)/);
+  // The same red line under the box as an unclear subject, with the backend's words.
+  // The words are the page's own (the backend's `message` is for Ask AI and Feishu, where the reader answers it), with the product's name.
+  assert.match(dialog, /failure\?\.code === "INVALID" \? \(failure\.message \?\? t\.errors\.INVALID\) : failure\?\.code === "ASK_SITE" \? t\.askSite\(failure\.product\) : null/);
+  assert.equal(zh.dailyReports.create.askSite("vexorlumi"), "没找到 vexorlumi 的网站。在描述里补上网址，或者写一句它是做什么的。");
+  assert.equal(zh.dailyReports.create.askSite(), "没找到它的网站。在描述里补上网址，或者写一句它是做什么的。");
+  assert.equal(en.dailyReports.create.askSite("vexorlumi"), "Couldn't find vexorlumi's website. Add its address to the description, or say what it does.");
+  assert.equal(en.dailyReports.create.askSite(), "Its website couldn't be found. Add its address to the description, or say what it does.");
+  assert.match(dialog, /if \(reason\.code === "INVALID" \|\| reason\.code === "ASK_SITE"\) setTimeout\(\(\) => input\.current\?\.focus\(\), 0\)/);
+  // Changing the description takes the line away.
+  assert.match(dialog, /if \(failure\?\.code === "INVALID" \|\| failure\?\.code === "CONFIRM_SUBJECT" \|\| failure\?\.code === "ASK_SITE"\) setFailure\(null\)/);
+  // Nothing of the answer box is left, and nothing is sent besides the description.
+  for (const gone of ["earlier", "asked:", "answerBox", "editDescription", "siteYours", "siteAnswer", "siteSend", "new-report-site-answer"]) assert.ok(!dialog.includes(gone), gone);
+  assert.match(dialog, /const key = text\.trim\(\)/);
   assert.match(dialog, /\.\.\.\(confirm\?\.compare_with\?\.length \? \{ compare_with: confirm\.compare_with \} : \{\}\)/);
-  assert.match(dialog, /useAutoGrow\(answerBox, answer\)/);
-  assert.match(dialog, /id="new-report-site-answer"[\s\S]*?if \(sendsOnEnter\(e\)\)/);
-  assert.match(dialog, /const length = charCount\(site \? answer : description\)/);
-  assert.match(dialog, /onClick=\{editDescription\}/);
   assert.match(dialog, /if \(sending\.current\) return/);
-  // The backend's question is shown as it is.
-  assert.match(dialog, /<p role="status" className="text-sm text-foreground">\{site\.message\}<\/p>/);
 });
 
 test("cancelling a new report drops its request (joint run 2026-12-15): the signal reaches fetch, and an aborted request makes nothing; a 202 that came first stays", async () => {

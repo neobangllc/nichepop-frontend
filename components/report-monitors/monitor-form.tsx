@@ -7,6 +7,7 @@ import { ArrowRight, Check, Loader2, RefreshCw, Sparkles } from "lucide-react"
 import { ApiErrorNotice } from "@/components/account/ui"
 import { useT } from "@/components/i18n/locale-provider"
 import { TagInput } from "@/components/radar/tag-input"
+import { TargetsInput } from "@/components/report-monitors/targets-input"
 import { buttonStyles, cardStyles, inputStyles } from "@/components/radar/ui"
 import { useMonitorChannelStates } from "@/hooks/use-report-monitors"
 import { isNetworkError } from "@/lib/api/client"
@@ -340,7 +341,6 @@ export function MonitorForm({
     )
   }
 
-  const targetNames = s.targets.map((target) => target.name)
   return (
     <form onSubmit={submit} noValidate className="space-y-5">
       {isNew && <Steps current={1} />}
@@ -377,13 +377,7 @@ export function MonitorForm({
         </div>
         <div className={cn(cardStyles, "divide-y divide-border")}>
           <Group id="monitor-field-plan" required title={tf.targets} hint={tf.targetsHint(MONITOR_LIMITS.targets)} error={errors.plan}>
-            <TagInput
-              values={targetNames}
-              max={MONITOR_LIMITS.targets}
-              placeholder={tf.targetsPlaceholder}
-              normalize={(v) => v.trim().slice(0, MONITOR_LIMITS.target)}
-              onChange={(names) => update({ targets: names.map((name) => s.targets.find((target) => target.name === name) ?? { name }) })}
-            />
+            <TargetsInput targets={s.targets} placeholder={tf.targetsPlaceholder} onChange={(targets) => update({ targets })} />
           </Group>
           <Group id="monitor-field-keywords" title={tf.keywords} hint={tf.keywordsHint(MONITOR_LIMITS.keywords)}>
             <TagInput values={s.keywords} max={MONITOR_LIMITS.keywords} placeholder={tf.keywordsPlaceholder} normalize={(v) => v.trim().slice(0, MONITOR_LIMITS.keyword)} onChange={(keywords) => update({ keywords })} />

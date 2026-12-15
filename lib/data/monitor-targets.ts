@@ -1,0 +1,51 @@
+import { MONITOR_LIMITS, type MonitorTarget } from '../api/report-monitors'
+
+// What a monitor watches, as a tag (task #46 B, owner 2026-12-15): the name and its website in one tag,
+// 「nichepop · nichepop.app」, or the name alone when it has none. No field of its own for the website: to
+// change it, the tag is removed and typed again, a name or a website (a website brings itself).
+
+/** Between the name and the website in a tag. */
+const JOIN = ' · '
+
+/** A website as typed or given: a host with a dot and letters after it, a scheme and a path allowed. */
+const SITE = /^(?:https?:\/\/)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63})(?::\d+)?(?:[/?#]\S*)?$/i
+
+/** The host of a website (`https://www.Nichepop.app/pricing` → `nichepop.app`), or '' when it is not one. */
+export function siteOf(text: string): string {
+  const match = SITE.exec(text.trim())
+  return match ? match[1].toLowerCase().replace(/^www\./, '') : ''
+}
+
+/** The tag of a target: `name · domain`, or the name alone. */
+export function targetLabel(target: MonitorTarget): string {
+  return target.domain ? `${target.name}${JOIN}${target.domain}` : target.name
+}
+
+/**
+ * A target from what was typed in the tag box, or from a tag: a website becomes its name (the host's
+ * first part, `nichepop.app` → `nichepop`) with the website; `name · website` keeps both; anything else is
+ * a name alone. The name is cut to the form's limit.
+ */
+export function targetFromInput(raw: string): MonitorTarget | null {
+  const text = raw.trim()
+  if (!text) return null
+  const at = text.lastIndexOf(JOIN.trim())
+  if (at > 0) {
+    const name = text.slice(0, at).trim()
+    const domain = siteOf(text.slice(at + 1))
+    if (name && domain) return { name: name.slice(0, MONITOR_LIMITS.target), domain }
+  }
+  const domain = siteOf(text)
+  if (domain) return { name: domain.split('.')[0].slice(0, MONITOR_LIMITS.target), domain }
+  return { name: text.slice(0, MONITOR_LIMITS.target) }
+}
+
+/** The targets after the tag box changed: kept tags keep their target, new ones are read from what was typed. */
+export function targetsFromLabels(labels: readonly string[], current: readonly MonitorTarget[]): MonitorTarget[] {
+  const out: MonitorTarget[] = []
+  for (const label of labels) {
+    const target = current.find((t) => targetLabel(t) === label) ?? targetFromInput(label)
+    if (target) out.push(target)
+  }
+  return out
+}

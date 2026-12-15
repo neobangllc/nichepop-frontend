@@ -64,6 +64,12 @@ export function demoSubject(text: string): Subject | undefined {
   const first = words.find((word) => KNOWN_PRODUCTS[word.toLowerCase()] || GUESSED_PRODUCTS[word.toLowerCase()])
   if (first && KNOWN_PRODUCTS[first.toLowerCase()]) return { kind: 'product', name: first, subject: KNOWN_PRODUCTS[first.toLowerCase()] }
   if (first) return { kind: 'product', name: first, subject: GUESSED_PRODUCTS[first.toLowerCase()], guessed: true }
+  // Rule 17 (task #46 C): two products side by side, none the main one, start at once, titled with their names.
+  const pair = text.match(/([A-Z][\w.-]*)\s*(?:和|与|跟|还是|vs\.?|or|and)\s*([A-Z][\w.-]*)/u)
+  if (pair && !NOT_NAMES.has(pair[1].toLowerCase()) && !NOT_NAMES.has(pair[2].toLowerCase())) {
+    const both = /[\u4e00-\u9fff]/u.test(text) ? `${pair[1]} 和 ${pair[2]}` : `${pair[1]} and ${pair[2]}`
+    return { kind: 'market', name: both, subject: both }
+  }
   const named = PRODUCT_WORDS.test(text) && words.find((word) => /^[A-Z]/.test(word) && !NOT_NAMES.has(word.toLowerCase()))
   if (named) return { kind: 'product', name: named, subject: named }
   const known_ = text.match(KNOWN_MARKETS)
@@ -170,11 +176,23 @@ async function play(conversationId: string, options: StreamOptions, body: (run: 
 /** The lookups behind an answer about a product or a market, one after the other. */
 async function lookUp(run: DemoRun, name: string) {
   for (const step of demoReplySteps(name)) {
-    run.emit('tool.started', step)
+    const web = step.tool === 'web_search'
+    // A web search says what it searched, and the pages it found, once it is done (task #46 A).
+    run.emit('tool.started', web ? { ...step, detail: '' } : step)
     await run.wait(STEP_MS)
-    run.emit('tool.completed', { id: step.id, tool: step.tool })
+    run.emit('tool.completed', { id: step.id, tool: step.tool, ...(web ? { detail: step.detail, urls: demoSearchPages(name) } : {}) })
   }
 }
+
+/** Demo builds: the pages a web search for a name found (task #46 A): its site when known, and a listing. */
+function demoSearchPages(name: string): string[] {
+  const site = KNOWN_PRODUCTS[name.toLowerCase()] ?? GUESSED_PRODUCTS[name.toLowerCase()] ?? (isDomain(name) ? cleanDomain(name) : '')
+  return [...(site ? [`https://${site}/`] : []), `https://www.producthunt.com/search?q=${encodeURIComponent(name)}`]
+}
+
+/** Intervals monitors run at, and the one a sentence's interval is changed to (demo stand-in for the backend's table, task #46 B). */
+const RUN_EVERY = [1, 2, 3, 4, 6, 8, 12]
+const nearestEvery = (hours: number) => (hours >= 18 ? 24 : RUN_EVERY.reduce((best, n) => (Math.abs(n - hours) < Math.abs(best - hours) || (Math.abs(n - hours) === Math.abs(best - hours) && n > best) ? n : best), 1))
 
 /** Writes the answer out a few characters at a time, as the model streams it. */
 async function stream(run: DemoRun, text: string) {
@@ -323,9 +341,17 @@ export function demoCompareWith(text: string, subject: Subject): string[] {
  * Demo builds, rule 14 (2026-12-15): a product the demo does not know and whose site it cannot find
  * (a name written without a website) is not guessed at: the reader is asked for its site or what it does.
  */
-export function demoAskSite(subject: Subject, locale: Locale): string | undefined {
+export function demoAskSite(subject: Subject, locale: Locale, text = ''): string | undefined {
   if (subject.kind !== 'product' || subject.name !== subject.subject || isDomain(subject.subject)) return undefined
+  // Task #46 D: a description that also says what it is (「分析 vexorlumi，一个 AI 记账工具」) starts at once.
+  if (demoSaysWhatItIs(text, subject.name)) return undefined
   return locale === 'zh' ? `没找到 ${subject.name} 的网站，发一下网址，或者说一句它是做什么的。` : `Couldn't find ${subject.name}'s website. Send its address, or say in a sentence what it does.`
+}
+
+/** Demo builds: the description says what the product is besides naming it («…，一个 AI 记账工具»). */
+function demoSaysWhatItIs(text: string, name: string): boolean {
+  const rest = text.replace(name, '').replace(/分析|看看|看一下|帮我|报告|这个|这款|产品|怎么样|analy[sz]e|look at|report|product|this|the|[,，。.、?？\s]/giu, '')
+  return [...rest].length >= 4
 }
 
 /**
@@ -443,7 +469,14 @@ function scheduleOf(text: string, zh: boolean): Partial<MonitorOffer> {
   const schedule: Partial<MonitorOffer> = { schedule: when.schedule }
   if (when.hour !== undefined) Object.assign(schedule, { hour: when.hour, minute: when.minute ?? 0 })
   if (when.weekdays) schedule.weekdays = when.weekdays
-  if (when.every && [1, 2, 3, 4, 6, 8, 12].includes(when.every)) schedule.every = when.every
+  if (when.every && RUN_EVERY.includes(when.every)) schedule.every = when.every
+  else if (when.schedule === 'hourly' && when.every) {
+    // Not an interval monitors run at (task #46 B): the nearest one, and the card says what was asked.
+    const every = nearestEvery(when.every)
+    if (every === 24) Object.assign(schedule, { schedule: 'daily', hour: 9, minute: 0 })
+    else schedule.every = every
+    schedule.schedule_asked = zh ? `每 ${when.every} 小时` : `every ${when.every} hours`
+  }
   return schedule
 }
 
@@ -507,11 +540,23 @@ async function demoMonitorMode(run: DemoRun, conversationId: string, content: st
     run.emit('run.completed', { credits_charged: 0 })
     return
   }
+  // Task #46 B: each product named is looked up on the web; a site found (or written) goes into its tag.
+  const targets = watching.split(' / ').map((name) => {
+    const site = KNOWN_PRODUCTS[name.toLowerCase()] ?? GUESSED_PRODUCTS[name.toLowerCase()] ?? (isDomain(name) ? cleanDomain(name) : '')
+    return site ? { name: isDomain(name) ? site.split('.')[0] : name, domain: site } : { name }
+  })
+  for (const [i, target] of targets.entries()) {
+    if (!target.domain && !/^[A-Za-z]/.test(target.name)) continue
+    const id = `ws_m${i + 1}`
+    run.emit('tool.started', { id, tool: 'web_search', detail: '' })
+    await run.wait(STEP_MS)
+    run.emit('tool.completed', { id, tool: 'web_search', detail: zh ? `${target.name} 官网` : `${target.name} official site`, urls: demoSearchPages(target.name) })
+  }
   const offer: MonitorOffer = {
     subject: watching,
     prompt: text,
     ...scheduleOf(text, zh),
-    targets: watching.split(' / ').map((name) => ({ name })),
+    targets,
     keywords: [],
     platforms: platformsOf(text),
     channels: ['email'],

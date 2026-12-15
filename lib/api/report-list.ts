@@ -7,7 +7,7 @@
 
 import { ApiError } from '../api'
 import { demoReport } from '../data/daily-reports'
-import { demoAskSite, demoCompareWith, demoConfirmQuestion, demoSiteAnswer, demoSubject, readDemoConfirm } from '../data/agent-demo'
+import { demoAskSite, demoCompareWith, demoConfirmQuestion, demoSubject, readDemoConfirm } from '../data/agent-demo'
 import type { NewReportRequest } from '../data/new-report'
 import { OFFERED_KINDS, findReport, getReports, reportFor } from '../data/reports'
 import { DEMO_MODE, demoOr } from '../demo'
@@ -312,13 +312,9 @@ function createReportNow(request: NewReportRequest, options: { signal?: AbortSig
       const zhDemo = request.locale === 'zh'
       const confirmChoices = zhDemo ? ['是，生成', '换一个'] : ['Yes, write it', 'Something else']
       const askWho = zhDemo ? '想看哪个产品，或者哪一类产品？比如 notion.com 或 AI 笔记工具。' : 'Which product, or which kind of product, should I look at? For example notion.com or AI note-taking apps.'
-      // Rule 14: the answer to 「没找到…的网站」 (`earlier`, `asked`): a website starts it; what it does is confirmed as a category.
-      const answered = !known && !confirmed && request.earlier !== undefined ? demoSiteAnswer(request.description, zhDemo ? 'zh' : 'en') : undefined
-      if (answered && 'confirm' in answered) {
-        throw new ApiError(answered.question, 409, 409, { code: 'CONFIRM_SUBJECT', message: answered.question, kind: 'market', subject: answered.confirm.subject, description: request.earlier, compare_with: [], options: confirmChoices, ask_who: askWho })
-      }
-      const about = known ? undefined : confirmed ?? (answered ? answered.start : request.earlier !== undefined ? undefined : demoSubject(request.description.trim()))
-      const siteQuestion = !known && !confirmed && !answered && about ? demoAskSite(about, zhDemo ? 'zh' : 'en') : undefined
+      // Task #46 D: after 「没找到…的网站」 the reader changes the description itself, and the whole of it comes again.
+      const about = known ? undefined : confirmed ?? demoSubject(request.description.trim())
+      const siteQuestion = !known && !confirmed && about ? demoAskSite(about, zhDemo ? 'zh' : 'en', request.description) : undefined
       if (siteQuestion && about) {
         throw new ApiError(siteQuestion, 409, 409, { code: 'ASK_SITE', message: siteQuestion, product: about.name, description: request.description.trim() })
       }
@@ -328,7 +324,7 @@ function createReportNow(request: NewReportRequest, options: { signal?: AbortSig
       }
       // Rule 12 (2026-12-14): a website the demo worked out from a product's name is asked about first.
       const compareWith = about ? demoCompareWith(request.description, about) : []
-      const question = !known && !confirmed && !answered && about ? demoConfirmQuestion(about, zhDemo ? 'zh' : 'en', compareWith) : undefined
+      const question = !known && !confirmed && about ? demoConfirmQuestion(about, zhDemo ? 'zh' : 'en', compareWith) : undefined
       if (question && about) {
         throw new ApiError(question, 409, 409, {
           code: 'CONFIRM_SUBJECT',
@@ -363,7 +359,7 @@ function createReportNow(request: NewReportRequest, options: { signal?: AbortSig
         ...(request.kind ? { kind: request.kind } : {}),
         ...(request.subject ? { subject: request.subject } : {}),
         ...(request.compare_with ? { compare_with: request.compare_with } : {}),
-        // The answer to 「没找到…的网站」 (409 ASK_SITE, rule 14): the description it asked about and the question.
+        // Only a request kept by an older page (an answer to 「没找到…的网站」, rule 14) still has these; the backend takes them.
         ...(request.earlier !== undefined ? { earlier: request.earlier } : {}),
         ...(request.asked !== undefined ? { asked: request.asked } : {}),
       }, options),

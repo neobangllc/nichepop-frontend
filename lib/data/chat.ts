@@ -27,6 +27,21 @@ export interface RunStep {
    */
   status: 'running' | 'done' | 'error' | 'stopped' | 'skipped'
   credits: number
+  /** A web search's result pages (task #46 A), when the backend sends them: shown under the step. */
+  pages?: string[]
+}
+
+/**
+ * The backend's field for a step's result pages, on tool.completed and on a saved step (task #46 A:
+ * the web search). Kept in one place: its name is the backend's.
+ */
+export const STEP_PAGES = 'urls'
+
+/** A step's result pages: web addresses only, each once, at most 8. */
+export function stepPages(data: unknown): string[] {
+  const raw = data && typeof data === 'object' ? (data as Record<string, unknown>)[STEP_PAGES] : undefined
+  if (!Array.isArray(raw)) return []
+  return [...new Set(raw.filter((v): v is string => typeof v === 'string' && /^https?:\/\/\S+$/i.test(v.trim())).map((v) => v.trim()))].slice(0, 8)
 }
 
 /**
@@ -348,7 +363,8 @@ export function savedReply(value: unknown): (RunState & { sources: string[] }) |
     if (typeof step.tool !== 'string' || !step.tool || !isLookupStep(step.tool)) return []
     // A step `stopped` in a run that was not stopped by the reader was cut by the research budget (#189).
     const state = step.status === 'stopped' && status !== 'canceled' ? 'skipped' : step.status === 'done' || step.status === 'error' || step.status === 'stopped' ? step.status : unfinished
-    return [{ id: typeof step.id === 'string' && step.id ? step.id : `step-${i + 1}`, tool: step.tool, detail: stepDetail(typeof step.detail === 'string' ? step.detail : ''), status: state, credits: count(step.credits) }]
+    const pages = stepPages(step)
+    return [{ id: typeof step.id === 'string' && step.id ? step.id : `step-${i + 1}`, tool: step.tool, detail: stepDetail(typeof step.detail === 'string' ? step.detail : ''), status: state, credits: count(step.credits), ...(pages.length ? { pages } : {}) }]
   })
   const run: RunState = { status, steps, notices: strings(payload.notices), points: count(payload.credits_charged), refunded: count(payload.credits_refunded) }
   if (status !== 'done') {
@@ -504,8 +520,12 @@ function foldStep(run: RunState, event: Extract<RunEvent, { type: 'tool.started'
   const done = event.type === 'tool.completed'
   const status: RunStep['status'] = !done ? 'running' : stepOutcome(event.data)
   const index = id ? run.steps.findIndex((step) => step.id === id) : -1
-  if (index < 0) return [...run.steps, { id: id || `step-${run.steps.length + 1}`, tool, detail: stepDetail(detail), status, credits: 0 }]
-  return run.steps.map((step, i) => (i === index ? { ...step, status, detail: step.detail || stepDetail(detail) } : step))
+  const found = done ? stepPages(event.data) : []
+  const pages = found.length ? { pages: found } : {}
+  if (index < 0) return [...run.steps, { id: id || `step-${run.steps.length + 1}`, tool, detail: stepDetail(detail), status, credits: 0, ...pages }]
+  // A web search knows what it searched only once it is done (task #46 A): the detail on tool.completed wins.
+  const searched = done && detail ? stepDetail(detail) : ''
+  return run.steps.map((step, i) => (i === index ? { ...step, status, detail: searched || step.detail || stepDetail(detail), ...pages } : step))
 }
 
 /** A charge belongs to the latest call of its tool that has not been charged yet. */

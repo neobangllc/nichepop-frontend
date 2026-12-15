@@ -214,3 +214,37 @@ test("reports deleted on the Reports page: their cards say so, one still running
   assert.equal(markReportsDeleted(messages, [{ id: "rpt_x", runId: "run_x" }]), messages);
   assert.equal(markReportsDeleted(marked, [{ id: "rpt_1" }]), marked);
 });
+
+test("task #46 A: a web search step shows what it searched, and the pages it found when the backend names them, live and after a reload", () => {
+  const ev = (type: RunEvent["type"], data: unknown) => ({ id: type, type, data }) as RunEvent;
+  const events: RunEvent[] = [
+    ev("run.created", { run_id: "run_1" }),
+    // The backend knows what was searched only when it is done: started without a detail, completed with it.
+    ev("tool.started", { id: "ws_1", tool: "web_search", detail: "" }),
+    ev("tool.completed", { id: "ws_1", tool: "web_search", detail: '{"query":"nichepop 官网"}', urls: ["https://www.nichepop.app/", "https://nichepop.app/", "ftp://x", 3, "https://news.example/a", "https://www.nichepop.app/"] }),
+    ev("tool.started", { id: "ws_2", tool: "web_search", detail: '{"query":"nichepop 新闻"}' }),
+    ev("tool.completed", { id: "ws_2", tool: "web_search" }),
+    ev("message.completed", { content: "Answer." }),
+    ev("run.completed", { credits_charged: 1 }),
+  ];
+  let live: ChatMessage[] = [{ id: "m", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  for (const event of events) live = applyRunEvent(live, "m", event);
+  const answer = reply(live);
+  assert.deepEqual(
+    answer.steps.map((step) => [step.tool, step.detail, step.status, step.pages]),
+    [
+      ["web_search", "nichepop 官网", "done", ["https://www.nichepop.app/", "https://nichepop.app/", "https://news.example/a"]],
+      ["web_search", "nichepop 新闻", "done", undefined],
+    ],
+  );
+  const saved = reply(
+    messagesFromServer([
+      msg(2, {
+        id: "m",
+        content: "Answer.",
+        payload: { status: "completed", credits_charged: 1, sources: [], notices: [], steps: [{ id: "ws_1", tool: "web_search", detail: "nichepop 官网", status: "done", urls: ["https://www.nichepop.app/", "javascript:alert(1)"] }] },
+      }),
+    ]),
+  );
+  assert.deepEqual(saved.steps[0].pages, ["https://www.nichepop.app/"]);
+});

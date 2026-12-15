@@ -126,6 +126,14 @@
 - **后端定下的细节（2026-12-14）**：`changed` 的值只用卡片 `payload` 的字段名：`subject`、`targets`、`keywords`、`platforms`、`channels`、`schedule`、`prompt`（`hour`/`minute`/`weekdays`/`every` 都算 `schedule`；改了盯什么时 `subject`、`prompt` 也在里面）。没改动任何一项时照样发一次，`changed: []`。说的是已建的监控、或对话里没有草稿时不发 `monitor.offer`，只回一句固定的话加监控页链接。存下的 `monitor_offer` 消息同步更新（`content` 和 `payload`），`payload.mode_done` 保留。
 - 飞书不变。
 
+**下一批（任务 #46，2026-12-15，叠在未登录改版上）：联网搜索全开 + 监控小改 + 比较直接生成 + 弹窗一个框**（约定见协调者的 batch46-contract）。前端要的接口：
+
+- **A. 网页搜索那一步**：问 AI（含未登录）、报告、监控运行、读监控描述都开模型自带的网页搜索。前端不加新事件：网页搜索照常是一个步骤，`tool.started` / `tool.completed` 的 `tool` 为 `web_search`（显示名「网页搜索」/ "Web search"），`detail` 是搜的词（纯文字，或 `{"query": "…"}`，前端取 `query`）。**搜的词在 `tool.completed` 的 `detail` 里**（`tool.started` 时还不知道搜什么，`detail` 为空），前端以 completed 的为准，进行中只显示「网页搜索」；和其他步骤同一样式、同一个计数（「网页搜索 · nichepop 官网 · 第 1 次」）。**可选** `urls: string[]`：这次搜索找到的页面（`tool.completed` 的 `data` 里，和存下的回答 `payload.steps[].urls`），前端在这一步下面列出这些页面（站点加路径，可点，只认 `http(s)://`，去重，最多 8 个）；拿不到就不给，步骤照常显示。回答引用的网页照旧走 `source.added` / `payload.sources`（回答下面「来源」）。报告的「数据来源」里 `web_search` 也已有显示名。
+- **B. 监控卡片和新建监控页的「盯什么」**：`targets[].domain` 有值时，标签写成「名字 · 网址」（`nichepop · nichepop.app`）；没有只写名字。没有单独的网址栏。改法：删掉标签重新输入，输入网址（`nichepop.app`、`https://www.nichepop.app/x` 都行）得到「nichepop · nichepop.app」，输入名字就只有名字。前端把 `domain` 整理成主机名（去掉协议、`www.` 和路径），不像网址的丢掉。建监控时 `targets` 照旧带 `{ name, domain? }`。
+- **B. 频率被换**：做不到的频率由后端程序换成最接近的支持频率，卡片数据另带 **`schedule_asked: string`**（用户原话要的频率，如「每 5 小时」「每天早晚各一次」，按用户的话写，最长 60 字；没换时不给）。`schedule`、`hour`、`minute`、`weekdays`、`every` 是换后的值。网页卡片上前端在「多久一次」下面写一句「不支持每 5 小时，已改为每 6 小时。」（飞书卡片上这句由后端写）（英文 "Every 5 hours isn't supported; changed to every 6 hours."），后半句按卡片现在的频率拼；用户在卡片上手动改了频率后这句话不再显示。`monitor.offer` 事件和存下的 `monitor_offer` 消息 `payload` 都带。**字段名是前端先定的**，后端如果要换名字，前端只改 `lib/data/ask-intents.ts` 的 `SCHEDULE_ASKED` 一处。
+- **C. 比较直接生成**：「Figma 和 Sketch 选哪个」不再先确认，直接 202 / `report.started`；报告和卡片的标题就是后端给的 `subject`（前端原样显示），请写用户说的产品名「Figma 和 Sketch」（英文 "Figma and Sketch"），报告正文的 `query` 同样写它（报告页正文标题用它）。前端不用改。
+- **D. 报告页弹窗只有一个框**：见 2 节 `POST /reports` 的 409 `ASK_SITE`。
+
 **第 15 条（owner 2026-12-15 定，改第 12 条的 c；任务 #34）**：只说产品名、没给网址时，AI 一定去搜网站；**搜到就直接生成**，不再问「是要分析 X（x.com）吗？」，报告上显示搜到的网址（用户看到不对会自己纠正）。仍要先确认的：搜索没有明确结果、只是模型自己给出的网站（如「是要分析 Statusly（statusly.io）吗？」）；几个产品没有主次、只能归成品类；对象从上文来；同一对象已有报告。有主要对象的比较（如「Linear，对比 Jira」）搜到网站也直接生成，报告照样写对比。网页报告模式、报告页弹窗、飞书一致。前端不用改：直接生成时，报告模式照常收到 `report.started`，弹窗直接收到 202。
 
 **第 14 条（owner 2026-12-15 定，改第 12 条的 d 和比较两处；任务 #34）**：
@@ -173,6 +181,8 @@
   - `keywords`: `string[]`，可以为空；
   - `platforms`: 3.3 的取值，句子里没说时给默认的；
   - `channels`: `["feishu", "email"]` 的子集，**只给已连上的渠道**。
+  - `schedule_asked`（可选，任务 #46 B）：用户要的频率做不到、换成了最接近的支持频率时，用户原话的频率，见 1 节「下一批（任务 #46）」。
+  `targets[].domain` 在卡片和新建监控页的「盯什么」标签里写成「名字 · 网址」（任务 #46 B）。
   四个字段**总是有**（后端 #232），可能是空数组。`targets` 为空时前端按 `[{ name: subject }]`；`platforms` 为空时按 `x、reddit、linkedin`；`channels` 为空时前端列出已连上的渠道（连接状态读到后去掉连不上的）。范围外的值前端丢掉。用户没说时间时 `schedule`、`hour`、`minute` 不给，前端按每天 9:00 预填。
 - **「建监控」不新增地址**：直接用现有 `POST /reports/monitors`，请求体和表单新建时一样（`name` 是卡片的 `subject`，`question` 是 `prompt`，时区是浏览器的），带 `offer_message_id`。后端把卡片和监控关联，读对话时卡片的 `monitor` 快照照旧（见下面"卡片记住建出来的监控"）。错误沿用新建监控的：403 `MONITOR_LIMIT`（卡片上提示并给「升级套餐」）/ `TOO_FREQUENT`、402 `INSUFFICIENT_CREDITS`。没连上的推送渠道不能选。
 - **「更多设置」**：进 `/monitors/new`，URL 带上卡片上的全部值（`lib/data/ask-intents.ts` 的约定），表单直接打开在确认那一步。
@@ -206,6 +216,7 @@
 - `status`：`completed`（完成）、`canceled`（用户停止）、`failed`（失败）。**没有 `status` 的是旧消息**，按以前的样子只显示文字。
 - `error`：只在停止和失败时有，`{ code, message }`。前端按 `code` 显示原因（`TIMEOUT`、`PROVIDER_ERROR`、`MODEL_UNAVAILABLE`、`INTERRUPTED` 等，和实时的一样；`TIMEOUT` 而 `message` 是排队超时那句的，按排队超时显示，见下面"同时生成和排队"）；停止的一律显示"已停止生成"。没有 `code` 时，失败按 `PROVIDER_ERROR`、停止按 `CANCELLED` 显示。
 - 停止和失败的回答，`content` 是停下前写出的半截，也可能是空的：前端照样显示这一轮（步骤、半截文字），下面跟"已停止"或失败原因、退回的点数和"重试"，不当成完整回答，也不因为文字是空的就藏掉。
+- `steps[].urls`（可选，任务 #46 A）：网页搜索找到的页面，和实时 `tool.completed` 的 `urls` 一样，显示在这一步下面。
 - `steps[].status`：`done`、`error`、`stopped`；缺了的按这一轮怎么结束补（完成 → 完成，停止 → 已停止，失败 → 失败）。`detail` 前端再缩短显示。
 - `credits_charged`：完成的回答下面显示"本次用了 N 点"。`credits_refunded`：停止、失败时显示"已退回 N 点"。
 - `notices`：和 `run.notice` 一样显示提示。
@@ -394,7 +405,7 @@
 
 报告页有两个入口：知道要什么就在报告页直接新建，不确定就先去问 AI。两边生成的报告进同一个列表。
 
-请求（2026-12-12 起，报告 / 监控模式第二版）：
+请求（2026-12-12 起，报告 / 监控模式第二版；`earlier`、`asked` 2026-12-15 任务 #46 起前端不再发）：
 
 ```json
 { "description": "看看 raycast.com 的竞品和增长机会", "request_id": "<uuid>", "locale": "zh" }
@@ -410,11 +421,11 @@
   - 用户改了描述：确认收起，按新描述从头判断。没有 token。
   - 补发（离开页面前没收到回答的请求）收到 `CONFIRM_SUBJECT`：当作被拒，横幅写"要分析谁需要先确认，请重新新建"，没有扣点。
 - **确认句带比较对象（2026-12-15 第 14 条）**：409 `CONFIRM_SUBJECT` 的 `data` 多 `compare_with: string[]`（没有时为 `[]`），确认句后端已写好、前端原样显示。点「是，生成」时把 `compare_with` 和 `kind`、`subject`、`description` 一起原样回传（`compare_with` 为空时不带）。
-- **没找到网站时问一句（2026-12-15 第 14 条）**：409，不生成、不扣点，`data` 为 `{ "code": "ASK_SITE", "message": "没找到 nichepop 的网站，发一下网址，或者说一句它是做什么的。", "product": "nichepop", "description": "<用户原话>" }`。弹窗：
-  - 上面一块「你写的」显示原来的描述和「改描述」按钮（回到描述框，原话不丢，问句和回答丢掉）；下面原样显示 `message`（没有时用前端自己的问法），再下面一个「你的回答」输入框（换行、字数上限 2000、回车发送 / Shift+回车换行、输入法选词回车不发，都和描述框一样），按钮写「发送」。
-  - 发送：`POST /reports { description: <回答>, earlier: data.description, asked: data.message, request_id: <新的>, locale }`。之后：202 → 关弹窗、列表出现；409 `CONFIRM_SUBJECT` → 照上面「要先确认对象」处理（确认面板出现在回答下面，「换一个」回到描述框并显示「分析谁」）；400 `SUBJECT_UNCLEAR` → 回到描述框（原话还在），下面显示 `message`，同现在「分析谁」的做法；其他错误照旧在弹窗里显示，回答还在。
-  - 取消：问句或确认停在那里时点取消，不发请求、不生成、不扣点。连点两次或连按回车只发一次（请求在路上时不再发）。
-  - 补发（离开页面前没收到回答的请求）带着 `earlier`、`asked`（或 `compare_with`）原样补发；补发收到 `ASK_SITE` 当作被拒，横幅写"没找到它的网站，请重新新建并回答那一句"。
+- **没找到网站时（2026-12-15 第 14 条；2026-12-15 任务 #46 D 改成一个框）**：409，不生成、不扣点，`data` 为 `{ "code": "ASK_SITE", "message": "没找到 nichepop 的网站，发一下网址，或者说一句它是做什么的。", "product": "nichepop", "description": "<用户原话>" }`。弹窗：
+  - 不另开输入框（去掉了「你写的 / 改描述 / 你的回答」）：描述框下面用红字写一句，和 400 `SUBJECT_UNCLEAR`「看不出分析谁」同一个样子，光标回到描述框。**这句话由前端写**（协调者 2026-12-15 定），用 `product`：「没找到 vexorlumi 的网站。在描述里补上网址，或者写一句它是做什么的。」/ "Couldn't find vexorlumi's website. Add its address to the description, or say what it does."；`product` 为空时「没找到它的网站。…」/ "Its website couldn't be found. …"。后端的 `message` 不改（问 AI 的「生成报告」模式和飞书仍用「发一下网址」的问法），弹窗不显示它。
+  - 用户直接改描述（改了红字就收起），再点「生成报告」：`POST /reports { description: <改后的整段描述>, request_id: <新的>, locale }`，**不带 `earlier`、`asked`**。后端把整段重新读一遍：写了网址直接生成；写了「它是做什么的」（如「分析 vexorlumi，一个 AI 记账工具」）也直接生成，不再问网址。后端保留对带 `earlier`、`asked` 旧请求的兼容（以前版本存下、补发的请求还会带）。
+  - 取消：红字停在那里时点取消，不发请求、不生成、不扣点。连点两次或连按回车只发一次（请求在路上时不再发）。
+  - 补发收到 `ASK_SITE` 当作被拒，横幅写"没找到它的网站，请重新新建，在描述里写上网址"。
 - 报告对象里仍可带内部的 `kind`（旧报告和版式要用），前端不再把它显示成类型名。
 - 不带 `conversation_id`：后端新建一个以主题命名的对话来写（运行、事件、报告都挂在它上面），**这个对话是隐藏的**（owner 2026-12-09）：问 AI 左侧的对话列表（和对话搜索）不返回它，用户在这份报告上点「问 AI」时才出现（见下面 `POST /reports/:id/conversation`）。（失败报告的「重新生成」不再走这个接口，见下面 `POST /reports/:id/retry`。）从问 AI 对话里生成的报告不变，仍在原对话里、照常可见。
 - 前端先检查不为空、不超长，其余由后端判断。超过 2000 字时，粘贴的内容不截掉，输入框下面马上写「描述太长：最多 2000 字，现在 N 字，请缩短后再生成。」，「生成报告」按钮不可点。问 AI 输入框同一做法：超过 20000 字（游客 4000 字）时写「问题太长：最多 … 字，现在 … 字，请缩短后再发送。」，不发送。注意后端问 AI 的这两个上限按字节算（`len(content)`），中文超过约 6666 字（游客约 1333 字）后端仍会拒，需要后端改成按字符算。
@@ -431,7 +442,7 @@
 | 状态 | `data.code` | 前端显示 |
 |---|---|---|
 | 400 | `SUBJECT_UNCLEAR`（带 `message`；旧后端可能不带 code） | 输入框下面显示 `message`；没有时写"看不出要分析谁。写清楚产品名、网址或一类产品，比如 notion.com 或 AI 笔记工具。" |
-| 409 | `ASK_SITE`（带 `message`、`product`、`description`，2026-12-15 第 14 条） | 显示 `message` 和「你的回答」输入框，见上 |
+| 409 | `ASK_SITE`（带 `message`、`product`、`description`，2026-12-15 第 14 条） | 输入框下面红字写前端自己的一句（带 `product`），用户改描述再发整段（任务 #46 D），见上 |
 | 409 | `CONFIRM_SUBJECT`（带 `message`、`kind`、`subject`、`description`、`compare_with`、`options`、`ask_who`，2026-12-14 第 12 条、12-15 第 14 条） | 输入框下面显示 `message`（没有时写"是要分析这个吗？"）和「是，生成」「换一个」，见上 |
 | 503 | `MODEL_UNAVAILABLE`（读描述的模型暂时失败） | "出错了，请稍后再试"（可再试一次，同一个 `request_id`） |
 | 402 | `INSUFFICIENT_CREDITS`（带 `need`、`balance`） | 点数不够（`balance` 是扣掉进行中任务预留后的可用点数，后端 #156），按钮换成"获取更多点数" |
@@ -877,6 +888,7 @@
 
 | 顺序 | 事项 | 不做的后果 |
 |---|---|---|
+| 0 | 下一批（1 节「下一批（任务 #46）」，2026-12-15）：网页搜索作为步骤 `web_search`（`detail` 是搜的词，可选 `urls`）；监控卡片 `targets[].domain` 填搜到的网址、频率被换时带 `schedule_asked`；比较直接生成、`subject` 写用户说的产品名；`POST /reports` 收到 `ASK_SITE` 后改过的整段描述重新读（不再需要 `earlier`、`asked`，旧请求仍兼容） | 卡片上只有名字没有网址；频率被换了用户不知道；弹窗里补了网址或「它是做什么的」再发仍被问网址 |
 | 0 | 问 AI 里一句话改最新草稿卡片（1 节第 13 条，2026-12-14）：只改最新未建卡片；回应由程序按差异写；只改卡片的一轮 0 点；流里用同一个 `message_id` 再发 `monitor.offer` 并带 `changed` | 网页上说「改成每周一」只得到一段普通回答，卡片不变 |
 | 0 | 没找到网站先问、确认句写出和谁比（1 节第 14 条、2 节 `POST /reports`，2026-12-15，任务 #34）：报告模式回一条普通助手消息（`clarify: mode:report-site`、`mode_done: false`）；`POST /reports` 回 409 `ASK_SITE`，收 `earlier`、`asked`；`CONFIRM_SUBJECT` 带 `compare_with`，再收到时原样接受 | 不认识的产品按猜的品类直接生成；弹窗里收到 `ASK_SITE` 只能显示通用错误 |
 | 0 | 报告先确认推断出来的对象（1 节第 12 条、2 节 `POST /reports`，2026-12-14）：报告模式的确认句带 `quick_replies`「是，生成」「换一个」、`mode_done: false`，收到选项文字后按确认的对象生成；`POST /reports` 需要确认时回 409 `CONFIRM_SUBJECT` 带 `message`、`kind`、`subject`、`description`、`options`、`ask_who`，再收到带 `kind`、`subject` 的请求时直接生成 | 只给产品名时直接按猜的网站生成，用户来不及纠正；弹窗里没有确认这一步 |
