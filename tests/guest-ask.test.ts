@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { exchangeToken, verifyCode } from '../lib/api'
-import { GuestAskError, askAsGuest, type GuestQuestion, type GuestTurn } from '../lib/api/guest-ask'
+import { GUEST_DAILY_LIMIT, GuestAskError, askAsGuest, type GuestQuestion, type GuestTurn } from '../lib/api/guest-ask'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { zh } from '../lib/i18n/zh'
+import { en } from '../lib/i18n/en'
 import { StreamLostError } from '../lib/api/run-stream'
 import { readSession, writeSession, type AuthSession } from '../lib/auth'
 import type { ChatMessage } from '../lib/data/chat'
@@ -24,7 +28,7 @@ guestTiming.lostLimitMs = 300
 type Server = {
   answers: Map<string, GuestTurn>
   /** What the next request for a request ID does instead of answering. */
-  next: Map<string, Array<'busy' | 'drop' | 'failed' | 'incomplete' | 'cards' | 'limited'>>
+  next: Map<string, Array<'busy' | 'drop' | 'failed' | 'incomplete' | 'cards' | 'limited' | 'daily'>>
   requests: Array<{ request_id: string; history: GuestTurn[] }>
   imports: Array<{ token: string; body: unknown }>
   importReply: (body: unknown) => Response
@@ -50,6 +54,7 @@ function setUp(t: TestContext): Server {
       const step = server.next.get(input.request_id)?.shift()
       if (step === 'busy') return envelope({ error: 'GUEST_BUSY' }, 409, 'GUEST_BUSY')
       if (step === 'limited') return envelope({ error: 'GUEST_RATE_LIMITED', retry_after_seconds: 60 }, 429, 'GUEST_RATE_LIMITED')
+      if (step === 'daily') return envelope({ error: 'GUEST_DAILY_LIMIT', retry_after_seconds: 32400 }, 429, 'GUEST_DAILY_LIMIT')
       if (step === 'failed') return new Response(sse('run.started', { run_id: 'r' }) + sse('run.failed', { code: 'GUEST_ANSWER_FAILED', message: 'no' }))
       const answer = server.answers.get(input.request_id) ?? {
         request_id: input.request_id, content: input.content, answer: `Answer to ${input.content}`, receipt: `receipt-${input.request_id}`, payload: payloadOf(input.request_id),
@@ -368,4 +373,19 @@ test('an answer that still cannot be fetched at sign-in is not dropped: nothing 
   // Tried again: fetched this time, and both turns go in.
   assert.equal(await saveGuestChat(existing, async () => undefined), credential.conversation_id)
   assert.deepEqual((server.imports.at(-1)?.body as { history: GuestTurn[] }).history.map((turn) => turn.request_id), ['request-1', 'request-2'])
+})
+
+test('task #46: the site\'s free questions for today all used: its own words with a way to sign in, not "too many requests"; the question goes back to the box', async (t) => {
+  const server = setUp(t)
+  server.next.set('request-1', ['daily'])
+  await assert.rejects(send(1), (error) => error instanceof GuestAskError && error.code === GUEST_DAILY_LIMIT && error.retryAfterSeconds === 32400)
+  // Nothing kept: the page puts the question back in the box.
+  assert.deepEqual(guestEntries(readGuestChat()), [])
+  assert.equal(readGuestChat()?.pending, undefined)
+  assert.equal(zh.ask.guest.dailyLimit, '今天的免费名额用完了，登录后可以继续问 AI。')
+  assert.equal(en.ask.guest.dailyLimit, "Today's free questions are used up. Sign in to keep using Ask AI.")
+  const page = readFileSync(join(process.cwd(), 'app/(workspace)/ask/page.tsx'), 'utf8')
+  assert.match(page, /guestErrorCode === GUEST_DAILY_LIMIT \? ta\.guest\.dailyLimit\s*: guestErrorCode === "GUEST_RATE_LIMITED"/)
+  assert.match(page, /\(guestErrorCode === GUEST_DAILY_LIMIT \|\| guestErrorCode === "GUEST_SIGNUP_REQUIRED"\) && \(/)
+  assert.match(page, /if \(!incomplete\) setDraft\(\(current\) => current \|\| question\.content\)/)
 })

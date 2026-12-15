@@ -1,4 +1,4 @@
-import { createGuestSession, askAsGuest, GuestAskError, importGuestChat, type GuestCardEdit, type GuestQuestion, type GuestSession, type GuestTurn } from '../api/guest-ask'
+import { createGuestSession, askAsGuest, GUEST_DAILY_LIMIT, GuestAskError, importGuestChat, type GuestCardEdit, type GuestQuestion, type GuestSession, type GuestTurn } from '../api/guest-ask'
 import type { RunEvent } from '../api/agent'
 import type { MonitorSettings } from '../api/report-monitors'
 import { StreamLostError } from '../api/run-stream'
@@ -448,7 +448,7 @@ async function askLocked(
         throw error
       }
       if (problem && problem.code !== 'GUEST_BUSY'
-        && !(retry && (problem.code === 'GUEST_RATE_LIMITED' || problem.code === 'GUEST_UNAVAILABLE'))) {
+        && !(retry && (problem.code === 'GUEST_RATE_LIMITED' || problem.code === GUEST_DAILY_LIMIT || problem.code === 'GUEST_UNAVAILABLE'))) {
         // Answered with nothing: the question goes back to the box. Only a lost connection or an
         // in-progress request keeps it pending, to fetch again with the original ID.
         writeGuestChat({ ...chat, ...flags, order: order.filter((item) => item !== id), pending: undefined })

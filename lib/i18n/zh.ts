@@ -288,6 +288,7 @@ export const zh: Dictionary = {
         ? `请求过于频繁，请约 ${seconds >= 3600 ? `${Math.ceil(seconds / 3600)} 小时` : `${Math.ceil(seconds / 60)} 分钟`}后重试。`
         : "请求过于频繁，请稍后重试。",
       unavailable: "免费提问暂时不可用，登录后可以继续问 AI。",
+      dailyLimit: "今天的免费名额用完了，登录后可以继续问 AI。",
       replayUnavailable: "这次回答已计入免费次数，但暂时无法恢复正文。已保存的回答仍可查看。",
       linked: "这段对话已关联到一个账号，登录后可继续。",
       saving: "正在把这段对话存进你的账号…",

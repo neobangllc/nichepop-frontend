@@ -293,6 +293,7 @@ export const en = {
         ? `Too many requests. Try again in about ${seconds >= 3600 ? `${Math.ceil(seconds / 3600)} hr` : `${Math.ceil(seconds / 60)} min`}.`
         : "Too many requests. Please try again later.",
       unavailable: "Free questions are temporarily unavailable. Sign in to keep using Ask AI.",
+      dailyLimit: "Today's free questions are used up. Sign in to keep using Ask AI.",
       replayUnavailable: "This answer counted as a free question, but its text couldn’t be recovered. Your saved answers are still here.",
       linked: "This conversation is linked to an account. Sign in to continue.",
       saving: "Saving this conversation to your account…",

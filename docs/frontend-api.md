@@ -47,7 +47,7 @@
 **断线、刷新**
 - 请求断开后后端把这一轮跑完，结果保留 30 分钟，供同一个 `request_id` 取回。前端断线后用原 `request_id`、问题、语言和 history 自动重取（退避 1、2、4 秒，之后每 8 秒，最长 15 分钟；一直连不上时问题仍算「还在等」，刷新或点重试会再取，不标「回答未写完」）；刷新后发现还有没等到的问题，也自动重取。重取得到 409 `GUEST_BUSY` 表示还在生成：每 3 秒再取，最多 15 分钟，页面一直显示正在生成。重取不受 IP 限流、不多占全站每天的次数。
 - 真正失败才结束：已显示过正文的，保留已写的内容，在原位置标「回答未写完」和「重试」（不进 history、不导入，刷新后还在，重试成功后原位置换成完整回答；用户直接问下一句也可以）；一个字都没写出来的，问题退回输入框并提示。
-- 其他错误：同 ID 改问题 409 `GUEST_REQUEST_CONFLICT`；原回答无法回放 409 `GUEST_REPLAY_UNAVAILABLE`（带 `data.remaining`）；回执不对 422 `GUEST_HISTORY_INVALID`；401 `GUEST_INVALID` 凭证过期（已收到的回答保留，输入框上方写已过期并给登录入口）；429 `GUEST_EXHAUSTED`；429 `GUEST_RATE_LIMITED`（`data.retry_after_seconds`）；503 `GUEST_UNAVAILABLE`（给登录入口）。HTTP 错误码在 `data.error` 或 `msg`。
+- 其他错误：同 ID 改问题 409 `GUEST_REQUEST_CONFLICT`；原回答无法回放 409 `GUEST_REPLAY_UNAVAILABLE`（带 `data.remaining`）；回执不对 422 `GUEST_HISTORY_INVALID`；401 `GUEST_INVALID` 凭证过期（已收到的回答保留，输入框上方写已过期并给登录入口）；429 `GUEST_EXHAUSTED`；429 `GUEST_RATE_LIMITED`（`data.retry_after_seconds`）；429 `GUEST_DAILY_LIMIT`（全站当天的免费名额用完，`data.retry_after_seconds` 到下一个 UTC 零点，另有 `Retry-After` 头；`POST /agent/guest/session` 和 `/agent/guest/messages` 都可能回，任务 #46）：问题留在输入框，下面写「今天的免费名额用完了，登录后可以继续问 AI。」/ "Today's free questions are used up. Sign in to keep using Ask AI." 加登录入口，不写几小时后重试（`GUEST_RATE_LIMITED` 只表示 IP 限流）；游客问账户问题时后端可能直接回一句固定的话（不调模型、不算次数），前端照普通回答显示，剩余次数以后端的 `remaining` 为准；503 `GUEST_UNAVAILABLE`（给登录入口）。HTTP 错误码在 `data.error` 或 `msg`。
 
 **页面**
 - 打开问 AI 页面时（只在 /ask），浏览器还没有可用的游客凭证就先领一个（就是第一问本来要领的那个），查清之前不显示次数；返回 503 `GUEST_UNAVAILABLE` 时输入框上方直接写「免费提问暂时不可用，登录后可以继续问 AI。」加登录入口，不显示次数（联调第 4 条）。已有凭证的浏览器不再领。

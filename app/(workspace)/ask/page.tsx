@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowUp, Bot, CalendarClock, Check, CircleAlert, Copy, ExternalLink, Eye, FileText, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Square, Trash2, type LucideIcon } from "lucide-react"
 import LoginDialog from "@/components/LoginDialog"
 import { useGuestChat } from "@/components/workspace/guest-chat-provider"
-import { GuestAskError, type GuestQuestion } from "@/lib/api/guest-ask"
+import { GUEST_DAILY_LIMIT, GuestAskError, type GuestQuestion } from "@/lib/api/guest-ask"
 import { Markdown } from "@/components/chat/markdown"
 import { MonitorOfferCard } from "@/components/chat/monitor-offer-card"
 import { ReportOfferCard } from "@/components/chat/report-offer-card"
@@ -546,6 +546,7 @@ function ChatWorkspace() {
     : guestErrorCode === "GUEST_BUSY" || guestErrorCode === "GUEST_PENDING" ? ta.guest.busy
     : guestErrorCode === "GUEST_INPUT_INVALID" ? ta.guest.inputInvalid
     : guestErrorCode === "GUEST_REPLAY_UNAVAILABLE" ? ta.guest.replayUnavailable
+    : guestErrorCode === GUEST_DAILY_LIMIT ? ta.guest.dailyLimit
     : guestErrorCode === "GUEST_RATE_LIMITED" ? ta.guest.rateLimited(guestError?.retryAfterSeconds)
     : guestErrorCode === "GUEST_SIGNUP_REQUIRED" ? ta.guest.linked
     : guestErrorCode === "GUEST_EXHAUSTED" || guestErrorCode === "GUEST_INVALID" || guestErrorCode === "GUEST_UNAVAILABLE" ? null
@@ -794,8 +795,8 @@ function ChatWorkspace() {
               {guest.blockingPending && !guest.sending && (
                 <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => guest.blockingPending && void sendGuest(guest.blockingPending, true)}>{ta.retry}</button>
               )}
-              {guestErrorCode === "GUEST_SIGNUP_REQUIRED" && (
-                <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => setGuestLogin("guest")}>{ta.guest.signIn}</button>
+              {(guestErrorCode === GUEST_DAILY_LIMIT || guestErrorCode === "GUEST_SIGNUP_REQUIRED") && (
+                <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => setGuestLogin(guestErrorCode === "GUEST_SIGNUP_REQUIRED" ? "guest" : "ask")}>{ta.guest.signIn}</button>
               )}
             </div>
           )
