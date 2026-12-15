@@ -387,5 +387,7 @@ test('task #46: the site\'s free questions for today all used: its own words wit
   const page = readFileSync(join(process.cwd(), 'app/(workspace)/ask/page.tsx'), 'utf8')
   assert.match(page, /guestErrorCode === GUEST_DAILY_LIMIT \? ta\.guest\.dailyLimit\s*: guestErrorCode === "GUEST_RATE_LIMITED"/)
   assert.match(page, /\(guestErrorCode === GUEST_DAILY_LIMIT \|\| guestErrorCode === "GUEST_SIGNUP_REQUIRED"\) && \(/)
+  // The reader's own count is not shown above the box meanwhile.
+  assert.match(page, /\{guestMode && !lapsed && mode === "ask" && !guest\.checking && guestErrorCode !== GUEST_DAILY_LIMIT && \(/)
   assert.match(page, /if \(!incomplete\) setDraft\(\(current\) => current \|\| question\.content\)/)
 })
