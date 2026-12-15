@@ -1,12 +1,12 @@
 // Copy for /referrals and /invite (frontend#6). The reward numbers are the
-// backend's (internal/bootstrap/host_hooks.go, docs/plans.md): 200 points
-// each when the friend signs up and 200 each on their first paid
-// subscription; reward points never expire.
+// backend's (internal/bootstrap/host_hooks.go, docs/plans.md, backend #241):
+// 100 points each when the friend signs up, with no first-payment reward;
+// reward points never expire.
 
 export const referralsEn = {
   metaTitle: 'Invite friends',
   title: 'Invite friends',
-  intro: 'Share your link. You and your friend both get points.',
+  intro: 'Share your link. When a friend signs up, you and your friend each get 100 points.',
   link: 'Your invite link',
   shareLink: 'Invite link',
   copy: 'Copy link',
@@ -17,8 +17,7 @@ export const referralsEn = {
   you: 'You',
   friend: 'Friend',
   signup: 'Friend signs up',
-  payment: 'First paid subscription',
-  rewardNote: 'Each reward is given once per friend. Reward points never expire.',
+  rewardNote: 'Given once per friend when they sign up, with no first-payment reward. Reward points never expire.',
   stats: 'Overview',
   total: 'Signed up',
   activated: 'Paid',
@@ -64,8 +63,7 @@ export const referralsEn = {
     how: 'How the invitation works',
     steps: [
       { label: 'Sign up', text: 'Create a new account through this invitation. Every new account gets 100 points.' },
-      { label: 'Bonus', text: 'You and your friend each get 200 more points as soon as you sign up.' },
-      { label: 'Subscribe', text: 'When you first subscribe to a paid plan, you each get another 200. Reward points never expire.' },
+      { label: 'Bonus', text: 'Once you sign up, you and your friend each get 100 more points (no first-payment reward). Reward points never expire.' },
     ],
   },
 }
@@ -75,7 +73,7 @@ export type ReferralsDictionary = typeof referralsEn
 export const referralsZh: ReferralsDictionary = {
   metaTitle: '邀请好友',
   title: '邀请好友',
-  intro: '分享你的邀请链接，你和好友都能获得点数。',
+  intro: '分享你的邀请链接，好友注册后双方各得 100 点。',
   link: '我的邀请链接',
   shareLink: '邀请链接',
   copy: '复制链接',
@@ -86,8 +84,7 @@ export const referralsZh: ReferralsDictionary = {
   you: '你',
   friend: '好友',
   signup: '好友注册',
-  payment: '好友首次付费订阅',
-  rewardNote: '每位好友的每项奖励只发一次，奖励点数永不过期。',
+  rewardNote: '好友注册后双方各得 100 点（每位好友只发一次），无首次付费奖励，奖励点数永不过期。',
   stats: '邀请概况',
   total: '已注册',
   activated: '已付费',
@@ -133,8 +130,7 @@ export const referralsZh: ReferralsDictionary = {
     how: '邀请如何生效',
     steps: [
       { label: '注册', text: '通过这个邀请创建新账户，每个新账户都送 100 点。' },
-      { label: '奖励', text: '注册后，你和好友各再得 200 点。' },
-      { label: '订阅', text: '你首次订阅付费套餐时，你们各再得 200 点。奖励点数永不过期。' },
+      { label: '奖励', text: '注册后，你和好友各再得 100 点（无首次付费奖励）。奖励点数永不过期。' },
     ],
   },
 }

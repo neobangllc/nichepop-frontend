@@ -1,7 +1,7 @@
 "use client"
 
 import { useAccount } from "@/hooks/use-account"
-import { planTier, type UsagePlan } from "@/lib/account"
+import { planTier, usedThisPeriod, type UsagePlan } from "@/lib/account"
 import { DEMO_POINTS_USED, DEMO_SIGNUP_POINTS, DEMO_X_POSTS_USED, PLAN_LIMITS, type PlanLimits } from "@/lib/data/plans"
 import { DEMO_MODE } from "@/lib/demo"
 
@@ -27,8 +27,9 @@ export function usePlan() {
  * otherwise the plan's points a period. null while a signed-in reader's balance is loading.
  *
  * `monthly` is what the plan gives a whole billing period; `scale` is what a bar of the balance is
- * measured against: the plan's points, or during a trial (backend #205) the trial's points, since
- * the plan's arrive only with the first payment. `trialing` says which.
+ * measured against: the plan's points, or during a trial the user's current trial pool (sign-up/existing
+ * balance plus what was spent this period), since the plan's points arrive only with the first payment.
+ * `trialing` says which.
  */
 export function usePoints(spent = 0) {
   const { isAuthenticated, usage, usageFresh } = useAccount()
@@ -36,8 +37,8 @@ export function usePoints(spent = 0) {
   if (usage) {
     const trialing = Boolean(usage.trialing)
     const balance = usage.credits.balance
-    // granted_this_period during a trial is the trial's grant (#210); a backend without it: the balance fills the bar.
-    const scale = Math.max(balance, trialing ? usage.credits.granted_this_period ?? 0 : usage.credits.monthly)
+    // During a trial no extra trial credits are granted (trial_credits is 0): measure against the trial pool (balance + used).
+    const scale = Math.max(balance, trialing ? Math.max(usage.credits.granted_this_period ?? 0, balance + usedThisPeriod(usage.credits)) : usage.credits.monthly)
     // Display uses `balance` immediately; spending/gating checks must use `freshBalance` (null until live /usage returns).
     return { balance, freshBalance: usageFresh ? balance : null, monthly: usage.credits.monthly, scale, trialing, fresh: usageFresh }
   }

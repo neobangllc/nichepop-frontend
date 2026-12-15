@@ -1,8 +1,8 @@
 /**
- * The referral rewards as the backend gives them (internal/bootstrap/host_hooks.go): 200 points each when
- * the friend signs up and 200 each on their first paid subscription. Change with the backend.
+ * The referral rewards as the backend gives them (internal/bootstrap/host_hooks.go): 100 points each when
+ * the friend signs up, with no first-payment reward. Change with the backend.
  */
-export const REFERRAL_REWARD = { signup: { you: 200, friend: 200 }, payment: { you: 200, friend: 200 } }
+export const REFERRAL_REWARD = { signup: { you: 100, friend: 100 } }
 
 /**
  * Set in this tab when a sign-up starts on the invite page, so the page knows a new account came from it

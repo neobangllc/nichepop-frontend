@@ -29,7 +29,7 @@ export const DEMO_PLANS: PlansView = {
   ],
   costs: { ask: 1, monitor_run: 5, report: 20 },
   trial_days: 3,
-  trial_credits: 100,
+  trial_credits: 0,
 }
 
 // Free: no monthly points (the signup bonus is all there is) and one daily monitor (host.reports.free_monitors).

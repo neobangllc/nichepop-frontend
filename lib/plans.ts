@@ -30,9 +30,9 @@ export type SoldPlan = {
 export type PlanCosts = { ask: number; monitor_run: number; report: number };
 
 /**
- * GET /plans: the plans on sale, cheapest first, what things cost, the free trial in days and the
- * points a trial gets (`trial_credits`, backend #205: whatever the plan; the plan's own points come
- * with the first payment). A backend without `trial_credits` reads as 0, and the pages then name no number.
+ * GET /plans: the plans on sale, cheapest first, what things cost, the free trial in days and
+ * `trial_credits` (backend #201/#210: 0 — the trial includes full plan features and uses the
+ * user's 100 sign-up points; the plan's own points come with the first payment).
  */
 export type PlansView = { plans: SoldPlan[]; costs: PlanCosts; trial_days: number; trial_credits: number };
 

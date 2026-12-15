@@ -455,7 +455,7 @@ export const en = {
     balanceLabel: 'AI points',
     balance: (n: number) => `${n.toLocaleString('en-US')} points left`,
     usageLink: 'Details',
-    trialPoints: (monthly: number) => (monthly > 0 ? `Trial points · ${monthly.toLocaleString('en-US')} come with your first payment` : 'Trial points'),
+    trialPoints: (monthly: number) => (monthly > 0 ? `Full plan features during trial; uses your 100 sign-up points · ${monthly.toLocaleString('en-US')} come with your first payment` : 'Full plan features during trial; uses your 100 sign-up points'),
     notEnough: 'Not enough points left for this report.',
     getPoints: 'Get more points',
     showChats: 'Chats',
@@ -697,10 +697,10 @@ export const en = {
     billedMonthlyNote: 'Billed monthly',
     processing: 'Processing...',
     trialCta: (days: number) => (days > 0 ? `Start ${days}-day free trial` : 'Subscribe'),
-    trialNote: (days: number, points: number) =>
+    trialNote: (days: number) =>
       days <= 0
         ? ''
-        : `${days} days free on your first subscription${points > 0 ? `, with ${points.toLocaleString('en-US')} trial points` : ''} · the plan’s points arrive once the first payment goes through · cancel before the trial ends and you won’t be charged · card required`,
+        : `${days} days free on your first subscription · full plan features during trial; uses your 100 sign-up points · the plan’s points arrive once the first payment goes through · cancel before the trial ends and you won’t be charged · card required`,
     noTrialNote: 'You have subscribed before, so this subscription has no free trial and is charged right away.',
     subscriberNote: {
       change: 'You already have a subscription: choosing another plan changes it rather than starting a new one. You’ll see what is due and when it takes effect before you confirm.',
@@ -759,7 +759,7 @@ export const en = {
       monitors: 'Monitors',
       frequency: 'Fastest monitor run',
       trial: 'Free trial on your first subscription',
-      trialDays: (days: number, points: number) => (points > 0 ? `${days} days · ${points.toLocaleString('en-US')} trial points` : `${days} days`),
+      trialDays: (days: number) => `${days} days · full plan features; uses your 100 sign-up points`,
       included: [
         'Ask the AI: find customers, track mentions, research competitors, get growth advice',
         'Reports: products, competitors and markets',
@@ -785,7 +785,7 @@ export const en = {
       {
         question: 'How does the trial charge and cancel?',
         answer:
-          'On your first subscription, choose a plan and add a card to start the trial. The trial has the monitors and features of the plan you chose, but only a small number of trial points, not the plan’s full points: those arrive once the first payment goes through when the trial ends. Each account gets one trial: if you have subscribed before, a new subscription is charged right away. Cancel before it ends and you won’t be charged; otherwise the plan is billed automatically when the trial ends. You can cancel anytime in Plan & billing.',
+          'On your first subscription, choose a plan and add a card to start the trial. You get full plan features during the trial and use your 100 sign-up points, with no extra trial points; the plan’s full points arrive once the first payment goes through when the trial ends. Each account gets one trial: if you have subscribed before, a new subscription is charged right away. Cancel before it ends and you won’t be charged; otherwise the plan is billed automatically when the trial ends. You can cancel anytime in Plan & billing.',
       },
       {
         question: 'What happens when I run out of points?',
@@ -969,7 +969,7 @@ export const en = {
     leftHintPaymentDue: 'Your subscription’s payment didn’t go through: its plan points arrive once it is paid',
     paymentDue: 'Your subscription’s payment didn’t go through, so the plan is paused. Pay it in Plan & billing: this period’s plan points arrive once it is paid.',
     payNow: 'Settle payment',
-    leftHintTrial: (monthly: number) => (monthly > 0 ? `Free trial: trial points only. ${monthly.toLocaleString('en-US')} points arrive once the first payment goes through` : 'Free trial: trial points only'),
+    leftHintTrial: (monthly: number) => (monthly > 0 ? `Free trial: full plan features during trial; uses your 100 sign-up points. ${monthly.toLocaleString('en-US')} points arrive once the first payment goes through` : 'Free trial: full plan features during trial; uses your 100 sign-up points'),
     leftHintFree: 'No plan points right now: sign-up and invitation points last until they run out',
     usedThisPeriod: 'Points used this period',
     usedThisMonth: 'Points used this month',
@@ -1019,7 +1019,7 @@ export const en = {
     accountMenu: 'Account menu',
     points: 'AI points',
     invite: 'Copy invite link',
-    inviteReward: '+200 points each',
+    inviteReward: '+100 points each',
     copying: 'Copying…',
     copied: 'Link copied!',
     copyFailed: 'Could not copy the link. Please allow clipboard access and try again.',
