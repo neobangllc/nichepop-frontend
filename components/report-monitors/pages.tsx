@@ -43,6 +43,7 @@ import {
 } from "@/lib/api/report-monitors"
 import { offerMonitorOf, parseMonitorPrefill } from "@/lib/data/ask-intents"
 import { linkMonitorOffer } from "@/lib/data/chat"
+import { quietLine, sayingItAll } from "@/lib/data/monitor-history"
 import { DEMO_MODE } from "@/lib/demo"
 import { feishuDownFor } from "@/lib/monitor-channels"
 import { LIMIT_CHECK_MS, limitsJustTimedOut, monitorRoom } from "@/lib/monitor-limit"
@@ -691,15 +692,18 @@ function StateLine({ monitorId, run, onChanged }: { monitorId: string; run: Moni
       : formatMoment(run.created_at, locale)
   // The label says the state; a few words say why (no state name again, no charge note: those are on the run's page).
   const reason = isRunning(run) ? "" : runShortReason(run, t)
+  // A reason that already says it did not run («上一次还没查完，这次没查», 2026-12-15) stands alone, without the 「跳过」 label.
+  const said = sayingItAll(run)
+  const times = run.status === "skipped" && (run.skipped_count ?? 1) > 1 ? ` · ${t.skippedTimes(run.skipped_count!)}` : ""
   return (
     <li className="relative flex flex-wrap items-center gap-x-3 gap-y-1 py-1 text-sm">
       <Dot run={run} />
       <span className="tabular-nums text-muted-foreground">{time}</span>
       <span role={isRunning(run) ? "status" : undefined} className="font-medium text-body">
-        {runLabel(run, t)}
-        {run.status === "skipped" && (run.skipped_count ?? 1) > 1 && ` · ${t.skippedTimes(run.skipped_count!)}`}
+        {said ? reason : runLabel(run, t)}
+        {times}
       </span>
-      {reason && <span className="text-muted-foreground">{reason}</span>}
+      {reason && !said && <span className="text-muted-foreground">{reason}</span>}
       {run.kind === "manual" && <span className="text-xs text-muted-foreground">{t.manual}</span>}
       <RunButtons monitorId={monitorId} run={run} onChanged={onChanged} />
       {run.status !== "skipped" && (
@@ -780,8 +784,7 @@ function History({ monitorId, history, runs, onChanged }: { monitorId: string; h
               <li key={entry.runs[0].id} className="relative flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1 text-sm text-muted-foreground">
                 <span aria-hidden className="absolute -left-7 top-2 h-[15px] w-[15px] rounded-full border-2 border-rule bg-paper ring-4 ring-paper" />
                 <span className="tabular-nums">{span(entry.runs)}</span>
-                <span>{entry.runs.length === 1 ? t.nothingNew : t.quietRuns(entry.runs.length)}</span>
-                {entry.runs.every((r) => r.deliveries.length > 0 && r.deliveries.every((d) => d.status === "not_sent" && d.reason === "NO_NEWS")) && <span className="text-xs">· {t.push.noNews}</span>}
+                <span>{quietLine(entry.runs, t)}</span>
               </li>
             ),
           )}
@@ -976,7 +979,8 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
             <h2 className="text-xl font-semibold tracking-tight text-foreground">{t.runTitle(formatMoment(r.created_at, locale))}</h2>
             {monitor.data && <p className="text-sm leading-relaxed text-muted-foreground">{monitor.data.settings.question}</p>}
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-              <span className="font-medium text-foreground">{runLabel(r, t)}</span>
+              {/* Done needs no tag (its findings are below); failed, stopped, queued or running still says so. */}
+              {r.status !== "ready" && <span className="font-medium text-foreground">{runLabel(r, t)}</span>}
               {r.kind === "manual" && <span className="text-xs text-muted-foreground">{t.manual}</span>}
               <RunButtons
                 monitorId={id}

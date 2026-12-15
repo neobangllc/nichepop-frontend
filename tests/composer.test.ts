@@ -79,3 +79,42 @@ test("a guest's question is held to 4000 characters, not UTF-8 bytes (backend #2
   // The box: a guest's limit is 4000, said under the box and not sent.
   assert.match(page, /const draftLimit = guestMode && mode === "ask" \? GUEST_MAX_QUESTION : MAX_QUESTION/);
 });
+
+test("wording the owner approved (2026-12-15): plain words in Chinese and English", async () => {
+  const { getDictionary } = await import("../lib/i18n");
+  const zhD = getDictionary("zh"), enD = getDictionary("en");
+  assert.equal(zhD.ask.welcomeText, "问你的产品、一个竞品或一个赛道。要出报告或定时盯着，点下面的「报告」「监控」。");
+  assert.equal(zhD.ask.reportOffer.subject, "分析谁");
+  assert.equal(enD.ask.reportOffer.subject, "Who to analyse");
+  assert.equal(zhD.ask.queuedNote, "轮到后自动开始，排队不扣点。");
+  assert.equal(zhD.dailyReports.list.intro, "问 AI 和这里生成的报告都在这里。");
+  assert.deepEqual([zhD.reportMonitors.plan.targets, zhD.reportMonitors.plan.keywords, zhD.reportMonitors.form.targets, zhD.reportMonitors.form.keywords], ["盯什么", "关键词", "盯什么", "关键词"]);
+  assert.deepEqual([enD.reportMonitors.plan.keywords, enD.reportMonitors.form.keywords], ["Keywords", "Keywords"]);
+  assert.equal(zhD.reportMonitors.skipShort.PREVIOUS_RUNNING, "上一次还没查完，这次没查");
+  assert.equal(zhD.account.loginPage.intro, "你的报告、回答和监控都在这里。");
+  assert.equal(enD.account.loginPage.intro, "Your reports, answers and monitors are waiting.");
+  assert.match(zhD.account.credits.historyNote, /以及问 AI、报告和监控用掉的点数。$/);
+  assert.doesNotMatch(zhD.account.credits.historyNote, /AI 任务/);
+  // No internal words left in these places.
+  for (const text of [zhD.ask.welcomeText, zhD.ask.queuedNote, zhD.dailyReports.list.intro, JSON.stringify(zhD.reportMonitors.plan), JSON.stringify(zhD.reportMonitors.form)]) {
+    assert.doesNotMatch(text, /对象|关注点|两边|跑完|运行前告诉你/);
+  }
+});
+
+test("monitor history and a run's page: quiet runs say one thing; a skip that says it did not run stands alone; a done run carries no 「完成」 tag", async () => {
+  const { quietLine, sayingItAll } = await import("../lib/data/monitor-history");
+  const { getDictionary } = await import("../lib/i18n");
+  const t = getDictionary("zh").reportMonitors;
+  const run = (over: Record<string, unknown>) => ({ id: "r", monitor_id: "m", kind: "scheduled", status: "ready", created_at: "", deliveries: [], actions: [], ...over }) as never;
+  const noNews = { channel: "email", status: "not_sent", reason: "NO_NEWS" };
+  assert.equal(quietLine([run({ deliveries: [noNews] })], t), "没有新内容，未推送");
+  assert.equal(quietLine([run({})], t), "没有新情况");
+  assert.equal(quietLine([run({ deliveries: [noNews] }), run({ deliveries: [noNews] }), run({ deliveries: [noNews] })], t), "3 次没有新内容，未推送");
+  assert.equal(quietLine([run({ deliveries: [noNews] }), run({})], t), "2 次运行没有新情况");
+  // Pushed, or a push that failed, is not a quiet line's business: those runs keep their own card.
+  assert.equal(quietLine([run({ deliveries: [{ channel: "email", status: "failed", reason: "SEND_FAILED" }] })], t), "没有新情况");
+  assert.equal(sayingItAll(run({ status: "skipped", skip_reason: "PREVIOUS_RUNNING" })), true);
+  assert.equal(sayingItAll(run({ status: "skipped", skip_reason: "NO_CREDITS" })), false);
+  const page = readFileSync(path.join(process.cwd(), "components/report-monitors/pages.tsx"), "utf8");
+  assert.match(page, /\{r\.status !== "ready" && <span className="font-medium text-foreground">\{runLabel\(r, t\)\}<\/span>\}/);
+});

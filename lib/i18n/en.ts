@@ -301,7 +301,7 @@ export const en = {
     newChat: 'New chat',
     chats: 'Chats',
     welcomeTitle: 'What do you want to figure out?',
-    welcomeText: 'Ask about your product, a competitor or a market. When a report would help, I’ll suggest one and show what it costs before it runs.',
+    welcomeText: 'Ask about your product, a competitor or a market. For a report, or to keep watching something on a schedule, tap Report or Monitor below.',
     placeholder: 'Ask anything…',
     tooLong: (max: number, n: number) => `Too long: at most ${max.toLocaleString('en-US')} characters, now ${n.toLocaleString('en-US')}. Shorten it to send.`,
     modes: { ask: 'Ask AI', report: 'Report', monitor: 'Monitor' },
@@ -317,7 +317,7 @@ export const en = {
     },
     reportOffer: {
       title: 'Generate a report',
-      subject: 'On',
+      subject: 'Who to analyse',
       includes: 'Covers',
       includesText: { product: 'Traffic and competitors, keyword gaps, what people say, growth moves', market: 'Momentum, leading players, rising niches, openings' },
       placeholder: { product: 'A site or product name, e.g. notion.com', market: 'Describe the market in a sentence' },
@@ -370,7 +370,7 @@ export const en = {
     // Backend #156 waits for a free slot of the site or of the account (yours may still be writing
     // others) and does not say which: the copy holds for both and promises no time.
     queued: (position: number) => (position <= 1 ? 'Queued — first in line' : `Queued — about ${position - 1} ahead of you`),
-    queuedNote: 'Other replies and reports are being written right now (some may be your own). It starts by itself when a slot frees up, after any of your own that are still being written. Nothing is charged while it waits, and you can stop it any time.',
+    queuedNote: 'It starts by itself when its turn comes. Nothing is charged while it waits.',
     chargedOnDelivery: (n: number) => `${n} ${n === 1 ? 'point' : 'points'}, charged when it is delivered`,
     spentSoFar: (n: number) => `${n} ${n === 1 ? 'point' : 'points'} used`,
     stop: 'Stop',

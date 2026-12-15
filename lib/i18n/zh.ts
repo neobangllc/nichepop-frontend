@@ -296,7 +296,7 @@ export const zh: Dictionary = {
     newChat: '新对话',
     chats: '对话',
     welcomeTitle: '想判断点什么？',
-    welcomeText: '问你的产品、一个竞品或一个赛道。需要报告的时候我会建议你生成，并在运行前告诉你要花几点。',
+    welcomeText: '问你的产品、一个竞品或一个赛道。要出报告或定时盯着，点下面的「报告」「监控」。',
     placeholder: '随便问…',
     tooLong: (max: number, n: number) => `问题太长：最多 ${max} 字，现在 ${n} 字，请缩短后再发送。`,
     modes: { ask: '问 AI', report: '报告', monitor: '监控' },
@@ -312,7 +312,7 @@ export const zh: Dictionary = {
     },
     reportOffer: {
       title: '生成报告',
-      subject: '对象',
+      subject: '分析谁',
       includes: '包含',
       includesText: { product: '流量与竞品、关键词空位、用户讨论、增长动作', market: '走势、主要玩家、上升的细分词、空位' },
       placeholder: { product: '网址或产品名，如 notion.com', market: '一句话描述这个赛道' },
@@ -362,7 +362,7 @@ export const zh: Dictionary = {
     // Backend #156 waits for a free slot of the site or of the account (yours may still be writing
     // others) and does not say which: the copy holds for both and promises no time.
     queued: (position: number) => (position <= 1 ? '排队中，排在最前面' : `排队中，前面大约还有 ${position - 1} 个`),
-    queuedNote: '前面还有回答和报告在生成（可能也有你自己的），空出位置后会自动开始；你自己还有回答或报告在生成时，会在它们之后开始。排队不扣点，可以随时停止。',
+    queuedNote: '轮到后自动开始，排队不扣点。',
     chargedOnDelivery: (n: number) => `${n} 点，送达时扣`,
     spentSoFar: (n: number) => `已用 ${n} 点`,
     stop: '停止',
