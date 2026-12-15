@@ -26,6 +26,14 @@ const KNOWN_PRODUCTS: Record<string, string> = {
   statuskit: 'statuskit.dev',
   clipforge: 'clipforge.ai',
 }
+/**
+ * Demo builds, rule 15 (2026-12-15): products whose site the "model" only remembers, with no search to
+ * back it: still asked about first («是要分析 Statusly（statusly.io）吗？»). The ones above count as found
+ * by a search, and start at once.
+ */
+const GUESSED_PRODUCTS: Record<string, string> = {
+  statusly: 'statusly.io',
+}
 const PRODUCT_WORDS = /产品|\bproduct\b|\btool\b|\bapp\b/i
 const NOT_NAMES = new Set(['how', 'what', 'is', 'are', 'tell', 'give', 'me', 'the', 'a', 'an', 'about', 'should', 'i', 'can', 'ai', 'make', 'write', 'report', 'product', 'app', 'tool'])
 /** "给我出一份 X 的报告", "make me a report on X": a report, without an answer first. A question about a report is answered. */
@@ -43,6 +51,8 @@ interface Subject {
   name: string
   /** What a report on it is about: the domain of a product. */
   subject: string
+  /** Rule 15: its site was only guessed (no search found it), so it is confirmed first. */
+  guessed?: true
 }
 
 /** Demo stand-in for the model deciding what a message is about (backend #46 leaves it to the model). */
@@ -50,8 +60,10 @@ export function demoSubject(text: string): Subject | undefined {
   const domain = text.match(/(https?:\/\/)?[\w-]+(\.[\w-]+)*\.[a-z]{2,}\b/i)
   if (domain && isDomain(domain[0])) return { kind: 'product', name: cleanDomain(domain[0]), subject: cleanDomain(domain[0]) }
   const words = text.match(/[A-Za-z][\w-]*/g) ?? []
-  const known = words.find((word) => KNOWN_PRODUCTS[word.toLowerCase()])
-  if (known) return { kind: 'product', name: known, subject: KNOWN_PRODUCTS[known.toLowerCase()] }
+  // The first product named is the main one ("Statusly 和 Pingward 比一下" is about Statusly).
+  const first = words.find((word) => KNOWN_PRODUCTS[word.toLowerCase()] || GUESSED_PRODUCTS[word.toLowerCase()])
+  if (first && KNOWN_PRODUCTS[first.toLowerCase()]) return { kind: 'product', name: first, subject: KNOWN_PRODUCTS[first.toLowerCase()] }
+  if (first) return { kind: 'product', name: first, subject: GUESSED_PRODUCTS[first.toLowerCase()], guessed: true }
   const named = PRODUCT_WORDS.test(text) && words.find((word) => /^[A-Z]/.test(word) && !NOT_NAMES.has(word.toLowerCase()))
   if (named) return { kind: 'product', name: named, subject: named }
   const known_ = text.match(KNOWN_MARKETS)
@@ -283,12 +295,14 @@ const awaitingSite = new Set<string>()
 export const confirmChoices = (locale: Locale): [string, string] => (locale === 'zh' ? ['是，生成', '换一个'] : ['Yes, write it', 'Something else'])
 
 /**
- * Demo builds, rule 12 (2026-12-14): what the reader wrote is used as it is; what was worked out is asked
- * about first. The demo works out one thing: a known product's website from its name («是要分析
- * PagePulse（pagepulse.dev）吗？»). A website or a kind of product written out starts at once.
+ * Demo builds, rules 12 and 15: what the reader wrote is used as it is, and so is a site a search found
+ * (a known product's name starts at once, with anyone it is compared with). Only a site the model
+ * guessed without a search is asked about first («是要分析 Statusly（statusly.io）吗？»).
  */
 export function demoConfirmQuestion(subject: Subject, locale: Locale, compareWith: string[] = []): string | undefined {
-  if (subject.kind !== 'product' || subject.name === subject.subject) return undefined
+  // Rule 15 (2026-12-15): a site a search found starts at once (a comparison with a main subject too);
+  // only one the model guessed without a search is asked about.
+  if (subject.kind !== 'product' || !subject.guessed) return undefined
   // Rule 14: the question says who it is compared with.
   if (compareWith.length) {
     return locale === 'zh'

@@ -354,22 +354,25 @@ test("rule 12: who to analyse worked out, not written, is asked first (409 CONFI
   assert.equal(helpers.resendOutcome(new api.ApiError("confirm", 409, 409, { code: "CONFIRM_SUBJECT" })).kind, "refused");
 });
 
-test("demo, rule 12: a product's website worked out from its name is asked about first; confirmed, it is made on what was asked; a website written out starts at once", async () => {
+test("demo, rules 12 and 15: a site the model only guessed is asked about first; confirmed, it is made on what was asked; a website written out starts at once", async () => {
   const { list, helpers } = load({ demo: true });
   let asked: ReturnType<typeof helpers.newReportError> | undefined;
   try {
-    await list.createReport({ description: "看看 PagePulse", request_id: "demo-confirm-1", locale: "zh" });
+    await list.createReport({ description: "看看 Statusly", request_id: "demo-confirm-1", locale: "zh" });
   } catch (error) {
     asked = helpers.newReportError(error);
   }
   assert.ok(asked?.code === "CONFIRM_SUBJECT");
-  assert.equal(asked.message, "是要分析 PagePulse（pagepulse.dev）吗？");
+  assert.equal(asked.message, "是要分析 Statusly（statusly.io）吗？");
   assert.deepEqual(asked.options, ["是，生成", "换一个"]);
   assert.ok(asked.askWho?.includes("哪个产品"));
   const made = await list.createReport({ description: asked.confirmed.description ?? "", request_id: "demo-confirm-1", locale: "zh", kind: asked.confirmed.kind, subject: asked.confirmed.subject });
-  assert.deepEqual([made.kind, made.subject], ["product", "pagepulse.dev"]);
+  assert.deepEqual([made.kind, made.subject], ["product", "statusly.io"]);
   const direct = await list.createReport({ description: "pagepulse.dev", request_id: "demo-confirm-3", locale: "zh" });
   assert.equal(direct.subject, "pagepulse.dev");
+  // Rule 15: a site a search found (a known product's name) starts at once.
+  const found = await list.createReport({ description: "看看 PagePulse", request_id: "demo-confirm-4", locale: "zh" });
+  assert.equal(found.subject, "pagepulse.dev");
 });
 
 test("the new report dialog: a question to confirm shows its two choices in place of 「生成报告」; 「是，生成」 sends what the backend named, 「换一个」 goes back to the box with the 「分析谁」 question", async () => {
@@ -431,7 +434,7 @@ test("rule 14: the confirmation names who it is compared with (compare_with), se
   assert.deepEqual(helpers.readPending("c", "u", 2, storage)?.compare_with, ["Pingward"]);
 });
 
-test("demo, rule 14: an unknown product is asked about; a website answer starts it, what it does is confirmed as a category, nothing usable is 分析谁; two known products are compared", async () => {
+test("demo, rules 14 and 15: an unknown product is asked about; a website answer starts it, what it does is confirmed as a category, nothing usable is 分析谁; a found comparison starts, a guessed one is confirmed with who it is compared with", async () => {
   const { list, helpers } = load({ demo: true });
   const ask = async (request: Parameters<typeof list.createReport>[0]) => {
     try {
@@ -453,10 +456,14 @@ test("demo, rule 14: an unknown product is asked about; a website answer starts 
   assert.equal(confirmed.made?.subject, "利基市场调研工具");
   const nothing = await ask({ description: "嗯", request_id: "d14-4", locale: "zh", earlier: first.error.description, asked: first.error.message });
   assert.equal(nothing.error?.code, "INVALID");
+  // Rule 15: a comparison with a main subject whose site a search found starts at once; one guessed is
+  // confirmed, and the question says who it is compared with.
   const compare = await ask({ description: "PagePulse 和 Pingward 比一下", request_id: "d14-5", locale: "zh" });
-  assert.ok(compare.error?.code === "CONFIRM_SUBJECT");
-  assert.equal(compare.error.message, "是要分析 PagePulse（pagepulse.dev），和 Pingward 比吗？");
-  assert.deepEqual(compare.error.confirmed.compare_with, ["Pingward"]);
+  assert.equal(compare.made?.subject, "pagepulse.dev");
+  const guessed = await ask({ description: "Statusly 和 Pingward 比一下", request_id: "d14-6", locale: "zh" });
+  assert.ok(guessed.error?.code === "CONFIRM_SUBJECT");
+  assert.equal(guessed.error.message, "是要分析 Statusly（statusly.io），和 Pingward 比吗？");
+  assert.deepEqual(guessed.error.confirmed.compare_with, ["Pingward"]);
 });
 
 test("the new report dialog, rule 14: the site question opens an answer box (same Enter, limit and growth as the description), keeps the description and goes back to it; one send at a time", async () => {
