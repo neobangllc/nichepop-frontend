@@ -155,7 +155,7 @@ export const dailyReportsEn = {
     cancel: 'Cancel',
     errors: {
       empty: 'Describe what you want to see.',
-      long: 'Keep it under 200 characters.',
+      long: (max: number, n: number) => `Too long: at most ${max.toLocaleString('en-US')} characters, now ${n.toLocaleString('en-US')}. Shorten it to generate.`,
       INVALID: 'Who should the report be about? Name a product, a website or a kind of product, e.g. notion.com or AI note-taking apps.',
       INSUFFICIENT_CREDITS: (need: number, balance: number, held = 0) =>
         held > 0
@@ -410,7 +410,7 @@ export const dailyReportsZh: DailyReportsDictionary = {
     cancel: '取消',
     errors: {
       empty: '请描述想看什么。',
-      long: '不能超过 200 个字。',
+      long: (max: number, n: number) => `描述太长：最多 ${max} 字，现在 ${n} 字，请缩短后再生成。`,
       INVALID: '看不出要分析谁。写清楚产品名、网址或一类产品，比如 notion.com 或 AI 笔记工具。',
       INSUFFICIENT_CREDITS: (need: number, balance: number, held = 0) =>
         held > 0

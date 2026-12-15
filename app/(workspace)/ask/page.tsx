@@ -51,7 +51,7 @@ import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
 import { OFFERED_KINDS } from "@/lib/data/reports"
 import { cn } from "@/lib/utils"
-import { sendsOnEnter } from "@/lib/composer-keys"
+import { charCount, sendsOnEnter } from "@/lib/composer-keys"
 import { useAutoGrow } from "@/hooks/use-auto-grow"
 import type { RadarReport, ReportKind } from "@/lib/types"
 
@@ -118,6 +118,10 @@ function ChatWorkspace() {
   const mainRef = useRef<HTMLElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
   useAutoGrow(composerRef, draft)
+  // The longest question the backend takes (a guest's is shorter); counted as it counts.
+  const draftLimit = guestMode && mode === "ask" ? GUEST_MAX_QUESTION : MAX_QUESTION
+  const draftLength = charCount(draft)
+  const draftTooLong = draftLength > draftLimit
   const handledQuery = useRef<string | null>(null)
   const starting = useRef(false)
 
@@ -611,7 +615,7 @@ function ChatWorkspace() {
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          if (showingCached || blockedBy || guestAskBusy) return
+          if (showingCached || blockedBy || guestAskBusy || draftTooLong) return
           ask(draft, active?.id ?? null)
         }}
         className="sticky bottom-14 z-30 -mx-4 bg-gradient-to-t from-radar-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 lg:bottom-0 lg:pb-6"
@@ -632,7 +636,6 @@ function ChatWorkspace() {
             }}
             placeholder={ta.placeholders[mode]}
             aria-label={ta.inputLabel}
-            maxLength={guestMode && mode === "ask" ? 4000 : MAX_QUESTION}
             disabled={blockedBy !== null || showingCached || guestAskBusy}
             className="block max-h-[min(13.5rem,30dvh)] min-h-10 w-full min-w-0 resize-none overflow-y-auto bg-transparent px-3 py-2 text-[15px] leading-6 text-foreground outline-none placeholder:truncate placeholder:text-faint"
           />
@@ -672,13 +675,16 @@ function ChatWorkspace() {
               <Square className="h-3.5 w-3.5 fill-current" />
             </button>
           ) : (
-            <button type="submit" disabled={!ready || !draft.trim() || showingCached || blockedBy !== null || guestAskBusy} className={cn(buttonStyles.primary, "h-10 w-10 shrink-0 px-0")} aria-label={ta.send}>
+            <button type="submit" disabled={!ready || !draft.trim() || draftTooLong || showingCached || blockedBy !== null || guestAskBusy} className={cn(buttonStyles.primary, "h-10 w-10 shrink-0 px-0")} aria-label={ta.send}>
               <ArrowUp className="h-4 w-4" />
             </button>
           )}
           </div>
         </div>
-        {guestMode && lapsed ? (
+        {draftTooLong ? (
+          // Over the limit: a long paste is kept whole (never cut), said here, and not sent until shortened.
+          <p className="mt-1.5 px-1 text-[11px] text-destructive" role="alert">{ta.tooLong(draftLimit, draftLength)}</p>
+        ) : guestMode && lapsed ? (
           <p className="mt-1.5 px-1 text-[11px] text-muted-foreground" role="status">{ta.errors.SIGNED_OUT as string}</p>
         ) : guestMode && mode === "ask" ? (
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 px-1 text-xs text-muted-foreground" role="status">
@@ -837,6 +843,7 @@ function followsReply(messages: ChatMessage[], offer: ChatMessage) {
  */
 /** The longest question the backend takes (it refuses more with a 400). */
 const MAX_QUESTION = 20_000
+const GUEST_MAX_QUESTION = 4000
 
 function problemText(ta: AskCopy, error: RunError, balance: number | null) {
   // A run that waited its turn and found the points spent elsewhere (backend #156) ends with

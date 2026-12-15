@@ -298,6 +298,7 @@ export const zh: Dictionary = {
     welcomeTitle: '想判断点什么？',
     welcomeText: '问你的产品、一个竞品或一个赛道。需要报告的时候我会建议你生成，并在运行前告诉你要花几点。',
     placeholder: '随便问…',
+    tooLong: (max: number, n: number) => `问题太长：最多 ${max} 字，现在 ${n} 字，请缩短后再发送。`,
     modes: { ask: '问 AI', report: '报告', monitor: '监控' },
     modeLabel: '模式',
     placeholders: {

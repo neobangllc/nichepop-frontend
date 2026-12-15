@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { sendsOnEnter } from "../lib/composer-keys";
+import { charCount, sendsOnEnter } from "../lib/composer-keys";
 import { en } from "../lib/i18n/en";
 import { zh } from "../lib/i18n/zh";
 
@@ -44,4 +44,23 @@ test("a monitor card not built yet carries no 「草稿」 tag; a built one stil
   const card = readFileSync(path.join(process.cwd(), "components/chat/monitor-offer-card.tsx"), "utf8");
   assert.ok(!card.includes("t.draft"));
   assert.match(card, /<StateTag>\{t\.made\}<\/StateTag>/);
+});
+
+test("a long text is never cut: both boxes count it as the backend does, say it is too long and do not send it", () => {
+  assert.equal(charCount("  视😀a  "), 3);
+  const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
+  const page = read("app/(workspace)/ask/page.tsx");
+  const dialog = read("components/daily-reports/new-report-dialog.tsx");
+  // No maxLength left to cut a paste.
+  assert.ok(!/maxLength=/.test(dialog));
+  assert.ok(!/<textarea[\s\S]*?maxLength=[\s\S]*?\/>/.test(page.slice(page.indexOf("<textarea"), page.indexOf("/>", page.indexOf("<textarea")) + 2)));
+  // Over the limit: the line under the box says so, and sending is held back.
+  assert.match(page, /const draftTooLong = draftLength > draftLimit/);
+  assert.match(page, /\{draftTooLong \? \(\s*\/\/[^\n]*\n\s*<p[^>]*role="alert">\{ta\.tooLong\(draftLimit, draftLength\)\}<\/p>/);
+  assert.match(page, /disabled=\{!ready \|\| !draft\.trim\(\) \|\| draftTooLong/);
+  assert.match(dialog, /const tooLong = length > DESCRIPTION_MAX/);
+  assert.match(dialog, /disabled=\{busy \|\| tooLong\}/);
+  assert.equal(zh.ask.tooLong(20000, 20352), "问题太长：最多 20000 字，现在 20352 字，请缩短后再发送。");
+  assert.equal(zh.dailyReports.create.errors.long(2000, 2352), "描述太长：最多 2000 字，现在 2352 字，请缩短后再生成。");
+  assert.equal(en.dailyReports.create.errors.long(2000, 2352), "Too long: at most 2,000 characters, now 2,352. Shorten it to generate.");
 });
