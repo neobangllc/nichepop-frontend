@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LAPSED_DRAFT_KEY, boxOwnerChanged, keepLapsedDraft, takeLapsedDraft } from "../lib/data/lapsed-draft";
+import { GUEST_DRAFT, LAPSED_DRAFT_KEY, boxOwnerChanged, keepLapsedDraft, takeLapsedDraft } from "../lib/data/lapsed-draft";
 
 function memory() {
   const data = new Map<string, string>();
@@ -56,4 +56,16 @@ test("the box is cleared only when another account takes it over", () => {
   assert.equal(boxOwnerChanged("", "user_b"), false);
   // Signing out (not an expiry) leaves the box to a guest.
   assert.equal(boxOwnerChanged("user_a", ""), false);
+});
+
+test("a guest's unsent question comes back after signing in with Google, whichever account it is", () => {
+  const storage = memory();
+  keepLapsedDraft(storage, "/ask", "4th question", GUEST_DRAFT);
+  assert.equal(takeLapsedDraft(storage, "/ask", "user_b"), "4th question");
+  assert.equal(takeLapsedDraft(storage, "/ask", "user_b"), "");
+  // Still only on the page it was typed on, and only once someone has signed in.
+  keepLapsedDraft(storage, "/ask", "4th question", GUEST_DRAFT);
+  assert.equal(takeLapsedDraft(storage, "/ask", ""), "");
+  keepLapsedDraft(storage, "/ask", "4th question", GUEST_DRAFT);
+  assert.equal(takeLapsedDraft(storage, "/ask?c=c1", "user_b"), "");
 });

@@ -1,27 +1,35 @@
 "use client"
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react"
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { usePathname } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { useAccount } from "@/hooks/use-account"
 import type { GuestQuestion } from "@/lib/api/guest-ask"
 import { readSession } from "@/lib/auth"
 import { chatListKey } from "@/lib/data/chat-list"
-import { GUEST_CHAT_KEY, guestSignupOwner, readGuestChat, saveGuestChat, submitGuestQuestion, subscribeGuestChat, type GuestChat } from "@/lib/data/guest-chat"
+import type { ChatMessage } from "@/lib/data/chat"
+import {
+  GUEST_CHAT_KEY, GUEST_IMPORTED_EVENT, blockingPending, checkGuestAvailable, guestImportable, guestChatTitle, guestEntries, guestMessages, guestMonitorSettings, guestRemaining,
+  incompleteReplies, readGuestChat, saveGuestChat, submitGuestQuestion, subscribeGuestChat, type GuestChat,
+} from "@/lib/data/guest-chat"
 import { DEMO_MODE } from "@/lib/demo"
 
 function useGuestChatState() {
-  const { session } = useAccount()
+  const { session, ready, isAuthenticated } = useAccount()
   const client = useQueryClient()
   const [chat, setChat] = useState<GuestChat | null>(null)
   const [asked, setAsked] = useState<GuestQuestion>()
-  const [answer, setAnswer] = useState("")
+  // The conversation while an answer streams in (its reply, steps and cards as they come).
+  const [live, setLive] = useState<ChatMessage[] | null>(null)
   const [sending, setSending] = useState(false)
   const inFlight = useRef(false)
   const [importState, setImportState] = useState<{ key: string; failed: boolean }>()
   const attemptedImport = useRef("")
   const guestToken = chat?.session.guest_token
-  const signupOwner = guestToken ? guestSignupOwner(guestToken) : undefined
-  const importKey = session && session.user.id === signupOwner && chat?.history.length ? guestToken : undefined
+  // Any account signed in in this browser takes the conversation in (2026-12-15, rule 7), unless the
+  // server has already said it cannot (then it is not tried again for that account).
+  // An answer still on its way counts too: the import fetches it first (2026-12-15 joint run).
+  const importKey = session && guestImportable(chat, session.user.id) ? `${guestToken}:${session.user.id}` : undefined
 
   useEffect(() => {
     if (DEMO_MODE) return
@@ -35,14 +43,31 @@ function useGuestChatState() {
     inFlight.current = true
     setSending(true)
     try {
-      await submitGuestQuestion(question, retry, setAsked, (delta) => setAnswer((text) => text + delta))
+      await submitGuestQuestion(question, retry, setAsked, setLive)
     } finally {
       inFlight.current = false
       setSending(false)
       setAsked(undefined)
-      setAnswer("")
+      setLive(null)
     }
   }, [])
+
+  const guestNow = ready && !isAuthenticated && !DEMO_MODE
+  // Guest questions switched off (503 GUEST_UNAVAILABLE): said as soon as Ask AI opens, not after a question.
+  // Checked on Ask AI only (it may take a guest credential), once per visit; null until known.
+  const pathname = usePathname()
+  const onAsk = pathname === "/ask"
+  const [availability, setAvailability] = useState<"available" | "unavailable" | "unknown" | null>(null)
+  useEffect(() => {
+    if (!guestNow || !onAsk || availability !== null) return
+    let current = true
+    void checkGuestAvailable().then((state) => {
+      if (current) setAvailability(state)
+    })
+    return () => {
+      current = false
+    }
+  }, [guestNow, onAsk, availability])
 
   const refreshConversations = useCallback(async (owner: string) => {
     const query = { queryKey: chatListKey(owner), exact: true }
@@ -55,12 +80,13 @@ function useGuestChatState() {
     if (!session || !importKey) return
     setImportState({ key: importKey, failed: false })
     try {
-      await saveGuestChat(session, async () => {
+      const conversationId = await saveGuestChat(session, async () => {
         if (readSession()?.token === session.token) {
           await refreshConversations(session.user.id)
         }
       })
       setImportState(undefined)
+      if (conversationId) window.dispatchEvent(new CustomEvent(GUEST_IMPORTED_EVENT, { detail: conversationId }))
     } catch {
       setImportState({ key: importKey, failed: true })
     }
@@ -87,7 +113,34 @@ function useGuestChatState() {
     return () => window.removeEventListener("storage", onStorage)
   }, [importKey, refreshConversations, session])
 
-  return { chat, asked, answer, sending, send, save, signupOwner, importing: Boolean(importKey), importFailed: importState?.key === importKey && importState?.failed }
+  const entries = useMemo(() => guestEntries(chat), [chat])
+  const messages = useMemo(() => live ?? guestMessages(chat), [chat, live])
+  const incomplete = useMemo(() => incompleteReplies(chat), [chat])
+  const importing = Boolean(importKey)
+  // Signed out (not in a demo): the reader is a guest, whose one conversation is this one.
+  const guest = guestNow
+  return {
+    chat,
+    entries,
+    /** The conversation as the page shows it, as a signed-in one's messages (live while an answer streams in). */
+    messages,
+    /** Replies cut off midway, by message ID, with the question to ask again. */
+    incomplete,
+    monitorSettings: (cardId: string) => guestMonitorSettings(chat, cardId),
+    title: guestChatTitle(chat) || asked?.content.trim() || "",
+    remaining: guestRemaining(chat),
+    blockingPending: blockingPending(chat),
+    /** The guest conversation has a question in it, shown in the sidebar (as a guest, or while it is being taken in). */
+    visible: (guest || importing) && (entries.length > 0 || Boolean(asked)),
+    /** A guest with a conversation already: 「新对话」 asks them to sign in (2026-12-15, rule 5). */
+    hasChat: guest && (entries.length > 0 || Boolean(asked)),
+    unavailable: guest && availability === "unavailable",
+    /** Whether guests can ask is not known yet: the count waits for it. */
+    checking: guest && availability === null,
+    asked, sending, send, save,
+    importing,
+    importFailed: importState?.key === importKey && importState?.failed,
+  }
 }
 
 const GuestChatContext = createContext<ReturnType<typeof useGuestChatState> | null>(null)

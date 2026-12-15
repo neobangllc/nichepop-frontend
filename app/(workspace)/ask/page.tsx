@@ -3,7 +3,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { ArrowUp, Bot, CalendarClock, Check, Copy, ExternalLink, Eye, FileText, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Square, Trash2, type LucideIcon } from "lucide-react"
+import { ArrowUp, Bot, CalendarClock, Check, CircleAlert, Copy, ExternalLink, Eye, FileText, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Square, Trash2, type LucideIcon } from "lucide-react"
 import LoginDialog from "@/components/LoginDialog"
 import { useGuestChat } from "@/components/workspace/guest-chat-provider"
 import { GuestAskError, type GuestQuestion } from "@/lib/api/guest-ask"
@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button"
 import { Toggle } from "@/components/ui/toggle"
 import { BOX_MODES, isModeCard, modeOfTurn, modeOnLoad, toggleMode, type AskMode } from "@/lib/data/ask-modes"
 import { CHAT_LINK_EVENT, pinChat } from "@/lib/data/chat-url"
+import { GUEST_IMPORTED_EVENT, keepGuestCardEdit } from "@/lib/data/guest-chat"
 import { RunCard, RunNotices, RunSteps, RunWaiting, usePricing } from "@/components/chat/run-steps"
 import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnostics"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
@@ -25,10 +26,11 @@ import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { EmptyState } from "@/components/workspace/resource-states"
 import { useAccount } from "@/hooks/use-account"
 import { ApiError } from "@/lib/api"
+import { readSession } from "@/lib/auth"
 import { isSignedOut } from "@/lib/api/client"
 import { DEMO_MODE } from "@/lib/demo"
 import { useAuthGate } from "@/hooks/use-auth-gate"
-import { boxOwnerChanged, keepLapsedDraft, tabStorage, takeLapsedDraft } from "@/lib/data/lapsed-draft"
+import { GUEST_DRAFT, boxOwnerChanged, keepLapsedDraft, tabStorage, takeLapsedDraft } from "@/lib/data/lapsed-draft"
 import { requestedByLabel } from "@/lib/requested-by"
 import { useFeishuBinding, useReportMonitors } from "@/hooks/use-report-monitors"
 import { useChatStore } from "@/components/workspace/chat-store"
@@ -47,7 +49,7 @@ import { heldPoints, reportStartError, runError } from "@/lib/data/run-error"
 import { offerMonitorView, type OfferMonitor } from "@/lib/data/ask-intents"
 import { SCHEDULE_EXAMPLE, applyRunEvent, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import type { RunKind } from "@/lib/data/run-followers"
-import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
+import { foundNothing, toApi, type MonitorSettings, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
 import { OFFERED_KINDS } from "@/lib/data/reports"
 import { cn } from "@/lib/utils"
@@ -86,7 +88,8 @@ function ChatWorkspace() {
   const pricing = usePricing()
   const guest = useGuestChat()
   const guestMode = ready && !isAuthenticated && !DEMO_MODE
-  const [guestLogin, setGuestLogin] = useState(false)
+  // Why the sign-in dialog is open for a guest ("guest", "guestExhausted", "ask"); null when it is closed.
+  const [guestLogin, setGuestLogin] = useState<string | null>(null)
   const [guestError, setGuestError] = useState<GuestAskError>()
 
   const [draft, setDraft] = useState("")
@@ -394,9 +397,11 @@ function ChatWorkspace() {
 
   // The session expired: the unsent question is kept for a Google sign-in, which leaves this page and
   // comes back to it (lib/data/lapsed-draft.ts); the same account signed in here again, it goes back in the box.
+  // A guest's unsent question is kept the same way (2026-12-15, rule 6): signed in with Google, whatever
+  // account it is, the question is back in the box, not sent.
   useEffect(() => {
-    if (lapsed) keepLapsedDraft(tabStorage(), `${window.location.pathname}${window.location.search}`, draft, lapsedUser)
-  }, [lapsed, lapsedUser, draft])
+    if (lapsed || guestMode) keepLapsedDraft(tabStorage(), `${window.location.pathname}${window.location.search}`, draft, lapsed ? lapsedUser : GUEST_DRAFT)
+  }, [lapsed, guestMode, lapsedUser, draft])
   const signedInAs = user?.id ?? ""
   useEffect(() => {
     if (!ready || !signedInAs) return
@@ -405,27 +410,39 @@ function ChatWorkspace() {
     if (kept) setDraft((current) => current || kept)
   }, [ready, signedInAs])
 
-  const sendGuest = async (question: GuestQuestion, retry = false) => {
+  /**
+   * Asks as a guest, or asks again (`retry`): a question left pending, or one whose answer was cut off
+   * (`incomplete`: it stays where it is, and the box is left as it is).
+   */
+  const sendGuest = async (question: GuestQuestion, retry = false, incomplete = false) => {
     if (guest.sending) return
     // Counted in characters as the backend counts them (#266), not UTF-8 bytes: 4000 Chinese characters go.
     if (overLimit(question.content, GUEST_MAX_QUESTION)) {
       setGuestError(new GuestAskError("GUEST_INPUT_INVALID"))
       return
     }
-    if (guest.signupOwner || guest.chat?.exhausted) {
-      setGuestLogin(true)
+    // The fourth question (2026-12-15, rule 6): the sign-in dialog, and the question stays in the box.
+    if (!retry && (guest.remaining <= 0 || guest.chat?.expired)) {
+      setGuestLogin(guest.chat?.expired ? "guest" : "guestExhausted")
       return
     }
     setGuestError(undefined)
-    setDraft("")
+    // A retry leaves anything else typed meanwhile in the box; the question itself goes out of it.
+    if (!incomplete) setDraft((current) => (retry && current.trim() !== question.content.trim() ? current : ""))
     stickToBottom()
     try {
       await guest.send(question, retry)
     } catch (error) {
+      // Signed in meanwhile: the answer is fetched and taken in with the conversation ("正在保存…"); the
+      // question is not handed back to the box and nothing is said to have failed (2026-12-15 joint run).
+      if (readSession()) return
       const problem = error instanceof GuestAskError ? error : new GuestAskError("GUEST_FAILED")
-      if (problem.code === "GUEST_EXHAUSTED" || problem.code === "GUEST_SIGNUP_REQUIRED") setGuestLogin(true)
+      // Cut off midway: what was written stays in the conversation, marked, with Retry; nothing else to say.
+      if (problem.code === "GUEST_ANSWER_INCOMPLETE") return
+      if (problem.code === "GUEST_EXHAUSTED") setGuestLogin("guestExhausted")
+      else if (problem.code === "GUEST_SIGNUP_REQUIRED") setGuestLogin("guest")
       setGuestError(problem)
-      setDraft((current) => current || question.content)
+      if (!incomplete) setDraft((current) => current || question.content)
     }
   }
 
@@ -461,7 +478,7 @@ function ChatWorkspace() {
     // reload cannot send it again with a new ID while a router transition is pending.
     if (guestMode) window.history.replaceState(null, "", "/ask")
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (!guestMode || !guest.chat?.pending) ask(q, null, "ask")
+    if (!guestMode || !guest.blockingPending) ask(q, null, "ask")
     // Once per link: not again when the box's mode changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, searchParams])
@@ -503,21 +520,58 @@ function ChatWorkspace() {
     }
   }
 
-  const localHistory = guestMode || (guest.importing && !activeId) ? guest.chat?.history ?? [] : []
-  const pendingGuestQuestion = guestMode ? guest.asked ?? guest.chat?.pending : undefined
+  // The guest conversation: shown to a guest, and while it is being taken into the account just signed in.
+  const showGuestChat = guestMode || (guest.importing && !activeId)
+  const guestMessages = showGuestChat ? guest.messages : NO_MESSAGES
+  // A card clicked as a guest (2026-12-15): what it says is kept for the account, and the sign-in dialog
+  // opens; nothing is made. Signed in, the conversation and its cards are in the account, to click again.
+  const guestCardSignIn = (cardId: string | undefined, change: { subject: string } | { monitor: Record<string, unknown> }) => {
+    if (!guestMode) return
+    if (cardId) keepGuestCardEdit(cardId, change)
+    setGuestLogin("guestCard")
+  }
+  const guestCards = useMemo(
+    () => (guestMode ? { settings: guest.monitorSettings, signIn: (cardId: string, settings: MonitorSettings) => guestCardSignIn(cardId, { monitor: toApi(settings) }) } : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [guestMode, guest.monitorSettings],
+  )
   const guestErrorCode = guestError?.code
-  const guestMessage = guest.signupOwner ? ta.guest.signedOut
-    : guest.chat?.exhausted ? ta.guest.exhausted
-    : guest.sending ? ta.waitReply
+  // Above the box: how many free questions are left, or that they are used up (2026-12-15, rule 3).
+  const guestExpired = Boolean(guest.chat?.expired) || guestErrorCode === "GUEST_INVALID"
+  const guestUsedUp = guestExpired || guest.remaining <= 0
+  // Guest questions switched off: said above the box from the start, in place of the count (joint run, item 4).
+  const guestOff = guest.unavailable || guestErrorCode === "GUEST_UNAVAILABLE"
+  // Under the box: only what went wrong (never the count again), or that an answer is being written.
+  const guestNotice = guest.sending ? ta.guest.writing
     : guestErrorCode === "GUEST_BUSY" || guestErrorCode === "GUEST_PENDING" ? ta.guest.busy
     : guestErrorCode === "GUEST_INPUT_INVALID" ? ta.guest.inputInvalid
-    : guestErrorCode === "GUEST_INVALID" ? ta.guest.expired
     : guestErrorCode === "GUEST_REPLAY_UNAVAILABLE" ? ta.guest.replayUnavailable
     : guestErrorCode === "GUEST_RATE_LIMITED" ? ta.guest.rateLimited(guestError?.retryAfterSeconds)
-    : guestErrorCode === "GUEST_UNAVAILABLE" ? ta.guest.unavailable
-    : guestError || pendingGuestQuestion ? ta.guest.failed
-    : ta.guest.intro
-  const guestAskBusy = guestMode && mode === "ask" && (guest.sending || Boolean(guest.chat?.pending))
+    : guestErrorCode === "GUEST_SIGNUP_REQUIRED" ? ta.guest.linked
+    : guestErrorCode === "GUEST_EXHAUSTED" || guestErrorCode === "GUEST_INVALID" || guestErrorCode === "GUEST_UNAVAILABLE" ? null
+    : guestError || guest.blockingPending ? ta.guest.failed
+    : null
+  const guestAskBusy = guestMode && mode === "ask" && (guest.sending || Boolean(guest.blockingPending))
+  // Reloaded (or come back) while an answer was on its way: fetched again with the same request ID, once
+  // per visit (2026-12-15); the server goes on writing it meanwhile. A failure is handled as a send's.
+  const resumed = useRef(new Set<string>())
+  const waiting = guest.chat?.pending
+  useEffect(() => {
+    if (!guestMode || !waiting || guest.sending || resumed.current.has(waiting.request_id)) return
+    resumed.current.add(waiting.request_id)
+    const cut = guest.incomplete.has(`guest-${waiting.request_id}`)
+    void sendGuest(waiting, true, cut)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guestMode, waiting])
+  // Taken into the account: the conversation opens there, when the reader is still on it (not in another chat).
+  useEffect(() => {
+    const imported = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail
+      if (id && !activeRef.current && window.location.pathname === "/ask") pinChat(id)
+    }
+    window.addEventListener(GUEST_IMPORTED_EVENT, imported)
+    return () => window.removeEventListener(GUEST_IMPORTED_EVENT, imported)
+  }, [])
 
   return (
     <main ref={mainRef} className="mx-auto flex min-h-[calc(100dvh-3.5rem)] max-w-3xl flex-col px-4 pt-6 sm:px-6 lg:min-h-dvh lg:pt-10">
@@ -532,24 +586,59 @@ function ChatWorkspace() {
             )}
           </div>
         )}
-        {localHistory.length > 0 || pendingGuestQuestion ? (
+        {guestMessages.length > 0 ? (
           <div className="space-y-5 pb-6">
-            {localHistory.map((turn) => (
-              <div key={turn.request_id} className="space-y-5">
-                <UserBubble>{turn.content}</UserBubble>
-                <AiBubble><Markdown text={turn.answer} /></AiBubble>
-              </div>
-            ))}
-            {pendingGuestQuestion && (
-              <>
-                <UserBubble>{pendingGuestQuestion.content}</UserBubble>
-                {guest.sending && (
-                  <AiBubble>
-                    {guest.answer ? <Markdown text={guest.answer} /> : <Loader2 className="h-4 w-4 animate-spin" />}
-                  </AiBubble>
-                )}
-              </>
-            )}
+            {guestMessages.map((message) => {
+              const cut = guest.incomplete.get(message.id)
+              const view = (
+                <MessageView
+                  key={message.id}
+                  message={message}
+                  messages={guestMessages}
+                  latestReport={false}
+                  views={NO_VIEWS}
+                  blocked={guest.sending}
+                  acts={acts}
+                  onReread={() => undefined}
+                  onReloadChat={() => undefined}
+                  balance={null}
+                  cap={null}
+                  flat={Boolean(pricing?.flat)}
+                  reportPrice={pricing?.report_analysis}
+                  estimates={pricing?.estimates}
+                  onGenerate={(_kind, subject, from) => guestCardSignIn(from?.offerId, { subject })}
+                  onAsk={(text) => ask(text, null, "ask")}
+                  onMonitorMade={() => undefined}
+                  monitorList={monitorList}
+                  onStop={() => undefined}
+                  onUpgrade={() => setGuestLogin("guest")}
+                  readOnly={!guestMode}
+                  guestCards={guestCards}
+                />
+              )
+              // Cut off midway (2026-12-15, rule 2): what was written stays, marked, and is asked again in place (no free question used).
+              if (!cut || (guest.sending && guest.asked?.request_id === cut.request_id)) return view
+              return (
+                <div key={message.id} className="space-y-2">
+                  {view}
+                  <p className="flex flex-wrap items-center gap-x-2 pl-10 text-xs text-muted-foreground">
+                    <CircleAlert className="h-3.5 w-3.5 text-warning" aria-hidden />
+                    <span>{ta.guest.incomplete}</span>
+                    {guestMode && (
+                      <button
+                        type="button"
+                        disabled={guest.sending}
+                        onClick={() => void sendGuest(cut, true, true)}
+                        className="inline-flex cursor-pointer items-center gap-1 font-medium text-primary hover:text-primary-hover disabled:cursor-default disabled:opacity-50"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        {ta.retry}
+                      </button>
+                    )}
+                  </p>
+                </div>
+              )
+            })}
           </div>
         ) : !active && activeId && failed?.gone ? (
           <EmptyState title={t.workspace.chatNotFound} action={<Link href="/ask" className={cn(buttonStyles.secondary, "h-9")}>{t.workspace.newChat}</Link>} />
@@ -621,6 +710,16 @@ function ChatWorkspace() {
         }}
         className="sticky bottom-14 z-30 -mx-4 bg-gradient-to-t from-radar-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 lg:bottom-0 lg:pb-6"
       >
+        {guestMode && !lapsed && mode === "ask" && !guest.checking && (
+          <p className="mb-1.5 flex flex-wrap items-center gap-x-2 px-1 text-xs text-muted-foreground" role="status">
+            <span>{guestOff ? ta.guest.unavailable : guestExpired ? ta.guest.expired : guestUsedUp ? ta.guest.exhausted : ta.guest.remaining(guest.remaining)}</span>
+            {(guestUsedUp || guestOff) && (
+              <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => setGuestLogin(guestOff ? "ask" : guestExpired ? "guest" : "guestExhausted")}>
+                {ta.guest.signIn}
+              </button>
+            )}
+          </p>
+        )}
         <div className={cn(cardStyles, "p-1.5")}>
           {/* Wraps and grows with the text up to about 8 lines (fewer on a short phone screen), then
               scrolls inside; the mode and send buttons stay under it. Enter sends, Shift+Enter breaks
@@ -689,17 +788,19 @@ function ChatWorkspace() {
         ) : guestMode && lapsed ? (
           <p className="mt-1.5 px-1 text-[11px] text-muted-foreground" role="status">{ta.errors.SIGNED_OUT as string}</p>
         ) : guestMode && mode === "ask" ? (
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 px-1 text-xs text-muted-foreground" role="status">
-            <span>{guestMessage}</span>
-            {guest.chat?.pending && !guest.sending && !guest.signupOwner && (
-              <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => guest.chat?.pending && void sendGuest(guest.chat.pending, true)}>{ta.retry}</button>
-            )}
-            {(guest.chat?.exhausted || guest.signupOwner || guestErrorCode === "GUEST_INVALID" || guestErrorCode === "GUEST_UNAVAILABLE") && (
-              <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => setGuestLogin(true)}>{ta.guest.signIn}</button>
-            )}
-          </div>
+          guestNotice && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 px-1 text-xs text-muted-foreground" role="status">
+              <span>{guestNotice}</span>
+              {guest.blockingPending && !guest.sending && (
+                <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => guest.blockingPending && void sendGuest(guest.blockingPending, true)}>{ta.retry}</button>
+              )}
+              {guestErrorCode === "GUEST_SIGNUP_REQUIRED" && (
+                <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => setGuestLogin("guest")}>{ta.guest.signIn}</button>
+              )}
+            </div>
+          )
         ) : guestMode ? (
-          <p className="mt-1.5 px-1 text-xs text-muted-foreground">{ta.guest.signIn}</p>
+          <p className="mt-1.5 px-1 text-xs text-muted-foreground">{ta.guest.signUpOrIn}</p>
         ) : composerError ? (
           <p className="mt-1.5 px-1 text-[11px] text-destructive" role="alert">
             {problemText(ta, composerError, balance)}
@@ -727,7 +828,7 @@ function ChatWorkspace() {
       <div aria-hidden className="h-14 shrink-0 lg:hidden" />
 
       <PricingModal open={showPricing} onOpenChange={setShowPricing} feature={ta.balanceLabel} />
-      <LoginDialog open={guestLogin && guestMode} reason={guestErrorCode === "GUEST_UNAVAILABLE" ? "ask" : "guest"} returnTo="/ask" onClose={() => setGuestLogin(false)} />
+      <LoginDialog open={guestLogin !== null && guestMode} reason={guestLogin ?? undefined} returnTo="/ask" onClose={() => setGuestLogin(null)} />
       {dialog}
     </main>
   )
@@ -825,6 +926,8 @@ function MonitorAlert({ monitor }: { monitor: ReportMonitor }) {
 type AskCopy = ReturnType<typeof useT>["ask"]
 
 const NO_MONITORS: ReportMonitor[] = []
+const NO_MESSAGES: ChatMessage[] = []
+const NO_VIEWS = new globalThis.Map<string, CardView>()
 
 /** Past this place the backend does not tell a queued run when it moves up (backend #156, `queueToldNear`). */
 const FAR_IN_QUEUE = 10
@@ -886,6 +989,8 @@ interface MessageViewProps {
   monitorList: { monitors: ReportMonitor[]; fresh: boolean }
   onStop: (runId?: string) => void
   onUpgrade: () => void
+  /** A guest's cards (2026-12-15): shown as the guest left them; clicking one asks them to sign in first. */
+  guestCards?: { settings: (cardId: string) => MonitorSettings | undefined; signIn: (cardId: string, settings: MonitorSettings) => void }
   /** True while displaying a browser-cached snapshot before fresh server messages arrive. */
   readOnly?: boolean
 }
@@ -954,7 +1059,7 @@ function MessageView(props: MessageViewProps) {
     const under = followsReply(messages, message)
     // The card keeps what the reader changed on it when new values come: a sentence in Ask AI changes
     // only its parts (rule 13); the chat read again starts it afresh (lib/data/monitor-offer.ts).
-    const card = <MonitorOfferCard key={`${message.id}:${message.offerMessageId ?? ""}`} offer={message.offer} offerMessageId={message.offerMessageId} edit={message.edit} monitor={offerMonitorView(message.monitor, props.monitorList)} readOnly={props.readOnly} onCreated={props.onMonitorMade} onUpgrade={props.onUpgrade} />
+    const card = <MonitorOfferCard key={`${message.id}:${message.offerMessageId ?? ""}`} offer={message.offer} offerMessageId={message.offerMessageId} edit={message.edit} monitor={offerMonitorView(message.monitor, props.monitorList)} readOnly={props.readOnly} onCreated={props.onMonitorMade} onUpgrade={props.onUpgrade} initialSettings={props.guestCards?.settings(message.id)} signInFirst={props.guestCards ? (settings) => props.guestCards?.signIn(message.id, settings) : undefined} />
     // Under a reply: lined up with its text, as the rest of that reply (as a report offer is).
     return under ? <div className="-mt-2 space-y-3 pl-10">{card}</div> : <AiBubble>{card}</AiBubble>
   }

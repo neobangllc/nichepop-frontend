@@ -61,7 +61,7 @@ export function createOAuthExchangeCoordinator<TSession>(
   };
 }
 
-type OAuthSessionResult = { session: AuthSession; returnTo: OAuthReturnTo; guestToken?: string };
+type OAuthSessionResult = { session: AuthSession; returnTo: OAuthReturnTo };
 
 const oauthExchangeCoordinator = createOAuthExchangeCoordinator<OAuthSessionResult>({
   exchange: async (code, flowID) => {
@@ -71,12 +71,12 @@ const oauthExchangeCoordinator = createOAuthExchangeCoordinator<OAuthSessionResu
     clearOAuthVerifier(flowID);
     // Keep the destination with the completed single-flight result before its
     // one-time browser record is cleared. React effect replays use this snapshot.
-    return { session, returnTo, guestToken };
+    return { session, returnTo };
   },
   readSessionToken: () => readSession()?.token || "",
-  commit: ({ session, guestToken }) => {
+  commit: ({ session }) => {
     clearReferralCode();
-    commitGuestAwareSignIn(session, guestToken);
+    commitGuestAwareSignIn(session);
   }
 });
 

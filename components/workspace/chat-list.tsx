@@ -17,6 +17,7 @@ import { chatPath, followChatLink } from "@/lib/data/chat-url"
 import { deleteFailureKind, deleteWaitsForServer } from "@/lib/data/chat-list"
 import { cn } from "@/lib/utils"
 import { useChatStore } from "./chat-store"
+import { useGuestChat } from "./guest-chat-provider"
 import { usePricing } from "@/components/chat/run-steps"
 
 /** How long the delete dialog waits for the Reports list to say whether a report is still being written. */
@@ -287,6 +288,28 @@ function ChatRow({
   )
 }
 
+/** The guest conversation's row: its first question; it opens Ask AI, where it is. No rename or delete. */
+function GuestChatRow({ title, active, onNavigate }: { title: string; active: boolean; onNavigate?: () => void }) {
+  const pathname = usePathname()
+  const current = active && pathname === "/ask"
+  return (
+    <li>
+      <Link
+        href="/ask"
+        onClick={(e) => {
+          followChatLink(e, "/ask", pathname)
+          onNavigate?.()
+        }}
+        aria-current={current ? "page" : undefined}
+        className={cn("flex items-center gap-2 rounded-full py-1.5 pl-3 pr-3 text-sm transition-colors", current ? "bg-raised font-medium text-foreground ring-1 ring-rule" : "text-body hover:bg-paper-3 hover:text-foreground")}
+      >
+        <MessageSquare className="h-3.5 w-3.5 shrink-0 opacity-70" />
+        <span className="min-w-0 flex-1 truncate">{title}</span>
+      </Link>
+    </li>
+  )
+}
+
 /** The conversation open in Ask AI, and where to go when it is the one deleted. */
 function useActiveChat() {
   const pathname = usePathname()
@@ -301,6 +324,7 @@ export function RecentChats({ onNavigate }: { onNavigate?: () => void }) {
   const t = useT().workspace
   const { conversations, loadingHistory } = useChatStore()
   const { activeId, onDeleted } = useActiveChat()
+  const guest = useGuestChat()
   const [notice, setNotice] = useState<Notice | null>(null)
   // The notice goes after a while, or with the next rename or delete.
   useEffect(() => {
@@ -309,9 +333,13 @@ export function RecentChats({ onNavigate }: { onNavigate?: () => void }) {
     return () => clearTimeout(timer)
   }, [notice])
 
-  if (conversations.length === 0) return <p className="px-3 py-1 text-xs text-muted-foreground">{loadingHistory ? t.loadingChats : t.noChats}</p>
+  // Signed out (2026-12-15, rule 4): the one guest conversation, from its first question on; also while
+  // it is being taken into the account just signed in, until the account's own copy is listed.
+  const guestRow = guest.visible ? <GuestChatRow title={guest.title} active={!activeId} onNavigate={onNavigate} /> : null
+  if (conversations.length === 0 && !guestRow) return <p className="px-3 py-1 text-xs text-muted-foreground">{loadingHistory ? t.loadingChats : t.noChats}</p>
   return (
     <ul className="space-y-0.5 pb-3">
+      {guestRow}
       {conversations.map((c) => (
         <ChatRow key={c.id} conversation={c} active={c.id === activeId} failed={notice?.id === c.id ? notice.kind : undefined} onNavigate={onNavigate} onDeleted={onDeleted} onFailed={setNotice} />
       ))}

@@ -56,7 +56,7 @@ test("page: no scroll-into-view of the last message; it keeps to the bottom with
   assert.match(page, /<main ref=\{mainRef\}/);
   // Sending (signed in, or as a guest) and opening a chat follow again.
   assert.match(page, /role: "user", text: value[^\n]*\n[^\n]*\n\s*stickToBottom\(\)/);
-  assert.match(page, /setDraft\(""\)\n\s*stickToBottom\(\)\n\s*try \{\n\s*await guest\.send/);
+  assert.match(page, /setDraft\([^\n]*""\)\)\n\s*stickToBottom\(\)\n\s*try \{\n\s*await guest\.send/);
   assert.match(page, /stickToBottom\(\)\n\s*\}, \[activeId, stickToBottom\]\)/);
   // Phones: room under the box for the bottom nav, so at the bottom the box covers no message.
   assert.match(page, /<\/form>\n.*\n\s*<div aria-hidden className="h-14 shrink-0 lg:hidden" \/>/);

@@ -1,5 +1,6 @@
 /**
- * The unsent question in the Ask AI box while the session has expired (hooks/use-account.tsx `lapsed`).
+ * The unsent question in the Ask AI box while the session has expired (hooks/use-account.tsx `lapsed`),
+ * or while a guest is asked to sign in (their fourth question, 2026-12-15).
  * Signing in with Google leaves the page and comes back to it, so the box would come back empty: the
  * question waits in this tab's sessionStorage, with the page it was typed on, and goes back in the box
  * when the same account is signed in on that page again (never under another account). An email sign-in
@@ -7,6 +8,8 @@
  */
 
 export const LAPSED_DRAFT_KEY = 'nichepop.lapsed-draft'
+/** Kept by a guest, not an account: any account signing in gets it back (a lapsed account not known is "", for nobody). */
+export const GUEST_DRAFT = '*guest'
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
@@ -21,7 +24,11 @@ export function keepLapsedDraft(storage: Store | null, where: string, draft: str
   }
 }
 
-/** The question kept for `where` and the account `user`, once ("" when none, or it was typed on another page or by another account). */
+/**
+ * The question kept for `where` and the account `user`, once ("" when none, or it was typed on another
+ * page or by another account). One a guest typed (kept as GUEST_DRAFT, 2026-12-15) goes to whichever
+ * account signs in: a guest signing in keeps the box (boxOwnerChanged).
+ */
 export function takeLapsedDraft(storage: Store | null, where: string, user: string): string {
   if (!storage) return ''
   try {
@@ -29,7 +36,7 @@ export function takeLapsedDraft(storage: Store | null, where: string, user: stri
     if (raw === null) return ''
     storage.removeItem(LAPSED_DRAFT_KEY)
     const kept = JSON.parse(raw) as { where?: unknown; draft?: unknown; user?: unknown }
-    return kept.where === where && kept.user === user && Boolean(user) && typeof kept.draft === 'string' ? kept.draft : ''
+    return kept.where === where && (kept.user === user || kept.user === GUEST_DRAFT) && Boolean(user) && typeof kept.draft === 'string' ? kept.draft : ''
   } catch {
     return ''
   }

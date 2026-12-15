@@ -185,7 +185,7 @@ export function SignInForm({ returnTo, onSignedIn }: SignInFormProps) {
       const session = await verifyCode(sent.email, code.trim(), readReferralCode(), guestToken)
       if (!current(generation, token)) return
       clearReferralCode()
-      commitGuestAwareSignIn(session, guestToken)
+      commitGuestAwareSignIn(session)
       onSignedIn?.(session)
     } catch (err) {
       if (current(generation, token)) {
