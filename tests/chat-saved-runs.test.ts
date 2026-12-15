@@ -5,6 +5,10 @@ import type { Message, RunEvent } from "../lib/api/agent";
 import { StreamLostError } from "../lib/api/run-stream";
 import { applyRunEvent, getSeedConversations, isHiddenReply, messagesFromServer, newRun, savedReply, type ChatMessage } from "../lib/data/chat";
 import { runError } from "../lib/data/run-error";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { zh } from "../lib/i18n/zh";
+import { en } from "../lib/i18n/en";
 
 // Backend #169 (PR #175): a saved reply carries its run in `payload`, so a reloaded conversation shows
 // its lookups, sources, points and how it ended, as it looked when it streamed.
@@ -273,4 +277,54 @@ test("joint run of task #46, item 5: the same page at another #anchor is one pag
   );
   assert.deepEqual(saved.steps[0].pages, [doc]);
   assert.deepEqual(saved.sources, [doc]);
+});
+
+test("joint run of task #46, item 1: a web search the backend did not make is no success, and says why, live and after a reload", () => {
+  const ev = (type: RunEvent["type"], data: unknown) => ({ id: type, type, data }) as RunEvent;
+  const events: RunEvent[] = [
+    ev("tool.started", { id: "ws_4", tool: "web_search", detail: "" }),
+    ev("tool.completed", { id: "ws_4", tool: "web_search", detail: "zentrivo founder", error: "limit" }),
+    ev("tool.started", { id: "ws_5", tool: "web_search", detail: "" }),
+    ev("tool.completed", { id: "ws_5", tool: "web_search", detail: "linear changelog", error: "unavailable" }),
+    // Another tool's error is no search refusal.
+    ev("tool.started", { id: "x_1", tool: "nichepop.hn_search", detail: "Linear" }),
+    ev("tool.completed", { id: "x_1", tool: "nichepop.hn_search", error: "limit" }),
+    ev("message.completed", { content: "Answer." }),
+    ev("run.completed", { credits_charged: 1 }),
+  ];
+  let live: ChatMessage[] = [{ id: "m", role: "ai", type: "text", text: "", sources: [], ...newRun() }];
+  for (const event of events) live = applyRunEvent(live, "m", event);
+  assert.deepEqual(
+    reply(live).steps.map((step) => [step.detail, step.status, step.refused]),
+    [
+      ["zentrivo founder", "error", "limit"],
+      ["linear changelog", "error", "unavailable"],
+      ["Linear", "error", undefined],
+    ],
+  );
+  const saved = reply(
+    messagesFromServer([
+      msg(2, {
+        id: "m",
+        content: "Answer.",
+        payload: {
+          status: "completed", credits_charged: 1, sources: [], notices: [],
+          steps: [
+            { id: "ws_4", tool: "web_search", detail: "zentrivo founder", status: "error", refused: "limit" },
+            { id: "ws_5", tool: "web_search", detail: "linear changelog", status: "error", refused: "unavailable" },
+            { id: "ws_6", tool: "web_search", detail: "older", status: "error" },
+          ],
+        },
+      }),
+    ]),
+  );
+  assert.deepEqual(saved.steps.map((step) => [step.status, step.refused]), [["error", "limit"], ["error", "unavailable"], ["error", undefined]]);
+  // The words: limit reached, unavailable, or (saved without a reason) not searched; never a tick.
+  assert.equal(zh.ask.searchRefused.limit, "已到上限，没有搜");
+  assert.equal(zh.ask.searchRefused.unavailable, "搜索暂不可用");
+  assert.equal(zh.ask.searchRefused.other, "没有搜");
+  assert.equal(en.ask.searchRefused.limit, "limit reached, not searched");
+  const view = readFileSync(join(process.cwd(), "components/chat/run-steps.tsx"), "utf8");
+  assert.match(view, /const failed = isWebSearch\(step\.tool\) \? t\.ask\.searchRefused\[step\.refused \?\? "other"\] : t\.ask\.stepFailed/);
+  assert.match(view, /status === "done" \? \(\s*<Check/);
 });

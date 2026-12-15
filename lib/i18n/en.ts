@@ -360,6 +360,8 @@ export const en = {
     stepFree: 'free',
     stepFailed: 'no data',
     stepSkipped: 'skipped',
+    /** A web search that did not run (task #46): the run's limit reached, the search unavailable, or saved without saying why. */
+    searchRefused: { limit: 'limit reached, not searched', unavailable: 'search unavailable', other: 'not searched' },
     stepStopped: 'stopped',
     stepsNow: (source: string) => `Looking up: ${source}`,
     stepsWriting: 'Putting together what it found…',

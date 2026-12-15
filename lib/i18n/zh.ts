@@ -352,6 +352,8 @@ export const zh: Dictionary = {
     stepFree: '免费',
     stepFailed: '没取到数据',
     stepSkipped: '已跳过',
+    /** A web search that did not run (task #46): the run's limit reached, the search unavailable, or saved without saying why. */
+    searchRefused: { limit: '已到上限，没有搜', unavailable: '搜索暂不可用', other: '没有搜' },
     stepStopped: '已停止',
     stepsNow: (source: string) => `正在查：${source}`,
     stepsWriting: '正在整理查到的内容…',

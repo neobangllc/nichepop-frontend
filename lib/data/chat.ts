@@ -29,6 +29,21 @@ export interface RunStep {
   credits: number
   /** A web search's result pages (task #46 A), when the backend sends them: shown under the step. */
   pages?: string[]
+  /**
+   * A web search the backend did not make (task #46 joint run, item 1): the run's limit reached, or the
+   * search unavailable. Live from tool.completed `error`, saved as `refused`; the step is not a success.
+   */
+  refused?: SearchRefusal
+}
+
+export type SearchRefusal = 'limit' | 'unavailable'
+
+/** The provider's web search step (`web_search`). */
+export const isWebSearch = (tool: string) => baseTool(tool.trim()) === 'web_search'
+
+/** Why a web search was not made, as tool.completed's `error` or a saved step's `refused` says it. */
+export function searchRefusal(tool: string, value: unknown): SearchRefusal | undefined {
+  return isWebSearch(tool) && (value === 'limit' || value === 'unavailable') ? value : undefined
 }
 
 /**
@@ -382,7 +397,8 @@ export function savedReply(value: unknown): (RunState & { sources: string[] }) |
     // A step `stopped` in a run that was not stopped by the reader was cut by the research budget (#189).
     const state = step.status === 'stopped' && status !== 'canceled' ? 'skipped' : step.status === 'done' || step.status === 'error' || step.status === 'stopped' ? step.status : unfinished
     const pages = stepPages(step)
-    return [{ id: typeof step.id === 'string' && step.id ? step.id : `step-${i + 1}`, tool: step.tool, detail: stepDetail(typeof step.detail === 'string' ? step.detail : ''), status: state, credits: count(step.credits), ...(pages.length ? { pages } : {}) }]
+    const refused = searchRefusal(step.tool, step.refused)
+    return [{ id: typeof step.id === 'string' && step.id ? step.id : `step-${i + 1}`, tool: step.tool, detail: stepDetail(typeof step.detail === 'string' ? step.detail : ''), status: refused ? 'error' : state, credits: count(step.credits), ...(pages.length ? { pages } : {}), ...(refused ? { refused } : {}) }]
   })
   const run: RunState = { status, steps, notices: strings(payload.notices), points: count(payload.credits_charged), refunded: count(payload.credits_refunded) }
   if (status !== 'done') {
@@ -539,7 +555,8 @@ function foldStep(run: RunState, event: Extract<RunEvent, { type: 'tool.started'
   const status: RunStep['status'] = !done ? 'running' : stepOutcome(event.data)
   const index = id ? run.steps.findIndex((step) => step.id === id) : -1
   const found = done ? stepPages(event.data) : []
-  const pages = found.length ? { pages: found } : {}
+  const refused = done ? searchRefusal(tool, event.data.error) : undefined
+  const pages = { ...(found.length ? { pages: found } : {}), ...(refused ? { refused } : {}) }
   if (index < 0) return [...run.steps, { id: id || `step-${run.steps.length + 1}`, tool, detail: stepDetail(detail), status, credits: 0, ...pages }]
   // A web search knows what it searched only once it is done (task #46 A): the detail on tool.completed wins.
   const searched = done && detail ? stepDetail(detail) : ''
