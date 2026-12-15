@@ -303,6 +303,7 @@ export const en = {
     welcomeTitle: 'What do you want to figure out?',
     welcomeText: 'Ask about your product, a competitor or a market. When a report would help, I’ll suggest one and show what it costs before it runs.',
     placeholder: 'Ask anything…',
+    tooLong: (max: number, n: number) => `Too long: at most ${max.toLocaleString('en-US')} characters, now ${n.toLocaleString('en-US')}. Shorten it to send.`,
     modes: { ask: 'Ask AI', report: 'Report', monitor: 'Monitor' },
     modeLabel: 'Mode',
     placeholders: {

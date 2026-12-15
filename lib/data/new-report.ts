@@ -1,5 +1,6 @@
 import { ApiError } from '../api'
 import { errorCode, refusedWhileGenerating } from '../api/client'
+import { charCount } from '../composer-keys'
 import type { Locale } from '../i18n'
 
 /**
@@ -14,8 +15,12 @@ export const NEW_REPORT_KINDS: NewReportKind[] = ['product', 'market']
 
 export const isNewReportKind = (kind: unknown): kind is NewReportKind => kind === 'product' || kind === 'market'
 
-/** The backend refuses a subject longer than this (in characters); the description is held to it too. */
-export const SUBJECT_MAX = 200
+/**
+ * The longest description `POST /reports` takes, in characters (backend `maxReportDescription`, Unicode
+ * code points); longer is refused with a plain 400. The box says so before sending (2026-12-15: it used
+ * to cut pasted text at 250 without a word, and refuse over 200).
+ */
+export const DESCRIPTION_MAX = 2000
 
 export interface NewReportRequest {
   /** What the reader wants to see, as they wrote it (2026-12-12): the backend works out who to analyse and how. */
@@ -133,7 +138,7 @@ export function newReportError(error: unknown): NewReportError {
 export function subjectProblem(subject: string): 'empty' | 'long' | null {
   const text = subject.trim()
   if (!text) return 'empty'
-  if ([...text].length > SUBJECT_MAX) return 'long'
+  if (charCount(text) > DESCRIPTION_MAX) return 'long'
   return null
 }
 

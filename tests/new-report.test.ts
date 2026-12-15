@@ -81,8 +81,12 @@ test("why a new report did not start: a 400 is a description it cannot use (with
 test("what is checked before sending: something typed, at most 200 characters", () => {
   const { helpers } = load();
   assert.equal(helpers.subjectProblem("   "), "empty");
-  assert.equal(helpers.subjectProblem("a".repeat(201)), "long");
-  assert.equal(helpers.subjectProblem("视".repeat(200)), null);
+  // Up to the backend's 2000 characters (maxReportDescription), counted as it counts them (code points).
+  assert.equal(helpers.DESCRIPTION_MAX, 2000);
+  assert.equal(helpers.subjectProblem("视".repeat(352)), null);
+  assert.equal(helpers.subjectProblem("视".repeat(2000)), null);
+  assert.equal(helpers.subjectProblem("😀".repeat(2000)), null);
+  assert.equal(helpers.subjectProblem("a".repeat(2001)), "long");
   assert.equal(helpers.subjectProblem("raycast.com"), null);
 });
 

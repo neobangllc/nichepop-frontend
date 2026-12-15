@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { createReport, type OneOffReport } from "@/lib/api/report-list"
 import {
-  SUBJECT_MAX,
+  DESCRIPTION_MAX,
   canAfford,
   clearPending,
   newReportError,
@@ -31,7 +31,7 @@ import {
 import { heldPoints } from "@/lib/data/run-error"
 import { PENDING_REPORT_KEY } from "@/lib/storageKeys"
 import { cn } from "@/lib/utils"
-import { sendsOnEnter } from "@/lib/composer-keys"
+import { charCount, sendsOnEnter } from "@/lib/composer-keys"
 import { useAutoGrow } from "@/hooks/use-auto-grow"
 
 export interface NewReportDraft {
@@ -154,7 +154,10 @@ export function NewReportDialog({
     input.current?.select()
   }
 
-  const fieldError = problem === "empty" ? t.errors.empty : problem === "long" ? t.errors.long : failure?.code === "INVALID" ? (failure.message ?? t.errors.INVALID) : null
+  // Over the limit: said as soon as it is (a long paste is kept whole, never cut), and it cannot be sent.
+  const length = charCount(description)
+  const tooLong = length > DESCRIPTION_MAX
+  const fieldError = tooLong || problem === "long" ? t.errors.long(DESCRIPTION_MAX, length) : problem === "empty" ? t.errors.empty : failure?.code === "INVALID" ? (failure.message ?? t.errors.INVALID) : null
   const serverError =
     failure && failure.code !== "INVALID" && failure.code !== "CONFIRM_SUBJECT"
       ? failure.code === "INSUFFICIENT_CREDITS"
@@ -189,7 +192,6 @@ export function NewReportDialog({
               required
               rows={3}
               value={description}
-              maxLength={SUBJECT_MAX + 50}
               onChange={(e) => {
                 setDescription(e.target.value)
                 setProblem(null)
@@ -255,7 +257,7 @@ export function NewReportDialog({
                 {t.getPoints}
               </button>
             ) : (
-              <button type="submit" disabled={busy} className={cn(buttonStyles.primary, "h-9")}>
+              <button type="submit" disabled={busy || tooLong} className={cn(buttonStyles.primary, "h-9")}>
                 {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : failure?.code === "generic" || failure?.code === "TIMEOUT" ? <RotateCcw className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
                 {failure?.code === "generic" || failure?.code === "TIMEOUT" ? t.retry : t.submit}
               </button>
