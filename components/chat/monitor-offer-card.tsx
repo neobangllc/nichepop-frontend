@@ -47,6 +47,8 @@ export function MonitorOfferCard({
   edit,
   onCreated,
   onUpgrade,
+  initialSettings,
+  signInFirst,
 }: {
   offer: MonitorOffer
   offerMessageId?: string
@@ -57,6 +59,13 @@ export function MonitorOfferCard({
   /** A monitor was made from the card: it shows it from now on. */
   onCreated: (monitor: OfferMonitor) => void
   onUpgrade: () => void
+  /** What the card shows to start with instead of the analyst's draft (a guest's card as they left it). */
+  initialSettings?: MonitorSettings
+  /**
+   * Signed out (2026-12-15): 「建监控」 and 「更多设置」 make nothing and go nowhere; they hand over what the
+   * card says, and the sign-in dialog opens. Absent for a signed-in reader.
+   */
+  signInFirst?: (settings: MonitorSettings) => void
 }) {
   const dict = useT()
   const t = dict.ask.monitorOffer
@@ -91,7 +100,7 @@ export function MonitorOfferCard({
     )
   }
 
-  return <MonitorDraft offer={offer} offerMessageId={offerMessageId} edit={edit} deleted={Boolean(monitor?.deleted)} readOnly={readOnly} onCreated={onCreated} onUpgrade={onUpgrade} />
+  return <MonitorDraft offer={offer} offerMessageId={offerMessageId} edit={edit} deleted={Boolean(monitor?.deleted)} readOnly={readOnly} onCreated={onCreated} onUpgrade={onUpgrade} initialSettings={initialSettings} signInFirst={signInFirst} />
 }
 
 /** The card's state once a monitor is made from it: 「已建」 (2026-12-15: a card not built yet carries no tag). */
@@ -107,6 +116,8 @@ function MonitorDraft({
   readOnly,
   onCreated,
   onUpgrade,
+  initialSettings,
+  signInFirst,
 }: {
   offer: MonitorOffer
   offerMessageId?: string
@@ -115,13 +126,15 @@ function MonitorDraft({
   readOnly?: boolean
   onCreated: (monitor: OfferMonitor) => void
   onUpgrade: () => void
+  initialSettings?: MonitorSettings
+  signInFirst?: (settings: MonitorSettings) => void
 }) {
   const dict = useT()
   const locale = useLocale()
   const t = dict.ask.monitorOffer
   const tm = dict.reportMonitors
   const tf = tm.form
-  const [s, setS] = useState<MonitorSettings>(() => offerSettings(offer, locale, browserZone()))
+  const [s, setS] = useState<MonitorSettings>(() => initialSettings ?? offerSettings(offer, locale, browserZone()))
   // New values from the backend. Changed by a sentence in Ask AI (rule 13): only the parts it changed
   // take them, what the reader changed by hand stays, and those parts light up for a moment. Otherwise
   // (the chat read again, e.g. changed from Feishu): the card starts afresh on what the backend has.
@@ -165,6 +178,7 @@ function MonitorDraft({
 
   const build = async () => {
     if (readOnly || saving) return
+    if (signInFirst) return signInFirst(s)
     const found = monitorCardProblem(s, minInterval)
     if (found) return setProblem(found)
     setProblem(null)
@@ -244,7 +258,14 @@ function MonitorDraft({
             {t.build}
           </Button>
           <Button asChild variant="secondary" size="sm" disabled={readOnly || saving}>
-            <Link href={monitorPrefillHref(settingsPrefill(s, offerMessageId))}>
+            <Link
+              href={monitorPrefillHref(settingsPrefill(s, offerMessageId))}
+              onClick={(event) => {
+                if (!signInFirst) return
+                event.preventDefault()
+                signInFirst(s)
+              }}
+            >
               <SlidersHorizontal className="size-3.5" />
               {t.more}
             </Link>

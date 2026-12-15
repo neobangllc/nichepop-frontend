@@ -1,68 +1,79 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { exchangeToken, verifyCode } from '../lib/api'
-import { GuestAskError, type GuestQuestion, type GuestTurn } from '../lib/api/guest-ask'
-import { writeSession, type AuthSession } from '../lib/auth'
-import { commitGuestAwareSignIn, readGuestChat, saveGuestChat, submitGuestQuestion } from '../lib/data/guest-chat'
+import { GuestAskError, askAsGuest, type GuestQuestion, type GuestTurn } from '../lib/api/guest-ask'
+import { StreamLostError } from '../lib/api/run-stream'
+import { readSession, writeSession, type AuthSession } from '../lib/auth'
+import type { ChatMessage } from '../lib/data/chat'
+import {
+  blockingPending, commitGuestAwareSignIn, guestChatTitle, guestEntries, guestMessages, guestMonitorSettings, guestRemaining, guestTiming,
+  incompleteReplies, keepGuestCardEdit, readGuestChat, saveGuestChat, sentHistory, submitGuestQuestion,
+} from '../lib/data/guest-chat'
 
 const credential = { guest_token: 'guest-token', conversation_id: 'conv_guest', remaining: 3, expires_at: '2099-01-01T00:00:00Z' }
-const session: AuthSession = { token: 'account-token', expires_at: credential.expires_at, user: { id: 'new-user', email: 'new@example.test', is_new: true } }
+const existing: AuthSession = { token: 'account-token', expires_at: credential.expires_at, user: { id: 'old-user', email: 'old@example.test', is_new: false } }
 const envelope = (data: unknown, status = 200, msg = '') => Response.json({ code: status, msg, data }, { status })
 const sse = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
 const question = (number: number): GuestQuestion => ({ content: `Question ${number}`, request_id: `request-${number}`, locale: 'zh' })
+const payloadOf = (id: string) => JSON.stringify({ steps: [{ id: `s-${id}`, tool: 'serp_top', detail: 'pagepulse', status: 'done' }], sources: ['https://example.test/a'], notices: [] })
 
-test('guest ask uses server quota, restores completed turns, resumes a lost answer and imports only for the new account', async (t) => {
+guestTiming.busyPollMs = 0
+guestTiming.lostBackoffMs = 0
+
+type Server = {
+  answers: Map<string, GuestTurn>
+  /** What the next request for a request ID does instead of answering. */
+  next: Map<string, Array<'busy' | 'drop' | 'failed' | 'incomplete' | 'cards'>>
+  requests: Array<{ request_id: string; history: GuestTurn[] }>
+  imports: Array<{ token: string; body: unknown }>
+  importReply: (body: unknown) => Response
+}
+
+/** A browser (localStorage, events) and a guest API that answers each question once, with a receipt and a payload. */
+function setUp(t: TestContext): Server {
   const values = new Map<string, string>()
+  const server: Server = { answers: new Map(), next: new Map(), requests: [], imports: [], importReply: () => envelope({ conversation_id: credential.conversation_id }) }
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     const path = new URL(url).pathname
     const headers = new Headers(init.headers)
-    if (path.endsWith('/guest/session')) {
-      assert.equal(headers.has('Authorization'), false)
-      return envelope(credential)
-    }
+    if (path.endsWith('/guest/session')) return envelope(credential)
     if (path.endsWith('/guest/messages')) {
       assert.equal(headers.get('Authorization'), 'Bearer guest-token')
       const input = JSON.parse(String(init.body)) as GuestQuestion & { history: GuestTurn[] }
-      assert.equal(input.locale, 'zh')
-      assert.deepEqual(input.history, Array.from(answers.values()).filter((turn) => turn.request_id !== input.request_id))
-      if (answerFailure) {
-        answerFailure = false
-        return new Response(sse('run.failed', { code: 'GUEST_ANSWER_FAILED' }))
+      server.requests.push({ request_id: input.request_id, history: input.history })
+      const step = server.next.get(input.request_id)?.shift()
+      if (step === 'busy') return envelope({ error: 'GUEST_BUSY' }, 409, 'GUEST_BUSY')
+      if (step === 'failed') return new Response(sse('run.started', { run_id: 'r' }) + sse('run.failed', { code: 'GUEST_ANSWER_FAILED', message: 'no' }))
+      const answer = server.answers.get(input.request_id) ?? {
+        request_id: input.request_id, content: input.content, answer: `Answer to ${input.content}`, receipt: `receipt-${input.request_id}`, payload: payloadOf(input.request_id),
       }
-      const existing = answers.get(input.request_id)
-      if (!existing && answers.size === 3) {
-        exhaustedChecks++
-        return envelope({ error: 'GUEST_EXHAUSTED', remaining: 0 }, 429)
-      }
-      const answer = existing ?? { request_id: input.request_id, content: input.content, answer: `Answer to ${input.content}`, receipt: `receipt-${input.request_id}` }
-      answers.set(input.request_id, answer)
-      const delta = sse('message.delta', { delta: answer.answer })
-      if (dropAnswer) {
-        dropAnswer = false
-        return new Response(delta)
-      }
-      return new Response(delta + sse('message.completed', {
+      const start = sse('run.queued', { run_id: 'r', position: 2 }) + sse('run.started', { run_id: 'r' })
+        + sse('tool.started', { id: `s-${input.request_id}`, tool: 'serp_top', detail: 'pagepulse' }) + sse('message.delta', { delta: 'Partial ' })
+      if (step === 'incomplete') return new Response(start + sse('run.failed', { code: 'GUEST_ANSWER_INCOMPLETE', message: 'cut' }))
+      if (step === 'drop') return new Response(start)
+      const cards = step === 'cards'
+        ? sse('report.offer', { kind: 'product', subject: 'PagePulse', estimate_credits: [20, 20], kinds: ['product'], message_id: 'offer-1' })
+          + sse('monitor.offer', { subject: 'PagePulse', prompt: 'Watch PagePulse', message_id: 'monitor-1' })
+        : ''
+      server.answers.set(input.request_id, answer)
+      const used = [...server.answers.values()].length
+      return new Response(start + sse('message.delta', { delta: 'rest' }) + sse('message.completed', {
         conversation_id: credential.conversation_id, message_id: 'message', request_id: input.request_id,
-        user_content: answer.content, content: answer.answer, receipt: answer.receipt, remaining: 3 - answers.size,
-      }))
+        user_content: answer.content, content: answer.answer, receipt: answer.receipt, remaining: 3 - used, payload: answer.payload,
+      }) + cards + sse('run.completed', { remaining: 3 - used }))
     }
     if (path.endsWith('/auth/verify-code') || path.endsWith('/auth/exchange-token')) {
+      // The registration binding still goes with the sign-in.
       assert.equal(headers.get('Idempotency-Key'), 'guest-token')
-      return envelope(session)
+      return envelope(existing)
     }
     if (path.endsWith('/platform/guest-import')) {
-      importRequests++
-      assert.equal(headers.get('Authorization'), 'Bearer account-token')
-      assert.deepEqual(JSON.parse(String(init.body)), { guest_token: 'guest-token', history: [...answers.values()] })
-      if (!imported) {
-        imported = true
-        throw new TypeError('Import committed but the response was lost')
-      }
-      return envelope({ conversation_id: credential.conversation_id })
+      const body = JSON.parse(String(init.body))
+      server.imports.push({ token: headers.get('Authorization') ?? '', body })
+      return server.importReply(body)
     }
     assert.fail(`Unexpected network request: ${path}`)
   })
-
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
   const browser = Object.assign(new EventTarget(), {
     localStorage: {
@@ -76,57 +87,195 @@ test('guest ask uses server quota, restores completed turns, resumes a lost answ
     if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow)
     else Reflect.deleteProperty(globalThis, 'window')
   })
-  const answers = new Map<string, GuestTurn>()
-  let answerFailure = true
-  let dropAnswer = false
-  let exhaustedChecks = 0
-  let importRequests = 0
-  let imported = false
-  let refreshes = 0
-  const send = (number: number, retry = false) => submitGuestQuestion(question(number), retry, () => {}, () => {})
-  const refresh = async () => {
-    assert.equal(readGuestChat()?.history.length, 3)
-    refreshes++
-  }
+  return server
+}
 
-  await assert.rejects(send(0), { code: 'GUEST_ANSWER_FAILED' })
-  assert.equal(readGuestChat()?.history.length, 0)
-  assert.equal(readGuestChat()?.session.remaining, 3)
+const send = (number: number, retry = false, seen: ChatMessage[][] = []) => submitGuestQuestion(question(number), retry, () => {}, (messages) => seen.push(messages))
+
+test('three free questions, counted by the server; the fourth asks to sign in without a request', async (t) => {
+  const server = setUp(t)
+  assert.equal(guestRemaining(readGuestChat()), 3)
   await send(1)
-  assert.equal(readGuestChat()?.history[0].answer, 'Answer to Question 1')
-
-  dropAnswer = true
-  await assert.rejects(send(2), { name: 'StreamLostError' })
-  assert.equal(readGuestChat()?.history.length, 1)
-  assert.deepEqual(readGuestChat()?.pending, question(2))
-  await send(2, true)
+  await send(2)
   await send(3)
-  assert.equal(readGuestChat()?.history.length, 3)
-  assert.equal(readGuestChat()?.session.remaining, 0)
-  assert.equal(readGuestChat()?.exhausted, undefined)
+  assert.equal(guestRemaining(readGuestChat()), 0)
   await assert.rejects(send(4), (error) => error instanceof GuestAskError && error.code === 'GUEST_EXHAUSTED')
-  assert.equal(exhaustedChecks, 1)
-  assert.equal(readGuestChat()?.exhausted, true)
-  assert.equal(readGuestChat()?.history.length, 3)
+  assert.equal(server.requests.filter((r) => r.request_id === 'request-4').length, 0)
+  assert.equal(guestChatTitle(readGuestChat()), 'Question 1')
+})
 
-  const existing: AuthSession = { ...session, user: { ...session.user, is_new: false } }
-  commitGuestAwareSignIn(existing, 'guest-token')
-  assert.equal(await saveGuestChat(existing, refresh), false)
-  commitGuestAwareSignIn(session, 'another-guest-token')
-  assert.equal(await saveGuestChat(session, refresh), false)
-  assert.equal(importRequests, 0)
-  writeSession(null)
+test('steps, sources and the queue stream as a signed-in reply; the payload is kept and sent back exactly', async (t) => {
+  const server = setUp(t)
+  const seen: ChatMessage[][] = []
+  await send(1, false, seen)
+  const replies = seen.map((messages) => messages.find((m) => m.id === 'guest-request-1')).filter((m) => m?.role === 'ai' && m.type === 'text')
+  assert.ok(replies.some((m) => m?.role === 'ai' && m.type === 'text' && m.queuePosition === 2))
+  assert.ok(replies.some((m) => m?.role === 'ai' && m.type === 'text' && m.steps.length === 1 && m.steps[0].status === 'running'))
+  const chat = readGuestChat()
+  assert.equal(chat?.history[0].payload, payloadOf('request-1'))
+  // Shown after a reload from the payload: its steps and sources.
+  const reply = guestMessages(chat).find((m) => m.id === 'guest-request-1')
+  assert.ok(reply?.role === 'ai' && reply.type === 'text' && reply.status === 'done' && reply.steps.length === 1 && reply.sources[0] === 'https://example.test/a')
+  await send(2)
+  assert.equal(server.requests.at(-1)?.history[0].payload, payloadOf('request-1'))
+})
 
-  const registered = await verifyCode(session.user.email, '123456', undefined, 'guest-token')
-  assert.deepEqual(await exchangeToken('oauth-code', undefined, 'verifier', 'guest-token'), session)
-  commitGuestAwareSignIn(registered, 'guest-token')
-  await assert.rejects(saveGuestChat(session, refresh), /response was lost/)
-  assert.equal(readGuestChat()?.history.length, 3)
+test('an answer cut off midway stays where it was, costs nothing, and a retry replaces it', async (t) => {
+  const server = setUp(t)
+  server.next.set('request-1', ['incomplete'])
+  await assert.rejects(send(1), (error) => error instanceof GuestAskError && error.code === 'GUEST_ANSWER_INCOMPLETE')
+  let chat = readGuestChat()
+  assert.equal(chat?.history.length, 0)
+  assert.equal(chat?.pending, undefined)
+  assert.equal(blockingPending(chat), undefined)
+  assert.equal(guestRemaining(chat), 3)
+  assert.deepEqual(guestEntries(chat).map((e) => [e.id, e.kind]), [['request-1', 'incomplete']])
+  assert.ok(incompleteReplies(chat).has('guest-request-1'))
+  // The next question goes; the cut-off answer is never sent as history.
+  await send(2)
+  assert.deepEqual(server.requests.at(-1)?.history, [])
+  chat = readGuestChat()
+  assert.deepEqual(guestEntries(chat).map((e) => [e.id, e.kind]), [['request-1', 'incomplete'], ['request-2', 'answered']])
+  // Retried with the same request ID: answered in its own place.
+  await send(1, true)
+  chat = readGuestChat()
+  assert.deepEqual(guestEntries(chat).map((e) => [e.id, e.kind]), [['request-1', 'answered'], ['request-2', 'answered']])
+  assert.deepEqual(chat?.history.map((turn) => turn.request_id), ['request-2', 'request-1'])
+  assert.equal(chat?.incomplete?.length, 0)
+})
 
-  // Retrying from a later session for the same account works, even though it is no longer new.
-  writeSession(existing)
-  assert.deepEqual(await Promise.all([saveGuestChat(existing, refresh), saveGuestChat(existing, refresh)]), [true, false])
-  assert.equal(importRequests, 2)
+test('a failure before any text hands the question back; a dropped connection and BUSY are fetched again with the same ID', async (t) => {
+  const server = setUp(t)
+  server.next.set('request-1', ['failed'])
+  await assert.rejects(send(1), { code: 'GUEST_ANSWER_FAILED' })
+  assert.deepEqual(guestEntries(readGuestChat()), [])
+  // The connection drops after some text: fetched again, then busy (still writing), then the answer.
+  server.next.set('request-2', ['drop', 'busy', 'busy'])
+  await send(2)
+  assert.deepEqual(server.requests.filter((r) => r.request_id === 'request-2').length, 4)
+  assert.deepEqual(guestEntries(readGuestChat()).map((e) => e.kind), ['answered'])
+  // Reloaded while it was on its way: the pending question is fetched again (retry), BUSY polled.
+  server.next.set('request-3', ['drop', 'drop', 'drop', 'drop', 'drop'])
+  await assert.rejects(send(3), (error) => error instanceof GuestAskError && error.code === 'GUEST_ANSWER_INCOMPLETE')
+  server.next.set('request-4', ['busy', 'busy'])
+  writeSessionlessPending(question(4))
+  await send(4, true)
+  assert.equal(readGuestChat()?.pending, undefined)
+  assert.deepEqual(guestEntries(readGuestChat()).map((e) => [e.id, e.kind]), [['request-2', 'answered'], ['request-3', 'incomplete'], ['request-4', 'answered']])
+})
+
+/** As a reload finds it: the question sent, its answer not in. */
+function writeSessionlessPending(pending: GuestQuestion) {
+  const chat = readGuestChat()
+  assert.ok(chat)
+  window.localStorage.setItem('nichepop.guest-chat.v1', JSON.stringify({ ...chat, order: [...(chat.order ?? []), pending.request_id], pending }))
+}
+
+test('the stream counts as lost only after it has been silent too long, keep-alive comments included', async (t) => {
+  setUp(t)
+  t.mock.method(globalThis, 'fetch', async () => {
+    const encoder = new TextEncoder()
+    let beats = 0
+    return new Response(new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        // Three keep-alives 30ms apart (each sooner than the 80ms limit), then silence.
+        if (beats++ < 3) {
+          await new Promise((resolve) => setTimeout(resolve, 30))
+          controller.enqueue(encoder.encode(': ping\n\n'))
+        } else {
+          await new Promise(() => undefined)
+        }
+      },
+    }))
+  })
+  const started = Date.now()
+  await assert.rejects(askAsGuest(credential, question(1), [], () => {}, 80), (error) => error instanceof StreamLostError)
+  assert.ok(Date.now() - started >= 150)
+})
+
+test('cards come as a signed-in reply’s; what the reader set when clicking one is sent as card_edits and shown after a reload', async (t) => {
+  const server = setUp(t)
+  server.next.set('request-1', ['cards'])
+  await send(1)
+  let chat = readGuestChat()
+  const cards = guestMessages(chat).filter((m) => m.role === 'ai' && (m.type === 'offer' || m.type === 'monitor_offer'))
+  assert.equal(cards.length, 2)
+  const [report, monitor] = cards
+  keepGuestCardEdit(report.id, { subject: 'PagePulse Pro' })
+  keepGuestCardEdit(monitor.id, { monitor: { name: 'PagePulse', frequency: 'daily' } })
+  chat = readGuestChat()
+  const shown = guestMessages(chat).find((m) => m.id === report.id)
+  assert.ok(shown?.role === 'ai' && shown.type === 'offer' && shown.draft?.subject === 'PagePulse Pro')
+  assert.deepEqual(guestMonitorSettings(chat, monitor.id), { name: 'PagePulse', frequency: 'daily' })
+  assert.deepEqual(sentHistory(chat!)[0].card_edits, [
+    { type: 'report_offer', index: 0, message_id: 'offer-1', subject: 'PagePulse Pro' },
+    { type: 'monitor_offer', index: 0, message_id: 'monitor-1', monitor: { name: 'PagePulse', frequency: 'daily' } },
+  ])
+  await send(2)
+  assert.equal(server.requests.at(-1)?.history[0].card_edits?.length, 2)
+  // Kept through the next answer too.
+  assert.equal(guestMessages(readGuestChat()).filter((m) => m.role === 'ai' && m.type !== 'text').length, 2)
+})
+
+test('any account signed in here takes the conversation in; refusals are not retried and never sign the reader out', async (t) => {
+  const server = setUp(t)
+  await send(1)
+  // Signing in no longer depends on is_new: an existing account takes it in.
+  const signedIn = await verifyCode(existing.user.email, '123456', undefined, 'guest-token')
+  assert.deepEqual(await exchangeToken('oauth-code', undefined, 'verifier', 'guest-token'), existing)
+  commitGuestAwareSignIn(signedIn)
+
+  // Bound to another account at sign-up: this account does not try again, the copy stays.
+  server.importReply = () => envelope({ error: 'GUEST_SIGNUP_REQUIRED' }, 403, 'GUEST_SIGNUP_REQUIRED')
+  let refreshes = 0
+  const refresh = async () => void refreshes++
+  assert.equal(await saveGuestChat(existing, refresh), null)
+  assert.deepEqual(readGuestChat()?.skip, ['old-user'])
+  assert.equal(await saveGuestChat(existing, refresh), null)
+  assert.equal(server.imports.length, 1)
+
+  // Another account: a lost response is retried; the import carries the payload and card edits.
+  const other: AuthSession = { ...existing, token: 'other-token', user: { ...existing.user, id: 'other-user' } }
+  writeSession(other)
+  let lost = true
+  server.importReply = () => {
+    if (lost) {
+      lost = false
+      throw new TypeError('Import committed but the response was lost')
+    }
+    return envelope({ conversation_id: credential.conversation_id })
+  }
+  await assert.rejects(saveGuestChat(other, refresh), /response was lost/)
+  assert.equal(readGuestChat()?.history.length, 1)
+  assert.equal(await saveGuestChat(other, refresh), credential.conversation_id)
+  assert.deepEqual((server.imports.at(-1)?.body as { history: GuestTurn[] }).history[0].payload, payloadOf('request-1'))
   assert.equal(refreshes, 1)
   assert.equal(readGuestChat(), null)
+})
+
+test('an expired guest credential on import is not the account expiring; taken by another account, the copy goes', async (t) => {
+  const server = setUp(t)
+  await send(1)
+  writeSession(existing)
+  server.importReply = () => envelope({ error: 'GUEST_INVALID' }, 401, 'GUEST_INVALID')
+  assert.equal(await saveGuestChat(existing, async () => undefined), null)
+  assert.equal(readSession()?.token, 'account-token')
+  assert.equal(readGuestChat()?.expired, true)
+  assert.equal(await saveGuestChat(existing, async () => undefined), null)
+  assert.equal(server.imports.length, 1)
+
+  writeSession(null)
+  window.localStorage.setItem('nichepop.guest-chat.v1', JSON.stringify({ ...readGuestChat(), expired: undefined }))
+  writeSession(existing)
+  server.importReply = () => envelope({ error: 'GUEST_ALREADY_IMPORTED' }, 409, 'GUEST_ALREADY_IMPORTED')
+  assert.equal(await saveGuestChat(existing, async () => undefined), null)
+  assert.equal(readGuestChat(), null)
+
+  // The account's own session refused (401 without a guest code): that is the session expiring.
+  writeSession(null)
+  await send(2)
+  writeSession(existing)
+  server.importReply = () => envelope(null, 401, 'unauthorized')
+  await assert.rejects(saveGuestChat(existing, async () => undefined))
+  assert.equal(readSession(), null)
 })

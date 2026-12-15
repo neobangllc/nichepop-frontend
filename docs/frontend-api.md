@@ -21,22 +21,48 @@
 
 ## 1. 问 AI
 
-### 游客问 AI（Orca 任务 24）
+### 未登录问 AI（Orca 任务 24；2026-12-15 改版，任务 #44）
 
-游客可在 `/ask` 使用普通问答。服务器只对成功回答计次，额度是 3 次。报告和监控模式沿用登录流程。浏览器保存一段临时对话，发送下一问时传已收到的完整轮次作为上下文。
+未登录的人在 `/ask` 用的是和登录后**完全一样**的普通问 AI：同样的模型、提示词、数据工具、调用上限和超时，页面同样显示排队、查询步骤、来源，同样出报告 / 监控建议卡片。只有「生成报告」「创建监控」要登录。区别只有：免费 3 次（每完成一轮回答算 1 次，只改卡片的一轮也算；中途断了不算），不扣点，没有「我的账户」类数据。我们自己设的回答长度上限已去掉。
 
 | 方法 | 地址 | 认证及数据 |
 |---|---|---|
 | POST | `/agent/guest/session` | 无账号认证，入参 `{}`。返回 `{ guest_token, conversation_id, remaining, expires_at }`。 |
-| POST | `/agent/guest/messages` | `Authorization: Bearer <guest_token>`，入参 `{ content, request_id, locale?, history }`。问题最多 4000 个字符（后端 #266 起按字符数算，不再按 UTF-8 字节；前端同样按字符数算，超过时输入框下面提示、不发送）。 |
-| POST | `/agent/platform/guest-import` | 账号 Bearer token，入参 `{ guest_token, history }`。成功返回 `{ conversation_id }`，同账号重试返回同一 ID。 |
+| POST | `/agent/guest/messages` | `Authorization: Bearer <guest_token>`，入参 `{ content, request_id, locale?, history }`。问题最多 4000 个字符（按字符数算；前端超过时输入框下面提示、不发送）。 |
+| POST | `/agent/platform/guest-import` | 账号 Bearer token，入参 `{ guest_token, history }`。成功返回 `{ conversation_id }`。 |
 
-- `history` 按成功轮次排序，每轮为 `{ request_id, content, answer, receipt }`，可省略没有收到完整回执的轮次。
-- 问答用 SSE。 `message.delta` 带 `delta`，`message.completed` 带 `{ conversation_id, message_id, request_id, user_content, content, receipt, remaining }`。收到有效完整轮次后，立即把 `user_content` 保存为 `content`，把回答 `content` 保存为 `answer`。 `run.completed` 带 `{ conversation_id, message_id, remaining, credits_charged: 0, units_consumed: 0 }`。 `run.failed` 带 `{ code, message }`，未完成的正文不保存。
-- 断流后用原 `request_id`、问题和语言重试。同 ID 改问题返回 409 `GUEST_REQUEST_CONFLICT`。生成中返回 409 `GUEST_BUSY`。原回答无法回放时返回 409 `GUEST_REPLAY_UNAVAILABLE` 和 `data.remaining`，保留已存轮次。回执不匹配或乱序返回 422 `GUEST_HISTORY_INVALID`。
-- HTTP 错误用 `data.error` 或 `msg` 表示。401 `GUEST_INVALID` 保留已收到的回答。429 `GUEST_EXHAUSTED` 在发送后引导注册或登录。429 `GUEST_RATE_LIMITED` 可读 `data.retry_after_seconds`。503 `GUEST_UNAVAILABLE` 提供登录入口。
-- 邮件验证码 `POST /auth/verify-code` 与 OAuth 回跳 `POST /auth/exchange-token` 在有游客凭证时带 `Idempotency-Key: <guest_token>`。后端只对本次真实新注册建立游客和账号的绑定。前端仅依据刚完成的认证返回 `user.is_new === true` 建立待导入记录，账号会话生效后自动导入。既有账号直接登录不会发起导入。后端用 403 `GUEST_SIGNUP_REQUIRED` 拒绝没有注册绑定的导入。
-- 导入失败保留本地对话和凭证。刷新或手动重试可继续已绑定新账号的导入，不受重试时 `is_new` 变为 false 的影响。导入成功后刷新对话列表并清理浏览器副本。
+**history**
+- 按完成顺序排的已完成轮次，每轮 `{ request_id, content, answer, receipt, payload?, card_edits? }`。没有回执的（未写完的、还在等的）不传。
+- `payload`：`message.completed` 带来的 JSON 字符串（`steps`、`sources`、`notices` 和卡片，格式同登录后存下的消息），浏览器原样存、原样回传，回执把它一起签进去。没有 `payload` 的旧轮次照常可用。
+- `card_edits`（可选，两个接口都带，不在回执签名里）：用户未登录时在这一轮的卡片上点「生成报告」「建监控」「更多设置」那一下卡片的内容（只改不点的不记，和登录后一样）：
+  `[{ "type":"report_offer", "index":0, "message_id":"…", "subject":"改后的主题" }, { "type":"monitor_offer", "index":0, "message_id":"…", "monitor":{ 与 POST /reports/monitors 请求体相同，不含 offer_message_id } }]`
+  后端优先按 `message_id` 找卡，没有再按 `index`（同一轮同类卡片的到达顺序，从 0 起）。不合规的忽略、用原卡片，不能让整次提问或导入失败。报告卡只能改主题。
+
+**SSE（`/agent/guest/messages`）**
+- 和登录后同名、同字段的事件：`run.queued`、`run.started`、`tool.started`、`tool.completed`、`run.notice`、`source.added`、`message.delta`、`report.offer`、`monitor.offer`（含用一句话改监控草稿卡片，规则第 13 条）。前端用登录后问 AI 的同一套折叠（`applyRunEvent`）和组件显示，不显示点数。
+- `message.completed` 带 `{ conversation_id, message_id, request_id, user_content, content, receipt, remaining, payload }`，正文以它为准；卡片在它之后，然后 `run.completed`。前端收到 `run.completed`（或流结束）才算这一轮完。
+- `run.failed {code, message}`：已发出过正文后中途断（模型流断、超时、response.incomplete、response.failed）用 `GUEST_ANSWER_INCOMPLETE`；没发出过正文用 `GUEST_ANSWER_FAILED`。两种都不扣次数，都可用原 `request_id` 或新的再问。
+- 心跳注释间隔不超过 20 秒，排队时也发。前端不设固定总时长：60 秒内一个字节（含心跳）都没收到才算断线。
+
+**断线、刷新**
+- 请求断开后后端把这一轮跑完，结果保留 30 分钟，供同一个 `request_id` 取回。前端断线后用原 `request_id`、问题、语言和 history 自动重取（最多 4 次，退避 1、2、4、8 秒）；刷新后发现还有没等到的问题，也自动重取。重取得到 409 `GUEST_BUSY` 表示还在生成：每 3 秒再取，最多 15 分钟，页面一直显示正在生成。重取不受 IP 限流、不多占全站每天的次数。
+- 真正失败才结束：已显示过正文的，保留已写的内容，在原位置标「回答未写完」和「重试」（不进 history、不导入，刷新后还在，重试成功后原位置换成完整回答；用户直接问下一句也可以）；一个字都没写出来的，问题退回输入框并提示。
+- 其他错误：同 ID 改问题 409 `GUEST_REQUEST_CONFLICT`；原回答无法回放 409 `GUEST_REPLAY_UNAVAILABLE`（带 `data.remaining`）；回执不对 422 `GUEST_HISTORY_INVALID`；401 `GUEST_INVALID` 凭证过期（已收到的回答保留，输入框上方写已过期并给登录入口）；429 `GUEST_EXHAUSTED`；429 `GUEST_RATE_LIMITED`（`data.retry_after_seconds`）；503 `GUEST_UNAVAILABLE`（给登录入口）。HTTP 错误码在 `data.error` 或 `msg`。
+
+**页面**
+- 次数写在输入框上方：「免费提问还剩 N 次」（没问过时 3），每答完一次按 `remaining` 更新；用完写「3 次免费提问已用完，登录后可继续。」加登录入口。错误提示写在输入框下面，不盖掉次数。
+- 第 4 次提问不发请求，弹登录框，问题留在输入框；邮箱验证码登录留在页面，Google 登录回来后问题还在（存在本标签页的 sessionStorage），都不自动发送。
+- 未登录只有一个对话：发出第一句后左侧列表（含手机抽屉）出现它，标题是第一句问题，点它回到 `/ask`，不能改名删除。已有这个对话时，「新对话」弹登录框；还没有时照常打开空白页。首页等带 `?q=` 进来的问题接在这个对话后面问。
+- 卡片可以看、可以改；点「生成报告」「建监控」「更多设置」时记下卡片当时的内容（`card_edits`），弹登录框，不创建任何东西、不跳页。
+
+**登录后导入**
+- 邮件验证码 `POST /auth/verify-code` 与 OAuth 回跳 `POST /auth/exchange-token` 在有游客凭证时仍带 `Idempotency-Key: <guest_token>`（注册时的绑定仍有效）。
+- 本浏览器里登录任何账号（新注册或已有）后自动导入。还没被认领的会话由第一次导入的账号认领；同账号重试返回同一 `conversation_id`。成功后刷新对话列表、清掉本地那份；用户还停在这段对话上时，打开后端的这个对话（重新从后端读，卡片用后端的消息 id 去生成报告或建监控），卡片上记下的内容在，用户再点一次才执行。
+- 失败（网络、5xx、`GUEST_BUSY`）保留本地，页面上方可重试。下面几种不再试、不弹错，控制台留一条原因（不含正文和凭证）：
+  - 401 `GUEST_INVALID`：游客凭证无效，**不是账号登录过期，前端不登出**；这份对话标为过期，不再导入。
+  - 403 `GUEST_SIGNUP_REQUIRED`（注册时已绑定给别的账号）、422 `GUEST_HISTORY_INVALID` / `GUEST_EMPTY`：这个账号不再试，本地那份保留但不显示在这个账号的列表里。
+  - 409 `GUEST_ALREADY_IMPORTED`（已被别的账号认领）：清掉本地那份。
+- 不带 guest 错误码的 401 仍按账号登录过期处理。
 
 ### 已登录问 AI
 

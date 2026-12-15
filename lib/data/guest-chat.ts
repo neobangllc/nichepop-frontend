@@ -1,15 +1,84 @@
-import { createGuestSession, askAsGuest, GuestAskError, importGuestChat, type GuestQuestion, type GuestSession, type GuestTurn } from '../api/guest-ask'
+import { createGuestSession, askAsGuest, GuestAskError, importGuestChat, type GuestCardEdit, type GuestQuestion, type GuestSession, type GuestTurn } from '../api/guest-ask'
+import type { RunEvent } from '../api/agent'
+import type { MonitorSettings } from '../api/report-monitors'
+import { StreamLostError } from '../api/run-stream'
 import { readSession, writeSession, type AuthSession } from '../auth'
+import { applyRunEvent, newRun, savedReply, type ChatMessage, type ReplyMessage, type RunStep } from './chat'
 
+/**
+ * The one conversation a signed-out reader has in Ask AI (2026-12-15, task #44): the same Ask AI as a
+ * signed-in reader's (the same lookups, steps, sources, report and monitor cards), with 3 free answers.
+ * It lives in this browser until an account signs in here and takes it in (`saveGuestChat`).
+ *
+ * - `history` holds only answers the server gave a receipt for, in the order they were answered: it is
+ *   what the next question sends as context and what the import carries (`payload` exactly as received).
+ * - `incomplete` holds answers cut off midway (a real failure after some text came): shown where they
+ *   were asked, marked 「回答未写完」, never sent or imported, and replaced when a retry completes them.
+ * - `order` is the order the questions were asked in, so each shows where it was asked.
+ * - `cards`: the report and monitor cards each turn brought, as the page folded them from the stream
+ *   (shown again after a reload; the import takes them from the signed payload). `edits`: what the reader
+ *   had set on a card when they clicked it (sent as that turn's `card_edits`).
+ */
 export const GUEST_CHAT_KEY = 'nichepop.guest-chat.v1'
-const SIGNUP_KEY = 'nichepop.guest-signup.v1'
+// The pre-2026-12-15 record of which new account a guest chat was bound to; only cleaned up now.
+const LEGACY_SIGNUP_KEY = 'nichepop.guest-signup.v1'
 const GUEST_EVENT = 'nichepop.guest-chat-change'
+/** Fired with the conversation's ID once the guest conversation is in the signed-in account. */
+export const GUEST_IMPORTED_EVENT = 'nichepop.guest-chat-imported'
+
+/** How many free questions a guest has before asking any (the server says how many are left after). */
+export const GUEST_FREE_QUESTIONS = 3
+
+/** A cut-off answer: what it had written, and the lookups and sources it showed. */
+export type GuestIncomplete = GuestQuestion & { partial: string; steps?: RunStep[]; sources?: string[] }
+
+type CardMessage = Extract<ChatMessage, { role: 'ai'; type: 'offer' | 'monitor_offer' }>
 
 export type GuestChat = {
   session: GuestSession
   history: GuestTurn[]
+  order?: string[]
+  incomplete?: GuestIncomplete[]
+  /** Sent, and its answer not in yet: fetched again with the same request ID (after a reload too). */
   pending?: GuestQuestion
   exhausted?: boolean
+  /** The guest credential expired (GUEST_INVALID): nothing more can be asked or imported with it. */
+  expired?: boolean
+  /** Accounts that cannot take this conversation in (the server refused for good): not tried again, not shown to them. */
+  skip?: string[]
+  cards?: Record<string, CardMessage[]>
+  edits?: Record<string, GuestCardEdit[]>
+  /** The choices under an answer's follow-up question, by request ID. */
+  quick?: Record<string, string[]>
+}
+
+export type GuestEntry =
+  | { kind: 'answered'; id: string; question: string; reply: ReplyMessage }
+  | { kind: 'incomplete'; id: string; question: GuestQuestion; reply: ReplyMessage }
+  | { kind: 'pending'; id: string; question: GuestQuestion }
+
+export const guestQuestionId = (id: string) => `guest-q-${id}`
+export const guestReplyId = (id: string) => `guest-${id}`
+
+/** A guest answer as the page shows a reply: being written, with its queue place, steps and sources. */
+export const startedReply = (id: string): ReplyMessage => ({ id: guestReplyId(id), role: 'ai', type: 'text', text: '', sources: [], ...newRun() })
+
+/** A completed turn as a reply: its text, and the steps, sources and notices of its `payload` (none for an older turn). */
+export function answeredReply(turn: GuestTurn, quickReplies?: string[]): ReplyMessage {
+  let saved: ReturnType<typeof savedReply> = null
+  try {
+    const payload = turn.payload ? JSON.parse(turn.payload) : null
+    if (payload && typeof payload === 'object') saved = savedReply({ ...payload, status: 'completed' })
+  } catch {
+    // An unreadable payload: the answer's text still shows.
+  }
+  return { ...startedReply(turn.request_id), ...(saved ?? {}), status: 'done', text: turn.answer, final: true, points: 0, refunded: 0, ...(quickReplies?.length ? { quickReplies } : {}) }
+}
+
+function cutReply(cut: GuestIncomplete): ReplyMessage {
+  // Lookups still going when it stopped did not finish: shown as stopped, as a stopped reply's are.
+  const steps = (cut.steps ?? []).map((step) => (step.status === 'running' ? { ...step, status: 'stopped' as const } : step))
+  return { ...startedReply(cut.request_id), status: 'done', text: cut.partial, steps, sources: cut.sources ?? [] }
 }
 
 function readLocal<T>(key: string): T | null {
@@ -30,21 +99,94 @@ export function readGuestToken(): string | undefined {
   return readGuestChat()?.session.guest_token
 }
 
-export function guestSignupOwner(guestToken: string): string | undefined {
-  const signup = readLocal<{ guestToken: string; owner: string }>(SIGNUP_KEY)
-  return signup?.guestToken === guestToken ? signup.owner : undefined
+const orderOf = (chat: GuestChat) => chat.order ?? [...chat.history.map((turn) => turn.request_id), ...(chat.pending ? [chat.pending.request_id] : [])]
+const isIncomplete = (chat: GuestChat | null | undefined, id: string) => Boolean(chat?.incomplete?.some((item) => item.request_id === id))
+const isAnswered = (chat: GuestChat | null | undefined, id: string) => Boolean(chat?.history.some((turn) => turn.request_id === id))
+
+/** A question sent whose answer is not in yet (not a retry of one already shown as incomplete): it holds up the next. */
+export function blockingPending(chat: GuestChat | null | undefined): GuestQuestion | undefined {
+  return chat?.pending && !isIncomplete(chat, chat.pending.request_id) && !isAnswered(chat, chat.pending.request_id) ? chat.pending : undefined
 }
 
-export function commitGuestAwareSignIn(session: AuthSession, guestToken?: string) {
-  // Only the just-completed authentication response can establish this association.
-  // The import API independently verifies that the token was bound at registration.
-  if (session.user.is_new === true && guestToken && guestToken === readGuestToken()) {
-    try {
-      window.localStorage.setItem(SIGNUP_KEY, JSON.stringify({ guestToken, owner: session.user.id }))
-    } catch {
-      // Continue signing in if storage has become unavailable.
-    }
+/** The conversation's questions in the order asked, with their answer, cut-off answer or nothing yet. */
+export function guestEntries(chat: GuestChat | null | undefined): GuestEntry[] {
+  if (!chat) return []
+  const ids = [...orderOf(chat)]
+  for (const id of [...chat.history.map((turn) => turn.request_id), ...(chat.incomplete ?? []).map((item) => item.request_id)]) {
+    if (!ids.includes(id)) ids.push(id)
   }
+  const entries: GuestEntry[] = []
+  for (const id of new Set(ids)) {
+    const turn = chat.history.find((item) => item.request_id === id)
+    const cut = chat.incomplete?.find((item) => item.request_id === id)
+    if (turn) entries.push({ kind: 'answered', id, question: turn.content, reply: answeredReply(turn, chat.quick?.[id]) })
+    else if (cut) entries.push({ kind: 'incomplete', id, question: { request_id: cut.request_id, content: cut.content, locale: cut.locale }, reply: cutReply(cut) })
+    else if (chat.pending?.request_id === id) entries.push({ kind: 'pending', id, question: chat.pending })
+  }
+  return entries
+}
+
+/** A card with what the reader set on it when they clicked it (shown so after a reload too). */
+function withEdit(card: CardMessage, edit: GuestCardEdit | undefined): CardMessage {
+  if (!edit) return card
+  if (card.type === 'offer' && edit.type === 'report_offer' && edit.subject) return { ...card, draft: { kind: card.kind, subject: edit.subject } }
+  return card
+}
+
+/** The edit kept for a card of a turn: by the card's saved message ID, else by its place among the turn's cards of its type. */
+function editOf(chat: GuestChat, turnId: string, card: CardMessage): GuestCardEdit | undefined {
+  const type = card.type === 'offer' ? 'report_offer' : 'monitor_offer'
+  const sameType = (chat.cards?.[turnId] ?? []).filter((c) => c.type === card.type)
+  const index = sameType.findIndex((c) => c.id === card.id)
+  return chat.edits?.[turnId]?.find((edit) => edit.type === type && ((card.offerMessageId && edit.message_id === card.offerMessageId) || edit.index === index))
+}
+
+/** The conversation as the page shows it: each question, its reply, and the cards under it. */
+export function guestMessages(chat: GuestChat | null | undefined): ChatMessage[] {
+  if (!chat) return []
+  const out: ChatMessage[] = []
+  for (const entry of guestEntries(chat)) {
+    out.push({ id: guestQuestionId(entry.id), role: 'user', text: typeof entry.question === 'string' ? entry.question : entry.question.content })
+    if (entry.kind === 'pending') continue
+    out.push(entry.reply)
+    for (const card of chat.cards?.[entry.id] ?? []) out.push(withEdit(card, editOf(chat, entry.id, card)))
+  }
+  return out
+}
+
+/** What the reader last set on a monitor card when they clicked it, to show it so. */
+export function guestMonitorSettings(chat: GuestChat | null | undefined, cardId: string): MonitorSettings | undefined {
+  if (!chat) return undefined
+  for (const [turnId, cards] of Object.entries(chat.cards ?? {})) {
+    const card = cards.find((c) => c.id === cardId)
+    if (card) return editOf(chat, turnId, card)?.monitor as MonitorSettings | undefined
+  }
+  return undefined
+}
+
+/** The request IDs whose answers were cut off, by their reply's message ID. */
+export function incompleteReplies(chat: GuestChat | null | undefined): Map<string, GuestQuestion> {
+  return new Map((chat?.incomplete ?? []).map((cut) => [guestReplyId(cut.request_id), { request_id: cut.request_id, content: cut.content, locale: cut.locale }]))
+}
+
+/** The sidebar's name for the guest conversation: its first question. */
+export function guestChatTitle(chat: GuestChat | null | undefined): string {
+  const first = guestEntries(chat)[0]
+  if (!first) return ''
+  return (typeof first.question === 'string' ? first.question : first.question.content).replace(/\s+/g, ' ').trim()
+}
+
+/** Free questions left: 3 before the first is asked, then what the server last said. */
+export function guestRemaining(chat: GuestChat | null | undefined): number {
+  if (chat?.exhausted) return 0
+  return Math.max(0, chat?.session.remaining ?? GUEST_FREE_QUESTIONS)
+}
+
+/**
+ * Signs in, keeping the guest conversation for the account to take in (any account, new or not; the
+ * import itself is started by the guest chat provider once the session is in place).
+ */
+export function commitGuestAwareSignIn(session: AuthSession) {
   writeSession(session)
 }
 
@@ -53,9 +195,15 @@ function writeGuestChat(chat: GuestChat) {
   window.dispatchEvent(new Event(GUEST_EVENT))
 }
 
+function forgetGuestChat() {
+  window.localStorage.removeItem(GUEST_CHAT_KEY)
+  window.localStorage.removeItem(LEGACY_SIGNUP_KEY)
+  window.dispatchEvent(new Event(GUEST_EVENT))
+}
+
 export function subscribeGuestChat(change: () => void) {
   const storage = (event: StorageEvent) => {
-    if (event.key === GUEST_CHAT_KEY || event.key === SIGNUP_KEY || event.key === null) change()
+    if (event.key === GUEST_CHAT_KEY || event.key === null) change()
   }
   window.addEventListener('storage', storage)
   window.addEventListener(GUEST_EVENT, change)
@@ -68,63 +216,229 @@ export function subscribeGuestChat(change: () => void) {
 let currentOperation: Promise<unknown> = Promise.resolve()
 
 async function withGuestChatLock<T>(action: () => Promise<T>): Promise<T> {
-  if (navigator.locks) return navigator.locks.request(GUEST_CHAT_KEY, action)
+  if (typeof navigator !== 'undefined' && navigator.locks) return navigator.locks.request(GUEST_CHAT_KEY, action)
   // The API also deduplicates request IDs and imports when browser-wide locks are unavailable.
   const next = currentOperation.then(action)
   currentOperation = next.catch(() => undefined)
   return next
 }
 
+/** The history as sent: each turn with the card edits the reader made on it. */
+export function sentHistory(chat: GuestChat): GuestTurn[] {
+  return chat.history.map((turn) => {
+    const edits = chat.edits?.[turn.request_id]
+    return edits?.length ? { ...turn, card_edits: edits } : turn
+  })
+}
+
+/**
+ * Keeps what the reader set on a card when they clicked 「生成报告」「建监控」「更多设置」 as a guest
+ * (2026-12-15): the sign-in dialog opens, and once the conversation is in the account the card there
+ * has it (`card_edits`). Clicked again after signing in, it does what it says.
+ */
+export function keepGuestCardEdit(cardId: string, change: { subject: string } | { monitor: Record<string, unknown> }) {
+  const chat = readGuestChat()
+  if (!chat) return
+  for (const [turnId, cards] of Object.entries(chat.cards ?? {})) {
+    const card = cards.find((c) => c.id === cardId)
+    if (!card) continue
+    const type = card.type === 'offer' ? 'report_offer' : 'monitor_offer'
+    const index = cards.filter((c) => c.type === card.type).findIndex((c) => c.id === cardId)
+    if ('subject' in change && type !== 'report_offer') return
+    if ('monitor' in change && type !== 'monitor_offer') return
+    const edit: GuestCardEdit = { type, index, ...(card.offerMessageId ? { message_id: card.offerMessageId } : {}), ...change }
+    const others = (chat.edits?.[turnId] ?? []).filter((e) => !(e.type === type && e.index === index))
+    writeGuestChat({ ...chat, edits: { ...chat.edits, [turnId]: [...others, edit] } })
+    return
+  }
+}
+
+/** The page's messages with the reply of `id` starting afresh where it was (its old text and cards gone), or added after its question. */
+function withStartedReply(messages: ChatMessage[], id: string): ChatMessage[] {
+  const at = messages.findIndex((m) => m.id === guestQuestionId(id))
+  if (at < 0) return messages
+  let end = at + 1
+  while (end < messages.length && messages[end].role !== 'user') end++
+  return [...messages.slice(0, at + 1), startedReply(id), ...messages.slice(end)]
+}
+
+/** The cards under each question, by request ID, as they stand in the page's messages. */
+function cardsByTurn(messages: ChatMessage[]): Record<string, CardMessage[]> {
+  const cards: Record<string, CardMessage[]> = {}
+  let turn = ''
+  for (const m of messages) {
+    if (m.role === 'user' && m.id.startsWith('guest-q-')) turn = m.id.slice('guest-q-'.length)
+    else if (turn && m.role === 'ai' && (m.type === 'offer' || m.type === 'monitor_offer')) (cards[turn] ??= []).push(m)
+  }
+  return cards
+}
+
+/**
+ * Waits while an answer is fetched again (2026-12-15): GUEST_BUSY means the server is still writing it,
+ * asked again every few seconds; a lost connection is retried a few times. Tests make them instant.
+ */
+export const guestTiming = { busyPollMs: 3000, busyLimitMs: 15 * 60_000, lostRetries: 4, lostBackoffMs: 1000 }
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+/** The connection, not the answer, failed: the server goes on and keeps the answer for the same request ID. */
+const connectionLost = (error: unknown) =>
+  error instanceof StreamLostError || error instanceof TypeError || (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError'))
+
+/**
+ * Asks `question` as a guest, or asks it again (`retry`): a question still pending (after a reload it is
+ * fetched again by itself), or one whose answer was cut off. The conversation streams into `onMessages`
+ * as a signed-in reply does (queue place, steps, sources, text, report and monitor cards). A dropped
+ * connection, or GUEST_BUSY for a question the server already has, is fetched again with the same request
+ * ID until the answer comes. A real failure after some text (GUEST_ANSWER_INCOMPLETE, or the connection
+ * could not be got back) keeps what was written and rejects with GUEST_ANSWER_INCOMPLETE: the question is
+ * not handed back. A failure before any text rejects with its own error, as before.
+ */
 export function submitGuestQuestion(
   question: GuestQuestion,
   retry: boolean,
   onStart: (question: GuestQuestion) => void,
-  onDelta: (delta: string) => void,
+  onMessages: (messages: ChatMessage[]) => void,
 ): Promise<void> {
   return withGuestChatLock(async () => {
     if (readSession()) return
     const current = readGuestChat()
-    if (current && guestSignupOwner(current.session.guest_token)) throw new GuestAskError('GUEST_SIGNUP_REQUIRED')
-    if (current?.exhausted) throw new GuestAskError('GUEST_EXHAUSTED')
-    if (retry && current?.pending?.request_id !== question.request_id) return
-    if (!retry && current?.pending) throw new GuestAskError('GUEST_PENDING')
+    if (current?.expired) throw new GuestAskError('GUEST_INVALID')
+    const id = question.request_id
+    const previous = retry ? current?.incomplete?.find((item) => item.request_id === id) : undefined
+    if (!previous) {
+      if (retry && (current?.pending?.request_id !== id || isAnswered(current, id))) return
+      if (!retry && blockingPending(current)) throw new GuestAskError('GUEST_PENDING')
+      // The fourth question is not sent: the reader is asked to sign in (2026-12-15, rule 6).
+      if (!retry && current && guestRemaining(current) <= 0) throw new GuestAskError('GUEST_EXHAUSTED', 0)
+    }
     const chat = current ?? { session: await createGuestSession(), history: [] }
     if (readSession()) return
     onStart(question)
-    writeGuestChat({ ...chat, pending: question })
+    const order = orderOf(chat).includes(id) ? orderOf(chat) : [...orderOf(chat), id]
+    writeGuestChat({ ...chat, order, pending: question })
+    const replyId = guestReplyId(id)
+    const shown = guestMessages({ ...chat, order, pending: question, incomplete: chat.incomplete?.filter((cut) => cut.request_id !== id) })
+    let messages = withStartedReply(shown, id)
+    onMessages(messages)
+    const replyOf = () => messages.find((m): m is ReplyMessage => m.id === replyId && m.role === 'ai' && m.type === 'text')
+    // Written while this was running (a card clicked meanwhile): kept, not overwritten with the copy read before.
+    const latest = () => readGuestChat()?.edits ?? chat.edits
     try {
-      const { turn, remaining } = await askAsGuest(chat.session, question, chat.history, onDelta)
+      const began = Date.now()
+      let lost = 0
+      let attempt = 0
+      let result: Awaited<ReturnType<typeof askAsGuest>>
+      while (true) {
+        let first = true
+        try {
+          result = await askAsGuest(chat.session, question, sentHistory({ ...chat, edits: latest() }), (event: RunEvent) => {
+            // Fetched again: the stream starts over, so what showed before is replaced, not added to.
+            if (first && attempt > 0) messages = withStartedReply(messages, id)
+            first = false
+            messages = applyRunEvent(messages, replyId, event)
+            onMessages(messages)
+          })
+          break
+        } catch (error) {
+          // The server already has this question (a retry, or a later attempt): BUSY is it still writing.
+          const resumable = retry || attempt > 0
+          if (error instanceof GuestAskError && error.code === 'GUEST_BUSY' && resumable && Date.now() - began < guestTiming.busyLimitMs) {
+            attempt++
+            await sleep(guestTiming.busyPollMs)
+            continue
+          }
+          if (connectionLost(error) && lost < guestTiming.lostRetries) {
+            lost++
+            attempt++
+            await sleep(Math.min(8000, guestTiming.lostBackoffMs * 2 ** (lost - 1)))
+            continue
+          }
+          throw error
+        }
+      }
+      const { turn, remaining } = result
       const history = chat.history.some((item) => item.request_id === turn.request_id) ? chat.history : [...chat.history, turn]
-      writeGuestChat({ ...chat, history, pending: undefined, session: { ...chat.session, remaining } })
+      const quick = replyOf()?.quickReplies
+      writeGuestChat({
+        ...chat, order, history, edits: latest(), cards: cardsByTurn(messages),
+        incomplete: chat.incomplete?.filter((cut) => cut.request_id !== id), pending: undefined,
+        quick: { ...chat.quick, ...(quick?.length ? { [id]: quick } : {}) },
+        session: { ...chat.session, remaining },
+      })
     } catch (error) {
-      if (error instanceof GuestAskError && error.code !== 'GUEST_BUSY'
-        && !(retry && (error.code === 'GUEST_RATE_LIMITED' || error.code === 'GUEST_UNAVAILABLE'))) {
-        // Only a transport failure or an in-progress request needs the original ID on retry.
-        // Preserve all receipts we have even if the server can no longer replay one lost answer.
+      const problem = error instanceof GuestAskError ? error : undefined
+      const flags = {
+        exhausted: problem?.code === 'GUEST_EXHAUSTED' || chat.exhausted,
+        expired: problem?.code === 'GUEST_INVALID' || chat.expired,
+        session: { ...chat.session, remaining: problem?.remaining ?? chat.session.remaining },
+        edits: latest(),
+      }
+      const reply = replyOf()
+      if (reply?.text.trim()) {
+        // Cut off after some text (2026-12-15, rule 2): what was written stays, marked, to retry; it costs nothing.
+        const cut: GuestIncomplete = { ...question, partial: reply.text, steps: reply.steps, sources: reply.sources }
         writeGuestChat({
-          ...chat,
-          pending: undefined,
-          exhausted: error.code === 'GUEST_EXHAUSTED' || chat.exhausted,
-          session: { ...chat.session, remaining: error.remaining ?? chat.session.remaining },
+          ...chat, ...flags, order, pending: undefined, cards: cardsByTurn(messages),
+          incomplete: [...(chat.incomplete?.filter((item) => item.request_id !== id) ?? []), cut],
         })
+        throw new GuestAskError('GUEST_ANSWER_INCOMPLETE', problem?.remaining)
+      }
+      if (previous) {
+        // A retry of a cut-off answer that wrote nothing: the earlier text stays, still to retry.
+        writeGuestChat({ ...chat, ...flags, order, pending: undefined })
+        throw error
+      }
+      if (problem && problem.code !== 'GUEST_BUSY'
+        && !(retry && (problem.code === 'GUEST_RATE_LIMITED' || problem.code === 'GUEST_UNAVAILABLE'))) {
+        // Answered with nothing: the question goes back to the box. Only a lost connection or an
+        // in-progress request keeps it pending, to fetch again with the original ID.
+        writeGuestChat({ ...chat, ...flags, order: order.filter((item) => item !== id), pending: undefined })
+      } else {
+        writeGuestChat({ ...chat, ...flags, order, pending: question })
       }
       throw error
     }
   })
 }
 
-export function saveGuestChat(session: AuthSession, refresh: () => Promise<unknown>): Promise<boolean> {
+/**
+ * Takes the guest conversation into the signed-in account. Resolves with the conversation's ID, or null
+ * when there was nothing to take in, or it cannot be taken into this account (not tried again, no error
+ * shown): already taken by another account (it is that account's now; this browser's copy goes), bound
+ * to another account at sign-up or refused as it is (this copy stays, for a guest or that account, but
+ * is not shown to this one), or the guest credential expired. Rejects when it may work on a retry.
+ */
+export function saveGuestChat(session: AuthSession, refresh: () => Promise<unknown>): Promise<string | null> {
   return withGuestChatLock(async () => {
     const chat = readGuestChat()
-    if (!chat?.history.length || guestSignupOwner(chat.session.guest_token) !== session.user.id || readSession()?.token !== session.token) return false
+    if (!chat?.history.length || chat.expired || chat.skip?.includes(session.user.id) || readSession()?.token !== session.token) return null
 
-    await importGuestChat(session.token, chat.session.guest_token, chat.history)
-    await refresh()
-    if (readGuestToken() === chat.session.guest_token) {
-      window.localStorage.removeItem(GUEST_CHAT_KEY)
-      window.localStorage.removeItem(SIGNUP_KEY)
-      window.dispatchEvent(new Event(GUEST_EVENT))
+    let conversationId: string
+    try {
+      conversationId = await importGuestChat(session.token, chat.session.guest_token, sentHistory(chat))
+    } catch (error) {
+      const code = error instanceof GuestAskError ? error.code : ''
+      if (readGuestToken() !== chat.session.guest_token) throw error
+      if (code === 'GUEST_ALREADY_IMPORTED' || code === 'GUEST_INVALID' || code === 'GUEST_SIGNUP_REQUIRED' || code === 'GUEST_HISTORY_INVALID' || code === 'GUEST_EMPTY') {
+        // Only the reason: never the conversation or the credential.
+        console.info(`Guest conversation not imported: ${code}`)
+      }
+      if (code === 'GUEST_ALREADY_IMPORTED') {
+        forgetGuestChat()
+        return null
+      }
+      if (code === 'GUEST_INVALID') {
+        writeGuestChat({ ...chat, expired: true })
+        return null
+      }
+      if (code === 'GUEST_SIGNUP_REQUIRED' || code === 'GUEST_HISTORY_INVALID' || code === 'GUEST_EMPTY') {
+        writeGuestChat({ ...chat, skip: [...(chat.skip ?? []), session.user.id] })
+        return null
+      }
+      throw error
     }
-    return true
+    await refresh()
+    if (readGuestToken() === chat.session.guest_token) forgetGuestChat()
+    return conversationId
   })
 }

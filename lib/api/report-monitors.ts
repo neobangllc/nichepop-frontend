@@ -748,7 +748,7 @@ export function getMonitor(id: string, locale: Locale = 'en'): Promise<ReportMon
 }
 
 /** What is sent on a save: the settings, with the targets also as the older backend's `brand` and `competitors`. */
-function toApi(settings: MonitorSettings) {
+export function toApi(settings: MonitorSettings) {
   const [first, ...rest] = settings.targets
   return { ...settings, brand: first ?? { name: '' }, competitors: rest }
 }

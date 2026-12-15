@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils"
 import { followChatLink } from "@/lib/data/chat-url"
 import { RecentChats } from "./chat-list"
 import { useChatStore } from "./chat-store"
+import { useGuestChat } from "./guest-chat-provider"
 
 
 function useNavItems() {
@@ -32,7 +33,7 @@ function useNavItems() {
   ]
 }
 
-function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () => void; onUpgrade: () => void; onSignIn: () => void }) {
+function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () => void; onUpgrade: () => void; onSignIn: (reason?: string) => void }) {
   const t = useT()
   const locale = useLocale()
   const pathname = usePathname()
@@ -41,6 +42,8 @@ function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () =
   const { name: plan } = usePlan()
   const { spent } = useChatStore()
   const { balance, monthly, scale, trialing } = usePoints(spent)
+  // Signed out, a reader has one conversation (2026-12-15, rule 5): with it started, 「新对话」 asks them to sign in.
+  const guest = useGuestChat()
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`)
 
   return (
@@ -58,6 +61,11 @@ function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () =
         <Link
           href="/ask"
           onClick={(e) => {
+            if (guest.hasChat) {
+              e.preventDefault()
+              onSignIn("guestNewChat")
+              return
+            }
             // On Ask AI already: a new chat at once, not after a round trip to the server (lib/data/chat-url.ts).
             followChatLink(e, "/ask", pathname)
             onNavigate?.()
@@ -140,7 +148,7 @@ function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () =
             ) : (
               <button
                 type="button"
-                onClick={onSignIn}
+                onClick={() => onSignIn()}
                 className="flex h-11 w-full cursor-pointer items-center gap-2.5 rounded-xl px-2 text-sm font-medium text-foreground transition-colors hover:bg-paper-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
               >
                 <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
@@ -172,6 +180,11 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const [drawer, setDrawer] = useState(false)
   const [showPricing, setShowPricing] = useState(false)
   const [showLogin, setShowLogin] = useState(false)
+  const [loginReason, setLoginReason] = useState<string>()
+  const signIn = (reason?: string) => {
+    setLoginReason(reason)
+    setShowLogin(true)
+  }
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`)
 
   useEffect(() => setDrawer(false), [pathname])
@@ -180,7 +193,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     <div className="radar-theme min-h-dvh bg-radar-bg text-radar-text">
       {/* Fixed, not sticky: the sidebar stays put however far the page scrolls. (Popup scroll locks used to unstick sticky elements; app/globals.css now keeps <body> as it is while one is open.) */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-rule bg-paper-2 lg:block">
-        <SidebarContent onUpgrade={() => setShowPricing(true)} onSignIn={() => setShowLogin(true)} />
+        <SidebarContent onUpgrade={() => setShowPricing(true)} onSignIn={signIn} />
       </aside>
 
       <header className="sticky top-0 z-40 flex h-14 items-center gap-3 border-b border-rule bg-paper/90 px-4 backdrop-blur lg:hidden">
@@ -198,7 +211,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           {isAuthenticated && user ? (
             <UserMenu className="h-9 w-9" />
           ) : (
-            <button onClick={() => setShowLogin(true)} className={cn(buttonStyles.secondary, "h-8 px-2.5")} aria-label={t.common.signIn}>
+            <button onClick={() => signIn()} className={cn(buttonStyles.secondary, "h-8 px-2.5")} aria-label={t.common.signIn}>
               <LogIn className="h-3.5 w-3.5" />
             </button>
           )}
@@ -212,7 +225,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             <button onClick={() => setDrawer(false)} className="absolute right-3 top-3.5 rounded-md p-1 text-muted-foreground hover:text-foreground cursor-pointer" aria-label={t.workspace.close}>
               <X className="h-5 w-5" />
             </button>
-            <SidebarContent onNavigate={() => setDrawer(false)} onUpgrade={() => setShowPricing(true)} onSignIn={() => { setDrawer(false); setShowLogin(true) }} />
+            <SidebarContent onNavigate={() => setDrawer(false)} onUpgrade={() => setShowPricing(true)} onSignIn={(reason) => { setDrawer(false); signIn(reason) }} />
           </aside>
         </div>
       )}
@@ -239,7 +252,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       </nav>
 
       <PricingModal open={showPricing} onOpenChange={setShowPricing} />
-      <LoginDialog open={showLogin} onClose={() => setShowLogin(false)} />
+      <LoginDialog open={showLogin} reason={loginReason} onClose={() => setShowLogin(false)} />
     </div>
   )
 }
