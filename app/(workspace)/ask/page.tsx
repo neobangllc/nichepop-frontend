@@ -642,7 +642,7 @@ function ChatWorkspace() {
           />
           <div className="flex items-center gap-2 pl-1.5">
           {/* 「报告」「监控」 (2026-12-12): a click turns one on, another turns it off; neither on is Ask AI. */}
-          <div role="group" aria-label={ta.modeLabel} className="flex flex-wrap items-center gap-1.5">
+          <div role="group" aria-label={ta.modeLabel} className="flex flex-wrap items-center gap-1.5 max-[359px]:gap-1">
             {BOX_MODES.map((m) => {
               const Icon = m === "report" ? FileText : Eye
               return (
@@ -655,10 +655,11 @@ function ChatWorkspace() {
                     setMode((current) => toggleMode(current, m))
                     setPickedIn({ chat: activeId })
                   }}
-                  className="h-7 min-w-0 rounded-full px-3 text-xs text-muted-foreground shadow-none data-[state=on]:border-primary/40 data-[state=on]:bg-primary-soft data-[state=on]:text-primary"
+                  className="h-7 min-w-0 rounded-full px-3 text-xs text-muted-foreground shadow-none data-[state=on]:border-primary/40 data-[state=on]:bg-primary-soft data-[state=on]:text-primary max-[399px]:gap-0 max-[399px]:px-2.5 max-[359px]:px-2"
                 >
-                  <Icon className="size-3.5" />
-                  {ta.modes[m]}
+                  {/* Under 400px wide the icons go, so 「Create report」「Create monitor」 and Send stay on one row. */}
+                  <Icon className="size-3.5 max-[399px]:hidden" />
+                  {ta.modeButtons[m]}
                 </Toggle>
               )
             })}
