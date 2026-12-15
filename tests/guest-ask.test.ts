@@ -6,7 +6,7 @@ import { StreamLostError } from '../lib/api/run-stream'
 import { readSession, writeSession, type AuthSession } from '../lib/auth'
 import type { ChatMessage } from '../lib/data/chat'
 import {
-  blockingPending, commitGuestAwareSignIn, guestChatTitle, guestEntries, guestMessages, guestMonitorSettings, guestRemaining, guestTiming,
+  blockingPending, checkGuestAvailable, commitGuestAwareSignIn, guestChatTitle, guestEntries, guestMessages, guestMonitorSettings, guestRemaining, guestTiming,
   incompleteReplies, keepGuestCardEdit, readGuestChat, saveGuestChat, sentHistory, submitGuestQuestion,
 } from '../lib/data/guest-chat'
 
@@ -28,16 +28,21 @@ type Server = {
   requests: Array<{ request_id: string; history: GuestTurn[] }>
   imports: Array<{ token: string; body: unknown }>
   importReply: (body: unknown) => Response
+  sessionReply: () => Response
+  sessions: number
 }
 
 /** A browser (localStorage, events) and a guest API that answers each question once, with a receipt and a payload. */
 function setUp(t: TestContext): Server {
   const values = new Map<string, string>()
-  const server: Server = { answers: new Map(), next: new Map(), requests: [], imports: [], importReply: () => envelope({ conversation_id: credential.conversation_id }) }
+  const server: Server = { answers: new Map(), next: new Map(), requests: [], imports: [], importReply: () => envelope({ conversation_id: credential.conversation_id }), sessionReply: () => envelope(credential), sessions: 0 }
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     const path = new URL(url).pathname
     const headers = new Headers(init.headers)
-    if (path.endsWith('/guest/session')) return envelope(credential)
+    if (path.endsWith('/guest/session')) {
+      server.sessions++
+      return server.sessionReply()
+    }
     if (path.endsWith('/guest/messages')) {
       assert.equal(headers.get('Authorization'), 'Bearer guest-token')
       const input = JSON.parse(String(init.body)) as GuestQuestion & { history: GuestTurn[] }
@@ -306,4 +311,46 @@ test('an expired guest credential on import is not the account expiring; taken b
   server.importReply = () => envelope(null, 401, 'unauthorized')
   await assert.rejects(saveGuestChat(existing, async () => undefined))
   assert.equal(readSession(), null)
+})
+
+test('signed in while an answer is still on its way: the import fetches it with the guest credential first, then takes it in', async (t) => {
+  const server = setUp(t)
+  await send(1)
+  // Reloaded (or the tab closed and opened again) while question 2 was being answered, then signed in at once.
+  writeSessionlessPending(question(2))
+  server.next.set('request-2', ['busy', 'busy'])
+  writeSession(existing)
+  assert.equal(await saveGuestChat(existing, async () => undefined), credential.conversation_id)
+  assert.equal(server.requests.filter((r) => r.request_id === 'request-2').length, 3)
+  const imported = (server.imports.at(-1)?.body as { history: GuestTurn[] }).history
+  assert.deepEqual(imported.map((turn) => turn.request_id), ['request-1', 'request-2'])
+  assert.equal(server.imports.length, 1)
+  assert.equal(readGuestChat(), null)
+})
+
+test('an import refused as busy (a turn still being answered elsewhere) is asked again until it goes through', async (t) => {
+  const server = setUp(t)
+  await send(1)
+  writeSession(existing)
+  let busy = 2
+  server.importReply = () => (busy-- > 0 ? envelope({ error: 'GUEST_BUSY' }, 409, 'GUEST_BUSY') : envelope({ conversation_id: credential.conversation_id }))
+  assert.equal(await saveGuestChat(existing, async () => undefined), credential.conversation_id)
+  assert.equal(server.imports.length, 3)
+  assert.equal(readGuestChat(), null)
+})
+
+test('guest questions switched off are known when Ask AI opens; a browser with a credential is not asked again', async (t) => {
+  const server = setUp(t)
+  server.sessionReply = () => envelope({ error: 'GUEST_UNAVAILABLE' }, 503, 'GUEST_UNAVAILABLE')
+  assert.equal(await checkGuestAvailable(), 'unavailable')
+  assert.equal(readGuestChat(), null)
+  server.sessionReply = () => envelope(credential)
+  assert.equal(await checkGuestAvailable(), 'available')
+  assert.equal(readGuestChat()?.history.length, 0)
+  assert.equal(await checkGuestAvailable(), 'available')
+  assert.equal(server.sessions, 2)
+  // The first question uses that credential: no second session.
+  await send(1)
+  assert.equal(server.sessions, 2)
+  assert.equal(guestRemaining(readGuestChat()), 2)
 })

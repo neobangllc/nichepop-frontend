@@ -223,6 +223,33 @@ async function withGuestChatLock<T>(action: () => Promise<T>): Promise<T> {
   return next
 }
 
+/** Something to take into the account `userId`: an answer, or a question whose answer is still on its way. */
+export function guestImportable(chat: GuestChat | null | undefined, userId: string): boolean {
+  return Boolean(chat && (chat.history.length || blockingPending(chat)) && !chat.expired && !chat.skip?.includes(userId))
+}
+
+/**
+ * Whether guests can ask at all, found when Ask AI opens (2026-12-15 joint run, item 4): a browser without
+ * a usable guest credential gets one now (the one its first question would have got); 503 GUEST_UNAVAILABLE
+ * means guest questions are off. A browser that already has one is not asked again.
+ */
+export function checkGuestAvailable(): Promise<'available' | 'unavailable' | 'unknown'> {
+  return withGuestChatLock(async () => {
+    if (readSession()) return 'unknown'
+    const chat = readGuestChat()
+    const expired = chat && Date.parse(chat.session.expires_at) <= Date.now()
+    if (chat && (!expired || guestEntries(chat).length)) return 'available'
+    try {
+      const session = await createGuestSession()
+      if (readSession()) return 'unknown'
+      writeGuestChat({ session, history: [] })
+      return 'available'
+    } catch (error) {
+      return error instanceof GuestAskError && error.code === 'GUEST_UNAVAILABLE' ? 'unavailable' : 'unknown'
+    }
+  })
+}
+
 /** The history as sent: each turn with the card edits the reader made on it. */
 export function sentHistory(chat: GuestChat): GuestTurn[] {
   return chat.history.map((turn) => {
@@ -299,8 +326,23 @@ export function submitGuestQuestion(
   onStart: (question: GuestQuestion) => void,
   onMessages: (messages: ChatMessage[]) => void,
 ): Promise<void> {
-  return withGuestChatLock(async () => {
-    if (readSession()) return
+  return withGuestChatLock(() => askLocked(question, retry, onStart, onMessages))
+}
+
+/**
+ * submitGuestQuestion's work, under the lock. `forImport`: fetching, for the account just signed in,
+ * an answer still on its way (2026-12-15 joint run): asked with the guest credential as before, even
+ * though someone is signed in now.
+ */
+async function askLocked(
+  question: GuestQuestion,
+  retry: boolean,
+  onStart: (question: GuestQuestion) => void,
+  onMessages: (messages: ChatMessage[]) => void,
+  forImport = false,
+): Promise<void> {
+  {
+    if (readSession() && !forImport) return
     const current = readGuestChat()
     if (current?.expired) throw new GuestAskError('GUEST_INVALID')
     const id = question.request_id
@@ -312,7 +354,7 @@ export function submitGuestQuestion(
       if (!retry && current && guestRemaining(current) <= 0) throw new GuestAskError('GUEST_EXHAUSTED', 0)
     }
     const chat = current ?? { session: await createGuestSession(), history: [] }
-    if (readSession()) return
+    if (readSession() && !forImport) return
     onStart(question)
     const order = orderOf(chat).includes(id) ? orderOf(chat) : [...orderOf(chat), id]
     writeGuestChat({ ...chat, order, pending: question })
@@ -411,7 +453,7 @@ export function submitGuestQuestion(
       }
       throw error
     }
-  })
+  }
 }
 
 /**
@@ -423,12 +465,38 @@ export function submitGuestQuestion(
  */
 export function saveGuestChat(session: AuthSession, refresh: () => Promise<unknown>): Promise<string | null> {
   return withGuestChatLock(async () => {
-    const chat = readGuestChat()
-    if (!chat?.history.length || chat.expired || chat.skip?.includes(session.user.id) || readSession()?.token !== session.token) return null
+    let chat = readGuestChat()
+    if (!chat || !guestImportable(chat, session.user.id) || readSession()?.token !== session.token) return null
+
+    // An answer still on its way (a reload, or the tab closed and opened again, then signing in at once):
+    // fetched first with the guest credential and the same request ID, so it is taken in with its receipt
+    // rather than lost (2026-12-15 joint run). Only a real failure leaves it out; a lost connection is retried.
+    const waiting = blockingPending(chat)
+    if (waiting) {
+      try {
+        await askLocked(waiting, true, () => {}, () => {}, true)
+      } catch (error) {
+        if (connectionLost(error) || (error instanceof GuestAskError && error.code === 'GUEST_BUSY')) throw error
+      }
+      chat = readGuestChat()
+      if (!chat?.history.length) return null
+    }
 
     let conversationId: string
     try {
-      conversationId = await importGuestChat(session.token, chat.session.guest_token, sentHistory(chat))
+      const began = Date.now()
+      while (true) {
+        try {
+          conversationId = await importGuestChat(session.token, chat.session.guest_token, sentHistory(chat))
+          break
+        } catch (error) {
+          // A turn still being answered (another tab's): taken in once it ends; asked again every few seconds.
+          if (!(error instanceof GuestAskError && error.code === 'GUEST_BUSY') || Date.now() - began >= guestTiming.busyLimitMs) throw error
+          await sleep(guestTiming.busyPollMs)
+          if (readSession()?.token !== session.token) return null
+          chat = readGuestChat() ?? chat
+        }
+      }
     } catch (error) {
       const code = error instanceof GuestAskError ? error.code : ''
       // 403 (bound to another account at sign-up) and 422 (refused as it is), whatever the code: not for this account.

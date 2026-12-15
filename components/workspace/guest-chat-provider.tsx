@@ -8,7 +8,7 @@ import { readSession } from "@/lib/auth"
 import { chatListKey } from "@/lib/data/chat-list"
 import type { ChatMessage } from "@/lib/data/chat"
 import {
-  GUEST_CHAT_KEY, GUEST_IMPORTED_EVENT, blockingPending, guestChatTitle, guestEntries, guestMessages, guestMonitorSettings, guestRemaining,
+  GUEST_CHAT_KEY, GUEST_IMPORTED_EVENT, blockingPending, checkGuestAvailable, guestImportable, guestChatTitle, guestEntries, guestMessages, guestMonitorSettings, guestRemaining,
   incompleteReplies, readGuestChat, saveGuestChat, submitGuestQuestion, subscribeGuestChat, type GuestChat,
 } from "@/lib/data/guest-chat"
 import { DEMO_MODE } from "@/lib/demo"
@@ -27,7 +27,8 @@ function useGuestChatState() {
   const guestToken = chat?.session.guest_token
   // Any account signed in in this browser takes the conversation in (2026-12-15, rule 7), unless the
   // server has already said it cannot (then it is not tried again for that account).
-  const importKey = session && chat?.history.length && !chat.expired && !chat.skip?.includes(session.user.id) ? `${guestToken}:${session.user.id}` : undefined
+  // An answer still on its way counts too: the import fetches it first (2026-12-15 joint run).
+  const importKey = session && guestImportable(chat, session.user.id) ? `${guestToken}:${session.user.id}` : undefined
 
   useEffect(() => {
     if (DEMO_MODE) return
@@ -51,6 +52,18 @@ function useGuestChatState() {
   }, [])
 
   const guestNow = ready && !isAuthenticated && !DEMO_MODE
+  // Guest questions switched off (503 GUEST_UNAVAILABLE): said as soon as Ask AI opens, not after a question.
+  const [unavailable, setUnavailable] = useState(false)
+  useEffect(() => {
+    if (!guestNow) return
+    let current = true
+    void checkGuestAvailable().then((state) => {
+      if (current) setUnavailable(state === "unavailable")
+    })
+    return () => {
+      current = false
+    }
+  }, [guestNow])
 
   const refreshConversations = useCallback(async (owner: string) => {
     const query = { queryKey: chatListKey(owner), exact: true }
@@ -117,6 +130,7 @@ function useGuestChatState() {
     visible: (guest || importing) && (entries.length > 0 || Boolean(asked)),
     /** A guest with a conversation already: 「新对话」 asks them to sign in (2026-12-15, rule 5). */
     hasChat: guest && (entries.length > 0 || Boolean(asked)),
+    unavailable: guest && unavailable,
     asked, sending, send, save,
     importing,
     importFailed: importState?.key === importKey && importState?.failed,

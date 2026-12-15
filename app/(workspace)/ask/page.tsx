@@ -26,6 +26,7 @@ import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { EmptyState } from "@/components/workspace/resource-states"
 import { useAccount } from "@/hooks/use-account"
 import { ApiError } from "@/lib/api"
+import { readSession } from "@/lib/auth"
 import { isSignedOut } from "@/lib/api/client"
 import { DEMO_MODE } from "@/lib/demo"
 import { useAuthGate } from "@/hooks/use-auth-gate"
@@ -432,6 +433,9 @@ function ChatWorkspace() {
     try {
       await guest.send(question, retry)
     } catch (error) {
+      // Signed in meanwhile: the answer is fetched and taken in with the conversation ("正在保存…"); the
+      // question is not handed back to the box and nothing is said to have failed (2026-12-15 joint run).
+      if (readSession()) return
       const problem = error instanceof GuestAskError ? error : new GuestAskError("GUEST_FAILED")
       // Cut off midway: what was written stays in the conversation, marked, with Retry; nothing else to say.
       if (problem.code === "GUEST_ANSWER_INCOMPLETE") return
@@ -535,15 +539,16 @@ function ChatWorkspace() {
   // Above the box: how many free questions are left, or that they are used up (2026-12-15, rule 3).
   const guestExpired = Boolean(guest.chat?.expired) || guestErrorCode === "GUEST_INVALID"
   const guestUsedUp = guestExpired || guest.remaining <= 0
+  // Guest questions switched off: said above the box from the start, in place of the count (joint run, item 4).
+  const guestOff = guest.unavailable || guestErrorCode === "GUEST_UNAVAILABLE"
   // Under the box: only what went wrong (never the count again), or that an answer is being written.
   const guestNotice = guest.sending ? ta.guest.writing
     : guestErrorCode === "GUEST_BUSY" || guestErrorCode === "GUEST_PENDING" ? ta.guest.busy
     : guestErrorCode === "GUEST_INPUT_INVALID" ? ta.guest.inputInvalid
     : guestErrorCode === "GUEST_REPLAY_UNAVAILABLE" ? ta.guest.replayUnavailable
     : guestErrorCode === "GUEST_RATE_LIMITED" ? ta.guest.rateLimited(guestError?.retryAfterSeconds)
-    : guestErrorCode === "GUEST_UNAVAILABLE" ? ta.guest.unavailable
     : guestErrorCode === "GUEST_SIGNUP_REQUIRED" ? ta.guest.linked
-    : guestErrorCode === "GUEST_EXHAUSTED" || guestErrorCode === "GUEST_INVALID" ? null
+    : guestErrorCode === "GUEST_EXHAUSTED" || guestErrorCode === "GUEST_INVALID" || guestErrorCode === "GUEST_UNAVAILABLE" ? null
     : guestError || guest.blockingPending ? ta.guest.failed
     : null
   const guestAskBusy = guestMode && mode === "ask" && (guest.sending || Boolean(guest.blockingPending))
@@ -707,9 +712,9 @@ function ChatWorkspace() {
       >
         {guestMode && !lapsed && mode === "ask" && (
           <p className="mb-1.5 flex flex-wrap items-center gap-x-2 px-1 text-xs text-muted-foreground" role="status">
-            <span>{guestExpired ? ta.guest.expired : guestUsedUp ? ta.guest.exhausted : ta.guest.remaining(guest.remaining)}</span>
-            {guestUsedUp && (
-              <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => setGuestLogin(guestExpired ? "guest" : "guestExhausted")}>
+            <span>{guestOff ? ta.guest.unavailable : guestExpired ? ta.guest.expired : guestUsedUp ? ta.guest.exhausted : ta.guest.remaining(guest.remaining)}</span>
+            {(guestUsedUp || guestOff) && (
+              <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => setGuestLogin(guestOff ? "ask" : guestExpired ? "guest" : "guestExhausted")}>
                 {ta.guest.signIn}
               </button>
             )}
@@ -789,8 +794,8 @@ function ChatWorkspace() {
               {guest.blockingPending && !guest.sending && (
                 <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => guest.blockingPending && void sendGuest(guest.blockingPending, true)}>{ta.retry}</button>
               )}
-              {(guestErrorCode === "GUEST_UNAVAILABLE" || guestErrorCode === "GUEST_SIGNUP_REQUIRED") && (
-                <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => setGuestLogin(guestErrorCode === "GUEST_UNAVAILABLE" ? "ask" : "guest")}>{ta.guest.signIn}</button>
+              {guestErrorCode === "GUEST_SIGNUP_REQUIRED" && (
+                <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => setGuestLogin("guest")}>{ta.guest.signIn}</button>
               )}
             </div>
           )
