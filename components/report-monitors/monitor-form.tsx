@@ -7,6 +7,7 @@ import { ArrowRight, Check, Loader2, RefreshCw, Sparkles } from "lucide-react"
 import { ApiErrorNotice } from "@/components/account/ui"
 import { useT } from "@/components/i18n/locale-provider"
 import { TagInput } from "@/components/radar/tag-input"
+import { TargetsInput } from "@/components/report-monitors/targets-input"
 import { buttonStyles, cardStyles, inputStyles } from "@/components/radar/ui"
 import { useMonitorChannelStates } from "@/hooks/use-report-monitors"
 import { isNetworkError } from "@/lib/api/client"
@@ -17,6 +18,9 @@ import { canChoose, withoutMissing } from "@/lib/monitor-channels"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 import { browserZone, timeZones } from "@/lib/utils/timezones"
+import { describeSchedule } from "@/components/report-monitors/schedule"
+import { scheduleAsked } from "@/lib/data/monitor-offer"
+import { readPlanReply } from "@/lib/data/monitor-plan"
 
 const pad = (n: number) => String(n).padStart(2, "0")
 const HOURS = Array.from({ length: 24 }, (_, h) => h)
@@ -171,6 +175,8 @@ export function MonitorForm({
   const [reading, setReading] = useState(false)
   // The AI's reading in a sentence, or that it could not read the sentence.
   const [reply, setReply] = useState<{ summary?: string; failed?: boolean; offline?: boolean } | null>(null)
+  // How often the sentence asked for, when monitors cannot run at it (task #46), and the schedule put in its place.
+  const [asked, setAsked] = useState<{ text: string; as: MonitorSettings } | null>(null)
   const [errors, setErrors] = useState<Partial<Record<ErrorKey, string>>>({})
   const [failure, setFailure] = useState<unknown>(null)
   const [limitMessage, setLimitMessage] = useState("")
@@ -207,15 +213,22 @@ export function MonitorForm({
     setErrors({})
     setReading(true)
     try {
-      const { summary, ...plan } = await planMonitor(question, s.locale)
-      update(plan)
-      setReply({ summary })
+      const read = readPlanReply(await planMonitor(question, s.locale), s)
+      if ("ask" in read) {
+        // Nothing to watch yet (task #46): asked in red under the sentence, as the new report dialog does; the form stays as it was.
+        setErrors({ question: read.ask })
+        setFailedSaves((n) => n + 1)
+        return
+      }
+      update(read.patch)
+      setReply({ summary: read.summary })
+      setAsked(read.scheduleAsked ? { text: read.scheduleAsked, as: { ...s, ...read.patch } } : null)
     } catch (error) {
       setReply({ failed: true, offline: isNetworkError(error) })
     } finally {
       setReading(false)
-      setStage("confirm")
     }
+    setStage("confirm")
   }
 
   const check = (): Partial<Record<ErrorKey, string>> => {
@@ -340,7 +353,8 @@ export function MonitorForm({
     )
   }
 
-  const targetNames = s.targets.map((target) => target.name)
+  const stillAsked = asked && scheduleAsked(asked.text, s, asked.as)
+  const scheduleNote = stillAsked ? dict.ask.monitorOffer.scheduleChanged(stillAsked, describeSchedule(s, t.schedule)) : null
   return (
     <form onSubmit={submit} noValidate className="space-y-5">
       {isNew && <Steps current={1} />}
@@ -377,13 +391,7 @@ export function MonitorForm({
         </div>
         <div className={cn(cardStyles, "divide-y divide-border")}>
           <Group id="monitor-field-plan" required title={tf.targets} hint={tf.targetsHint(MONITOR_LIMITS.targets)} error={errors.plan}>
-            <TagInput
-              values={targetNames}
-              max={MONITOR_LIMITS.targets}
-              placeholder={tf.targetsPlaceholder}
-              normalize={(v) => v.trim().slice(0, MONITOR_LIMITS.target)}
-              onChange={(names) => update({ targets: names.map((name) => s.targets.find((target) => target.name === name) ?? { name }) })}
-            />
+            <TargetsInput targets={s.targets} placeholder={tf.targetsPlaceholder} onChange={(targets) => update({ targets })} />
           </Group>
           <Group id="monitor-field-keywords" title={tf.keywords} hint={tf.keywordsHint(MONITOR_LIMITS.keywords)}>
             <TagInput values={s.keywords} max={MONITOR_LIMITS.keywords} placeholder={tf.keywordsPlaceholder} normalize={(v) => v.trim().slice(0, MONITOR_LIMITS.keyword)} onChange={(keywords) => update({ keywords })} />
@@ -410,6 +418,8 @@ export function MonitorForm({
               </Chip>
             ))}
           </div>
+          {/* Asked for a frequency monitors cannot run at: what it runs at instead, as on the card, until changed by hand. */}
+          {scheduleNote && <p className="text-xs text-muted-foreground">{scheduleNote}</p>}
           {s.frequency === "weekly" && (
             <div className="space-y-1.5">
               <span className="block text-xs text-muted-foreground">{tf.days}</span>

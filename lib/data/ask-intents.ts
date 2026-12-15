@@ -3,6 +3,7 @@ import { REPORT_PLATFORMS, type ReportPlatform } from '../api/daily-reports'
 import { EVERY_HOURS, MONITOR_LIMITS, type MonitorFrequency, type MonitorSchedule, type MonitorSettings, type MonitorTarget, type ReportMonitor } from '../api/report-monitors'
 import type { Locale } from '../i18n'
 import type { Dictionary } from '../i18n/en'
+import { siteOf } from './monitor-targets'
 
 /**
  * Ask AI intents (backend #46, frontend #43 and #45). Every message goes to the backend, which
@@ -129,7 +130,8 @@ export function readTargets(value: unknown): MonitorTarget[] {
     const raw = typeof item === 'string' ? { name: item } : item && typeof item === 'object' ? (item as Record<string, unknown>) : null
     const name = raw && typeof raw.name === 'string' ? raw.name.trim().slice(0, MONITOR_LIMITS.target) : ''
     if (!name || out.some((t) => t.name.toLowerCase() === name.toLowerCase())) continue
-    const domain = raw && typeof raw.domain === 'string' ? raw.domain.trim() : ''
+    // A website as a host (`https://www.notion.so/` → `notion.so`); one that is not a website is dropped.
+    const domain = raw && typeof raw.domain === 'string' ? siteOf(raw.domain) : ''
     out.push(domain ? { name, domain } : { name })
     if (out.length >= MONITOR_LIMITS.targets) break
   }
@@ -162,6 +164,13 @@ const isInt = (value: unknown, min: number, max: number): value is number => typ
 const isEvery = (value: unknown): value is number => (EVERY_HOURS as readonly number[]).includes(value as number)
 
 /**
+ * The card's field for the frequency the reader asked for but monitors cannot run at (task #46 B:
+ * 「每 5 小时」, the card set to every 6 hours instead), as they said it. Its name is the backend's: kept
+ * here in one place.
+ */
+export const SCHEDULE_ASKED = 'schedule_asked'
+
+/**
  * A `monitor.offer` event or a saved `monitor_offer` message as the page keeps it, or null without
  * the two fields it needs (`subject`, `prompt`). A field outside the contract is dropped, so the card
  * and the form fall back to their defaults instead of showing it.
@@ -184,6 +193,9 @@ export function readMonitorOffer(data: unknown): MonitorOffer | null {
   }
   // Only an interval monitors run at; another one is dropped (the card then says "every few hours"), never changed.
   if (offer.schedule === 'hourly' && isEvery(raw.every)) offer.every = raw.every
+  // How often the reader asked for, when the card runs at the nearest supported one instead (task #46 B).
+  const asked = raw[SCHEDULE_ASKED]
+  if (typeof asked === 'string' && asked.trim()) offer.schedule_asked = asked.trim().slice(0, 60)
   // The plan prefilled from the sentence (2026-12-11). Values outside the contract are dropped.
   const targets = readTargets(raw.targets)
   if (targets.length) offer.targets = targets

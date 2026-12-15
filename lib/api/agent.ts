@@ -174,6 +174,11 @@ export interface MonitorOffer {
   keywords?: string[]
   platforms?: string[]
   channels?: string[]
+  /**
+   * The frequency the reader asked for, as they said it (「每 5 小时」), when monitors cannot run at it
+   * and the card's schedule is the nearest one they can (task #46 B). Absent otherwise.
+   */
+  schedule_asked?: string
 }
 
 export interface ToolEventData {
@@ -188,6 +193,11 @@ export interface ToolEventData {
    * the data budget). The step brought no data but did not fail; `error` is then empty.
    */
   outcome?: string
+  /**
+   * tool.completed of a web search (task #46 A): the pages it found, when the provider says (field name
+   * in lib/data/chat.ts STEP_PAGES). Shown under the step.
+   */
+  urls?: string[]
 }
 
 export interface RunEndData {

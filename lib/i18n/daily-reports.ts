@@ -153,6 +153,8 @@ export const dailyReportsEn = {
     getPoints: 'Get more points',
     submit: 'Generate report',
     cancel: 'Cancel',
+    /** 409 ASK_SITE under the description (task #46 D): the page's own words, with the product's name when the backend gives it. */
+    askSite: (product?: string) => `${product ? `Couldn't find ${product}'s website` : "Its website couldn't be found"}. Add its address to the description, or say what it does.`,
     errors: {
       empty: 'Describe what you want to see.',
       long: (max: number, n: number) => `Too long: at most ${max.toLocaleString('en-US')} characters, now ${n.toLocaleString('en-US')}. Shorten it to generate.`,
@@ -169,14 +171,9 @@ export const dailyReportsEn = {
       TIMEOUT: 'Something went wrong. Please try again later.',
       generic: 'Something went wrong. Please try again later.',
       CONFIRM_SUBJECT: 'Who should the report be about? Check it and generate it again.',
-      ASK_SITE: 'Its website could not be found. Send its address, or say in a sentence what it does.',
+      ASK_SITE: 'Its website could not be found. Add its address to the description, or say what it does.',
     },
     /** Rule 14 (2026-12-15): the backend could not find the product's site and asks; its question is shown as it is. */
-    siteYours: 'You wrote',
-    siteEdit: 'Edit',
-    siteAnswer: 'Your answer',
-    sitePlaceholder: 'Its website, or what it does in a sentence',
-    siteSend: 'Send',
     /** Rule 12 (2026-12-14): the backend asks to confirm who to analyse; the question is its own (`message`). */
     confirmFallback: 'Is this who the report should be about?',
     confirmYes: 'Yes, write it',
@@ -192,7 +189,7 @@ export const dailyReportsEn = {
       BUSY: 'its conversation was still writing an answer. Make it again once that is done.',
       INVALID: 'who to analyse could not be told.',
       CONFIRM_SUBJECT: 'who to analyse needed confirming first. Make it again from New report.',
-      ASK_SITE: 'its website could not be found. Make it again from New report and answer the question.',
+      ASK_SITE: 'its website could not be found. Make it again from New report, with its address in the description.',
       QUOTA_EXCEEDED: 'this month’s AI quota is used up.',
       MODEL_UNAVAILABLE: 'Something went wrong. Please try again later.',
       generic: 'Something went wrong. Please try again later.',
@@ -416,6 +413,8 @@ export const dailyReportsZh: DailyReportsDictionary = {
     getPoints: '获取更多点数',
     submit: '生成报告',
     cancel: '取消',
+    /** 409 ASK_SITE 写在描述框下面（任务 #46 D）：前端自己的话，后端给了产品名就带上。 */
+    askSite: (product?: string) => `没找到${product ? ` ${product} ` : '它'}的网站。在描述里补上网址，或者写一句它是做什么的。`,
     errors: {
       empty: '请描述想看什么。',
       long: (max: number, n: number) => `描述太长：最多 ${max} 字，现在 ${n} 字，请缩短后再生成。`,
@@ -432,14 +431,9 @@ export const dailyReportsZh: DailyReportsDictionary = {
       TIMEOUT: '出错了，请稍后再试。',
       generic: '出错了，请稍后再试。',
       CONFIRM_SUBJECT: '要分析谁需要先确认，请检查后再生成。',
-      ASK_SITE: '没找到它的网站，发一下网址，或者说一句它是做什么的。',
+      ASK_SITE: '没找到它的网站。在描述里补上网址，或者写一句它是做什么的。',
     },
     /** 第 14 条（2026-12-15）：后端没找到产品的网站，问一句；问句用后端给的原文。 */
-    siteYours: '你写的',
-    siteEdit: '改描述',
-    siteAnswer: '你的回答',
-    sitePlaceholder: '网址，或者一句它是做什么的',
-    siteSend: '发送',
     /** 第 12 条（2026-12-14）：后端要先确认分析谁；问句用后端给的 `message`。 */
     confirmFallback: '是要分析这个吗？',
     confirmYes: '是，生成',
@@ -454,7 +448,7 @@ export const dailyReportsZh: DailyReportsDictionary = {
       BUSY: '当时它所在的对话里还有回答在生成，回答完成后可以再新建。',
       INVALID: '看不出要分析谁。',
       CONFIRM_SUBJECT: '要分析谁需要先确认，请重新新建。',
-      ASK_SITE: '没找到它的网站，请重新新建并回答那一句。',
+      ASK_SITE: '没找到它的网站，请重新新建，在描述里写上网址。',
       QUOTA_EXCEEDED: '本月的 AI 额度已经用完。',
       MODEL_UNAVAILABLE: '出错了，请稍后再试。',
       generic: '出错了，请稍后再试。',

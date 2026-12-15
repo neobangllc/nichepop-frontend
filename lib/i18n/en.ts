@@ -293,6 +293,7 @@ export const en = {
         ? `Too many requests. Try again in about ${seconds >= 3600 ? `${Math.ceil(seconds / 3600)} hr` : `${Math.ceil(seconds / 60)} min`}.`
         : "Too many requests. Please try again later.",
       unavailable: "Free questions are temporarily unavailable. Sign in to keep using Ask AI.",
+      dailyLimit: "Today's free questions are used up. Sign in to keep using Ask AI.",
       replayUnavailable: "This answer counted as a free question, but its text couldn’t be recovered. Your saved answers are still here.",
       linked: "This conversation is linked to an account. Sign in to continue.",
       saving: "Saving this conversation to your account…",
@@ -359,6 +360,8 @@ export const en = {
     stepFree: 'free',
     stepFailed: 'no data',
     stepSkipped: 'skipped',
+    /** A web search that did not run (task #46): the run's limit reached, the search unavailable, or saved without saying why. */
+    searchRefused: { limit: 'limit reached, not searched', unavailable: 'search unavailable', other: 'not searched' },
     stepStopped: 'stopped',
     stepsNow: (source: string) => `Looking up: ${source}`,
     stepsWriting: 'Putting together what it found…',
@@ -479,7 +482,8 @@ export const en = {
       join: ', ',
       newTitle: 'New monitor',
       targets: 'Watching',
-      targetsPlaceholder: 'A product, competitor or topic, then Enter',
+      targetsPlaceholder: 'A product, website or topic, then Enter',
+      scheduleChanged: (asked: string, now: string) => `${asked.charAt(0).toUpperCase()}${asked.slice(1)} isn't supported; changed to ${now.charAt(0).toLowerCase()}${now.slice(1)}.`,
       keywords: 'Keywords',
       keywordsPlaceholder: 'Optional, then Enter',
       platforms: 'Where',

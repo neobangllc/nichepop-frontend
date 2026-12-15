@@ -288,6 +288,7 @@ export const zh: Dictionary = {
         ? `请求过于频繁，请约 ${seconds >= 3600 ? `${Math.ceil(seconds / 3600)} 小时` : `${Math.ceil(seconds / 60)} 分钟`}后重试。`
         : "请求过于频繁，请稍后重试。",
       unavailable: "免费提问暂时不可用，登录后可以继续问 AI。",
+      dailyLimit: "今天的免费名额用完了，登录后可以继续问 AI。",
       replayUnavailable: "这次回答已计入免费次数，但暂时无法恢复正文。已保存的回答仍可查看。",
       linked: "这段对话已关联到一个账号，登录后可继续。",
       saving: "正在把这段对话存进你的账号…",
@@ -351,6 +352,8 @@ export const zh: Dictionary = {
     stepFree: '免费',
     stepFailed: '没取到数据',
     stepSkipped: '已跳过',
+    /** A web search that did not run (task #46): the run's limit reached, the search unavailable, or saved without saying why. */
+    searchRefused: { limit: '已到上限，没有搜', unavailable: '搜索暂不可用', other: '没有搜' },
     stepStopped: '已停止',
     stepsNow: (source: string) => `正在查：${source}`,
     stepsWriting: '正在整理查到的内容…',
@@ -468,7 +471,8 @@ export const zh: Dictionary = {
       join: '、',
       newTitle: '新建监控',
       targets: '盯什么',
-      targetsPlaceholder: '产品、竞品或话题，回车添加',
+      targetsPlaceholder: '产品名、网址或话题，回车添加',
+      scheduleChanged: (asked: string, now: string) => `不支持${asked}，已改为${now}。`,
       keywords: '关键词',
       keywordsPlaceholder: '可不填，回车添加',
       platforms: '在哪看',

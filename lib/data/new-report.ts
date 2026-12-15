@@ -38,8 +38,8 @@ export interface NewReportRequest {
   /** 「是，生成」: what the backend's question said it would be compared with (rule 14), sent back as it came. */
   compare_with?: string[]
   /**
-   * An answer to the backend's 「没找到…的网站」 question (409 `ASK_SITE`, rule 14): `description` is then
-   * the answer, `earlier` the description it asked about, `asked` the question as it was shown.
+   * An answer to the backend's 「没找到…的网站」 question (409 `ASK_SITE`, rule 14), only on a request an
+   * older page kept to send again. Since task #46 D the dialog sends the changed description alone.
    */
   earlier?: string
   asked?: string
@@ -85,9 +85,8 @@ export type NewReportError =
   | { code: 'CONFIRM_SUBJECT'; message?: string; confirmed: ConfirmedSubject; options?: [string, string]; askWho?: string }
   /**
    * 409 (2026-12-15, rule 14): a product the AI does not know, whose site it could not find. Nothing
-   * made or charged; the backend asks for its website or what it does (`message`, shown as it is).
-   * `product`: the name as written; `description`: the reader's description it asked about, sent back
-   * as `earlier` with the answer.
+   * made or charged; the backend asks for its website or what it does (`message`, shown in red under the
+   * description, task #46 D). The reader adds it to the description and sends the whole of it again.
    */
   | { code: 'ASK_SITE'; message?: string; product?: string; description?: string }
 

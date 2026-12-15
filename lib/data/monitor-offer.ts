@@ -71,3 +71,20 @@ export function applyCardEdit(current: MonitorSettings, fresh: MonitorSettings, 
   }
   return next
 }
+
+/** The same how-often: frequency, and its time and days, or its interval. */
+export function sameSchedule(a: MonitorSettings, b: MonitorSettings): boolean {
+  if (a.frequency !== b.frequency) return false
+  if (a.frequency === 'hourly') return a.every_hours === b.every_hours
+  if (a.hour !== b.hour || a.minute !== b.minute) return false
+  return a.frequency !== 'weekly' || (a.weekdays ?? []).join() === (b.weekdays ?? []).join()
+}
+
+/**
+ * The frequency the reader asked for that monitors cannot run at (task #46 B), while the card still runs
+ * at the one put in its place (`offered`): the card then says what was changed. Once the reader set
+ * another how-often by hand it is theirs, and nothing is said.
+ */
+export function scheduleAsked(asked: string | undefined, card: MonitorSettings, offered: MonitorSettings): string | null {
+  return asked && sameSchedule(card, offered) ? asked : null
+}

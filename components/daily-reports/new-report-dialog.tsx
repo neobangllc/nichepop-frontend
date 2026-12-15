@@ -107,12 +107,6 @@ export function NewReportDialog({
   const confirmed = useRef<ConfirmedSubject | undefined>(undefined)
   // 「换一个」: the backend's 「分析谁」 question shows under the box until the next send.
   const [askWho, setAskWho] = useState<string | null>(null)
-  // Rule 14 (2026-12-15): the backend found no site for the product and asked (409 ASK_SITE). The
-  // reader answers in a box of its own; the description stays as written, and 「改描述」 goes back to it.
-  const [site, setSite] = useState<{ message: string; description: string } | null>(null)
-  const [answer, setAnswer] = useState("")
-  const answerBox = useRef<HTMLTextAreaElement>(null)
-  useAutoGrow(answerBox, answer)
   // One send at a time: a second click or Enter while one is on its way sends nothing.
   const sending = useRef(false)
   /**
@@ -124,16 +118,16 @@ export function NewReportDialog({
     if (sending.current) return
     confirmed.current = confirm
     setAskWho(null)
-    // Answering 「没找到…的网站」: the answer is what is sent, with the description and the question it answers.
-    const text = site ? answer : description
+    // 「没找到…的网站」 (task #46 D): the reader changed the description itself; the whole of it is sent again.
+    const text = description
     const check = subjectProblem(text)
     setProblem(check)
     setFailure(null)
     if (check) {
-      ;(site ? answerBox : input).current?.focus()
+      input.current?.focus()
       return
     }
-    const key = site ? `${site.description}\u0000${text.trim()}` : text.trim()
+    const key = text.trim()
     if (request.current?.key !== key) request.current = { key, id: newRequestId() }
     const sent = {
       description: confirm?.description ?? text.trim(),
@@ -142,7 +136,6 @@ export function NewReportDialog({
       ...(confirm?.kind ? { kind: confirm.kind } : {}),
       ...(confirm?.subject ? { subject: confirm.subject } : {}),
       ...(confirm?.compare_with?.length ? { compare_with: confirm.compare_with } : {}),
-      ...(site && !confirm ? { earlier: site.description, asked: site.message } : {}),
     }
     sending.current = true
     setBusy(true)
@@ -167,18 +160,9 @@ export function NewReportDialog({
       if (controller.signal.aborted || closed.current) return
       if (error instanceof NewReportTimeout) late = true
       const reason = newReportError(error)
-      if (reason.code === "ASK_SITE") {
-        // Asked for the site: the answer box opens under the question; nothing was made or charged.
-        setSite({ message: reason.message ?? t.errors.ASK_SITE, description: reason.description ?? text.trim() })
-        setAnswer("")
-        setTimeout(() => answerBox.current?.focus(), 0)
-        return
-      }
-      if (reason.code === "INVALID") {
-        // Who to analyse could not be told (also after an answer): back to the description, with the reason under it.
-        setSite(null)
-        setTimeout(() => input.current?.focus(), 0)
-      }
+      // Who to analyse could not be told, or its site was not found (task #46 D): the reason in red under
+      // the description, which the reader changes and sends again. Nothing was made or charged.
+      if (reason.code === "INVALID" || reason.code === "ASK_SITE") setTimeout(() => input.current?.focus(), 0)
       setFailure(reason)
     } finally {
       // Answered, refused, failed or timed out: the reader has seen what happened. Trying again is
@@ -195,26 +179,15 @@ export function NewReportDialog({
     confirmed.current = undefined
     setAskWho(asking?.askWho ?? t.askWho)
     setFailure(null)
-    setSite(null)
     setTimeout(() => {
       input.current?.focus()
       input.current?.select()
     }, 0)
   }
-  // 「改描述」: back to the description as written; the question and the answer are dropped.
-  const editDescription = () => {
-    confirmed.current = undefined
-    setSite(null)
-    setAnswer("")
-    setFailure(null)
-    setProblem(null)
-    setTimeout(() => input.current?.focus(), 0)
-  }
-
   // Over the limit: said as soon as it is (a long paste is kept whole, never cut), and it cannot be sent.
-  const length = charCount(site ? answer : description)
+  const length = charCount(description)
   const tooLong = length > DESCRIPTION_MAX
-  const fieldError = tooLong || problem === "long" ? t.errors.long(DESCRIPTION_MAX, length) : problem === "empty" ? t.errors.empty : failure?.code === "INVALID" ? (failure.message ?? t.errors.INVALID) : null
+  const fieldError = tooLong || problem === "long" ? t.errors.long(DESCRIPTION_MAX, length) : problem === "empty" ? t.errors.empty : failure?.code === "INVALID" ? (failure.message ?? t.errors.INVALID) : failure?.code === "ASK_SITE" ? t.askSite(failure.product) : null
   const serverError =
     failure && failure.code !== "INVALID" && failure.code !== "CONFIRM_SUBJECT" && failure.code !== "ASK_SITE"
       ? failure.code === "INSUFFICIENT_CREDITS"
@@ -238,89 +211,39 @@ export function NewReportDialog({
           }}
           className="space-y-5"
         >
-          {site ? (
-            <div className="space-y-3">
-              {/* What was written stays: 「改描述」 goes back to it (rule 14). */}
-              <div className="flex items-start gap-2 rounded-lg border border-border bg-subtle px-3 py-2 text-sm">
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs text-muted-foreground">{t.siteYours}</p>
-                  <p className="whitespace-pre-wrap break-words text-body">{site.description}</p>
-                </div>
-                <button type="button" onClick={editDescription} disabled={busy} className="shrink-0 text-xs font-medium text-primary hover:text-primary-hover">
-                  {t.siteEdit}
-                </button>
-              </div>
-              {/* The backend's question, as it wrote it. */}
-              <p role="status" className="text-sm text-foreground">{site.message}</p>
-              <div>
-                <label htmlFor="new-report-site-answer" className="mb-1.5 block text-sm font-medium text-foreground">
-                  {t.siteAnswer} <span className="text-destructive" aria-hidden>*</span>
-                </label>
-                <Textarea
-                  id="new-report-site-answer"
-                  ref={answerBox}
-                  required
-                  rows={2}
-                  value={answer}
-                  onChange={(e) => {
-                    setAnswer(e.target.value)
-                    setProblem(null)
-                    confirmed.current = undefined
-                    if (failure?.code === "CONFIRM_SUBJECT") setFailure(null)
-                  }}
-                  onKeyDown={(e) => {
-                    if (sendsOnEnter(e)) {
-                      e.preventDefault()
-                      e.currentTarget.form?.requestSubmit()
-                    }
-                  }}
-                  placeholder={t.sitePlaceholder}
-                  aria-invalid={Boolean(fieldError)}
-                  aria-describedby="new-report-site-note"
-                  className="max-h-[min(12rem,30dvh)] min-h-14 resize-none overflow-y-auto bg-card"
-                />
-                {fieldError && (
-                  <p id="new-report-site-note" className="mt-1.5 text-xs text-destructive">
-                    {fieldError}
-                  </p>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div>
-              <label htmlFor="new-report-description" className="mb-1.5 block text-sm font-medium text-foreground">
-                {t.description} <span className="text-destructive" aria-hidden>*</span>
-              </label>
-              <Textarea
-                id="new-report-description"
-                ref={input}
-                autoFocus
-                required
-                rows={3}
-                value={description}
-                onChange={(e) => {
-                  setDescription(e.target.value)
-                  setProblem(null)
-                  confirmed.current = undefined
-                  if (failure?.code === "INVALID" || failure?.code === "CONFIRM_SUBJECT") setFailure(null)
-                }}
-                onKeyDown={(e) => {
-                  // Enter starts it, as a one-line box would; Shift+Enter breaks the line.
-                  if (sendsOnEnter(e)) {
-                    e.preventDefault()
-                    e.currentTarget.form?.requestSubmit()
-                  }
-                }}
-                placeholder={t.placeholder}
-                aria-invalid={Boolean(fieldError)}
-                aria-describedby="new-report-description-note"
-                className="max-h-[min(12rem,30dvh)] min-h-20 resize-none overflow-y-auto bg-card"
-              />
-              <p id="new-report-description-note" className={cn("mt-1.5 text-xs", fieldError ? "text-destructive" : "text-muted-foreground")}>
-                {fieldError ?? askWho ?? t.hint}
-              </p>
-            </div>
-          )}
+          <div>
+            <label htmlFor="new-report-description" className="mb-1.5 block text-sm font-medium text-foreground">
+              {t.description} <span className="text-destructive" aria-hidden>*</span>
+            </label>
+            <Textarea
+              id="new-report-description"
+              ref={input}
+              autoFocus
+              required
+              rows={3}
+              value={description}
+              onChange={(e) => {
+                setDescription(e.target.value)
+                setProblem(null)
+                confirmed.current = undefined
+                if (failure?.code === "INVALID" || failure?.code === "CONFIRM_SUBJECT" || failure?.code === "ASK_SITE") setFailure(null)
+              }}
+              onKeyDown={(e) => {
+                // Enter starts it, as a one-line box would; Shift+Enter breaks the line.
+                if (sendsOnEnter(e)) {
+                  e.preventDefault()
+                  e.currentTarget.form?.requestSubmit()
+                }
+              }}
+              placeholder={t.placeholder}
+              aria-invalid={Boolean(fieldError)}
+              aria-describedby="new-report-description-note"
+              className="max-h-[min(12rem,30dvh)] min-h-20 resize-none overflow-y-auto bg-card"
+            />
+            <p id="new-report-description-note" className={cn("mt-1.5 text-xs", fieldError ? "text-destructive" : "text-muted-foreground")}>
+              {fieldError ?? askWho ?? t.hint}
+            </p>
+          </div>
 
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border bg-subtle px-3 py-2.5 text-xs text-muted-foreground">
             {price !== null && <span className="font-semibold text-foreground">{t.price(price)}</span>}
@@ -366,7 +289,7 @@ export function NewReportDialog({
             ) : (
               <button type="submit" disabled={busy || tooLong} className={cn(buttonStyles.primary, "h-9")}>
                 {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : failure?.code === "generic" || failure?.code === "TIMEOUT" ? <RotateCcw className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
-                {failure?.code === "generic" || failure?.code === "TIMEOUT" ? t.retry : site ? t.siteSend : t.submit}
+                {failure?.code === "generic" || failure?.code === "TIMEOUT" ? t.retry : t.submit}
               </button>
             )}
           </div>

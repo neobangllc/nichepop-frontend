@@ -1,4 +1,4 @@
-import { createGuestSession, askAsGuest, GuestAskError, importGuestChat, type GuestCardEdit, type GuestQuestion, type GuestSession, type GuestTurn } from '../api/guest-ask'
+import { createGuestSession, askAsGuest, GUEST_DAILY_LIMIT, GuestAskError, importGuestChat, type GuestCardEdit, type GuestQuestion, type GuestSession, type GuestTurn } from '../api/guest-ask'
 import type { RunEvent } from '../api/agent'
 import type { MonitorSettings } from '../api/report-monitors'
 import { StreamLostError } from '../api/run-stream'
@@ -233,7 +233,7 @@ export function guestImportable(chat: GuestChat | null | undefined, userId: stri
  * a usable guest credential gets one now (the one its first question would have got); 503 GUEST_UNAVAILABLE
  * means guest questions are off. A browser that already has one is not asked again.
  */
-export function checkGuestAvailable(): Promise<'available' | 'unavailable' | 'unknown'> {
+export function checkGuestAvailable(): Promise<'available' | 'unavailable' | 'daily' | 'unknown'> {
   const usable = () => {
     const chat = readGuestChat()
     return Boolean(chat && (Date.parse(chat.session.expires_at) > Date.now() || guestEntries(chat).length))
@@ -249,6 +249,8 @@ export function checkGuestAvailable(): Promise<'available' | 'unavailable' | 'un
       writeGuestChat({ session, history: [] })
       return 'available'
     } catch (error) {
+      // Today's free questions on the site all used (task #46): said as soon as Ask AI opens too.
+      if (error instanceof GuestAskError && error.code === GUEST_DAILY_LIMIT) return 'daily'
       return error instanceof GuestAskError && error.code === 'GUEST_UNAVAILABLE' ? 'unavailable' : 'unknown'
     }
   })
@@ -322,14 +324,15 @@ const connectionLost = (error: unknown) =>
  * connection, or GUEST_BUSY for a question the server already has, is fetched again with the same request
  * ID until the answer comes. A real failure after some text (GUEST_ANSWER_INCOMPLETE, or the connection
  * could not be got back) keeps what was written and rejects with GUEST_ANSWER_INCOMPLETE: the question is
- * not handed back. A failure before any text rejects with its own error, as before.
+ * not handed back. A failure before any text rejects with its own error, as before. Resolves whether the
+ * answer counted against the free questions (an account question's fixed answer does not, task #46).
  */
 export function submitGuestQuestion(
   question: GuestQuestion,
   retry: boolean,
   onStart: (question: GuestQuestion) => void,
   onMessages: (messages: ChatMessage[]) => void,
-): Promise<void> {
+): Promise<boolean> {
   return withGuestChatLock(() => askLocked(question, retry, onStart, onMessages))
 }
 
@@ -344,21 +347,21 @@ async function askLocked(
   onStart: (question: GuestQuestion) => void,
   onMessages: (messages: ChatMessage[]) => void,
   forImport = false,
-): Promise<void> {
+): Promise<boolean> {
   {
-    if (readSession() && !forImport) return
+    if (readSession() && !forImport) return false
     const current = readGuestChat()
     if (current?.expired) throw new GuestAskError('GUEST_INVALID')
     const id = question.request_id
     const previous = retry ? current?.incomplete?.find((item) => item.request_id === id) : undefined
     if (!previous) {
-      if (retry && (current?.pending?.request_id !== id || isAnswered(current, id))) return
+      if (retry && (current?.pending?.request_id !== id || isAnswered(current, id))) return false
       if (!retry && blockingPending(current)) throw new GuestAskError('GUEST_PENDING')
       // The fourth question is not sent: the reader is asked to sign in (2026-12-15, rule 6).
       if (!retry && current && guestRemaining(current) <= 0) throw new GuestAskError('GUEST_EXHAUSTED', 0)
     }
     const chat = current ?? { session: await createGuestSession(), history: [] }
-    if (readSession() && !forImport) return
+    if (readSession() && !forImport) return false
     onStart(question)
     const order = orderOf(chat).includes(id) ? orderOf(chat) : [...orderOf(chat), id]
     writeGuestChat({ ...chat, order, pending: question })
@@ -418,6 +421,8 @@ async function askLocked(
         quick: { ...chat.quick, ...(quick?.length ? { [id]: quick } : {}) },
         session: { ...chat.session, remaining },
       })
+      // Counted against the free questions: a free answer (an account question, task #46) is not.
+      return remaining < chat.session.remaining
     } catch (error) {
       const problem = error instanceof GuestAskError ? error : undefined
       const flags = {
@@ -448,7 +453,7 @@ async function askLocked(
         throw error
       }
       if (problem && problem.code !== 'GUEST_BUSY'
-        && !(retry && (problem.code === 'GUEST_RATE_LIMITED' || problem.code === 'GUEST_UNAVAILABLE'))) {
+        && !(retry && (problem.code === 'GUEST_RATE_LIMITED' || problem.code === GUEST_DAILY_LIMIT || problem.code === 'GUEST_UNAVAILABLE'))) {
         // Answered with nothing: the question goes back to the box. Only a lost connection or an
         // in-progress request keeps it pending, to fetch again with the original ID.
         writeGuestChat({ ...chat, ...flags, order: order.filter((item) => item !== id), pending: undefined })

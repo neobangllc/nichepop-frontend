@@ -27,6 +27,54 @@ export interface RunStep {
    */
   status: 'running' | 'done' | 'error' | 'stopped' | 'skipped'
   credits: number
+  /** A web search's result pages (task #46 A), when the backend sends them: shown under the step. */
+  pages?: string[]
+  /**
+   * A web search the backend did not make (task #46 joint run, item 1): the run's limit reached, or the
+   * search unavailable. Live from tool.completed `error`, saved as `refused`; the step is not a success.
+   */
+  refused?: SearchRefusal
+}
+
+export type SearchRefusal = 'limit' | 'unavailable'
+
+/** The provider's web search step (`web_search`). */
+export const isWebSearch = (tool: string) => baseTool(tool.trim()) === 'web_search'
+
+/** Why a web search was not made, as tool.completed's `error` or a saved step's `refused` says it. */
+export function searchRefusal(tool: string, value: unknown): SearchRefusal | undefined {
+  return isWebSearch(tool) && (value === 'limit' || value === 'unavailable') ? value : undefined
+}
+
+/**
+ * The backend's field for a step's result pages, on tool.completed and on a saved step (task #46 A:
+ * the web search). Kept in one place: its name is the backend's.
+ */
+export const STEP_PAGES = 'urls'
+
+/**
+ * A page's address as one page: without its `#anchor` (the same page found twice, at `#1` and `#2`, is
+ * one page; joint run of task #46, item 5). Not a web address: null.
+ */
+export function pageUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || !/^https?:\/\/\S+$/i.test(value.trim())) return null
+  const page = value.trim().replace(/#.*$/, '')
+  try {
+    new URL(page)
+    return page
+  } catch {
+    return null
+  }
+}
+
+/** Web addresses, each page once (anchors dropped). */
+export const pageUrls = (values: readonly unknown[]): string[] => [...new Set(values.map(pageUrl).filter((v): v is string => v !== null))]
+
+/** A step's result pages: web addresses only, each page once, at most 8. */
+export function stepPages(data: unknown): string[] {
+  const raw = data && typeof data === 'object' ? (data as Record<string, unknown>)[STEP_PAGES] : undefined
+  if (!Array.isArray(raw)) return []
+  return pageUrls(raw).slice(0, 8)
 }
 
 /**
@@ -348,7 +396,9 @@ export function savedReply(value: unknown): (RunState & { sources: string[] }) |
     if (typeof step.tool !== 'string' || !step.tool || !isLookupStep(step.tool)) return []
     // A step `stopped` in a run that was not stopped by the reader was cut by the research budget (#189).
     const state = step.status === 'stopped' && status !== 'canceled' ? 'skipped' : step.status === 'done' || step.status === 'error' || step.status === 'stopped' ? step.status : unfinished
-    return [{ id: typeof step.id === 'string' && step.id ? step.id : `step-${i + 1}`, tool: step.tool, detail: stepDetail(typeof step.detail === 'string' ? step.detail : ''), status: state, credits: count(step.credits) }]
+    const pages = stepPages(step)
+    const refused = searchRefusal(step.tool, step.refused)
+    return [{ id: typeof step.id === 'string' && step.id ? step.id : `step-${i + 1}`, tool: step.tool, detail: stepDetail(typeof step.detail === 'string' ? step.detail : ''), status: refused ? 'error' : state, credits: count(step.credits), ...(pages.length ? { pages } : {}), ...(refused ? { refused } : {}) }]
   })
   const run: RunState = { status, steps, notices: strings(payload.notices), points: count(payload.credits_charged), refunded: count(payload.credits_refunded) }
   if (status !== 'done') {
@@ -358,7 +408,7 @@ export function savedReply(value: unknown): (RunState & { sources: string[] }) |
     const queued = code === 'TIMEOUT' && typeof error.message === 'string' && QUEUE_TIMEOUT_MESSAGE.test(error.message)
     run.error = { code: queued ? QUEUE_TIMEOUT : code }
   }
-  return { ...run, sources: strings(payload.sources) }
+  return { ...run, sources: pageUrls(Array.isArray(payload.sources) ? payload.sources : []) }
 }
 
 /**
@@ -504,8 +554,13 @@ function foldStep(run: RunState, event: Extract<RunEvent, { type: 'tool.started'
   const done = event.type === 'tool.completed'
   const status: RunStep['status'] = !done ? 'running' : stepOutcome(event.data)
   const index = id ? run.steps.findIndex((step) => step.id === id) : -1
-  if (index < 0) return [...run.steps, { id: id || `step-${run.steps.length + 1}`, tool, detail: stepDetail(detail), status, credits: 0 }]
-  return run.steps.map((step, i) => (i === index ? { ...step, status, detail: step.detail || stepDetail(detail) } : step))
+  const found = done ? stepPages(event.data) : []
+  const refused = done ? searchRefusal(tool, event.data.error) : undefined
+  const pages = { ...(found.length ? { pages: found } : {}), ...(refused ? { refused } : {}) }
+  if (index < 0) return [...run.steps, { id: id || `step-${run.steps.length + 1}`, tool, detail: stepDetail(detail), status, credits: 0, ...pages }]
+  // A web search knows what it searched only once it is done (task #46 A): the detail on tool.completed wins.
+  const searched = done && detail ? stepDetail(detail) : ''
+  return run.steps.map((step, i) => (i === index ? { ...step, status, detail: searched || step.detail || stepDetail(detail), ...pages } : step))
 }
 
 /** A charge belongs to the latest call of its tool that has not been charged yet. */
@@ -592,8 +647,11 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
         const short = event.data.refused?.code === 'INSUFFICIENT_CREDITS' ? { needsPoints: true } : {}
         return { ...message, text: event.data.content, final: true, ...(quick.length ? { quickReplies: quick } : {}), ...short }
       }
-      case 'source.added':
-        return message.sources.includes(event.data.url) ? message : { ...message, sources: [...message.sources, event.data.url] }
+      case 'source.added': {
+        // Each page once: the same page at another `#anchor` is not another source.
+        const url = pageUrl(event.data.url)
+        return !url || message.sources.includes(url) ? message : { ...message, sources: [...message.sources, url] }
+      }
     }
   }
   if (message.role === 'report' && event.type === 'report.completed') return { ...message, reportId: event.data.report_id, report: event.data.report }

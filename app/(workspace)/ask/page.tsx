@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowUp, Bot, CalendarClock, Check, CircleAlert, Copy, ExternalLink, Eye, FileText, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Square, Trash2, type LucideIcon } from "lucide-react"
 import LoginDialog from "@/components/LoginDialog"
 import { useGuestChat } from "@/components/workspace/guest-chat-provider"
-import { GuestAskError, type GuestQuestion } from "@/lib/api/guest-ask"
+import { GUEST_DAILY_LIMIT, GuestAskError, type GuestQuestion } from "@/lib/api/guest-ask"
 import { Markdown } from "@/components/chat/markdown"
 import { MonitorOfferCard } from "@/components/chat/monitor-offer-card"
 import { ReportOfferCard } from "@/components/chat/report-offer-card"
@@ -541,11 +541,14 @@ function ChatWorkspace() {
   const guestUsedUp = guestExpired || guest.remaining <= 0
   // Guest questions switched off: said above the box from the start, in place of the count (joint run, item 4).
   const guestOff = guest.unavailable || guestErrorCode === "GUEST_UNAVAILABLE"
+  // Today's free questions on the site all used (task #46): known when Ask AI opened, or from a question just sent.
+  const guestDaily = guest.dailyLimit || guestErrorCode === GUEST_DAILY_LIMIT
   // Under the box: only what went wrong (never the count again), or that an answer is being written.
   const guestNotice = guest.sending ? ta.guest.writing
     : guestErrorCode === "GUEST_BUSY" || guestErrorCode === "GUEST_PENDING" ? ta.guest.busy
     : guestErrorCode === "GUEST_INPUT_INVALID" ? ta.guest.inputInvalid
     : guestErrorCode === "GUEST_REPLAY_UNAVAILABLE" ? ta.guest.replayUnavailable
+    : guestDaily ? ta.guest.dailyLimit
     : guestErrorCode === "GUEST_RATE_LIMITED" ? ta.guest.rateLimited(guestError?.retryAfterSeconds)
     : guestErrorCode === "GUEST_SIGNUP_REQUIRED" ? ta.guest.linked
     : guestErrorCode === "GUEST_EXHAUSTED" || guestErrorCode === "GUEST_INVALID" || guestErrorCode === "GUEST_UNAVAILABLE" ? null
@@ -710,7 +713,8 @@ function ChatWorkspace() {
         }}
         className="sticky bottom-14 z-30 -mx-4 bg-gradient-to-t from-radar-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 lg:bottom-0 lg:pb-6"
       >
-        {guestMode && !lapsed && mode === "ask" && !guest.checking && (
+        {/* Today's free questions on the site all used: the line under the box says so; the reader's own count would mislead. */}
+        {guestMode && !lapsed && mode === "ask" && !guest.checking && !guestDaily && (
           <p className="mb-1.5 flex flex-wrap items-center gap-x-2 px-1 text-xs text-muted-foreground" role="status">
             <span>{guestOff ? ta.guest.unavailable : guestExpired ? ta.guest.expired : guestUsedUp ? ta.guest.exhausted : ta.guest.remaining(guest.remaining)}</span>
             {(guestUsedUp || guestOff) && (
@@ -794,8 +798,8 @@ function ChatWorkspace() {
               {guest.blockingPending && !guest.sending && (
                 <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => guest.blockingPending && void sendGuest(guest.blockingPending, true)}>{ta.retry}</button>
               )}
-              {guestErrorCode === "GUEST_SIGNUP_REQUIRED" && (
-                <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => setGuestLogin("guest")}>{ta.guest.signIn}</button>
+              {(guestDaily || guestErrorCode === "GUEST_SIGNUP_REQUIRED") && (
+                <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => setGuestLogin(guestErrorCode === "GUEST_SIGNUP_REQUIRED" ? "guest" : "ask")}>{ta.guest.signIn}</button>
               )}
             </div>
           )

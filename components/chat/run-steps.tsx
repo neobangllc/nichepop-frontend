@@ -7,7 +7,7 @@ import { cardStyles } from "@/components/radar/ui"
 import { useCachedQuery, useWorkspaceOwner } from "@/hooks/use-cached-query"
 import { getPricing, type Pricing } from "@/lib/api/agent"
 import { workspaceKeys } from "@/lib/data/workspace-cache"
-import { runPhase, shownNotices, WRITING_AFTER_MS, type RunMessage, type RunStep } from "@/lib/data/chat"
+import { isWebSearch, runPhase, shownNotices, WRITING_AFTER_MS, type RunMessage, type RunStep } from "@/lib/data/chat"
 import { sourceKey } from "@/lib/data/sources"
 import { cn } from "@/lib/utils"
 
@@ -73,13 +73,25 @@ export function StepList({ steps, flat = false }: { steps: RunStep[]; flat?: boo
         const label = toolName(step.tool)
         const n = (calls.get(label) ?? 0) + 1
         calls.set(label, n)
-        const status = step.status === "error" ? t.ask.stepFailed : step.status === "skipped" ? t.ask.stepSkipped : step.status === "stopped" ? t.ask.stepStopped : ""
+        // A web search that did not run says why (task #46): the run's limit, or the search unavailable.
+        const failed = isWebSearch(step.tool) ? t.ask.searchRefused[step.refused ?? "other"] : t.ask.stepFailed
+        const status = step.status === "error" ? failed : step.status === "skipped" ? t.ask.stepSkipped : step.status === "stopped" ? t.ask.stepStopped : ""
         return (
           <li key={`${step.id}-${index}`} className="flex items-start gap-3 text-sm">
             <StepIcon status={step.status} />
             <span className="min-w-0 flex-1">
               <span className="block text-body">{label}</span>
               <span className="mt-0.5 block truncate text-xs text-faint">{[step.detail, t.ask.callNumber(n)].filter(Boolean).join(" · ")}</span>
+              {/* A web search's result pages (task #46 A), when the backend names them. */}
+              {step.pages && step.pages.length > 0 && (
+                <span className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-xs">
+                  {step.pages.map((url) => (
+                    <a key={url} href={url} target="_blank" rel="noreferrer noopener" className="max-w-[14rem] truncate text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+                      {pageName(url)}
+                    </a>
+                  ))}
+                </span>
+              )}
             </span>
             <span className={cn("shrink-0 text-xs tabular-nums", step.credits > 0 && !status ? "font-medium text-foreground" : "text-muted-foreground")}>
               {status || (flat ? "" : step.credits > 0 ? `+${step.credits}` : step.status === "done" ? t.ask.stepFree : "")}
@@ -89,6 +101,17 @@ export function StepList({ steps, flat = false }: { steps: RunStep[]; flat?: boo
       })}
     </ol>
   )
+}
+
+/** A result page as a reader would say it: the site and the path, without the scheme and `www.`. */
+function pageName(url: string): string {
+  try {
+    const page = new URL(url)
+    const path = page.pathname === "/" ? "" : page.pathname.replace(/\/+$/, "")
+    return `${page.hostname.replace(/^www\./, "")}${path}`
+  } catch {
+    return url
+  }
 }
 
 /** The step a running run is on: the latest one still going, if any. */

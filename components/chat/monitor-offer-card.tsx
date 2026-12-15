@@ -6,6 +6,7 @@ import { ArrowRight, CalendarClock, Clock, SlidersHorizontal } from "lucide-reac
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { TagInput } from "@/components/radar/tag-input"
 import { cleaned } from "@/components/report-monitors/monitor-form"
+import { TargetsInput } from "@/components/report-monitors/targets-input"
 import { describeSchedule } from "@/components/report-monitors/schedule"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -16,7 +17,7 @@ import type { MonitorOffer } from "@/lib/api/agent"
 import { REPORT_PLATFORMS, type ReportPlatform } from "@/lib/api/daily-reports"
 import { createMonitor, EVERY_HOURS, limitCode, MONITOR_CHANNELS, MONITOR_LIMITS, type MonitorChannel, type MonitorFrequency, type MonitorSettings } from "@/lib/api/report-monitors"
 import { monitorPrefillHref, offerMonitorOf, offerSettings, settingsPrefill, type OfferMonitor } from "@/lib/data/ask-intents"
-import { applyCardEdit, monitorCardProblem, type CardPart, type MonitorCardProblem } from "@/lib/data/monitor-offer"
+import { applyCardEdit, monitorCardProblem, scheduleAsked, type CardPart, type MonitorCardProblem } from "@/lib/data/monitor-offer"
 import { canChoose, withoutMissing } from "@/lib/monitor-channels"
 import { cn } from "@/lib/utils"
 import { browserZone } from "@/lib/utils/timezones"
@@ -208,6 +209,8 @@ function MonitorDraft({
             ? t.failed
             : tf.errors[problem.code])
   const missing = MONITOR_CHANNELS.filter((channel) => channelStates[channel] === "missing")
+  // Asked for a frequency monitors cannot run at: the card says what it runs at instead, until changed by hand.
+  const asked = scheduleAsked(offer.schedule_asked, s, offerSettings(offer, locale, s.timezone))
 
   return (
     <div className="space-y-2">
@@ -216,7 +219,7 @@ function MonitorDraft({
         <p className="mb-3 text-sm font-semibold text-foreground">{t.newTitle}</p>
         <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-3 text-sm">
           <Row label={t.targets} invalid={problem?.code === "plan"} lit={glows("targets")}>
-            <TagInput disabled={readOnly} values={s.targets.map((target) => target.name)} max={MONITOR_LIMITS.targets} placeholder={t.targetsPlaceholder} normalize={(v) => v.trim().slice(0, MONITOR_LIMITS.target)} onChange={(names) => update({ targets: names.map((name) => s.targets.find((target) => target.name === name) ?? { name }) })} />
+            <TargetsInput disabled={readOnly} targets={s.targets} placeholder={t.targetsPlaceholder} onChange={(targets) => update({ targets })} />
           </Row>
           <Row label={t.keywords} lit={glows("keywords")}>
             <TagInput disabled={readOnly} values={s.keywords} max={MONITOR_LIMITS.keywords} placeholder={t.keywordsPlaceholder} normalize={(v) => v.trim().slice(0, MONITOR_LIMITS.keyword)} onChange={(keywords) => update({ keywords })} />
@@ -232,6 +235,7 @@ function MonitorDraft({
           </Row>
           <Row label={t.frequency} invalid={problem?.code === "weekdays"} lit={glows("schedule")}>
             <Schedule s={s} minInterval={minInterval} disabled={readOnly} onChange={update} />
+            {asked && <p className="mt-1 text-xs text-muted-foreground">{t.scheduleChanged(asked, describeSchedule(s, tm.schedule))}</p>}
           </Row>
           <Row label={t.channels} lit={glows("channels")}>
             <ToggleGroup type="multiple" variant="outline" size="sm" value={s.channels} disabled={readOnly} onValueChange={(channels) => update({ channels: MONITOR_CHANNELS.filter((c) => channels.includes(c)) })} className="flex-wrap gap-1.5" aria-label={t.channels}>

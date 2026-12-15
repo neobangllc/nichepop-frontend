@@ -43,6 +43,12 @@ export type GuestCardEdit = {
 
 export type GuestQuestion = { request_id: string; content: string; locale: Locale }
 
+/**
+ * The site's free questions for today are all used (429, with `retry_after_seconds`; task #46, from the
+ * guest joint run): not "too many requests". The name is the backend's, kept here in one place.
+ */
+export const GUEST_DAILY_LIMIT = 'GUEST_DAILY_LIMIT'
+
 export class GuestAskError extends Error {
   /** `status`: the HTTP status it came with, when it was an HTTP refusal (an import's 403 or 422 is not retried). */
   constructor(readonly code: string, readonly remaining?: number, readonly retryAfterSeconds?: number, readonly status?: number) {
