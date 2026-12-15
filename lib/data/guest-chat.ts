@@ -234,11 +234,15 @@ export function guestImportable(chat: GuestChat | null | undefined, userId: stri
  * means guest questions are off. A browser that already has one is not asked again.
  */
 export function checkGuestAvailable(): Promise<'available' | 'unavailable' | 'unknown'> {
+  const usable = () => {
+    const chat = readGuestChat()
+    return Boolean(chat && (Date.parse(chat.session.expires_at) > Date.now() || guestEntries(chat).length))
+  }
+  // Answered from what is here, without waiting for the lock (an answer may be streaming under it for minutes).
+  if (usable()) return Promise.resolve('available')
   return withGuestChatLock(async () => {
     if (readSession()) return 'unknown'
-    const chat = readGuestChat()
-    const expired = chat && Date.parse(chat.session.expires_at) <= Date.now()
-    if (chat && (!expired || guestEntries(chat).length)) return 'available'
+    if (usable()) return 'available'
     try {
       const session = await createGuestSession()
       if (readSession()) return 'unknown'
@@ -476,8 +480,12 @@ export function saveGuestChat(session: AuthSession, refresh: () => Promise<unkno
       try {
         await askLocked(waiting, true, () => {}, () => {}, true)
       } catch (error) {
-        if (connectionLost(error) || (error instanceof GuestAskError && error.code === 'GUEST_BUSY')) throw error
+        // Still waiting after that (busy, offline, rate limited, unavailable): nothing is imported yet, so the
+        // copy here (with that question) is not cleared; the save fails and is tried again.
+        if (blockingPending(readGuestChat())) throw error
       }
+      // Signed out or into another account meanwhile: not imported under it.
+      if (readSession()?.token !== session.token) return null
       chat = readGuestChat()
       if (!chat?.history.length) return null
     }

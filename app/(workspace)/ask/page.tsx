@@ -710,7 +710,7 @@ function ChatWorkspace() {
         }}
         className="sticky bottom-14 z-30 -mx-4 bg-gradient-to-t from-radar-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 lg:bottom-0 lg:pb-6"
       >
-        {guestMode && !lapsed && mode === "ask" && (
+        {guestMode && !lapsed && mode === "ask" && !guest.checking && (
           <p className="mb-1.5 flex flex-wrap items-center gap-x-2 px-1 text-xs text-muted-foreground" role="status">
             <span>{guestOff ? ta.guest.unavailable : guestExpired ? ta.guest.expired : guestUsedUp ? ta.guest.exhausted : ta.guest.remaining(guest.remaining)}</span>
             {(guestUsedUp || guestOff) && (

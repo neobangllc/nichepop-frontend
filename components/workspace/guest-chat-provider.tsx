@@ -1,6 +1,7 @@
 "use client"
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { usePathname } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { useAccount } from "@/hooks/use-account"
 import type { GuestQuestion } from "@/lib/api/guest-ask"
@@ -53,17 +54,20 @@ function useGuestChatState() {
 
   const guestNow = ready && !isAuthenticated && !DEMO_MODE
   // Guest questions switched off (503 GUEST_UNAVAILABLE): said as soon as Ask AI opens, not after a question.
-  const [unavailable, setUnavailable] = useState(false)
+  // Checked on Ask AI only (it may take a guest credential), once per visit; null until known.
+  const pathname = usePathname()
+  const onAsk = pathname === "/ask"
+  const [availability, setAvailability] = useState<"available" | "unavailable" | "unknown" | null>(null)
   useEffect(() => {
-    if (!guestNow) return
+    if (!guestNow || !onAsk || availability !== null) return
     let current = true
     void checkGuestAvailable().then((state) => {
-      if (current) setUnavailable(state === "unavailable")
+      if (current) setAvailability(state)
     })
     return () => {
       current = false
     }
-  }, [guestNow])
+  }, [guestNow, onAsk, availability])
 
   const refreshConversations = useCallback(async (owner: string) => {
     const query = { queryKey: chatListKey(owner), exact: true }
@@ -130,7 +134,9 @@ function useGuestChatState() {
     visible: (guest || importing) && (entries.length > 0 || Boolean(asked)),
     /** A guest with a conversation already: 「新对话」 asks them to sign in (2026-12-15, rule 5). */
     hasChat: guest && (entries.length > 0 || Boolean(asked)),
-    unavailable: guest && unavailable,
+    unavailable: guest && availability === "unavailable",
+    /** Whether guests can ask is not known yet: the count waits for it. */
+    checking: guest && availability === null,
     asked, sending, send, save,
     importing,
     importFailed: importState?.key === importKey && importState?.failed,

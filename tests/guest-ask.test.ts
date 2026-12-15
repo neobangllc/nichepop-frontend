@@ -24,7 +24,7 @@ guestTiming.lostLimitMs = 300
 type Server = {
   answers: Map<string, GuestTurn>
   /** What the next request for a request ID does instead of answering. */
-  next: Map<string, Array<'busy' | 'drop' | 'failed' | 'incomplete' | 'cards'>>
+  next: Map<string, Array<'busy' | 'drop' | 'failed' | 'incomplete' | 'cards' | 'limited'>>
   requests: Array<{ request_id: string; history: GuestTurn[] }>
   imports: Array<{ token: string; body: unknown }>
   importReply: (body: unknown) => Response
@@ -49,6 +49,7 @@ function setUp(t: TestContext): Server {
       server.requests.push({ request_id: input.request_id, history: input.history })
       const step = server.next.get(input.request_id)?.shift()
       if (step === 'busy') return envelope({ error: 'GUEST_BUSY' }, 409, 'GUEST_BUSY')
+      if (step === 'limited') return envelope({ error: 'GUEST_RATE_LIMITED', retry_after_seconds: 60 }, 429, 'GUEST_RATE_LIMITED')
       if (step === 'failed') return new Response(sse('run.started', { run_id: 'r' }) + sse('run.failed', { code: 'GUEST_ANSWER_FAILED', message: 'no' }))
       const answer = server.answers.get(input.request_id) ?? {
         request_id: input.request_id, content: input.content, answer: `Answer to ${input.content}`, receipt: `receipt-${input.request_id}`, payload: payloadOf(input.request_id),
@@ -353,4 +354,18 @@ test('guest questions switched off are known when Ask AI opens; a browser with a
   await send(1)
   assert.equal(server.sessions, 2)
   assert.equal(guestRemaining(readGuestChat()), 2)
+})
+
+test('an answer that still cannot be fetched at sign-in is not dropped: nothing is imported and the save is tried again', async (t) => {
+  const server = setUp(t)
+  await send(1)
+  writeSessionlessPending(question(2))
+  server.next.set('request-2', ['limited'])
+  writeSession(existing)
+  await assert.rejects(saveGuestChat(existing, async () => undefined), { code: 'GUEST_RATE_LIMITED' })
+  assert.equal(server.imports.length, 0)
+  assert.deepEqual(readGuestChat()?.pending, question(2))
+  // Tried again: fetched this time, and both turns go in.
+  assert.equal(await saveGuestChat(existing, async () => undefined), credential.conversation_id)
+  assert.deepEqual((server.imports.at(-1)?.body as { history: GuestTurn[] }).history.map((turn) => turn.request_id), ['request-1', 'request-2'])
 })
