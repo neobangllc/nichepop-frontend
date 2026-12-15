@@ -31,6 +31,8 @@ import {
 import { heldPoints } from "@/lib/data/run-error"
 import { PENDING_REPORT_KEY } from "@/lib/storageKeys"
 import { cn } from "@/lib/utils"
+import { sendsOnEnter } from "@/lib/composer-keys"
+import { useAutoGrow } from "@/hooks/use-auto-grow"
 
 export interface NewReportDraft {
   description: string
@@ -67,6 +69,8 @@ export function NewReportDialog({
   const { user } = useAccount()
   const userId = user?.id ?? (DEMO_MODE ? "demo" : "")
   const input = useRef<HTMLTextAreaElement>(null)
+  // Grows with the text in every browser (not only where CSS field-sizing works), up to its max height.
+  useAutoGrow(input, description)
   // Closed while the request was on its way: its answer still refreshes the list, but closes nothing.
   const closed = useRef(false)
   const close = () => {
@@ -194,7 +198,7 @@ export function NewReportDialog({
               }}
               onKeyDown={(e) => {
                 // Enter starts it, as a one-line box would; Shift+Enter breaks the line.
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                if (sendsOnEnter(e)) {
                   e.preventDefault()
                   e.currentTarget.form?.requestSubmit()
                 }
@@ -202,7 +206,7 @@ export function NewReportDialog({
               placeholder={t.placeholder}
               aria-invalid={Boolean(fieldError)}
               aria-describedby="new-report-description-note"
-              className="min-h-20 resize-none bg-card"
+              className="max-h-[min(12rem,30dvh)] min-h-20 resize-none overflow-y-auto bg-card"
             />
             <p id="new-report-description-note" className={cn("mt-1.5 text-xs", fieldError ? "text-destructive" : "text-muted-foreground")}>
               {fieldError ?? askWho ?? t.hint}

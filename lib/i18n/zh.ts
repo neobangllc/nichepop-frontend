@@ -449,7 +449,6 @@ export const zh: Dictionary = {
       create: '去设监控',
       note: '下一步 AI 会拆出要盯的内容让你确认，时间和推送渠道也可以改。',
       made: '已建',
-      draft: '草稿',
       toMonitor: '去监控页',
       deleted: '这个监控已删除。',
       createAgain: '重新设监控',
