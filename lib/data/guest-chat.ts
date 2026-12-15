@@ -233,7 +233,7 @@ export function guestImportable(chat: GuestChat | null | undefined, userId: stri
  * a usable guest credential gets one now (the one its first question would have got); 503 GUEST_UNAVAILABLE
  * means guest questions are off. A browser that already has one is not asked again.
  */
-export function checkGuestAvailable(): Promise<'available' | 'unavailable' | 'unknown'> {
+export function checkGuestAvailable(): Promise<'available' | 'unavailable' | 'daily' | 'unknown'> {
   const usable = () => {
     const chat = readGuestChat()
     return Boolean(chat && (Date.parse(chat.session.expires_at) > Date.now() || guestEntries(chat).length))
@@ -249,6 +249,8 @@ export function checkGuestAvailable(): Promise<'available' | 'unavailable' | 'un
       writeGuestChat({ session, history: [] })
       return 'available'
     } catch (error) {
+      // Today's free questions on the site all used (task #46): said as soon as Ask AI opens too.
+      if (error instanceof GuestAskError && error.code === GUEST_DAILY_LIMIT) return 'daily'
       return error instanceof GuestAskError && error.code === 'GUEST_UNAVAILABLE' ? 'unavailable' : 'unknown'
     }
   })

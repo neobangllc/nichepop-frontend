@@ -38,12 +38,16 @@ function useGuestChatState() {
     return subscribeGuestChat(sync)
   }, [])
 
+  // What Ask AI knew when it opened (GUEST_UNAVAILABLE, GUEST_DAILY_LIMIT); null until known.
+  const [availability, setAvailability] = useState<"available" | "unavailable" | "daily" | "unknown" | null>(null)
   const send = useCallback(async (question: GuestQuestion, retry = false) => {
     if (inFlight.current) return
     inFlight.current = true
     setSending(true)
     try {
       await submitGuestQuestion(question, retry, setAsked, setLive)
+      // Answered: today's free questions were not all used after all (a new day, task #46).
+      setAvailability((state) => (state === "daily" ? "available" : state))
     } finally {
       inFlight.current = false
       setSending(false)
@@ -57,7 +61,6 @@ function useGuestChatState() {
   // Checked on Ask AI only (it may take a guest credential), once per visit; null until known.
   const pathname = usePathname()
   const onAsk = pathname === "/ask"
-  const [availability, setAvailability] = useState<"available" | "unavailable" | "unknown" | null>(null)
   useEffect(() => {
     if (!guestNow || !onAsk || availability !== null) return
     let current = true
@@ -135,6 +138,8 @@ function useGuestChatState() {
     /** A guest with a conversation already: 「新对话」 asks them to sign in (2026-12-15, rule 5). */
     hasChat: guest && (entries.length > 0 || Boolean(asked)),
     unavailable: guest && availability === "unavailable",
+    /** Today's free questions on the site are all used (task #46), known when Ask AI opened. */
+    dailyLimit: guest && availability === "daily",
     /** Whether guests can ask is not known yet: the count waits for it. */
     checking: guest && availability === null,
     asked, sending, send, save,

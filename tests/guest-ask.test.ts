@@ -350,14 +350,18 @@ test('guest questions switched off are known when Ask AI opens; a browser with a
   server.sessionReply = () => envelope({ error: 'GUEST_UNAVAILABLE' }, 503, 'GUEST_UNAVAILABLE')
   assert.equal(await checkGuestAvailable(), 'unavailable')
   assert.equal(readGuestChat(), null)
+  // Today's free questions on the site all used (task #46): known as soon as Ask AI opens too.
+  server.sessionReply = () => envelope({ error: 'GUEST_DAILY_LIMIT', retry_after_seconds: 32400 }, 429, 'GUEST_DAILY_LIMIT')
+  assert.equal(await checkGuestAvailable(), 'daily')
+  assert.equal(readGuestChat(), null)
   server.sessionReply = () => envelope(credential)
   assert.equal(await checkGuestAvailable(), 'available')
   assert.equal(readGuestChat()?.history.length, 0)
   assert.equal(await checkGuestAvailable(), 'available')
-  assert.equal(server.sessions, 2)
+  assert.equal(server.sessions, 3)
   // The first question uses that credential: no second session.
   await send(1)
-  assert.equal(server.sessions, 2)
+  assert.equal(server.sessions, 3)
   assert.equal(guestRemaining(readGuestChat()), 2)
 })
 
@@ -377,17 +381,31 @@ test('an answer that still cannot be fetched at sign-in is not dropped: nothing 
 
 test('task #46: the site\'s free questions for today all used: its own words with a way to sign in, not "too many requests"; the question goes back to the box', async (t) => {
   const server = setUp(t)
-  server.next.set('request-1', ['daily'])
+  // The first question: the session itself is refused.
+  server.sessionReply = () => envelope({ error: 'GUEST_DAILY_LIMIT', retry_after_seconds: 32400 }, 429, 'GUEST_DAILY_LIMIT')
   await assert.rejects(send(1), (error) => error instanceof GuestAskError && error.code === GUEST_DAILY_LIMIT && error.retryAfterSeconds === 32400)
+  assert.deepEqual(server.requests, [])
+  assert.deepEqual(guestEntries(readGuestChat()), [])
+  assert.equal(readGuestChat()?.pending, undefined)
+  // A later question: the answer is refused.
+  server.sessionReply = () => envelope(credential)
+  server.next.set('request-2', ['daily'])
+  await assert.rejects(send(2), (error) => error instanceof GuestAskError && error.code === GUEST_DAILY_LIMIT && error.retryAfterSeconds === 32400)
   // Nothing kept: the page puts the question back in the box.
   assert.deepEqual(guestEntries(readGuestChat()), [])
   assert.equal(readGuestChat()?.pending, undefined)
   assert.equal(zh.ask.guest.dailyLimit, '今天的免费名额用完了，登录后可以继续问 AI。')
   assert.equal(en.ask.guest.dailyLimit, "Today's free questions are used up. Sign in to keep using Ask AI.")
   const page = readFileSync(join(process.cwd(), 'app/(workspace)/ask/page.tsx'), 'utf8')
-  assert.match(page, /guestErrorCode === GUEST_DAILY_LIMIT \? ta\.guest\.dailyLimit\s*: guestErrorCode === "GUEST_RATE_LIMITED"/)
-  assert.match(page, /\(guestErrorCode === GUEST_DAILY_LIMIT \|\| guestErrorCode === "GUEST_SIGNUP_REQUIRED"\) && \(/)
+  // Known when Ask AI opened, or from a question just sent: the same words and a way to sign in.
+  assert.match(page, /const guestDaily = guest\.dailyLimit \|\| guestErrorCode === GUEST_DAILY_LIMIT/)
+  assert.match(page, /: guestDaily \? ta\.guest\.dailyLimit\s*: guestErrorCode === "GUEST_RATE_LIMITED"/)
+  assert.match(page, /\(guestDaily \|\| guestErrorCode === "GUEST_SIGNUP_REQUIRED"\) && \(/)
   // The reader's own count is not shown above the box meanwhile.
-  assert.match(page, /\{guestMode && !lapsed && mode === "ask" && !guest\.checking && guestErrorCode !== GUEST_DAILY_LIMIT && \(/)
+  assert.match(page, /\{guestMode && !lapsed && mode === "ask" && !guest\.checking && !guestDaily && \(/)
+  // An answer that comes after all (a new day) takes back what Ask AI knew when it opened.
+  const provider = readFileSync(join(process.cwd(), 'components/workspace/guest-chat-provider.tsx'), 'utf8')
+  assert.match(provider, /await submitGuestQuestion\(question, retry, setAsked, setLive\)\s*\/\/[^\n]*\n\s*setAvailability\(\(state\) => \(state === "daily" \? "available" : state\)\)/)
+  assert.match(provider, /dailyLimit: guest && availability === "daily"/)
   assert.match(page, /if \(!incomplete\) setDraft\(\(current\) => current \|\| question\.content\)/)
 })
