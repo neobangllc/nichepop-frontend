@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-import { charCount, sendsOnEnter } from "../lib/composer-keys";
+import { GUEST_MAX_QUESTION, MAX_QUESTION, charCount, overLimit, sendsOnEnter } from "../lib/composer-keys";
 import { en } from "../lib/i18n/en";
 import { zh } from "../lib/i18n/zh";
 
@@ -63,4 +63,19 @@ test("a long text is never cut: both boxes count it as the backend does, say it 
   assert.equal(zh.ask.tooLong(20000, 20352), "问题太长：最多 20000 字，现在 20352 字，请缩短后再发送。");
   assert.equal(zh.dailyReports.create.errors.long(2000, 2352), "描述太长：最多 2000 字，现在 2352 字，请缩短后再生成。");
   assert.equal(en.dailyReports.create.errors.long(2000, 2352), "Too long: at most 2,000 characters, now 2,352. Shorten it to generate.");
+});
+
+test("a guest's question is held to 4000 characters, not UTF-8 bytes (backend #266): 2000 Chinese characters go, 4001 are stopped with a line saying why", () => {
+  assert.equal(GUEST_MAX_QUESTION, 4000);
+  assert.equal(MAX_QUESTION, 20000);
+  assert.equal(overLimit("视".repeat(2000), GUEST_MAX_QUESTION), false); // 6000 bytes, 2000 characters
+  assert.equal(overLimit("视".repeat(4000), GUEST_MAX_QUESTION), false);
+  assert.equal(overLimit("视".repeat(4001), GUEST_MAX_QUESTION), true);
+  assert.equal(overLimit("😀".repeat(4000), GUEST_MAX_QUESTION), false);
+  assert.equal(zh.ask.tooLong(GUEST_MAX_QUESTION, 4001), "问题太长：最多 4000 字，现在 4001 字，请缩短后再发送。");
+  const page = readFileSync(path.join(process.cwd(), "app/(workspace)/ask/page.tsx"), "utf8");
+  assert.ok(!page.includes("TextEncoder"));
+  assert.match(page, /if \(overLimit\(question\.content, GUEST_MAX_QUESTION\)\) \{/);
+  // The box: a guest's limit is 4000, said under the box and not sent.
+  assert.match(page, /const draftLimit = guestMode && mode === "ask" \? GUEST_MAX_QUESTION : MAX_QUESTION/);
 });
