@@ -10,7 +10,7 @@ import { demoReport } from '../data/daily-reports'
 import { demoAskSite, demoCompareWith, demoConfirmQuestion, demoSiteAnswer, demoSubject, readDemoConfirm } from '../data/agent-demo'
 import type { NewReportRequest } from '../data/new-report'
 import { OFFERED_KINDS, findReport, getReports, reportFor } from '../data/reports'
-import { demoOr } from '../demo'
+import { DEMO_MODE, demoOr } from '../demo'
 import type { Locale } from '../i18n'
 import { DEMO_REPORTS_KEY } from '../storageKeys'
 import type { RadarReport, ReportKind } from '../types'
@@ -276,7 +276,34 @@ function madeRow(made: DemoMade): ReportRow {
  * 2026-12-12: only the reader's `description` is sent; the backend works out who to analyse and how
  * (a 400 with `data.message` when it cannot tell).
  */
-export function createReport(request: NewReportRequest): Promise<OneOffReport> {
+/**
+ * `signal` (joint run 2026-12-15): aborting it while the backend still reads the description or looks for
+ * the site drops the request, and the backend does not start the report. Once it answered 202 the report
+ * has started and stays.
+ */
+export function createReport(request: NewReportRequest, options: { signal?: AbortSignal } = {}): Promise<OneOffReport> {
+  // Demo builds in a browser: a moment of "reading the description", which Cancel cuts short like the real one.
+  if (DEMO_MODE && typeof window !== 'undefined') return demoPause(DEMO_READ_MS, options.signal).then(() => createReportNow(request, options))
+  return createReportNow(request, options)
+}
+
+/** Demo builds: how long the backend takes to read a description (it searches for sites: 5–20 s for real). */
+const DEMO_READ_MS = 2500
+
+/** Waits `ms`, or rejects with an AbortError as soon as `signal` is aborted. */
+function demoPause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const aborted = () => reject(new DOMException('The request was cancelled.', 'AbortError'))
+    if (signal?.aborted) return aborted()
+    const timer = setTimeout(resolve, ms)
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timer)
+      aborted()
+    })
+  })
+}
+
+function createReportNow(request: NewReportRequest, options: { signal?: AbortSignal }): Promise<OneOffReport> {
   return demoOr(
     () => {
       const list = demoMade()
@@ -339,7 +366,7 @@ export function createReport(request: NewReportRequest): Promise<OneOffReport> {
         // The answer to 「没找到…的网站」 (409 ASK_SITE, rule 14): the description it asked about and the question.
         ...(request.earlier !== undefined ? { earlier: request.earlier } : {}),
         ...(request.asked !== undefined ? { asked: request.asked } : {}),
-      }),
+      }, options),
   )
 }
 

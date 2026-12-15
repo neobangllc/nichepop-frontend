@@ -1,12 +1,10 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Loader2, RotateCcw, Sparkles } from "lucide-react"
 import { usePricing } from "@/components/chat/run-steps"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { usePoints } from "@/components/monitors/use-plan"
-import { useAccount } from "@/hooks/use-account"
-import { DEMO_MODE } from "@/lib/demo"
 import { buttonStyles } from "@/components/radar/ui"
 import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -14,22 +12,16 @@ import { createReport, type OneOffReport } from "@/lib/api/report-list"
 import {
   DESCRIPTION_MAX,
   canAfford,
-  clearPending,
   newReportError,
   newRequestId,
   reportPrice,
-  savePending,
   subjectProblem,
   withTimeout,
   NewReportTimeout,
-  isLeavingPage,
-  keepPending,
-  watchLeaving,
   type ConfirmedSubject,
   type NewReportError,
 } from "@/lib/data/new-report"
 import { heldPoints } from "@/lib/data/run-error"
-import { PENDING_REPORT_KEY } from "@/lib/storageKeys"
 import { cn } from "@/lib/utils"
 import { charCount, sendsOnEnter } from "@/lib/composer-keys"
 import { useAutoGrow } from "@/hooks/use-auto-grow"
@@ -46,17 +38,29 @@ export interface NewReportDraft {
  * its question shows here with 「是，生成」 and 「换一个」. The report then shows in the list as being generated.
  * Not enough points turns the button into "Get more points", as the report card in Ask AI does.
  */
+/** Drops the request on its way, if any, and says so (the list is then read again). */
+function abandonRequest(inFlight: { current: AbortController | null }, onAbandoned?: () => void) {
+  const pending = inFlight.current
+  if (!pending) return
+  inFlight.current = null
+  pending.abort()
+  onAbandoned?.()
+}
+
 export function NewReportDialog({
   draft,
   onClose,
   onCreated,
   onGetPoints,
+  onAbandoned,
 }: {
   /** What the dialog opens with, e.g. a failed report to try again. Mounted fresh for each opening. */
   draft?: NewReportDraft
   onClose: () => void
   onCreated: (report: OneOffReport) => void | Promise<void>
   onGetPoints: () => void
+  /** A request was dropped on its way (cancelled, closed, page left): read the list again, in case it had just started. */
+  onAbandoned?: () => void
 }) {
   const t = useT().dailyReports.create
   const locale = useLocale()
@@ -66,17 +70,31 @@ export function NewReportDialog({
   const [problem, setProblem] = useState<"empty" | "long" | null>(null)
   const [failure, setFailure] = useState<NewReportError | null>(null)
   const [busy, setBusy] = useState(false)
-  const { user } = useAccount()
-  const userId = user?.id ?? (DEMO_MODE ? "demo" : "")
   const input = useRef<HTMLTextAreaElement>(null)
   // Grows with the text in every browser (not only where CSS field-sizing works), up to its max height.
   useAutoGrow(input, description)
   // Closed while the request was on its way: its answer still refreshes the list, but closes nothing.
   const closed = useRef(false)
+  // The request on its way (joint run 2026-12-15). Cancel, Esc, a click outside, the close button and
+  // leaving the page all abort it: while the backend still reads the description or looks for the site,
+  // the report then never starts and nothing is charged. One that had already answered 202 has started:
+  // the list is read again so it shows there.
+  const inFlight = useRef<AbortController | null>(null)
+  const abandonedHook = useRef(onAbandoned)
+  useEffect(() => {
+    abandonedHook.current = onAbandoned
+  }, [onAbandoned])
   const close = () => {
     closed.current = true
+    abandonRequest(inFlight, abandonedHook.current)
     onClose()
   }
+  // Leaving the page (the dialog goes away with it): the same as closing it.
+  useEffect(() => {
+    const request = inFlight
+    const hook = abandonedHook
+    return () => abandonRequest(request, hook.current)
+  }, [])
   // One request id per description: sending the same again (a retry after a lost answer) makes one report.
   const request = useRef<{ key: string; id: string } | null>(null)
 
@@ -128,24 +146,25 @@ export function NewReportDialog({
     }
     sending.current = true
     setBusy(true)
-    // Kept only while it is on its way: a reload or a closed tab in between sends it again (same id) on the next visit.
-    watchLeaving()
-    if (userId) savePending(PENDING_REPORT_KEY, sent, userId)
-    let keep = false
-    const started = createReport(sent)
+    // Not kept for the next visit any more (2026-12-15): leaving the page is cancelling it, and the
+    // backend does not start a report whose request was dropped.
+    const controller = new AbortController()
+    inFlight.current = controller
+    const started = createReport(sent, { signal: controller.signal })
     let late = false
     // Answered after the wait ran out, or after the dialog was closed: the list still shows it.
     void started.then((report) => (late || closed.current) && onCreated(report), () => undefined)
     try {
       const report = await withTimeout(started)
+      if (inFlight.current === controller) inFlight.current = null
       if (!closed.current) {
         await onCreated(report)
         close()
       }
     } catch (error) {
-      // Aborted by the browser because the page is going away: the reader saw nothing, so the next visit sends it again.
-      keep = keepPending(error, isLeavingPage())
-      if (keep) return
+      if (inFlight.current === controller) inFlight.current = null
+      // Cancelled or closed (or the page left): nothing to say; the dialog is gone.
+      if (controller.signal.aborted || closed.current) return
       if (error instanceof NewReportTimeout) late = true
       const reason = newReportError(error)
       if (reason.code === "ASK_SITE") {
@@ -164,9 +183,8 @@ export function NewReportDialog({
     } finally {
       // Answered, refused, failed or timed out: the reader has seen what happened. Trying again is
       // theirs to do, from this dialog and with the same request id; nothing is sent behind their back.
-      if (!keep) clearPending(PENDING_REPORT_KEY, sent.request_id)
       sending.current = false
-      setBusy(false)
+      if (!closed.current) setBusy(false)
     }
   }
 

@@ -18,16 +18,17 @@ function withQuery(endpoint: string, params?: object): string {
 }
 
 export class ApiClient {
-  private request<T>(endpoint: string, method: string, data?: unknown): Promise<T> {
-    return apiRequest<T>(endpoint, { method, authToken: readSession()?.token, json: data });
+  private request<T>(endpoint: string, method: string, data?: unknown, signal?: AbortSignal): Promise<T> {
+    return apiRequest<T>(endpoint, { method, authToken: readSession()?.token, json: data, ...(signal ? { signal } : {}) });
   }
 
   get<T>(endpoint: string, params?: object): Promise<T> {
     return this.request<T>(withQuery(endpoint, params), 'GET');
   }
 
-  post<T>(endpoint: string, data?: unknown): Promise<T> {
-    return this.request<T>(endpoint, 'POST', data);
+  /** `signal`: aborting it drops the request (the server sees the connection close). */
+  post<T>(endpoint: string, data?: unknown, options: { signal?: AbortSignal } = {}): Promise<T> {
+    return this.request<T>(endpoint, 'POST', data, options.signal);
   }
 
   put<T>(endpoint: string, data?: unknown): Promise<T> {

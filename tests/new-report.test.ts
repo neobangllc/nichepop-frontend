@@ -482,6 +482,56 @@ test("the new report dialog, rule 14: the site question opens an answer box (sam
   assert.match(dialog, /<p role="status" className="text-sm text-foreground">\{site\.message\}<\/p>/);
 });
 
+test("cancelling a new report drops its request (joint run 2026-12-15): the signal reaches fetch, and an aborted request makes nothing; a 202 that came first stays", async () => {
+  const { list } = load();
+  const seen: (AbortSignal | null | undefined)[] = [];
+  globalThis.fetch = ((_url: string, init?: RequestInit) => {
+    seen.push(init?.signal);
+    return new Promise<Response>((resolve, reject) => {
+      const answer = setTimeout(() => resolve(new Response(JSON.stringify({ code: 200, msg: "ok", data: { id: "rpt_x", status: "generating" } }), { status: 202, headers: { "content-type": "application/json" } })), 50);
+      init?.signal?.addEventListener("abort", () => {
+        clearTimeout(answer);
+        reject(new DOMException("aborted", "AbortError"));
+      });
+    });
+  }) as typeof fetch;
+  // Cancelled while the backend reads: rejected, nothing comes back.
+  const controller = new AbortController();
+  const cancelled = list.createReport({ description: "看看 Superlist", request_id: "c1" }, { signal: controller.signal });
+  controller.abort();
+  await assert.rejects(cancelled, (error) => (error as Error).name === "AbortError");
+  assert.equal(seen[0], controller.signal);
+  // Answered 202 before any cancel: the report has started and is returned.
+  const kept = new AbortController();
+  const made = await list.createReport({ description: "看看 Superlist", request_id: "c2" }, { signal: kept.signal });
+  kept.abort();
+  assert.equal(made.id, "rpt_x");
+});
+
+test("the new report dialog drops its request on Cancel, Esc, a click outside, the close button or leaving the page, and the reports page reads the list again in case it had just started; nothing is kept to send again", async () => {
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const dialog = readFileSync(path.join(process.cwd(), "components/daily-reports/new-report-dialog.tsx"), "utf8");
+  // Every close of the dialog (Cancel, Esc, outside, ×) goes through close(), which aborts.
+  assert.match(dialog, /const close = \(\) => \{\s*closed\.current = true\s*abandonRequest\(inFlight, abandonedHook\.current\)\s*onClose\(\)/);
+  assert.match(dialog, /<Dialog open onOpenChange=\{\(next\) => !next && close\(\)\}>/);
+  assert.match(dialog, /<button type="button" onClick=\{close\}/);
+  // Leaving the page unmounts it: the same.
+  assert.match(dialog, /return \(\) => abandonRequest\(request, hook\.current\)/);
+  // Every send (the description, the answer to the site question, 「是，生成」) carries the signal.
+  assert.match(dialog, /const started = createReport\(sent, \{ signal: controller\.signal \}\)/);
+  assert.match(dialog, /if \(controller\.signal\.aborted \|\| closed\.current\) return/);
+  // No longer kept to be sent again on the next visit.
+  assert.ok(!/savePending\(/.test(dialog));
+  // The button shows it is on its way while the backend reads (5–20 s).
+  assert.match(dialog, /\{busy \? <Loader2 className="h-3\.5 w-3\.5 animate-spin" \/>/);
+  const page = readFileSync(path.join(process.cwd(), "components/daily-reports/pages.tsx"), "utf8");
+  assert.match(page, /onAbandoned=\{\(\) => \{\s*void refresh\(\)/);
+  // An old record sent again is dropped when the page is left, too.
+  assert.match(page, /const sent = createReport\(pending, \{ signal: controller\.signal \}\)/);
+  assert.match(page, /useEffect\(\(\) => \(\) => resendAbort\.current\?\.abort\(\), \[\]\)/);
+});
+
 /* ---------- Generating a failed or stopped report again, in place: POST /reports/:id/retry ---------- */
 
 test("retry in place: POST /reports/:id/retry with the request id; the same report comes back being written", async () => {
