@@ -17,9 +17,10 @@ test("the queued copy promises no time and blames no crowd (it may be the reader
     for (const line of lines) {
       assert.doesNotMatch(line, /马上|轮到你|用的人|up next|Lots of people|very busy/i, `${locale}: ${line}`);
     }
-    // It says it may wait behind the reader's own replies and reports.
-    assert.match(t.ask.queuedNote, locale === "zh" ? /你自己还有回答或报告在生成/ : /your own/);
-    assert.match(t.dailyReports.list.queuedText(2), locale === "zh" ? /你自己还有回答或报告在生成/ : /your own/);
+    // Short (owner, 2026-12-15): it starts by itself, and waiting is free. No queue rules.
+    assert.match(t.ask.queuedNote, locale === "zh" ? /^轮到后自动开始，排队不扣点。$/ : /starts by itself[\s\S]*Nothing is charged/);
+    assert.match(t.dailyReports.list.queuedText(2), locale === "zh" ? /轮到后自动开始，排队不扣点。$/ : /starts by itself[\s\S]*Nothing is charged/);
+    assert.doesNotMatch(t.ask.queuedNote, /可能也有你自己的|some may be your own/);
     assert.match(t.ask.queued(4), /3/);
   }
 });

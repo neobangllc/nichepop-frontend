@@ -77,7 +77,7 @@ export const dailyReportsEn = {
   },
 
   list: {
-    intro: 'Know what you want? Make a report here. Not sure yet? Ask AI first. Reports from both are saved here, newest first.',
+    intro: 'Reports made in Ask AI and here are all kept here.',
     ask: 'Ask AI first',
     daily: 'Scheduled',
     all: 'All',
@@ -95,7 +95,7 @@ export const dailyReportsEn = {
     /** Waiting for a slot (backend #156): `queue_position` is a guess, so the copy never promises it. */
     queued: 'Queued',
     queuedText: (position: number) =>
-      `${position <= 1 ? 'Queued — first in line.' : `Queued — about ${position - 1} ahead of it.`} Other replies and reports are being written right now (some may be your own); it starts by itself when a slot frees up, after any of your own still being written. Nothing is charged while it waits.`,
+      `${position <= 1 ? 'Queued — first in line.' : `Queued — about ${position - 1} ahead of it.`} It starts by itself when its turn comes. Nothing is charged while it waits.`,
     failedText: 'Something went wrong. Please try again later. Nothing was charged.',
     /** Stopped by the reader (`canceled`): listed, and it can be generated again or deleted. */
     stopped: 'Stopped',
@@ -183,7 +183,7 @@ export const dailyReportsEn = {
     resendReasons: {
       INSUFFICIENT_CREDITS: 'there were not enough points.',
       BUSY: 'its conversation was still writing an answer. Make it again once that is done.',
-      INVALID: 'what it was about could not be used.',
+      INVALID: 'who to analyse could not be told.',
       CONFIRM_SUBJECT: 'who to analyse needed confirming first. Make it again from New report.',
       QUOTA_EXCEEDED: 'this month’s AI quota is used up.',
       MODEL_UNAVAILABLE: 'Something went wrong. Please try again later.',
@@ -335,7 +335,7 @@ export const dailyReportsZh: DailyReportsDictionary = {
   },
 
   list: {
-    intro: '知道要什么，就在这里直接新建；还不确定，先去问 AI 聊聊。两边生成的报告都存在这里，新的在前。',
+    intro: '问 AI 和这里生成的报告都在这里。',
     ask: '先问 AI',
     daily: '定时',
     all: '全部',
@@ -351,7 +351,7 @@ export const dailyReportsZh: DailyReportsDictionary = {
     generating: '生成中',
     generatingText: '报告正在生成，一般需要几分钟。',
     queued: '排队中',
-    queuedText: (position: number) => `${position <= 1 ? '排队中，排在最前面。' : `排队中，前面大约还有 ${position - 1} 个。`}前面还有回答和报告在生成（可能也有你自己的），空出位置后会自动开始；你自己还有回答或报告在生成时，会在它们之后开始。排队不扣点。`,
+    queuedText: (position: number) => `${position <= 1 ? '排队中，排在最前面。' : `排队中，前面大约还有 ${position - 1} 个。`}轮到后自动开始，排队不扣点。`,
     failedText: '出错了，请稍后再试。没有扣点。',
     stopped: '已停止',
     stoppedText: '已停止生成，没有扣点。可以重新生成或删除。',
@@ -437,7 +437,7 @@ export const dailyReportsZh: DailyReportsDictionary = {
     resendRefused: (subject: string, reason: string) => `离开页面前发出的报告（${subject}）没有生成：${reason}没有扣点。`,
     resendReasons: {
       BUSY: '当时它所在的对话里还有回答在生成，回答完成后可以再新建。',
-      INVALID: '填的对象没法用。',
+      INVALID: '看不出要分析谁。',
       CONFIRM_SUBJECT: '要分析谁需要先确认，请重新新建。',
       QUOTA_EXCEEDED: '本月的 AI 额度已经用完。',
       MODEL_UNAVAILABLE: '出错了，请稍后再试。',
