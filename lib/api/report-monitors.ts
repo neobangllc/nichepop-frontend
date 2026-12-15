@@ -11,6 +11,7 @@
  */
 
 import { ApiError } from '../api'
+import { detectSchedule } from '../data/ask-demo-schedule'
 import { demoRunReport } from '../data/daily-reports'
 import { markDemoCardBuilt } from '../data/demo-offer-cards'
 import { DEMO_MODE, demoOr } from '../demo'
@@ -677,6 +678,10 @@ const NOT_NAMES = /^(I|AI|Tell|Who|What|When|Every|New|Is|Are|The|A|An|And|Or|On
 export function demoPlan(question: string, locale: Locale): PlanSuggestion {
   const zh = locale === 'zh'
   const text = question.trim()
+  // Task #46: only 「竞品」/「我的产品」, no one named: asked back, as the backend does.
+  if (/^(帮我)?(盯|看)?(一下|一盯|着)?(我的|我们的)?(竞品|产品)$|^(watch )?(my )?(competitors|product)$/i.test(text.replace(/[。.!！\s]+$/u, ''))) {
+    return { targets: [], keywords: [], platforms: [], summary: '', question: zh ? '想盯哪个产品的竞品？告诉我产品名或网址，比如 notion.com。' : 'Whose competitors should I watch? Tell me a product name or website, e.g. notion.com.' }
+  }
   const domains = [...text.matchAll(DOMAIN)].map((m) => ({ name: m[1].charAt(0).toUpperCase() + m[1].slice(1), domain: m[0].toLowerCase() }))
   const withoutDomains = text.replace(DOMAIN, ' ')
   const names = [...withoutDomains.matchAll(/[A-Z][A-Za-z0-9]+(?:\s[A-Z][A-Za-z0-9]+)?/g)].map((m) => m[0]).filter((name) => !name.split(' ').some((word) => NOT_NAMES.test(word)))
@@ -711,7 +716,22 @@ export function demoPlan(question: string, locale: Locale): PlanSuggestion {
   const who = list(targets.map((t) => t.name))
   const what = keywords.length ? list(keywords) : zh ? '相关的新讨论' : 'new discussions about it'
   const summary = zh ? `我理解你想盯 ${who}，特别留意：${what}。我会在 ${where} 上找。有不对的地方直接在下面改。` : `You want to watch ${who}, looking out for: ${what}. I will look on ${where}. Change anything below that is off.`
-  return { targets, keywords, platforms, summary }
+  return { targets, keywords, platforms, summary, ...demoPlanSchedule(text, zh) }
+}
+
+/** Demo builds (task #46): how often, when the sentence says so; an interval monitors cannot run at becomes the nearest one. */
+function demoPlanSchedule(text: string, zh: boolean): Partial<PlanSuggestion> {
+  const when = detectSchedule(zh ? `${text}提醒我` : `remind me ${text}`)
+  if (!when?.schedule) return {}
+  const out: Partial<PlanSuggestion> = { schedule: when.schedule }
+  if (when.hour !== undefined) Object.assign(out, { hour: when.hour, minute: when.minute ?? 0 })
+  if (when.weekdays) out.weekdays = when.weekdays
+  if (when.schedule === 'hourly' && when.every) {
+    const every = EVERY_HOURS.reduce((best, n) => (Math.abs(n - when.every!) < Math.abs(best - when.every!) || (Math.abs(n - when.every!) === Math.abs(best - when.every!) && n > best) ? n : best), 1)
+    out.every = every
+    if (every !== when.every) out.schedule_asked = zh ? `每 ${when.every} 小时` : `every ${when.every} hours`
+  }
+  return out
 }
 
 /**
