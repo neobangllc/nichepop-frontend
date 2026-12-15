@@ -48,6 +48,18 @@ export interface MonitorPlan {
 /** The AI's reading of a sentence: the plan, and the reading in a sentence for the reader to check. */
 export interface PlanSuggestion extends MonitorPlan {
   summary: string
+  /**
+   * Task #46 (the same reading as Ask AI's monitor card), all optional: how often, when the sentence
+   * said so (`schedule_asked`: what was asked for, when monitors cannot run at it); `question`: what to
+   * ask back (only 「竞品」/「我的产品」, or nothing to watch), with `targets` then empty.
+   */
+  schedule?: 'hourly' | 'daily' | 'weekly'
+  hour?: number
+  minute?: number
+  weekdays?: number[]
+  every?: number
+  schedule_asked?: string
+  question?: string
 }
 
 /** When a monitor runs. */

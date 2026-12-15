@@ -18,6 +18,9 @@ import { canChoose, withoutMissing } from "@/lib/monitor-channels"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 import { browserZone, timeZones } from "@/lib/utils/timezones"
+import { describeSchedule } from "@/components/report-monitors/schedule"
+import { scheduleAsked } from "@/lib/data/monitor-offer"
+import { readPlanReply } from "@/lib/data/monitor-plan"
 
 const pad = (n: number) => String(n).padStart(2, "0")
 const HOURS = Array.from({ length: 24 }, (_, h) => h)
@@ -172,6 +175,8 @@ export function MonitorForm({
   const [reading, setReading] = useState(false)
   // The AI's reading in a sentence, or that it could not read the sentence.
   const [reply, setReply] = useState<{ summary?: string; failed?: boolean; offline?: boolean } | null>(null)
+  // How often the sentence asked for, when monitors cannot run at it (task #46), and the schedule put in its place.
+  const [asked, setAsked] = useState<{ text: string; as: MonitorSettings } | null>(null)
   const [errors, setErrors] = useState<Partial<Record<ErrorKey, string>>>({})
   const [failure, setFailure] = useState<unknown>(null)
   const [limitMessage, setLimitMessage] = useState("")
@@ -208,15 +213,22 @@ export function MonitorForm({
     setErrors({})
     setReading(true)
     try {
-      const { summary, ...plan } = await planMonitor(question, s.locale)
-      update(plan)
-      setReply({ summary })
+      const read = readPlanReply(await planMonitor(question, s.locale), s)
+      if ("ask" in read) {
+        // Nothing to watch yet (task #46): asked in red under the sentence, as the new report dialog does; the form stays as it was.
+        setErrors({ question: read.ask })
+        setFailedSaves((n) => n + 1)
+        return
+      }
+      update(read.patch)
+      setReply({ summary: read.summary })
+      setAsked(read.scheduleAsked ? { text: read.scheduleAsked, as: { ...s, ...read.patch } } : null)
     } catch (error) {
       setReply({ failed: true, offline: isNetworkError(error) })
     } finally {
       setReading(false)
-      setStage("confirm")
     }
+    setStage("confirm")
   }
 
   const check = (): Partial<Record<ErrorKey, string>> => {
@@ -341,6 +353,8 @@ export function MonitorForm({
     )
   }
 
+  const stillAsked = asked && scheduleAsked(asked.text, s, asked.as)
+  const scheduleNote = stillAsked ? dict.ask.monitorOffer.scheduleChanged(stillAsked, describeSchedule(s, t.schedule)) : null
   return (
     <form onSubmit={submit} noValidate className="space-y-5">
       {isNew && <Steps current={1} />}
@@ -404,6 +418,8 @@ export function MonitorForm({
               </Chip>
             ))}
           </div>
+          {/* Asked for a frequency monitors cannot run at: what it runs at instead, as on the card, until changed by hand. */}
+          {scheduleNote && <p className="text-xs text-muted-foreground">{scheduleNote}</p>}
           {s.frequency === "weekly" && (
             <div className="space-y-1.5">
               <span className="block text-xs text-muted-foreground">{tf.days}</span>
