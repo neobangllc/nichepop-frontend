@@ -44,7 +44,8 @@ export type GuestCardEdit = {
 export type GuestQuestion = { request_id: string; content: string; locale: Locale }
 
 export class GuestAskError extends Error {
-  constructor(readonly code: string, readonly remaining?: number, readonly retryAfterSeconds?: number) {
+  /** `status`: the HTTP status it came with, when it was an HTTP refusal (an import's 403 or 422 is not retried). */
+  constructor(readonly code: string, readonly remaining?: number, readonly retryAfterSeconds?: number, readonly status?: number) {
     super(code)
   }
 }
@@ -212,8 +213,10 @@ export async function importGuestChat(authToken: string, guestToken: string, his
     if (!(error instanceof ApiError)) throw error
     const data = error.data as { error?: unknown } | null
     const code = typeof data?.error === 'string' ? data.error : error.message
-    if (typeof code === 'string' && code.startsWith('GUEST_')) throw guestError(code)
+    if (typeof code === 'string' && code.startsWith('GUEST_')) throw new GuestAskError(code, undefined, undefined, error.status)
     if (error.status === 401 || error.code === 401) clearSessionIfToken(authToken)
+    // Refused for good without a guest code: said by its status alone.
+    if (error.status === 403 || error.status === 422) throw new GuestAskError('GUEST_IMPORT_REFUSED', undefined, undefined, error.status)
     throw error
   }
 }

@@ -277,7 +277,7 @@ function cardsByTurn(messages: ChatMessage[]): Record<string, CardMessage[]> {
  * Waits while an answer is fetched again (2026-12-15): GUEST_BUSY means the server is still writing it,
  * asked again every few seconds; a lost connection is retried a few times. Tests make them instant.
  */
-export const guestTiming = { busyPollMs: 3000, busyLimitMs: 15 * 60_000, lostRetries: 4, lostBackoffMs: 1000 }
+export const guestTiming = { busyPollMs: 3000, busyLimitMs: 15 * 60_000, lostLimitMs: 15 * 60_000, lostBackoffMs: 1000 }
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 /** The connection, not the answer, failed: the server goes on and keeps the answer for the same request ID. */
@@ -336,6 +336,11 @@ export function submitGuestQuestion(
             if (first && attempt > 0) messages = withStartedReply(messages, id)
             first = false
             messages = applyRunEvent(messages, replyId, event)
+            // A card is kept as soon as it comes, so a click on it before the answer ends keeps what it says.
+            if (event.type === 'report.offer' || event.type === 'monitor.offer') {
+              const stored = readGuestChat()
+              if (stored?.session.guest_token === chat.session.guest_token) writeGuestChat({ ...stored, cards: { ...stored.cards, ...cardsByTurn(messages) } })
+            }
             onMessages(messages)
           })
           break
@@ -347,10 +352,12 @@ export function submitGuestQuestion(
             await sleep(guestTiming.busyPollMs)
             continue
           }
-          if (connectionLost(error) && lost < guestTiming.lostRetries) {
+          // Offline or cut off: tried again (1, 2, 4, then every 8 seconds) for as long as the server keeps
+          // the answer for us to fetch, not given up after a few tries.
+          if (connectionLost(error) && Date.now() - began < guestTiming.lostLimitMs) {
             lost++
             attempt++
-            await sleep(Math.min(8000, guestTiming.lostBackoffMs * 2 ** (lost - 1)))
+            await sleep(Math.min(8 * guestTiming.lostBackoffMs, guestTiming.lostBackoffMs * 2 ** (lost - 1)))
             continue
           }
           throw error
@@ -374,7 +381,13 @@ export function submitGuestQuestion(
         edits: latest(),
       }
       const reply = replyOf()
-      if (reply?.text.trim()) {
+      // Still not reached after all that: not a failure of the answer, which the server may have written.
+      // It stays pending, fetched again by itself after a reload or with Retry; never marked incomplete.
+      if (connectionLost(error) && !previous) {
+        writeGuestChat({ ...chat, ...flags, order, pending: question })
+        throw error
+      }
+      if (reply?.text.trim() && !connectionLost(error)) {
         // Cut off after some text (2026-12-15, rule 2): what was written stays, marked, to retry; it costs nothing.
         const cut: GuestIncomplete = { ...question, partial: reply.text, steps: reply.steps, sources: reply.sources }
         writeGuestChat({
@@ -418,10 +431,12 @@ export function saveGuestChat(session: AuthSession, refresh: () => Promise<unkno
       conversationId = await importGuestChat(session.token, chat.session.guest_token, sentHistory(chat))
     } catch (error) {
       const code = error instanceof GuestAskError ? error.code : ''
+      // 403 (bound to another account at sign-up) and 422 (refused as it is), whatever the code: not for this account.
+      const refused = error instanceof GuestAskError && (error.status === 403 || error.status === 422 || ['GUEST_SIGNUP_REQUIRED', 'GUEST_HISTORY_INVALID', 'GUEST_EMPTY'].includes(code))
       if (readGuestToken() !== chat.session.guest_token) throw error
-      if (code === 'GUEST_ALREADY_IMPORTED' || code === 'GUEST_INVALID' || code === 'GUEST_SIGNUP_REQUIRED' || code === 'GUEST_HISTORY_INVALID' || code === 'GUEST_EMPTY') {
+      if (code === 'GUEST_ALREADY_IMPORTED' || code === 'GUEST_INVALID' || refused) {
         // Only the reason: never the conversation or the credential.
-        console.info(`Guest conversation not imported: ${code}`)
+        console.info(`Guest conversation not imported: ${code}${error instanceof GuestAskError && error.status ? ` (${error.status})` : ''}`)
       }
       if (code === 'GUEST_ALREADY_IMPORTED') {
         forgetGuestChat()
@@ -431,7 +446,7 @@ export function saveGuestChat(session: AuthSession, refresh: () => Promise<unkno
         writeGuestChat({ ...chat, expired: true })
         return null
       }
-      if (code === 'GUEST_SIGNUP_REQUIRED' || code === 'GUEST_HISTORY_INVALID' || code === 'GUEST_EMPTY') {
+      if (refused) {
         writeGuestChat({ ...chat, skip: [...(chat.skip ?? []), session.user.id] })
         return null
       }

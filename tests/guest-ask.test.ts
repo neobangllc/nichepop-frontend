@@ -19,6 +19,7 @@ const payloadOf = (id: string) => JSON.stringify({ steps: [{ id: `s-${id}`, tool
 
 guestTiming.busyPollMs = 0
 guestTiming.lostBackoffMs = 0
+guestTiming.lostLimitMs = 300
 
 type Server = {
   answers: Map<string, GuestTurn>
@@ -52,8 +53,8 @@ function setUp(t: TestContext): Server {
       if (step === 'incomplete') return new Response(start + sse('run.failed', { code: 'GUEST_ANSWER_INCOMPLETE', message: 'cut' }))
       if (step === 'drop') return new Response(start)
       const cards = step === 'cards'
-        ? sse('report.offer', { kind: 'product', subject: 'PagePulse', estimate_credits: [20, 20], kinds: ['product'], message_id: 'offer-1' })
-          + sse('monitor.offer', { subject: 'PagePulse', prompt: 'Watch PagePulse', message_id: 'monitor-1' })
+        ? sse('report.offer', { kind: 'product', subject: 'PagePulse', estimate_credits: [20, 20], kinds: ['product'], message_id: `offer-${input.request_id}` })
+          + sse('monitor.offer', { subject: 'PagePulse', prompt: 'Watch PagePulse', message_id: `monitor-${input.request_id}` })
         : ''
       server.answers.set(input.request_id, answer)
       const used = [...server.answers.values()].length
@@ -154,14 +155,20 @@ test('a failure before any text hands the question back; a dropped connection an
   await send(2)
   assert.deepEqual(server.requests.filter((r) => r.request_id === 'request-2').length, 4)
   assert.deepEqual(guestEntries(readGuestChat()).map((e) => e.kind), ['answered'])
+  // Offline for longer than it keeps trying: not marked incomplete (the server may have written it), still pending.
+  server.next.set('request-3', Array(100_000).fill('drop'))
+  await assert.rejects(send(3), (error) => error instanceof StreamLostError)
+  assert.deepEqual(readGuestChat()?.pending, question(3))
+  assert.equal(readGuestChat()?.incomplete, undefined)
+  assert.deepEqual(blockingPending(readGuestChat()), question(3))
+  server.next.delete('request-3')
+  await send(3, true)
   // Reloaded while it was on its way: the pending question is fetched again (retry), BUSY polled.
-  server.next.set('request-3', ['drop', 'drop', 'drop', 'drop', 'drop'])
-  await assert.rejects(send(3), (error) => error instanceof GuestAskError && error.code === 'GUEST_ANSWER_INCOMPLETE')
   server.next.set('request-4', ['busy', 'busy'])
   writeSessionlessPending(question(4))
   await send(4, true)
   assert.equal(readGuestChat()?.pending, undefined)
-  assert.deepEqual(guestEntries(readGuestChat()).map((e) => [e.id, e.kind]), [['request-2', 'answered'], ['request-3', 'incomplete'], ['request-4', 'answered']])
+  assert.deepEqual(guestEntries(readGuestChat()).map((e) => [e.id, e.kind]), [['request-2', 'answered'], ['request-3', 'answered'], ['request-4', 'answered']])
 })
 
 /** As a reload finds it: the question sent, its answer not in. */
@@ -208,13 +215,27 @@ test('cards come as a signed-in reply’s; what the reader set when clicking one
   assert.ok(shown?.role === 'ai' && shown.type === 'offer' && shown.draft?.subject === 'PagePulse Pro')
   assert.deepEqual(guestMonitorSettings(chat, monitor.id), { name: 'PagePulse', frequency: 'daily' })
   assert.deepEqual(sentHistory(chat!)[0].card_edits, [
-    { type: 'report_offer', index: 0, message_id: 'offer-1', subject: 'PagePulse Pro' },
-    { type: 'monitor_offer', index: 0, message_id: 'monitor-1', monitor: { name: 'PagePulse', frequency: 'daily' } },
+    { type: 'report_offer', index: 0, message_id: 'offer-request-1', subject: 'PagePulse Pro' },
+    { type: 'monitor_offer', index: 0, message_id: 'monitor-request-1', monitor: { name: 'PagePulse', frequency: 'daily' } },
   ])
   await send(2)
   assert.equal(server.requests.at(-1)?.history[0].card_edits?.length, 2)
-  // Kept through the next answer too.
-  assert.equal(guestMessages(readGuestChat()).filter((m) => m.role === 'ai' && m.type !== 'text').length, 2)
+  // Clicked while the answer is still coming in (before run.completed): what it says is kept too.
+  server.next.set('request-3', ['cards'])
+  let clicked = false
+  await submitGuestQuestion(question(3), false, () => {}, (messages) => {
+    const card = messages.find((m) => m.role === 'ai' && m.type === 'offer' && m.id.startsWith('guest-request-3'))
+    if (card && !clicked) {
+      clicked = true
+      keepGuestCardEdit(card.id, { subject: 'Mid-stream subject' })
+    }
+  })
+  assert.ok(clicked)
+  assert.deepEqual(sentHistory(readGuestChat()!).find((turn) => turn.request_id === 'request-3')?.card_edits, [
+    { type: 'report_offer', index: 0, message_id: 'offer-request-3', subject: 'Mid-stream subject' },
+  ])
+  // Kept through the later answers too: two cards under each of the two turns that brought them.
+  assert.equal(guestMessages(readGuestChat()).filter((m) => m.role === 'ai' && m.type !== 'text').length, 4)
 })
 
 test('any account signed in here takes the conversation in; refusals are not retried and never sign the reader out', async (t) => {
@@ -233,6 +254,13 @@ test('any account signed in here takes the conversation in; refusals are not ret
   assert.deepEqual(readGuestChat()?.skip, ['old-user'])
   assert.equal(await saveGuestChat(existing, refresh), null)
   assert.equal(server.imports.length, 1)
+
+  // A 403 or 422 with another code is not for this account either.
+  const third: AuthSession = { ...existing, token: 'third-token', user: { ...existing.user, id: 'third-user' } }
+  writeSession(third)
+  server.importReply = () => envelope({ error: 'SOMETHING_ELSE' }, 422, 'unprocessable')
+  assert.equal(await saveGuestChat(third, refresh), null)
+  assert.deepEqual(readGuestChat()?.skip, ['old-user', 'third-user'])
 
   // Another account: a lost response is retried; the import carries the payload and card edits.
   const other: AuthSession = { ...existing, token: 'other-token', user: { ...existing.user, id: 'other-user' } }
