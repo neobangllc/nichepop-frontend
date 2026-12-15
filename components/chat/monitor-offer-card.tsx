@@ -71,7 +71,7 @@ export function MonitorOfferCard({
         <div className="min-w-0">
           <p className="flex items-center gap-2">
             <span className="truncate text-sm font-semibold text-foreground">{monitor.name || offer.subject}</span>
-            <StateTag built>{t.made}</StateTag>
+            <StateTag>{t.made}</StateTag>
           </p>
           <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1">
@@ -94,9 +94,9 @@ export function MonitorOfferCard({
   return <MonitorDraft offer={offer} offerMessageId={offerMessageId} edit={edit} deleted={Boolean(monitor?.deleted)} readOnly={readOnly} onCreated={onCreated} onUpgrade={onUpgrade} />
 }
 
-/** The card's state, said in one word (2026-12-14): 「草稿」 while no monitor is made from it, 「已建」 once one is. */
-function StateTag({ built, children }: { built?: boolean; children: ReactNode }) {
-  return <span className={cn("shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium", built ? "bg-primary-soft text-primary" : "bg-muted text-muted-foreground")}>{children}</span>
+/** The card's state once a monitor is made from it: 「已建」 (2026-12-15: a card not built yet carries no tag). */
+function StateTag({ children }: { children: ReactNode }) {
+  return <span className="shrink-0 rounded-md bg-primary-soft px-1.5 py-0.5 text-xs font-medium text-primary">{children}</span>
 }
 
 function MonitorDraft({
@@ -199,10 +199,7 @@ function MonitorDraft({
     <div className="space-y-2">
       {deleted && <p className="text-sm text-muted-foreground">{t.deleted}</p>}
       <Card className="gap-0 py-0 p-4">
-        <p className="mb-3 flex items-center gap-2">
-          <span className="text-sm font-semibold text-foreground">{t.newTitle}</span>
-          <StateTag>{t.draft}</StateTag>
-        </p>
+        <p className="mb-3 text-sm font-semibold text-foreground">{t.newTitle}</p>
         <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-3 text-sm">
           <Row label={t.targets} invalid={problem?.code === "plan"} lit={glows("targets")}>
             <TagInput disabled={readOnly} values={s.targets.map((target) => target.name)} max={MONITOR_LIMITS.targets} placeholder={t.targetsPlaceholder} normalize={(v) => v.trim().slice(0, MONITOR_LIMITS.target)} onChange={(names) => update({ targets: names.map((name) => s.targets.find((target) => target.name === name) ?? { name }) })} />

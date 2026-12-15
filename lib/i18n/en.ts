@@ -460,7 +460,6 @@ export const en = {
       create: 'Set up the monitor',
       note: 'On the next step the AI works out what to watch for you to confirm, and you can change the time and where results go.',
       made: 'Built',
-      draft: 'Draft',
       toMonitor: 'Go to the monitor',
       deleted: 'This monitor was deleted.',
       createAgain: 'Set it up again',

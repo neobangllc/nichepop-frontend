@@ -51,6 +51,8 @@ import { foundNothing, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
 import { OFFERED_KINDS } from "@/lib/data/reports"
 import { cn } from "@/lib/utils"
+import { sendsOnEnter } from "@/lib/composer-keys"
+import { useAutoGrow } from "@/hooks/use-auto-grow"
 import type { RadarReport, ReportKind } from "@/lib/types"
 
 const KIND_ICONS: Record<ReportKind, LucideIcon> = { keyword: Search, idea: Lightbulb, product: Package, market: Map }
@@ -114,6 +116,8 @@ function ChatWorkspace() {
   }
   const [showPricing, setShowPricing] = useState(false)
   const mainRef = useRef<HTMLElement>(null)
+  const composerRef = useRef<HTMLTextAreaElement>(null)
+  useAutoGrow(composerRef, draft)
   const handledQuery = useRef<string | null>(null)
   const starting = useRef(false)
 
@@ -613,14 +617,24 @@ function ChatWorkspace() {
         className="sticky bottom-14 z-30 -mx-4 bg-gradient-to-t from-radar-bg from-70% to-transparent px-4 pb-3 pt-4 sm:-mx-6 sm:px-6 lg:bottom-0 lg:pb-6"
       >
         <div className={cn(cardStyles, "p-1.5")}>
-          <input
+          {/* Wraps and grows with the text up to about 8 lines (fewer on a short phone screen), then
+              scrolls inside; the mode and send buttons stay under it. Enter sends, Shift+Enter breaks
+              the line, an input method's Enter picks its word (lib/composer-keys.ts). */}
+          <textarea
+            ref={composerRef}
+            rows={1}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (!sendsOnEnter(e)) return
+              e.preventDefault()
+              e.currentTarget.form?.requestSubmit()
+            }}
             placeholder={ta.placeholders[mode]}
             aria-label={ta.inputLabel}
             maxLength={guestMode && mode === "ask" ? 4000 : MAX_QUESTION}
             disabled={blockedBy !== null || showingCached || guestAskBusy}
-            className="h-10 w-full min-w-0 bg-transparent px-3 text-[15px] text-foreground outline-none placeholder:text-faint"
+            className="block max-h-[min(13.5rem,30dvh)] min-h-10 w-full min-w-0 resize-none overflow-y-auto bg-transparent px-3 py-2 text-[15px] leading-6 text-foreground outline-none placeholder:truncate placeholder:text-faint"
           />
           <div className="flex items-center gap-2 pl-1.5">
           {/* 「报告」「监控」 (2026-12-12): a click turns one on, another turns it off; neither on is Ask AI. */}
