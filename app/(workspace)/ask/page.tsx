@@ -37,6 +37,7 @@ import { requestedByLabel } from "@/lib/requested-by"
 import { useFeishuBinding, useReportMonitors } from "@/hooks/use-report-monitors"
 import { useChatStore } from "@/components/workspace/chat-store"
 import { cancelRun, createConversation, getConversation, resumeRun, saveCardDraft, streamMessage, type StreamOptions } from "@/lib/api/agent"
+import { forgetRequest, refusedOutright, replyRetry, restartReply, retryStream, type ReplyRetry } from "@/lib/data/reply-retry"
 import { useQueryClient } from "@tanstack/react-query"
 import { useWorkspaceOwner } from "@/hooks/use-cached-query"
 import { forgetReportsFromCache } from "@/hooks/use-daily-reports"
@@ -351,6 +352,13 @@ function ChatWorkspace() {
     }
   }, [farConversation, farMessage, farRun, updateConversation])
 
+  /** A `request_id` the backend refused outright (a 4xx) is not sent again: the reply forgets it. */
+  const forgetRefused = useCallback(
+    (conversationId: string, replyId: string, plan: ReplyRetry) =>
+      updateConversation(conversationId, (messages) => messages.map((m) => (m.id === replyId && m.role === "ai" && m.type === "text" ? forgetRequest(m, plan) : m))),
+    [updateConversation],
+  )
+
   /**
    * Sends a question. Everything goes to the backend, which decides whether to answer, suggest a
    * report or a monitor under the answer, or (asked for outright) only suggest (backend #46).
@@ -379,7 +387,9 @@ function ChatWorkspace() {
       // Sent: the page follows the question and its reply down, wherever the reader had scrolled.
       stickToBottom()
       const replyId = newMessageId()
-      updateConversation(id, (messages) => [...messages, question, { id: replyId, role: "ai", type: "text", text: "", sources: [], ...newRun() }])
+      // Kept on the reply: 「再试一次」 while the backend has not answered sends the same one (task #52, issue 11).
+      const sent = requestId()
+      updateConversation(id, (messages) => [...messages, question, { id: replyId, role: "ai", type: "text", text: "", sources: [], requestId: sent, ...newRun() }])
       starting.current = false
       // The chat goes into the address bar now, before its message is sent: a reload at once stays on it.
       // Not when the reader went elsewhere while the conversation was being made: the page stays there.
@@ -399,14 +409,45 @@ function ChatWorkspace() {
       // Refused as signed out (the session expired; the page has gone to its signed-out state and says
       // so): the question was not sent, so it goes back in the box for after signing in again.
       const start = (options: StreamOptions) =>
-        streamMessage(conversation, value, requestId(), options, asked).catch((error: unknown) => {
+        streamMessage(conversation, value, sent, options, asked).catch((error: unknown) => {
           if (isSignedOut(error)) setDraft((current) => current || value)
+          if (refusedOutright(error)) forgetRefused(conversation, replyId, { kind: "resend", requestId: sent })
           throw error
         })
       await follow(conversation, replyId, start, deleted)
     },
-    [activeId, follow, router, stickToBottom, updateConversation],
+    [activeId, follow, forgetRefused, router, stickToBottom, updateConversation],
   )
+
+  /**
+   * 「再试一次」 under a reply (task #52, issue 11): the same question again, in place. No second copy of
+   * it: the reply that failed turns into one being written, then the answer (or fails again). Never run
+   * twice: a send the backend did not answer goes again with the same `request_id`; a run whose stream was
+   * lost is read again; a run that failed or was stopped is run again (POST …/runs/:id/retry). In the
+   * question's own mode (Ask AI, report, monitor).
+   */
+  const retryReply = (conversationId: string, replyId: string, text: string, asked: AskMode) =>
+    signedIn(() => {
+      if (isFollowing(replyId)) return
+      const reply = messagesOf(conversationId).find((m) => m.id === replyId)
+      if (!reply || reply.role !== "ai" || reply.type !== "text") return
+      const plan = replyRetry(reply, requestId)
+      if (!plan) return
+      updateConversation(conversationId, (messages) => messages.map((m) => (m.id === replyId && m.role === "ai" && m.type === "text" ? restartReply(m, plan) : m)))
+      const start = retryStream(plan, { conversationId, text, mode: asked }, {
+        refused: () => forgetRefused(conversationId, replyId, plan),
+        // Run again already (another tab, or this retry arrived after all): that run is read instead.
+        moved: (runId) => updateConversation(conversationId, (messages) => messages.map((m) => (m.id === replyId && m.role === "ai" && m.type === "text" ? { ...m, runId, retryOf: undefined } : m))),
+      })
+      // The conversation's first question refused for want of points (#169): as on the first send.
+      const deleted = (problem: RunError) => {
+        if (activeRef.current !== conversationId) return
+        setDraft((current) => current || text)
+        setComposerError(problem)
+        router.replace("/ask", { scroll: false })
+      }
+      void follow(conversationId, replyId, start, deleted, "reply")
+    })
 
   // The session expired: the unsent question is kept for a Google sign-in, which leaves this page and
   // comes back to it (lib/data/lapsed-draft.ts); the same account signed in here again, it goes back in the box.
@@ -753,6 +794,7 @@ function ChatWorkspace() {
                 estimates={pricing?.estimates}
                 onGenerate={(kind, subject, from) => generate(active.id, kind, subject, from)}
                 onAsk={(text, asked) => ask(text, active.id, asked)}
+                onRetryReply={(replyId, text, asked) => retryReply(active.id, replyId, text, asked)}
                 onMonitorMade={(monitor) => monitorMade(active.id, message.id, monitor)}
                 monitorList={monitorList}
                 onStop={stop}
@@ -1045,8 +1087,10 @@ interface MessageViewProps {
   reportPrice?: number
   estimates?: Partial<Record<ReportKind, [number, number]>>
   onGenerate: (kind: ReportKind, subject: string, from?: { offerId?: string; cardId?: string }) => void
-  /** Sends a question: in the box's mode, or in `asked` (a retry or a quick reply keeps its question's mode). */
+  /** Sends a question: in the box's mode, or in `asked` (a quick reply keeps its question's mode). */
   onAsk: (text: string, asked?: AskMode) => void
+  /** 「再试一次」 under a reply: its question again in place, in its mode (task #52). Without it, the question is asked again. */
+  onRetryReply?: (replyId: string, text: string, asked: AskMode) => void
   /** A monitor was made from this card. */
   onMonitorMade: (monitor: OfferMonitor) => void
   /** The reader's monitors, and whether the list is fresh from the backend (lib/data/ask-intents.ts offerMonitorView). */
@@ -1133,14 +1177,17 @@ function MessageView(props: MessageViewProps) {
   }
   // Drawn with its report's card (above).
   if (message.type === "followup") return null
-  // A reply: retrying sends the question it answered again.
+  // A reply: retrying asks the question it answered again, in place.
   const index = messages.indexOf(message)
   // Asked for a report or a monitor outright: the offer under it is the answer. An empty reply that
   // ended with nothing (an offer the page could not read) is not shown as an empty bubble either.
   if (isHiddenReply(messages, index)) return null
   const question = messages.slice(0, index).reverse().find((m) => m.role === "user")
   const asked: AskMode = question && "mode" in question && question.mode ? question.mode : "ask"
-  const retry = !props.readOnly && question && "text" in question ? () => props.onAsk(question.text, asked) : undefined
+  const retry =
+    !props.readOnly && question && "text" in question
+      ? () => (props.onRetryReply ? props.onRetryReply(message.id, question.text, asked) : props.onAsk(question.text, asked))
+      : undefined
   // The choices under a follow-up question (2026-12-11): clicking one sends it in the same mode. Only
   // under the latest question's reply; once something else is asked they are gone.
   const latest = !messages.slice(index + 1).some((m) => m.role === "user")
