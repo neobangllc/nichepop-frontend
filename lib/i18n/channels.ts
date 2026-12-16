@@ -44,9 +44,9 @@ export const channelsEn = {
     hideSteps: 'Hide the steps',
     done: 'Done',
     open: 'Open',
-    stepsTitle: 'Then, 3 things in Feishu',
+    stepsTitle: 'After saving, 3 things in Feishu',
     /** The steps by name, for "see …". */
-    stepNames: { app: 'Create the app', scopes: 'Import the permissions', credentials: 'App ID and App Secret', events: 'Set up the event and callback', publish: 'Create a version and publish it', group: 'Add the bot to a group' } as Record<string, string>,
+    stepNames: { app: 'Create the app', scopes: 'Import the permissions', credentials: 'App ID and App Secret', events: 'Set up events and callbacks', publish: 'Publish a version', group: 'Add the bot to a group' } as Record<string, string>,
     /** Screen 1: what is done in Feishu before saving the app. Menu names as the console shows them, the Chinese console's in brackets. */
     prepare: {
       title: 'First, set up an app in Feishu (about 5 minutes)',
@@ -63,15 +63,15 @@ export const channelsEn = {
     changeAppConfirm: 'Use another app? This app is disconnected and you enter a new App ID and App Secret.',
     left: (n: number) => `${n} ${n === 1 ? 'step' : 'steps'} left before the group can use it`,
     steps: {
-      events: { title: 'Set up the event and callback', text: 'In “Events & Callbacks” (事件与回调): Event Configuration → “Receive events through persistent connection”, add “Receive message v2.0” (接收消息 v2.0); Callback Configuration → “Receive callbacks through persistent connection”, add “Card action trigger” (卡片回传交互, not the “old” one). Ticked once the bot gets an @ in the group.' },
-      publish: { title: 'Create a version and publish it', text: '“Version Management & Release” (版本管理与发布) → create a version → request release, then your Feishu admin approves it.' },
+      events: { title: 'Set up events and callbacks', text: 'In “Events & Callbacks” (事件与回调), set both to persistent connection (长连接), then add “Receive message v2.0” (接收消息 v2.0) and “Card action trigger” (卡片回传交互, not the “old” one).' },
+      publish: { title: 'Publish a version', text: '“Version Management & Release” (版本管理与发布) → create a version → request release, then your Feishu admin approves it.' },
       group: { title: 'Add the bot to a group', text: 'In the Feishu desktop app, open the group: “··· → Settings → Bots → Add Bot” (群机器人 → 添加机器人), and choose this app.' },
     },
     stepNotes: {
       'publish:pending_approval': 'Waiting for your admin to approve it.',
     } as Record<string, string>,
     stepProblems: {
-      'events:no_message': 'The bot got no message. Check the event settings.',
+      'events:no_message': 'The bot hasn’t received a message. Check the event settings.',
       'events:connection_failed': 'NichePop is not connected to your app yet, so Feishu cannot save the persistent-connection settings. Check again in a minute. If no version was ever published, publish one first (②), then do ① and publish again.',
       'publish:app_disabled': 'The app is disabled in your company. Ask your admin to enable it.',
       'publish:no_bot': 'The bot is not on: add “Bot” under “Add Features”, then publish again.',
@@ -80,8 +80,8 @@ export const channelsEn = {
       'group:bot_not_in_chat': 'The bot was removed from the group. Add it back, or change the group.',
       'group:chat_dissolved': 'The group was dissolved. Change the group.',
     } as Record<string, string>,
-    stepProblemOther: 'Something is wrong here. Open the check details below.',
-    checkNow: 'Done, check',
+    stepProblemOther: 'Something is wrong with this step. Click “Done — check” to see why.',
+    checkNow: 'Done — check',
     checkDetails: 'Check details',
     /** Screen 3: the group to pick. */
     doneSaved: 'App saved',
@@ -89,13 +89,18 @@ export const channelsEn = {
     doneInGroup: 'Bot in a group',
     doneGroup: (name: string) => `Group: ${name}`,
     pickLast: 'Pick a group',
-    pickLastText: 'Pushes go here, and the bot only answers in this group.',
+    pickLastText: 'Monitor alerts go here, and the bot only answers in this group.',
     pickMissing: 'Not there? Add the bot to that group, then refresh.',
     /** Screen 3, once picked: an @ from the group proves the event is set up. */
     awaitTitle: 'Last step: @ the bot in the group',
     awaitText: (group: string) => `In “${group}”, send for example:`,
     awaitExample: '@NichePop hello',
     awaiting: 'Waiting for the message… this turns to “Connected” once it arrives.',
+    awaitingAgain: 'Once the settings are fixed, send it again; this turns to “Connected” when it arrives.',
+    eventsConfirm: 'Ticked once you pick a group and @ the bot there.',
+    noChatsYet: 'The bot is not in any group yet. Add it to a group in Feishu, then refresh.',
+    credentialsLink: 'Credentials & Basic Info',
+    permissionsLink: 'Open Permissions & Scopes',
     /** Links to the app's own page in the Feishu console, once the App ID is saved. */
     consoleLinks: {
       auth: 'Open “Permissions & Scopes” of your app',
@@ -311,7 +316,7 @@ export const channelsZh: typeof channelsEn = {
     changeAppConfirm: '换一个应用？现在这个应用会断开，要重新填 App ID 和 App Secret。',
     left: (n: number) => `还差 ${n} 步，做完才能在群里用`,
     steps: {
-      events: { title: '配事件和回调', text: '「事件与回调」里，事件配置选「使用长连接接收事件」，添加「接收消息 v2.0」；回调配置选「使用长连接接收回调」，添加「卡片回传交互」（不是带「旧」的）。在群里 @机器人 收到后打勾。' },
+      events: { title: '配事件和回调', text: '「事件与回调」里，事件和回调都选「长连接」，再加「接收消息 v2.0」和「卡片回传交互」（不是带「旧」的）。' },
       publish: { title: '创建版本并发布', text: '「版本管理与发布 → 创建版本 → 申请线上发布」，等企业管理员审核通过。' },
       group: { title: '把机器人拉进群', text: '飞书电脑端打开群：「··· → 设置 → 群机器人 → 添加机器人」，选这个应用。' },
     },
@@ -328,7 +333,7 @@ export const channelsZh: typeof channelsEn = {
       'group:bot_not_in_chat': '机器人被移出了群，把它加回去，或者换一个群。',
       'group:chat_dissolved': '群已经解散了，换一个群。',
     },
-    stepProblemOther: '这一步有问题，展开下面的「检查详情」看原因。',
+    stepProblemOther: '这一步有问题，点「做完了，检查」看原因。',
     checkNow: '做完了，检查',
     checkDetails: '检查详情',
     doneSaved: '应用已保存',
@@ -342,6 +347,11 @@ export const channelsZh: typeof channelsEn = {
     awaitText: (group: string) => `在「${group}」里发一句，例如：`,
     awaitExample: '@NichePop 你好',
     awaiting: '正在等这条消息…收到后这里会变成「已连接」。',
+    awaitingAgain: '改好后在群里再发一句，收到后这里会变成「已连接」。',
+    eventsConfirm: '选好群后在群里 @机器人，收到就打勾。',
+    noChatsYet: '机器人还不在任何群里。在飞书里把它拉进群，再点刷新。',
+    credentialsLink: '凭证与基础信息',
+    permissionsLink: '打开「权限管理」',
     consoleLinks: {
       auth: '打开这个应用的「权限管理」',
       baseinfo: '打开这个应用的「凭证与基础信息」',

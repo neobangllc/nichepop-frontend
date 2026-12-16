@@ -442,7 +442,7 @@ const CIRCLED = ["①", "②", "③"]
  * One of screen 2's steps: ticked only when NichePop saw it done, one red sentence when something is
  * wrong, otherwise just what to do. The events are only ticked once an @ came from the chosen group.
  */
-function StepCard({ step, index, appId, plain = false }: { step: FeishuStep; index: number; appId?: string; plain?: boolean }) {
+function StepCard({ step, index, appId, plain = false, alone = false }: { step: FeishuStep; index: number; appId?: string; plain?: boolean; alone?: boolean }) {
   const t = useT().channels.feishu
   const id = (["events", "publish", "group"] as const).find((k) => k === step.id) ?? "events"
   const words = t.steps[id]
@@ -457,7 +457,7 @@ function StepCard({ step, index, appId, plain = false }: { step: FeishuStep; ind
             <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-success text-white">
               <Check className="h-3.5 w-3.5" aria-label={t.done} />
             </span>
-          ) : (
+          ) : alone ? null : (
             <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center text-base leading-none text-ink-3">
               {CIRCLED[index]}
             </span>
@@ -466,14 +466,15 @@ function StepCard({ step, index, appId, plain = false }: { step: FeishuStep; ind
         </p>
         {id !== "group" && <ConsoleLink small href={feishuConsoleUrl(appId)}>{t.open}</ConsoleLink>}
       </div>
-      {!done && <p className="mt-1 pl-7 text-[13px] leading-relaxed text-body">{words.text}</p>}
+      {!done && <p className={cn("mt-1 text-[13px] leading-relaxed text-body", !alone && "pl-7")}>{words.text}</p>}
+      {!done && !alone && id === "events" && <p className="mt-1 pl-7 text-[13px] leading-relaxed text-muted-foreground">{t.eventsConfirm}</p>}
       {note.tone !== "none" && (
-        <p role={problem ? "alert" : undefined} className={cn("mt-1.5 pl-7 text-[13px] leading-relaxed", problem ? "font-medium text-destructive" : "text-muted-foreground")}>
+        <p role={problem ? "alert" : undefined} className={cn("mt-1.5 text-[13px] leading-relaxed", !alone && "pl-7", problem ? "font-medium text-destructive" : "text-muted-foreground")}>
           {note.text}
           {note.permissions && (
             <>
               {" "}
-              <ConsoleLink small href={feishuConsoleUrl(appId, "auth")}>{t.consoleLinks.auth}</ConsoleLink>
+              <ConsoleLink small href={feishuConsoleUrl(appId, "auth")}>{t.permissionsLink}</ConsoleLink>
             </>
           )}
         </p>
@@ -520,6 +521,7 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
   // A group is chosen (connected, or waiting for the @ from it).
   const chosenGroup = Boolean(b.bound && b.state === "active")
   const awaiting = awaitingMessage(b)
+  const eventsStatus = b.events?.status
   const active = chosenGroup && !awaiting
   const loadGuide = useCallback(() => getFeishuSetupGuide(), [])
   const { owner, signedIn } = useWorkspaceOwner()
@@ -639,19 +641,25 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
   // Waiting for the @ from the chosen group: ask the binding again every few seconds while the page is in view.
   useEffect(() => {
     if (!awaiting) return
+    // A reply that lands after the reader changed the group or disconnected is about the old state: dropped.
+    let cancelled = false
+    const chatId = b.chat_id
     const timer = setInterval(() => {
       if (document.visibilityState !== "visible") return
       getFeishuBinding().then(
         (next) => {
-          if (alive.current && next.status !== "awaiting_message") onChange(next)
-          else if (alive.current && next.events?.status !== b.events?.status) onChange(next)
+          if (cancelled || !alive.current || busyRef.current || next.chat_id !== chatId) return
+          if (next.status !== "awaiting_message" || next.events?.status !== eventsStatus) onChange(next)
         },
         // A failed ask is asked again at the next tick.
         () => undefined,
       )
     }, AWAIT_POLL_MS)
-    return () => clearInterval(timer)
-  }, [awaiting, b.events?.status, onChange])
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [awaiting, b.chat_id, eventsStatus, onChange])
 
   useEffect(() => {
     if (failed === 0) return
@@ -866,9 +874,9 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
           {t.saved}
         </span>
         <span className="font-mono text-foreground">{b.app_id}</span>
-        <ConsoleLink small href={feishuConsoleUrl(b.app_id, "baseinfo")}>{t.consoleLinks.baseinfo}</ConsoleLink>
+        <ConsoleLink small href={feishuConsoleUrl(b.app_id, "baseinfo")}>{t.credentialsLink}</ConsoleLink>
         {!confirming && (
-          <button type="button" onClick={() => setConfirming(true)} disabled={busy !== ""} className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground hover:underline">
+          <button type="button" onClick={() => setConfirming(true)} disabled={busy !== ""} className="cursor-pointer text-xs font-medium text-body underline decoration-rule underline-offset-4 hover:text-foreground">
             {t.changeApp}
           </button>
         )}
@@ -943,7 +951,17 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
           <h3 className="text-base font-semibold text-foreground">{t.pickLast}</h3>
           <p className="mt-0.5 text-sm text-muted-foreground">{t.pickLastText}</p>
         </div>
-        {chats.length > 0 ? <ChatPicker chats={chats} binding={b} busy={busy !== ""} chosen={chosen} onChoose={choose} /> : !shown && chatsResource.loading ? <LoadingState /> : null}
+        {chats.length > 0 ? (
+          <ChatPicker chats={chats} binding={b} busy={busy !== ""} chosen={chosen} onChoose={choose} />
+        ) : !shown && chatsResource.error ? (
+          <div role="alert" className="text-sm text-destructive">
+            {feishuErrorMessage(chatsResource.error, t, "other") ?? <ApiErrorNotice error={chatsResource.error} onRetry={() => void chatsResource.reload()} />}
+          </div>
+        ) : !shown && !chatsResource.data ? (
+          <LoadingState />
+        ) : (
+          <p className="rounded-lg bg-paper-2 px-4 py-3 text-sm leading-relaxed text-body ring-1 ring-rule">{t.noChatsYet}</p>
+        )}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Button variant="quiet" size="sm" className="-ml-2" onClick={() => recheck()} loading={busy === "check"} disabled={busy !== "" && busy !== "check"}>
             <RefreshCw />
@@ -968,11 +986,15 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
           <p className="mt-2 w-fit max-w-full rounded-lg bg-raised px-3 py-2 font-mono text-[13px] text-foreground ring-1 ring-rule">{t.awaitExample}</p>
           <p role="status" className="mt-2.5 flex items-center gap-2 text-xs text-body">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            {t.awaiting}
+            {events.status === "problem" ? t.awaitingAgain : t.awaiting}
           </p>
         </div>
         {/* Nothing came from the group: the event is most likely not set up; said under that step (task #62). */}
-        {events.status === "problem" && <ol>{<StepCard step={events} index={0} appId={b.app_id} />}</ol>}
+        {events.status === "problem" && (
+          <ol>
+            <StepCard step={events} index={0} appId={b.app_id} alone />
+          </ol>
+        )}
         {!picking && !confirming && (
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="secondary" size="sm" onClick={() => setPicking(true)} disabled={busy !== ""}>
