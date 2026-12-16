@@ -56,6 +56,13 @@ export function ReportOfferCard({
   const t = dict.ask.reportOffer
   const inputId = useId()
   const [subject, setSubject] = useState(suggestedSubject)
+  // A new subject from outside (the conversation read again after a reload or on another device, task #52):
+  // the box takes it. The reader's own typing comes back as the same subject and changes nothing.
+  const [given, setGiven] = useState(suggestedSubject)
+  if (suggestedSubject !== given) {
+    setGiven(suggestedSubject)
+    if (suggestedSubject !== subject) setSubject(suggestedSubject)
+  }
   // A problem found here before sending; a refusal from the backend shows until the card is changed or tried again.
   const [local, setLocal] = useState<RunError | null>(null)
   const [dismissed, setDismissed] = useState<RunError | null>(null)

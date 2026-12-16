@@ -97,10 +97,10 @@ test("the card as saved: its values in the card's shape; what was asked for goes
   assert.equal(kept.schedule_asked, "每 5 小时");
   assert.equal(kept.suggested_question, "每 6 小时查一次 Vercel");
   assert.equal("hour" in kept, false);
-  // Read back as the card is after a reload, it is the same card (keywords left empty included). No channel
-  // reads as none given (backend #232 always sends the list): the connected ones, as a new card.
+  // Read back as the card is after a reload, it is the same card, keywords and channels left empty included
+  // (joint run of task #52: no channel stays no channel, not the default ones).
   const back = offerSettings(readMonitorOffer(JSON.parse(JSON.stringify(kept)))!, "zh", "Asia/Shanghai");
-  assert.deepEqual([back.targets, back.keywords, back.platforms, back.every_hours], [changed.targets, [], ["reddit", "x"], 6]);
+  assert.deepEqual([back.targets, back.keywords, back.platforms, back.channels, back.every_hours], [changed.targets, [], ["reddit", "x"], [], 6]);
   const daily = offerFromSettings(offer, { ...offered, frequency: "daily", hour: 8, minute: 30 }, offered);
   assert.deepEqual([daily.schedule, daily.hour, daily.minute, daily.every], ["daily", 8, 30, undefined]);
   assert.equal(daily.schedule_asked, undefined);
@@ -158,4 +158,9 @@ test("review fixes: the save on leaving is kept alive; 「生成报告」 waits 
   assert.match(reportCard, /setSending\(true\)\s*void Promise\.resolve\(onGenerate\(subject\.trim\(\)\)\)\.finally\(\(\) => setSending\(false\)\)/);
   assert.match(reportCard, /disabled=\{readOnly \|\| sending\}/);
   assert.match(read("components/report-monitors/targets-input.tsx"), /targetsFromLabels\(labels, \[\.\.\.targets, \.\.\.\[\.\.\.typed\.current\]\.reverse\(\)\]\)/);
+});
+
+test("joint run: a report card takes the subject read again after a reload; the reader's typing is not reset", () => {
+  const card = readFileSync(join(process.cwd(), "components/chat/report-offer-card.tsx"), "utf8");
+  assert.match(card, /if \(suggestedSubject !== given\) \{\s*setGiven\(suggestedSubject\)\s*if \(suggestedSubject !== subject\) setSubject\(suggestedSubject\)/);
 });

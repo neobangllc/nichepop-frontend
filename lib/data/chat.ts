@@ -918,7 +918,9 @@ export function fromStored(conversations: Conversation[]): Conversation[] {
         if (!m || typeof m !== 'object') return []
         if (m.role !== 'ai' || m.type !== 'monitor_offer') return [m]
         const old = m as unknown as { offer?: unknown; offerMessageId?: unknown; monitor?: unknown; modeDone?: unknown; prefill?: { prompt?: unknown } & Record<string, unknown> }
-        const offer = readMonitorOffer(old.offer ?? (old.prefill && { ...old.prefill, subject: old.prefill.prompt }))
+        // An old prefill's empty channels meant "chosen on the form", not "none" (task #52 reads [] as none): left out.
+        const prefill = old.prefill && { ...old.prefill, subject: old.prefill.prompt, ...(Array.isArray(old.prefill.channels) && old.prefill.channels.length === 0 ? { channels: undefined } : {}) }
+        const offer = readMonitorOffer(old.offer ?? prefill)
         if (!offer) return []
         return [{ id: m.id, role: 'ai', type: 'monitor_offer', offer, ...(typeof old.offerMessageId === 'string' && old.offerMessageId ? { offerMessageId: old.offerMessageId } : {}), monitor: readOfferMonitor(old.monitor), ...(old.modeDone === true ? { modeDone: true } : {}) }]
       }),

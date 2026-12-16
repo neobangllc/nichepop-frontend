@@ -228,9 +228,10 @@ export function readMonitorOffer(data: unknown): MonitorOffer | null {
   if (Array.isArray(raw.keywords)) offer.keywords = readWords(raw.keywords, MONITOR_LIMITS.keywords, MONITOR_LIMITS.keyword)
   const platforms = readPlatforms(raw.platforms)
   if (platforms.length) offer.platforms = platforms
-  // None given (or none connected): the card offers the channels that are connected.
-  const channels = readChannels(raw.channels)
-  if (channels.length) offer.channels = channels
+  // Given, an empty list included: as given (task #52: [] is the reader's choice of no channel, saved on the card;
+  // the backend gives ["email"] for a new card when it could not read what is connected). Not given at all:
+  // the card offers the channels that are connected.
+  if (Array.isArray(raw.channels)) offer.channels = readChannels(raw.channels)
   return offer
 }
 

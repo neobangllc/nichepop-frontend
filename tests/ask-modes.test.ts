@@ -591,8 +591,11 @@ test("a monitor card whose plan came as empty lists (backend #232: the four fiel
   assert.deepEqual(settings.keywords, []);
   assert.deepEqual(settings.platforms, ["x", "reddit", "linkedin"]);
   assert.deepEqual([settings.frequency, settings.hour, settings.minute], ["daily", 9, 0]);
-  // No channel connected: every channel is offered, and the card drops those that cannot deliver once that is known.
-  assert.deepEqual(settings.channels, ["email", "feishu"]);
+  // An empty channel list is the reader's choice of none (task #52, joint run), kept as it is; only a card
+  // without the field offers every channel, the card dropping those that cannot deliver once that is known.
+  assert.deepEqual(settings.channels, []);
+  const none = readMonitorOffer({ subject: "Linear", prompt: "Linear 的新讨论" });
+  assert.deepEqual(offerSettings(none!, "zh", "UTC").channels, ["email", "feishu"]);
 });
 
 test("a report card stands where its offer was, after a reload too (its request's offer_message_id)", () => {
