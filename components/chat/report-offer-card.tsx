@@ -43,7 +43,8 @@ export function ReportOfferCard({
   /** The start from this card was refused (lib/data/report-card.ts `refused`). */
   refusal: RunError | null
   readOnly?: boolean
-  onGenerate: (subject: string) => void
+  /** Settles once the report is asked for (after a change still waiting is saved): the card takes no second click meanwhile. */
+  onGenerate: (subject: string) => void | Promise<void>
   onUpgrade: () => void
   /** The subject changed by hand, to save on the card's message (task #52). */
   onEdit?: (subject: string) => void
@@ -66,12 +67,15 @@ export function ReportOfferCard({
     setLocal(null)
     setDismissed(refusal)
   }
+  // Asked for already, waiting for the card's change to be saved first: a second click or Enter starts nothing.
+  const [sending, setSending] = useState(false)
   const submit = () => {
-    if (readOnly) return
+    if (readOnly || sending) return
     const found = startProblem(subject, price, balance)
     if (found) return setLocal(found)
     setLocal(null)
-    onGenerate(subject.trim())
+    setSending(true)
+    void Promise.resolve(onGenerate(subject.trim())).finally(() => setSending(false))
   }
 
   return (
@@ -106,7 +110,7 @@ export function ReportOfferCard({
         <span className="text-body">{t.includesText[kind]}</span>
       </div>
       <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Button size="sm" disabled={readOnly} onClick={submit}>
+        <Button size="sm" disabled={readOnly || sending} onClick={submit}>
           <Sparkles className="size-3.5" />
           {t.generate(price)}
         </Button>

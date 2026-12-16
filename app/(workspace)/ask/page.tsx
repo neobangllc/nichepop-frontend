@@ -1181,7 +1181,7 @@ function OfferCard({ message, messages, views, balance, reportPrice, onGenerate,
       onUpgrade={onUpgrade}
       onGenerate={(subject) => {
         // A change still waiting to be saved is saved first (task #52): the card's draft is what the report was made from.
-        void (draft?.flush() ?? Promise.resolve()).then(() => onGenerate(kind, subject, { offerId: message.id, ...(refused ? { cardId: refused.id } : {}) }))
+        return (draft?.flush() ?? Promise.resolve()).then(() => onGenerate(kind, subject, { offerId: message.id, ...(refused ? { cardId: refused.id } : {}) }))
       }}
       onEdit={draft?.onEdit}
       draftFailed={draft?.failed}

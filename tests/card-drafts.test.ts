@@ -151,6 +151,11 @@ test("review fixes: the save on leaving is kept alive; 「生成报告」 waits 
   const read = (path: string) => readFileSync(join(process.cwd(), path), "utf8");
   assert.match(read("lib/api/agent.ts"), /\.\.\.\(leaving \? \{ keepalive: true \} : \{\}\)/);
   assert.match(read("hooks/use-card-drafts.ts"), /saver\.current\.flush\(undefined, true\)/);
-  assert.match(read("app/(workspace)/ask/page.tsx"), /void \(draft\?\.flush\(\) \?\? Promise\.resolve\(\)\)\.then\(\(\) => onGenerate\(/);
+  assert.match(read("app/(workspace)/ask/page.tsx"), /return \(draft\?\.flush\(\) \?\? Promise\.resolve\(\)\)\.then\(\(\) => onGenerate\(/);
+  // Waiting for that save, the card takes no second click (no report started twice).
+  const reportCard = read("components/chat/report-offer-card.tsx");
+  assert.match(reportCard, /if \(readOnly \|\| sending\) return/);
+  assert.match(reportCard, /setSending\(true\)\s*void Promise\.resolve\(onGenerate\(subject\.trim\(\)\)\)\.finally\(\(\) => setSending\(false\)\)/);
+  assert.match(reportCard, /disabled=\{readOnly \|\| sending\}/);
   assert.match(read("components/report-monitors/targets-input.tsx"), /targetsFromLabels\(labels, \[\.\.\.targets, \.\.\.\[\.\.\.typed\.current\]\.reverse\(\)\]\)/);
 });
