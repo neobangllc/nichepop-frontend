@@ -200,7 +200,7 @@ test("a report deleted elsewhere (written, stopped or being written): no 「已�
   assert.equal(offerReopened({ ...offer, starting: true }, messages, gone), false);
   assert.equal(offerReopened({ ...offer, reportId: undefined }, messages, gone), false);
   const page = read("app/(workspace)/ask/page.tsx");
-  assert.match(page, /if \(props\.view\?\.kind === "deleted"\) return null/);
+  assert.match(page, /if \(props\.view\?\.kind === "deleted"\) return generateAgainCard\(messages, message\) \? <GenerateAgainCard \{\.\.\.props\} message=\{message\} \/> : null/);
   assert.match(page, /if \(!offerOpen\(message\) && !offerReopened\(message, messages, views\)\) return null/);
   assert.ok(!page.includes("reportDeleted"));
   assert.equal("reportDeleted" in zh.ask, false);

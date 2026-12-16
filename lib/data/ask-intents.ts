@@ -1,6 +1,6 @@
 import type { MonitorOffer } from '../api/agent'
 import { REPORT_PLATFORMS, type ReportPlatform } from '../api/daily-reports'
-import { EVERY_HOURS, MONITOR_LIMITS, type MonitorFrequency, type MonitorSchedule, type MonitorSettings, type MonitorTarget, type ReportMonitor } from '../api/report-monitors'
+import { EVERY_HOURS, MONITOR_LIMITS, readMonitor, type MonitorFrequency, type MonitorSettings, type MonitorTarget, type ReportMonitor } from '../api/report-monitors'
 import type { Locale } from '../i18n'
 import type { Dictionary } from '../i18n/en'
 import { siteOf } from './monitor-targets'
@@ -52,12 +52,8 @@ export interface MonitorPrefill {
   channels: MonitorChannel[]
   /** The Ask AI card (monitor_offer message) it came from. */
   offerMessageId?: string
-  /**
-   * The card ran at another frequency than the one asked for, still (task #52): what was asked for
-   * (`schedule_asked`) and the sentence to save instead (`suggested_question`), so the form says so too.
-   */
+  /** The card ran at another frequency than the one asked for, still (task #52): what was asked for, so the form says so too. */
   scheduleAsked?: string
-  suggestedQuestion?: string
   /** Set on the card (2026-12-11): the plan, so the form does not read the sentence again. */
   name?: string
   targets?: MonitorTarget[]
@@ -82,10 +78,7 @@ export function monitorPrefillHref(prefill: MonitorPrefill): string {
   if (prefill.targets?.length) params.set('targets', JSON.stringify(prefill.targets.map((t) => (t.domain ? { name: t.name, domain: t.domain } : { name: t.name }))))
   for (const keyword of prefill.keywords ?? []) params.append('keyword', keyword)
   if (prefill.platforms?.length) params.set('platforms', prefill.platforms.join(','))
-  if (prefill.scheduleAsked) {
-    params.set('asked', prefill.scheduleAsked)
-    if (prefill.suggestedQuestion) params.set('suggested', prefill.suggestedQuestion)
-  }
+  if (prefill.scheduleAsked) params.set('asked', prefill.scheduleAsked)
   return `/monitors/new?${params.toString()}`
 }
 
@@ -130,11 +123,7 @@ export function parseMonitorPrefill(params: URLSearchParams): MonitorPrefill | n
   const platforms = readPlatforms((params.get('platforms') ?? '').split(','))
   if (platforms.length) prefill.platforms = platforms
   const asked = (params.get('asked') ?? '').trim().slice(0, 60)
-  if (asked) {
-    prefill.scheduleAsked = asked
-    const suggested = (params.get('suggested') ?? '').trim().slice(0, MONITOR_LIMITS.question)
-    if (suggested) prefill.suggestedQuestion = suggested
-  }
+  if (asked) prefill.scheduleAsked = asked
   return prefill
 }
 
@@ -187,13 +176,6 @@ const isEvery = (value: unknown): value is number => (EVERY_HOURS as readonly nu
 export const SCHEDULE_ASKED = 'schedule_asked'
 
 /**
- * With `schedule_asked`, the reader's sentence with its frequency changed to the one monitors run at
- * (「每 5 小时查一次 Vercel」 → 「每 6 小时查一次 Vercel」, task #52): saved as the monitor's sentence, its
- * title, instead of what was said. The backend's name, here in one place.
- */
-export const SUGGESTED_QUESTION = 'suggested_question'
-
-/**
  * A `monitor.offer` event or a saved `monitor_offer` message as the page keeps it, or null without
  * the two fields it needs (`subject`, `prompt`). A field outside the contract is dropped, so the card
  * and the form fall back to their defaults instead of showing it.
@@ -219,9 +201,6 @@ export function readMonitorOffer(data: unknown): MonitorOffer | null {
   // How often the reader asked for, when the card runs at the nearest supported one instead (task #46 B).
   const asked = raw[SCHEDULE_ASKED]
   if (typeof asked === 'string' && asked.trim()) offer.schedule_asked = asked.trim().slice(0, 60)
-  // And the sentence with the frequency it runs at, saved as the monitor's title (task #52): only with the above.
-  const suggested = raw[SUGGESTED_QUESTION]
-  if (offer.schedule_asked && typeof suggested === 'string' && suggested.trim()) offer.suggested_question = suggested.trim().slice(0, MONITOR_LIMITS.question)
   // The plan prefilled from the sentence (2026-12-11). Values outside the contract are dropped.
   const targets = readTargets(raw.targets)
   if (targets.length) offer.targets = targets
@@ -265,7 +244,7 @@ export function offerSettings(offer: MonitorOffer, locale: Locale, timezone: str
 }
 
 /** The card's settings as a link to /monitors/new (「更多设置」): the whole plan, so the form opens on it. */
-export function settingsPrefill(settings: MonitorSettings, offerMessageId?: string, asked?: { scheduleAsked: string; suggestedQuestion?: string } | null): MonitorPrefill {
+export function settingsPrefill(settings: MonitorSettings, offerMessageId?: string, asked?: string | null): MonitorPrefill {
   return {
     prompt: settings.question,
     schedule: settings.frequency,
@@ -277,7 +256,7 @@ export function settingsPrefill(settings: MonitorSettings, offerMessageId?: stri
     targets: settings.targets,
     keywords: settings.keywords,
     platforms: settings.platforms,
-    ...(asked ? { scheduleAsked: asked.scheduleAsked, ...(asked.suggestedQuestion ? { suggestedQuestion: asked.suggestedQuestion } : {}) } : {}),
+    ...(asked ? { scheduleAsked: asked } : {}),
   }
 }
 
@@ -304,53 +283,66 @@ export function monitorOfferPrefill(offer: MonitorOffer, offerMessageId?: string
 
 /**
  * The monitor made from a card, as the backend says when the conversation is read (`monitor` of a
- * monitor_offer message): its name, schedule and state, or that it was deleted. Null: none was made.
+ * monitor_offer message): the whole monitor as it is now (task #54), or an older snapshot of its name,
+ * schedule and state only (`partial`). `deleted`: it is gone; `last`, how it was, which the card goes
+ * back to (the backend writes it back on the card's message too). Null: none was made.
  */
-export type OfferMonitor =
-  | { id: string; deleted?: false; name: string; schedule: Partial<MonitorSchedule> & { frequency: MonitorFrequency }; status: string; paused_reason?: string }
-  | { id: string; deleted: true }
+export type MadeMonitor = ReportMonitor & { partial?: true }
+export type OfferMonitor = MadeMonitor | { id: string; deleted: true; last?: ReportMonitor }
 
-/** The `monitor` of a monitor_offer message, or null when none was made (or it cannot be read). */
+export const isMade = (monitor: OfferMonitor | null | undefined): monitor is MadeMonitor => Boolean(monitor && !('deleted' in monitor && monitor.deleted))
+
+/** The `monitor` of a monitor_offer message (or of a reply that changed one), or null when none was made (or it cannot be read). */
 export function readOfferMonitor(value: unknown): OfferMonitor | null {
   if (!value || typeof value !== 'object') return null
   const raw = value as Record<string, unknown>
   const id = typeof raw.id === 'string' ? raw.id : ''
   if (!id) return null
   if (raw.deleted === true) return { id, deleted: true }
-  const s = raw.schedule && typeof raw.schedule === 'object' ? (raw.schedule as Record<string, unknown>) : {}
+  // Cached chats keep what readOfferMonitor made of it: read again, the same.
+  if (raw.settings && typeof raw.settings === 'object' && raw.partial !== true) return readMonitor(raw as Parameters<typeof readMonitor>[0])
+  // An older snapshot: its name, schedule and state. What it watches is not known: the card shows only these.
+  const s = raw.schedule && typeof raw.schedule === 'object' ? (raw.schedule as Record<string, unknown>) : raw.settings && typeof raw.settings === 'object' ? (raw.settings as Record<string, unknown>) : {}
   const frequency: MonitorFrequency = s.frequency === 'weekly' || s.frequency === 'hourly' ? s.frequency : 'daily'
-  const schedule: Partial<MonitorSchedule> & { frequency: MonitorFrequency } = { frequency }
+  const schedule: Record<string, unknown> = { frequency }
   if (isInt(s.hour, 0, 23)) schedule.hour = s.hour
   if (isInt(s.minute, 0, 59)) schedule.minute = s.minute
   if (Array.isArray(s.weekdays)) schedule.weekdays = s.weekdays.filter((d): d is number => isInt(d, 0, 6))
   // The monitor's own interval, as it is (an old one may be outside today's choices): shown, not changed.
   if (typeof s.every_hours === 'number' && Number.isInteger(s.every_hours) && s.every_hours > 0) schedule.every_hours = s.every_hours
-  return {
-    id,
-    name: typeof raw.name === 'string' ? raw.name : '',
-    schedule,
-    status: typeof raw.status === 'string' ? raw.status : '',
-    ...(typeof raw.paused_reason === 'string' && raw.paused_reason ? { paused_reason: raw.paused_reason } : {}),
-  }
+  const read = readMonitor({ id, name: typeof raw.name === 'string' ? raw.name : '', schedule, settings: { channels: [] }, status: raw.status, paused_reason: raw.paused_reason })
+  return { ...read, partial: true }
+}
+
+/** The newer of two readings of the same monitor: by its settings version, then by when it changed. */
+function newer(a: ReportMonitor, b: ReportMonitor): ReportMonitor {
+  if (a.settings_version !== undefined && b.settings_version !== undefined && a.settings_version !== b.settings_version) return a.settings_version > b.settings_version ? a : b
+  return (b.updated_at || '') > (a.updated_at || '') ? b : a
 }
 
 /**
- * What the card shows of the monitor made from it. The snapshot read with the conversation, unless
- * the monitor list fresh from the backend says more: the monitor as it is now there, or deleted when
- * it is no longer in that list. A cached list never decides anything.
+ * What the card shows of the monitor made from it. The snapshot read with the conversation (or brought
+ * by a change in Ask AI), unless the monitor list fresh from the backend has a newer one: the monitor as
+ * it is now there, or deleted when it is no longer in that list. A cached list never decides anything.
  */
 export function offerMonitorView(snapshot: OfferMonitor | null | undefined, list?: { monitors: ReportMonitor[]; fresh: boolean }): OfferMonitor | null {
   if (!snapshot) return null
-  if (snapshot.deleted || !list?.fresh) return snapshot
+  if (!isMade(snapshot) || !list?.fresh) return snapshot
   const now = list.monitors.find((m) => m.id === snapshot.id)
-  if (!now) return { id: snapshot.id, deleted: true }
-  const { frequency, hour, minute, weekdays, every_hours } = now.settings
-  return { id: now.id, name: now.name, schedule: { frequency, hour, minute, weekdays, every_hours }, status: now.status, ...(now.paused_reason ? { paused_reason: now.paused_reason } : {}) }
+  if (!now) return snapshot.partial ? { id: snapshot.id, deleted: true } : { id: snapshot.id, deleted: true, last: snapshot }
+  if (snapshot.partial) return now
+  // The status is the list's (paused or resumed on its page); the settings the newer reading's.
+  const latest = newer(snapshot, now)
+  if (latest === now) return now
+  const shown: ReportMonitor = { ...latest, status: now.status, next_run_at: now.next_run_at }
+  if (now.paused_reason) shown.paused_reason = now.paused_reason
+  else delete shown.paused_reason
+  return shown
 }
 
 /** A just-created monitor as a card's snapshot. */
 export function offerMonitorOf(monitor: ReportMonitor): OfferMonitor {
-  return offerMonitorView({ id: monitor.id, name: '', schedule: { frequency: 'daily' }, status: '' }, { monitors: [monitor], fresh: true }) as OfferMonitor
+  return monitor
 }
 
 type ScheduleCopy = Dictionary['ask']['monitorOffer']

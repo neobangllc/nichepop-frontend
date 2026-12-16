@@ -60,8 +60,6 @@ export interface PlanSuggestion extends MonitorPlan {
   weekdays?: number[]
   every?: number
   schedule_asked?: string
-  /** With `schedule_asked`: the sentence with its frequency changed, saved as the monitor's title (task #52). */
-  suggested_question?: string
   question?: string
 }
 
@@ -81,8 +79,13 @@ export interface MonitorSchedule {
 export interface MonitorSettings extends MonitorPlan, MonitorSchedule {
   /** Shown in the list; the start of the sentence when empty. */
   name?: string
-  /** What to watch, in the reader's words. */
+  /** What to watch, in the reader's words (kept for the runs). */
   question: string
+  /**
+   * What it watches, without how often (task #54, `settings.description`): the line under its name.
+   * Empty: none could be made, and no line is shown. Sent only when the reader changed it.
+   */
+  description?: string
   /** The language results are written in. */
   locale: Locale
   /** IANA name; a new monitor takes the browser's. */
@@ -187,6 +190,11 @@ export interface ReportMonitor {
   last_run: MonitorRun | null
   created_at: string
   updated_at: string
+  /**
+   * Goes up by one each time its settings change, wherever (task #54): a save sends the one it was
+   * opened with (`base_settings_version`), and one changed meanwhile is refused (409 MONITOR_CHANGED).
+   */
+  settings_version?: number
 }
 
 export interface MonitorLimits {
@@ -378,6 +386,7 @@ export function readMonitor(row: ApiMonitor): ReportMonitor {
     timezone: str(s.timezone) ?? str(schedule.timezone) ?? 'UTC',
     // A monitor saved before channels were chosen has none: it keeps going by email (docs, section 3).
     channels: Array.isArray(s.channels) ? listOf(s.channels, MONITOR_CHANNELS) : ['email'],
+    ...(typeof s.description === 'string' ? { description: s.description.trim() } : {}),
   }
   const paused = row.status === 'paused' || (row.status === undefined && (row.paused === true || s.paused === true))
   const rawReason = str(row.paused_reason)
@@ -409,6 +418,7 @@ export function readMonitor(row: ApiMonitor): ReportMonitor {
     last_run: last && typeof last === 'object' ? readRun(last, row.id) : null,
     created_at: str(row.created_at) ?? '',
     updated_at: str(row.updated_at) ?? '',
+    ...(typeof row.settings_version === 'number' && Number.isInteger(row.settings_version) ? { settings_version: row.settings_version } : {}),
   }
 }
 
@@ -575,6 +585,7 @@ function demoList(locale: Locale): ReportMonitor[] {
           name: 'PagePulse',
           minute: 30,
           question: zh ? '每天看看海外有谁在讨论 PagePulse，有没有人在找这类监控工具，竞品有什么新动作' : 'Every day, who is talking about PagePulse, who is looking for a tool like it, and what its competitors are up to',
+          description: zh ? '看看海外有谁在讨论 PagePulse，有没有人在找这类监控工具，竞品有什么新动作' : 'Who is talking about PagePulse, who is looking for a tool like it, and what its competitors are up to',
           targets: [{ name: 'PagePulse', domain: 'pagepulse.dev' }, { name: 'Pingward', domain: 'pingward.com' }, { name: 'StatusCake', domain: 'statuscake.com' }],
           keywords: zh ? ['找替代品', '求推荐'] : ['alternative', 'recommendation'],
           frequency: 'daily',
@@ -588,6 +599,7 @@ function demoList(locale: Locale): ReportMonitor[] {
           ...base,
           name: zh ? '竞品调价和新版本' : 'Competitor pricing and releases',
           question: zh ? 'Pingward 和 StatusCake 有没有调价或发新版本，有的话提醒我' : 'Tell me when Pingward or StatusCake change their pricing or ship a new version',
+          description: zh ? 'Pingward 和 StatusCake 有没有调价或发新版本' : 'Whether Pingward or StatusCake change their pricing or ship a new version',
           targets: [{ name: 'Pingward', domain: 'pingward.com' }, { name: 'StatusCake', domain: 'statuscake.com' }],
           keywords: zh ? ['调价', '新版本'] : ['pricing', 'release'],
           platforms: ['x', 'reddit'],
@@ -608,6 +620,7 @@ function demoList(locale: Locale): ReportMonitor[] {
           ...base,
           name: zh ? 'AI agent 可观测性周报' : 'AI agent observability, weekly',
           question: zh ? '每周一总结 AI agent 可观测性这个方向的新产品和讨论' : 'Every Monday, sum up the new products and discussions around AI agent observability',
+          description: zh ? '总结 AI agent 可观测性这个方向的新产品和讨论' : 'New products and discussions around AI agent observability',
           targets: [{ name: zh ? 'AI agent 可观测性' : 'AI agent observability' }],
           keywords: zh ? ['新产品', '融资'] : ['new product', 'funding'],
           platforms: ['x', 'linkedin', 'hn'],
@@ -783,8 +796,11 @@ export function getMonitor(id: string, locale: Locale = 'en'): Promise<ReportMon
 
 /** What is sent on a save: the settings, with the targets also as the older backend's `brand` and `competitors`. */
 export function toApi(settings: MonitorSettings) {
-  const [first, ...rest] = settings.targets
-  return { ...settings, brand: first ?? { name: '' }, competitors: rest }
+  // The description is the backend's own (task #54): made again from the sentence when that changes, never sent back.
+  const rest: Omit<MonitorSettings, 'description'> & { description?: string } = { ...settings }
+  delete rest.description
+  const [first, ...others] = settings.targets
+  return { ...rest, brand: first ?? { name: '' }, competitors: others }
 }
 
 /**
@@ -801,11 +817,34 @@ export function createMonitor(settings: MonitorSettings, from: { offerMessageId?
   )
 }
 
-/** PUT /reports/monitors/:id. Pausing and resuming have their own calls. */
-export function updateMonitor(id: string, settings: MonitorSettings): Promise<ReportMonitor> {
+/**
+ * The monitor was changed elsewhere since the form opened (409 MONITOR_CHANGED, task #54): nothing was
+ * saved; `latest` is the monitor as it is now (null when the answer did not bring it).
+ */
+export class MonitorChanged extends Error {
+  constructor(readonly latest: ReportMonitor | null) {
+    super('MONITOR_CHANGED')
+    this.name = 'MonitorChanged'
+  }
+}
+
+/**
+ * PUT /reports/monitors/:id. Pausing and resuming have their own calls. `baseVersion`: the monitor's
+ * `settings_version` when the form opened; a change made since elsewhere (Ask AI, another tab) is not
+ * written over: MonitorChanged comes back with the monitor as it is now.
+ */
+export function updateMonitor(id: string, settings: MonitorSettings, baseVersion?: number): Promise<ReportMonitor> {
   return demoOr(
     () => demoSave(id, settings, settings.locale),
-    async () => readMonitor(await apiClient.put<ApiMonitor>(`/reports/monitors/${segment(id)}`, toApi(settings))),
+    async () => {
+      try {
+        return readMonitor(await apiClient.put<ApiMonitor>(`/reports/monitors/${segment(id)}`, { ...toApi(settings), ...(baseVersion !== undefined ? { base_settings_version: baseVersion } : {}) }))
+      } catch (error) {
+        if (errorCode(error) !== 'MONITOR_CHANGED') throw error
+        const raw = error instanceof ApiError && error.data && typeof error.data === 'object' ? (error.data as { monitor?: unknown }).monitor : undefined
+        throw new MonitorChanged(raw && typeof raw === 'object' && typeof (raw as ApiMonitor).id === 'string' ? readMonitor(raw as ApiMonitor) : null)
+      }
+    },
   )
 }
 

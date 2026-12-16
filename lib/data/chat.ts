@@ -3,8 +3,8 @@ import type { ReportSnapshot } from '../api/report-list'
 import type { Locale } from '../i18n'
 import { demoAnswer, demoReplySteps } from './ask-demo-answers'
 import { demoScheduleOffer } from './ask-demo-schedule'
-import { readMonitorOffer, readOfferMonitor, type OfferMonitor } from './ask-intents'
-import { readChangedParts, type CardPart } from './monitor-offer'
+import { isMade, readMonitorOffer, readOfferMonitor, type OfferMonitor } from './ask-intents'
+import { readChangedParts, readMonitorParts, type CardPart, type MonitorPart } from './monitor-offer'
 import { readMode, readQuickReplies, type AskMode } from './ask-modes'
 import type { RadarReport, ReportKind } from '../types'
 import { OFFERED_KINDS, REPORT_PLANS, REPORT_PRICE, getFollowUps, offeredKind, reportFor } from './reports'
@@ -158,7 +158,7 @@ export type ChatMessage =
    * the backend has not answered (lib/data/reply-retry.ts). `retryOf`: a retry of run `runId` sent with
    * `requestId` and not answered clearly yet, so clicking again sends the same one.
    */
-  | ({ id: string; role: 'ai'; type: 'text'; text: string; sources: string[]; quickReplies?: string[]; final?: boolean; modeDone?: boolean; modeReportId?: string; needsPoints?: boolean; /** Its turn changed a monitor draft card (rule 13): a reply charged nothing says so. */ cardEdit?: boolean; requestId?: string; retryOf?: { runId: string; requestId: string } } & RunState)
+  | ({ id: string; role: 'ai'; type: 'text'; text: string; sources: string[]; quickReplies?: string[]; final?: boolean; modeDone?: boolean; modeReportId?: string; needsPoints?: boolean; /** Its turn changed a monitor draft card (rule 13): a reply charged nothing says so. */ cardEdit?: boolean; /** Its turn changed a monitor already made (task #54). */ monitorEdit?: MonitorEdit; requestId?: string; retryOf?: { runId: string; requestId: string } } & RunState)
   /**
    * The analyst suggests a report and what it costs; `kind` is the one picked. It follows the reply when
    * the question was about a product or a market, or stands alone when the reader asked for the report.
@@ -181,7 +181,7 @@ export type ChatMessage =
    * this page is following, for the lookups as they happen; it never decides the report's state.
    * `deleted`: the report was deleted (`report: null`, or deleted on the Reports page).
    */
-  | ({ id: string; role: 'report'; kind: ReportKind; subject: string; reportId?: string; report?: RadarReport; snapshot?: ReportSnapshot; deleted?: boolean; /** The offer it was started from in this visit. */ offerId?: string } & RunState)
+  | ({ id: string; role: 'report'; kind: ReportKind; subject: string; reportId?: string; report?: RadarReport; snapshot?: ReportSnapshot; deleted?: boolean; /** The offer it was started from in this visit. */ offerId?: string; /** Read with the conversation: started from a report offer there (its request names it). */ fromOffer?: boolean; /** Generated again from this saved card after its report was deleted (task #54): the card's message id, sent again on a retry. */ againFrom?: string } & RunState)
   /**
    * The analyst suggests a monitor (backend #46, frontend #45): under the reply when the question was
    * about what is new on something, or alone when the reader asked for something on a schedule.
@@ -206,11 +206,31 @@ export type ChatMessage =
        * changed (only those take the new values on the card); `n` counts the changes, so each is applied once.
        */
       edit?: { n: number; changed: CardPart[] }
+      /**
+       * The monitor made from it was changed by a sentence in Ask AI in this visit (task #54): the parts it
+       * changed light up for a moment; `n` counts the changes, so each lights once.
+       */
+      lit?: { n: number; changed: MonitorPart[]; live?: boolean }
     }
   /** After a report: follow-up questions and the offer to add it to monitors. */
   | { id: string; role: 'ai'; type: 'followup'; kind: ReportKind; reportId: string; followUps: string[] }
 
 export type RunMessage = Extract<ChatMessage, RunState>
+
+/**
+ * A turn that changed a monitor already made (task #54, `monitor.updated` / `payload.monitor_edit`):
+ * which one, what it changed, and the card in this conversation made into it (`cardMessageId`). With no
+ * such card the monitor shows under the reply (`monitor`, as it is now; null once deleted). `live`:
+ * changed in this visit, so its parts light up; `key` keeps a replayed event from counting twice.
+ */
+export interface MonitorEdit {
+  monitorId: string
+  changed: MonitorPart[]
+  cardMessageId?: string
+  monitor?: OfferMonitor | null
+  live?: boolean
+  key?: string
+}
 
 export interface Conversation {
   id: string
@@ -314,14 +334,54 @@ export function messagesFromServer(messages: Message[]): ChatMessage[] {
       // written"): the box stays off after a reload, as it went off live.
       const doneReport = idOf(payload.report_id)
       const ended = (message.mode_done ?? payload.mode_done) === true ? { modeDone: true, ...(doneReport ? { modeReportId: doneReport } : {}) } : {}
-      // Its turn changed a monitor draft card (rule 13, `card_edit_message_id`): a reply charged nothing says so after a reload too.
-      const cardEdit = idOf(payload.card_edit_message_id) ? { cardEdit: true } : {}
+      // Its turn changed a monitor draft card (rule 13, `card_edit_message_id`) or a monitor (task #54,
+      // `monitor_edit`): a reply charged nothing says so after a reload too.
+      const edited = readMonitorEdit(payload.monitor_edit, message.monitor)
+      const cardEdit = idOf(payload.card_edit_message_id) || edited ? { cardEdit: true, ...(edited ? { monitorEdit: edited } : {}) } : {}
       // Its text is what the backend saved (`final`).
       if (saved) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, runId: message.run_id, ...saved, ...quickReplies, ...ended, ...cardEdit, final: true })
       else if (message.content || quick.length) out.push({ id: message.id, role: 'ai', type: 'text', text: message.content, sources: [], runId: message.run_id, ...done(), ...quickReplies, ...ended, ...cardEdit, final: true })
     }
   }
-  return atOffers(followUpsUnderReports(out), offerOf)
+  // A report started from an offer here (task #54): once deleted, the offer comes back in its place; one
+  // started otherwise (the report mode) comes back as a card of its own to generate it again.
+  const offers = new Set(out.flatMap((m) => (m.role === 'ai' && m.type === 'offer' && m.offerMessageId ? [m.offerMessageId] : [])))
+  const marked = out.map((m) => (m.role === 'report' && m.reportId && offers.has(offerOf.get(m.reportId) ?? '') ? { ...m, fromOffer: true } : m))
+  return atOffers(followUpsUnderReports(marked), offerOf)
+}
+
+/**
+ * A report card whose report was deleted comes back as a card to generate it again (task #54), in its
+ * place, when it was not started from an offer in the conversation (that offer comes back instead):
+ * a report the report mode started, or one generated again from such a card.
+ */
+export function generateAgainCard(messages: readonly ChatMessage[], card: Extract<ChatMessage, { role: 'report' }>): boolean {
+  if (card.offerId || card.fromOffer) return false
+  return !messages.some((m) => m.role === 'ai' && m.type === 'offer' && Boolean(card.reportId) && m.reportId === card.reportId)
+}
+
+/** `payload.monitor_edit` of a reply (task #54), with the monitor read with it; undefined without one. */
+function readMonitorEdit(value: unknown, monitor: unknown): MonitorEdit | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const raw = value as Record<string, unknown>
+  const monitorId = idOf(raw.monitor_id)
+  if (!monitorId) return undefined
+  const cardMessageId = idOf(raw.card_message_id)
+  return { monitorId, changed: readMonitorParts(raw.changed), ...(cardMessageId ? { cardMessageId } : {}), monitor: readOfferMonitor(monitor) }
+}
+
+/**
+ * Where a monitor changed by a turn is shown (task #54): on the card in the conversation made into it
+ * (the one the turn names, else the latest made into that monitor), or, with none, under the latest
+ * reply that changed it. Null: nowhere under this reply.
+ */
+export function editedMonitorUnder(messages: readonly ChatMessage[], reply: ChatMessage): OfferMonitor | null {
+  if (reply.role !== 'ai' || reply.type !== 'text' || !reply.monitorEdit?.monitor) return null
+  const { monitorId, cardMessageId } = reply.monitorEdit
+  const onCard = messages.some((m) => m.role === 'ai' && m.type === 'monitor_offer' && ((cardMessageId && m.offerMessageId === cardMessageId) || (isMade(m.monitor) && m.monitor.id === monitorId)))
+  if (onCard) return null
+  const later = messages.slice(messages.indexOf(reply) + 1).some((m) => m.role === 'ai' && m.type === 'text' && m.monitorEdit?.monitorId === monitorId && m.monitorEdit.monitor)
+  return later ? null : reply.monitorEdit.monitor
 }
 
 /**
@@ -622,9 +682,12 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
       const doneReport = idOf(event.data.report_id)
       const modeDone = message.role === 'ai' && event.data.mode_done === true ? { modeDone: true, ...(doneReport ? { modeReportId: doneReport } : {}) } : {}
       // The turn changed a monitor draft card (rule 13): named on run.completed too, in case its monitor.offer was missed.
-      const cardEdit = message.role === 'ai' && message.type === 'text' && idOf(event.data.card_edit_message_id) ? { cardEdit: true } : {}
+      const cardEdit = message.role === 'ai' && message.type === 'text' && (idOf(event.data.card_edit_message_id) || idOf(event.data.monitor_edit_id)) ? { cardEdit: true } : {}
+      // A monitor changed, its monitor.updated missed: the monitor is read again (the page's list), never shown stale.
+      const editedId = idOf(event.data.monitor_edit_id)
+      const missed = editedId && message.role === 'ai' && message.type === 'text' && !message.monitorEdit ? { monitorEdit: { monitorId: editedId, changed: [], live: true, key: `completed:${message.id}:${editedId}` } } : {}
       // A step the provider never reported as finished is finished with the run.
-      return { ...leftQueue(message), ...unsaved, ...modeDone, ...cardEdit, status: 'done', points: event.data.credits_charged ?? message.points, steps: message.steps.map((step) => (step.status === 'running' ? { ...step, status: 'done' } : step)) }
+      return { ...leftQueue(message), ...unsaved, ...modeDone, ...cardEdit, ...missed, status: 'done', points: event.data.credits_charged ?? message.points, steps: message.steps.map((step) => (step.status === 'running' ? { ...step, status: 'done' } : step)) }
     }
     case 'run.failed':
     case 'run.canceled': {
@@ -689,6 +752,31 @@ export function isHiddenReply(messages: ChatMessage[], index: number): boolean {
   return isOffer(messages[index + 1]) || message.status !== 'running'
 }
 
+/**
+ * A sentence in Ask AI changed a monitor already made (task #54): the card in the conversation made into
+ * it (the one the event names, else the latest made into that monitor) shows it as it is now, the parts
+ * changed lit for a moment; with no such card it shows under this reply. Applied once: a replayed event
+ * changes nothing. A monitor that cannot be read leaves the reply's words alone to say it.
+ */
+function monitorUpdated(messages: ChatMessage[], index: number, data: { monitor: unknown; changed?: string[]; message_id?: string }): ChatMessage[] {
+  const reply = messages[index]
+  const monitor = readOfferMonitor(data.monitor)
+  if (reply.role !== 'ai' || reply.type !== 'text' || !isMade(monitor) || monitor.partial) return messages
+  const changed = readMonitorParts(data.changed)
+  const key = JSON.stringify([monitor.id, monitor.settings_version ?? null, monitor.updated_at, changed])
+  if (reply.monitorEdit?.key === key) return messages
+  const named = idOf(data.message_id)
+  let at = named ? messages.findIndex((m) => m.role === 'ai' && m.type === 'monitor_offer' && m.offerMessageId === named) : -1
+  if (at < 0) at = messages.findLastIndex((m) => m.role === 'ai' && m.type === 'monitor_offer' && isMade(m.monitor) && m.monitor.id === monitor.id)
+  const edit: MonitorEdit = { monitorId: monitor.id, changed, ...(at >= 0 ? { cardMessageId: (messages[at] as { offerMessageId?: string }).offerMessageId } : { monitor }), live: true, key }
+  return messages.map((m, i) => {
+    if (i === index && m.role === 'ai' && m.type === 'text') return { ...m, cardEdit: true, monitorEdit: edit }
+    // A card the page still showed as a draft becomes the made card now: its changes light on it too.
+    if (i === at && m.role === 'ai' && m.type === 'monitor_offer') return { ...m, monitor, ...(changed.length ? { lit: { n: (m.lit?.n ?? 0) + 1, changed, ...(isMade(m.monitor) ? {} : { live: true }) } } : {}) }
+    return m
+  })
+}
+
 /** Folds an event of a run into the message it belongs to (the reply or the report). */
 export function applyRunEvent(messages: ChatMessage[], messageId: string, event: RunEvent): ChatMessage[] {
   const index = messages.findIndex((m) => m.id === messageId)
@@ -721,6 +809,7 @@ export function applyRunEvent(messages: ChatMessage[], messageId: string, event:
       })
     }
   }
+  if (event.type === 'monitor.updated' && message.role === 'ai' && message.type === 'text') return monitorUpdated(messages, index, event.data)
   if (event.type === 'report.started' && message.role === 'ai') {
     // The report mode started a report (2026-12-12): its card goes under the turn at once, a window on
     // the report like any other, following the report's own run. Once: a replayed event, or the same
@@ -952,7 +1041,11 @@ export function markReportsDeleted(messages: ChatMessage[], reports: readonly { 
   const offerHit = (m: ChatMessage) => m.role === 'ai' && m.type === 'offer' && m.reportId !== undefined && ids.has(m.reportId)
   if (!messages.some((m) => hit(m) || offerHit(m))) return messages
   return messages.map((m) => {
-    if (m.role === 'report' && hit(m)) return { ...m, deleted: true, status: m.status === 'running' ? 'canceled' : m.status, queuePosition: undefined }
+    // Its offer, if it had one here, is what comes back (task #54): remembered before the offer lets go of it.
+    if (m.role === 'report' && hit(m)) {
+      const fromOffer = m.fromOffer || messages.some((o) => o.role === 'ai' && o.type === 'offer' && o.reportId !== undefined && o.reportId === m.reportId)
+      return { ...m, deleted: true, status: m.status === 'running' ? 'canceled' : m.status, queuePosition: undefined, ...(fromOffer ? { fromOffer: true } : {}) }
+    }
     if (m.role === 'ai' && m.type === 'offer' && offerHit(m)) return { ...m, reportId: undefined }
     return m
   })
