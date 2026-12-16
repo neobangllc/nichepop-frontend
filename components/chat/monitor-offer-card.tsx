@@ -16,8 +16,9 @@ import { useMonitorCacheActions, useMonitorChannelStates, useReportMonitors } fr
 import type { MonitorOffer } from "@/lib/api/agent"
 import { REPORT_PLATFORMS, type ReportPlatform } from "@/lib/api/daily-reports"
 import { createMonitor, EVERY_HOURS, limitCode, MONITOR_CHANNELS, MONITOR_LIMITS, type MonitorChannel, type MonitorFrequency, type MonitorSettings } from "@/lib/api/report-monitors"
-import { monitorPrefillHref, offerMonitorOf, offerSettings, settingsPrefill, type OfferMonitor } from "@/lib/data/ask-intents"
-import { applyCardEdit, monitorCardProblem, offerFromSettings, savedQuestion, scheduleAsked, type CardPart, type MonitorCardProblem } from "@/lib/data/monitor-offer"
+import { isMade, monitorPrefillHref, offerMonitorOf, offerSettings, settingsPrefill, type MadeMonitor, type OfferMonitor } from "@/lib/data/ask-intents"
+import { applyCardEdit, monitorCardProblem, offerFromSettings, scheduleAsked, type CardPart, type MonitorCardProblem, type MonitorPart } from "@/lib/data/monitor-offer"
+import { targetLabel } from "@/lib/data/monitor-targets"
 import { canChoose, withoutMissing } from "@/lib/monitor-channels"
 import { cn } from "@/lib/utils"
 import { browserZone } from "@/lib/utils/timezones"
@@ -65,9 +66,12 @@ export function MonitorOfferCard({
   initialSettings,
   signInFirst,
   drafts,
+  lit,
 }: {
   offer: MonitorOffer
   offerMessageId?: string
+  /** The monitor made from it was just changed by a sentence in Ask AI (task #54): those parts light up. */
+  lit?: { n: number; changed: MonitorPart[]; live?: boolean }
   /** Saving what is changed on the card (task #52); absent: the changes stay on this page. */
   drafts?: CardDrafts
   /** Changed by a sentence in Ask AI (rule 13): which parts, and a count so each change is applied once. */
@@ -85,41 +89,116 @@ export function MonitorOfferCard({
    */
   signInFirst?: (settings: MonitorSettings) => void
 }) {
+  // Made, and still there: the monitor as it is now (task #54), never the card's own draft.
+  if (isMade(monitor)) return <MadeMonitorCard monitor={monitor} fallbackName={offer.subject} lit={lit} />
+
+  // None made, or the one made was deleted: the card as it was before, its saved draft (task #52), or how
+  // the monitor was when it was deleted (task #54: the backend writes that back on the card too).
+  const last = monitor && "deleted" in monitor ? monitor.last : undefined
+  return <MonitorDraft offer={offer} offerMessageId={offerMessageId} edit={edit} readOnly={readOnly} onCreated={onCreated} onUpgrade={onUpgrade} initialSettings={initialSettings ?? last?.settings} signInFirst={signInFirst} drafts={drafts} />
+}
+
+/**
+ * A monitor already made, as it is now (task #54): its name and state, what it watches, the keywords,
+ * where, how often and where results go, and the way to its page. What a sentence in Ask AI just changed
+ * lights up for a moment, as on a draft. An older snapshot (`partial`) knows only its schedule and state.
+ */
+export function MadeMonitorCard({ monitor, fallbackName, lit }: { monitor: MadeMonitor; fallbackName?: string; lit?: { n: number; changed: MonitorPart[]; live?: boolean } }) {
   const dict = useT()
   const t = dict.ask.monitorOffer
   const tm = dict.reportMonitors
+  // Lit once per change: one changed before the card was drawn (read with the chat) does not light; one
+  // that came with the card in this visit (shown under its reply) does.
+  const [seen, setSeen] = useState(lit?.live ? 0 : lit?.n ?? 0)
+  const [glow, setGlow] = useState<MonitorPart[]>([])
+  if (lit && lit.n !== seen) {
+    setSeen(lit.n)
+    setGlow(lit.changed)
+  }
+  useEffect(() => {
+    if (!glow.length) return
+    const timer = setTimeout(() => setGlow([]), 2000)
+    return () => clearTimeout(timer)
+  }, [glow])
+  const glows = (part: MonitorPart) => glow.includes(part)
+  const s = monitor.settings
+  const paused = monitor.status === "paused"
+  // The tag says the state only; why it is paused is on the monitor's page.
+  const state = paused ? tm.status.paused : tm.status.active
+  const schedule = describeSchedule(s, tm.schedule, browserZone())
+  const link = (
+    <Button asChild variant="secondary" size="sm" className="shrink-0">
+      <Link href={`/monitors/${encodeURIComponent(monitor.id)}`}>
+        {t.toMonitor}
+        <ArrowRight className="size-3.5" />
+      </Link>
+    </Button>
+  )
+  const head = (
+    <p className="flex min-w-0 flex-wrap items-center gap-2">
+      <span className={cn("min-w-0 truncate rounded-md text-sm font-semibold text-foreground transition-colors duration-500", glows("name") && "bg-primary-soft px-1 text-primary")}>{monitor.name || fallbackName}</span>
+      <StateTag>{t.made}</StateTag>
+      <span className={cn("shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium", paused ? "bg-muted text-muted-foreground" : "bg-mint-soft text-success")}>{state}</span>
+    </p>
+  )
 
-  if (monitor && !monitor.deleted) {
-    const paused = monitor.status === "paused"
-    // The tag says the state only; why it is paused is on the monitor's page.
-    const state = paused ? tm.status.paused : tm.status.active
+  if (monitor.partial) {
     return (
       <Card className="flex-col gap-3 py-0 p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <p className="flex items-center gap-2">
-            <span className="truncate text-sm font-semibold text-foreground">{monitor.name || offer.subject}</span>
-            <StateTag>{t.made}</StateTag>
-          </p>
-          <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1">
-              <Clock className="size-3" />
-              {describeSchedule(monitor.schedule, tm.schedule)}
-            </span>
-            <span className={cn("rounded-md px-1.5 py-0.5 font-medium", paused ? "bg-muted text-muted-foreground" : "bg-mint-soft text-success")}>{state}</span>
+          {head}
+          <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+            <Clock className="size-3" />
+            {schedule}
           </p>
         </div>
-        <Button asChild variant="secondary" size="sm" className="shrink-0">
-          <Link href={`/monitors/${encodeURIComponent(monitor.id)}`}>
-            {t.toMonitor}
-            <ArrowRight className="size-3.5" />
-          </Link>
-        </Button>
+        {link}
       </Card>
     )
   }
 
-  // None made, or the one made was deleted: the card as it was before, its saved draft (task #52).
-  return <MonitorDraft offer={offer} offerMessageId={offerMessageId} edit={edit} readOnly={readOnly} onCreated={onCreated} onUpgrade={onUpgrade} initialSettings={initialSettings} signInFirst={signInFirst} drafts={drafts} />
+  return (
+    <Card className="gap-0 py-0 p-4">
+      <div className="mb-3">{head}</div>
+      <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-2.5 text-sm">
+        <Row label={t.targets} lit={glows("targets")} still>
+          <Chips values={s.targets.map(targetLabel)} />
+        </Row>
+        <Row label={t.keywords} lit={glows("keywords")} still>
+          {s.keywords.length ? <Chips values={s.keywords} /> : <span className="text-muted-foreground">{t.none}</span>}
+        </Row>
+        {/* What it looks out for (task #54): changed in Ask AI too, so it shows here; none made, no line. */}
+        {s.description && (
+          <Row label={t.focus} lit={glows("description")} still>
+            <span className="block min-w-0 break-words [overflow-wrap:anywhere] text-foreground">{s.description}</span>
+          </Row>
+        )}
+        <Row label={t.platforms} lit={glows("platforms")} still>
+          <span className="text-foreground">{s.platforms.map((p) => dict.dailyReports.platforms[p]).join(t.join)}</span>
+        </Row>
+        <Row label={t.frequency} lit={glows("schedule")} still>
+          <span className="text-foreground">{schedule}</span>
+        </Row>
+        <Row label={t.channels} lit={glows("channels")} still>
+          <span className={s.channels.length ? "text-foreground" : "text-muted-foreground"}>{s.channels.length ? s.channels.map((c) => tm.channelNames[c]).join(t.join) : t.noChannels}</span>
+        </Row>
+      </div>
+      <div className="mt-4">{link}</div>
+    </Card>
+  )
+}
+
+/** A made monitor's targets or keywords, as the draft's tags look, not to be changed here. */
+function Chips({ values }: { values: string[] }) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {values.map((value, i) => (
+        <span key={`${value}-${i}`} className="inline-flex max-w-full items-center truncate rounded-md bg-subtle px-2 py-0.5 text-xs text-foreground ring-1 ring-border">
+          {value}
+        </span>
+      ))}
+    </div>
+  )
 }
 
 /** The card's state once a monitor is made from it: 「已建」 (2026-12-15: a card not built yet carries no tag). */
@@ -214,8 +293,7 @@ function MonitorDraft({
     try {
       // A change still waiting to be saved goes first: the card's draft is what the monitor was made from.
       await drafts?.flush()
-      // The title says the frequency it runs at (task #52), while the card still runs at it.
-      const created = await createMonitor(cleaned({ ...s, question: savedQuestion(s.question, offer.suggested_question, asked) }), { offerMessageId })
+      const created = await createMonitor(cleaned(s), { offerMessageId })
       onMonitorCreated(created)
       onCreated(offerMonitorOf(created))
     } catch (error) {
@@ -299,7 +377,7 @@ function MonitorDraft({
           </Button>
           <Button asChild variant="secondary" size="sm" disabled={readOnly || saving}>
             <Link
-              href={monitorPrefillHref(settingsPrefill(s, offerMessageId, asked ? { scheduleAsked: asked, suggestedQuestion: offer.suggested_question } : null))}
+              href={monitorPrefillHref(settingsPrefill(s, offerMessageId, asked))}
               onClick={(event) => {
                 if (!signInFirst) return
                 event.preventDefault()
@@ -342,10 +420,10 @@ export function DraftNotSaved({ onRetry }: { onRetry: () => void }) {
 }
 
 /** A line of the card; `lit`: just changed by a sentence in Ask AI (rule 13), shown for a moment. */
-function Row({ label, invalid, lit, children }: { label: string; invalid?: boolean; lit?: boolean; children: ReactNode }) {
+function Row({ label, invalid, lit, still, children }: { label: string; invalid?: boolean; lit?: boolean; still?: boolean; children: ReactNode }) {
   return (
     <>
-      <span className={cn("pt-1.5 text-muted-foreground transition-colors duration-500", invalid && "text-destructive", lit && "font-medium text-primary")}>{label}</span>
+      <span className={cn(still ? "pt-0.5" : "pt-1.5", "text-muted-foreground transition-colors duration-500", invalid && "text-destructive", lit && "font-medium text-primary")}>{label}</span>
       <div className={cn("-mx-1.5 min-w-0 rounded-md px-1.5 transition-colors duration-500", lit && "bg-primary-soft")} data-lit={lit ? "" : undefined}>
         {children}
       </div>

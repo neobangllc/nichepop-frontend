@@ -62,8 +62,10 @@ export interface Message {
   report_id?: string
   /**
    * `monitor_offer` messages: the monitor made from this card (rule 1, 2026-12-10), read with the
-   * conversation: `{ id, name, schedule, status, paused_reason? }`, `{ id, deleted: true }` once it
-   * was deleted, null when none was made (lib/data/ask-intents.ts readOfferMonitor).
+   * conversation: the whole monitor (task #54, as GET /reports/monitors/:id; before it
+   * `{ id, name, schedule, status, paused_reason? }`), null when none was made or it was deleted
+   * (lib/data/ask-intents.ts readOfferMonitor). A reply that changed a monitor (`payload.monitor_edit`,
+   * task #54) brings that monitor the same way.
    */
   monitor?: unknown
   /** User questions: the mode it was asked in (lib/data/ask-modes.ts); absent or `ask` for Ask AI. Also read from `payload.mode`. */
@@ -181,11 +183,6 @@ export interface MonitorOffer {
    * and the card's schedule is the nearest one they can (task #46 B). Absent otherwise.
    */
   schedule_asked?: string
-  /**
-   * With `schedule_asked`, the reader's sentence with its frequency changed to the one the card runs at
-   * (「每 6 小时查一次 Vercel」, task #52): saved as the monitor's sentence (its title). Absent otherwise.
-   */
-  suggested_question?: string
 }
 
 export interface ToolEventData {
@@ -254,6 +251,13 @@ export interface RunEventData {
    */
   'monitor.offer': MonitorOffer & { message_id?: string; changed?: string[] }
   /**
+   * A sentence in Ask AI changed a monitor already made (task #54): `monitor`, the whole monitor as it
+   * is now (as GET /reports/monitors/:id); `changed`, what it changed (`targets`, `keywords`,
+   * `platforms`, `channels`, `schedule`, `name`, `description`), [] when it was already so;
+   * `message_id`, the latest card in this conversation made into it, when there is one.
+   */
+  'monitor.updated': { monitor: unknown; changed?: string[]; message_id?: string }
+  /**
    * The report mode started a report (2026-12-12): its card shows at once. `message_id`: the `report`
    * message it is saved as; `run_id`: the report's own run, followed as a report card's is.
    */
@@ -262,8 +266,8 @@ export interface RunEventData {
   'report.followup': { report_id: string; follow_ups: string[] | null; monitor_draft?: unknown; message_id?: string }
   'suggestion.report': unknown
   /** `mode_done`: the report mode started its report (2026-12-12), or the monitor mode's card came (2026-12-14): the box goes back to Ask AI. */
-  /** `card_edit_message_id` (2026-12-14 rule 13): the monitor draft card this turn changed in Ask AI. */
-  'run.completed': { message_id?: string; report_id?: string; credits_charged?: number; balance?: number; mode_done?: boolean; card_edit_message_id?: string }
+  /** `card_edit_message_id` (2026-12-14 rule 13): the monitor draft card this turn changed in Ask AI; `monitor_edit_id` (task #54): the monitor it changed. */
+  'run.completed': { message_id?: string; report_id?: string; credits_charged?: number; balance?: number; mode_done?: boolean; card_edit_message_id?: string; monitor_edit_id?: string }
   'run.failed': RunEndData
   'run.canceled': RunEndData
 }
@@ -275,7 +279,7 @@ export type RunEvent = { [K in RunEventType]: { id: string; type: K; data: RunEv
 const RUN_EVENT_TYPES = new Set<string>([
   'run.created', 'run.queued', 'run.started', 'tool.started', 'tool.completed', 'run.notice', 'credits.charged', 'credits.refunded',
   'monitor_draft', 'subscription_draft', 'message.delta', 'source.added', 'message.completed', 'report.offer',
-  'monitor.offer', 'report.started', 'report.completed', 'report.followup', 'suggestion.report', 'run.completed', 'run.failed', 'run.canceled',
+  'monitor.offer', 'monitor.updated', 'report.started', 'report.completed', 'report.followup', 'suggestion.report', 'run.completed', 'run.failed', 'run.canceled',
 ] satisfies RunEventType[])
 
 /**

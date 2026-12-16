@@ -487,6 +487,8 @@ export const en = {
       scheduleChanged: (asked: string, now: string) => `${asked.charAt(0).toUpperCase()}${asked.slice(1)} isn't supported; changed to ${now.charAt(0).toLowerCase()}${now.slice(1)}.`,
       keywords: 'Keywords',
       keywordsPlaceholder: 'Optional, then Enter',
+      none: 'None',
+      focus: 'Focus',
       platforms: 'Where',
       frequency: 'How often',
       channels: 'Send to',

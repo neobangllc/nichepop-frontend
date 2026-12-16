@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { ReportMonitor } from "../lib/api/report-monitors";
 import { linkMonitorOffer, messagesFromServer } from "../lib/data/chat";
 import { demoScheduleOffer, detectSchedule } from "../lib/data/ask-demo-schedule";
-import { monitorOfferPrefill, offerMonitorOf, offerMonitorView, readOfferMonitor, monitorPrefillHref, parseMonitorPrefill, readMonitorOffer, scheduleText } from "../lib/data/ask-intents";
+import { isMade, monitorOfferPrefill, offerMonitorOf, offerMonitorView, readOfferMonitor, monitorPrefillHref, parseMonitorPrefill, readMonitorOffer, scheduleText } from "../lib/data/ask-intents";
 import { zh } from "../lib/i18n/zh";
 import { en } from "../lib/i18n/en";
 
@@ -163,24 +163,27 @@ test("the card shows the monitor made from it as the backend says, never a guess
   // The saved message is the card's id to send on create.
   assert.equal(made.offerMessageId, "msg_2");
   assert.equal(none.monitor, null);
-  assert.deepEqual(made.monitor, { id: "rcfg_1", name: "Raycast", schedule: { frequency: "daily", hour: 9, minute: 30 }, status: "paused", paused_reason: "user" });
+  // An older snapshot: its name, schedule and state only (`partial`).
+  assert.ok(isMade(made.monitor) && made.monitor.partial);
+  if (!isMade(made.monitor)) return;
+  assert.deepEqual([made.monitor.id, made.monitor.name, made.monitor.settings.frequency, made.monitor.settings.hour, made.monitor.settings.minute, made.monitor.status, made.monitor.paused_reason], ["rcfg_1", "Raycast", "daily", 9, 30, "paused", "user"]);
   assert.deepEqual(gone.monitor, { id: "rcfg_2", deleted: true });
   assert.equal(odd.monitor, null);
   assert.equal(readOfferMonitor(undefined), null);
   // The monitor's own interval is shown as it is, even one outside today's choices (an old monitor).
   const old = readOfferMonitor({ id: "m", name: "n", schedule: { frequency: "hourly", every_hours: 5 }, status: "active" });
-  assert.ok(old && !old.deleted && old.schedule.every_hours === 5);
+  assert.ok(isMade(old) && old.settings.every_hours === 5);
 
   // A fresh list says how the monitor is now, or that it is gone; a cached one changes nothing.
   const now = { id: "rcfg_1", name: "Raycast 动态", status: "active", settings: { frequency: "hourly", hour: 9, minute: 0, every_hours: 6 } } as unknown as ReportMonitor;
-  assert.deepEqual(offerMonitorView(made.monitor, { monitors: [now], fresh: true }), { id: "rcfg_1", name: "Raycast 动态", schedule: { frequency: "hourly", hour: 9, minute: 0, weekdays: undefined, every_hours: 6 }, status: "active" });
+  assert.equal(offerMonitorView(made.monitor, { monitors: [now], fresh: true }), now);
   assert.deepEqual(offerMonitorView(made.monitor, { monitors: [], fresh: true }), { id: "rcfg_1", deleted: true });
   assert.deepEqual(offerMonitorView(made.monitor, { monitors: [], fresh: false }), made.monitor);
   assert.equal(offerMonitorView(none.monitor, { monitors: [now], fresh: true }), null);
 
   // Made from the card in this visit: the card shows it at once.
   const linked = linkMonitorOffer([made, none], "msg_1", offerMonitorOf(now));
-  assert.ok(linked[1].role === "ai" && linked[1].type === "monitor_offer" && linked[1].monitor && !linked[1].monitor.deleted && linked[1].monitor.id === "rcfg_1");
+  assert.ok(linked[1].role === "ai" && linked[1].type === "monitor_offer" && isMade(linked[1].monitor) && linked[1].monitor.id === "rcfg_1");
   assert.equal(linkMonitorOffer([made], "msg_9", offerMonitorOf(now))[0], made);
 });
 

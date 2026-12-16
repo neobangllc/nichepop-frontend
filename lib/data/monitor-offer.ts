@@ -91,23 +91,13 @@ export function scheduleAsked(asked: string | undefined, card: MonitorSettings, 
 }
 
 /**
- * The sentence a monitor is saved with, its title (task #52): the backend's, with the frequency it runs
- * at (「每 6 小时查一次 Vercel」), while it still runs at the one put in place of what was asked for
- * (`stillAsked`, from scheduleAsked); otherwise what the reader said.
- */
-export function savedQuestion(question: string, suggested: string | undefined, stillAsked: string | null | false | undefined): string {
-  return stillAsked && suggested?.trim() ? suggested.trim() : question
-}
-
-/**
  * A monitor card as the reader left it (task #52), in the card's own shape, as the backend saves it on the
  * message: what it watches, the keywords, where, how often and where results go take the card's values;
  * the subject and the sentence stay. `offered`: the settings the card started from (offerSettings of
- * `offer`). Once how often is changed by hand, what was asked for and the sentence with the frequency
- * changed (`schedule_asked`, `suggested_question`) no longer hold, and go.
+ * `offer`). Once how often is changed by hand, what was asked for (`schedule_asked`) no longer holds, and goes.
  */
 export function offerFromSettings(offer: MonitorOffer, s: MonitorSettings, offered: MonitorSettings): MonitorOffer {
-  const { schedule_asked, suggested_question, ...rest } = offer
+  const { schedule_asked, ...rest } = offer
   delete rest.hour
   delete rest.minute
   delete rest.weekdays
@@ -122,9 +112,42 @@ export function offerFromSettings(offer: MonitorOffer, s: MonitorSettings, offer
     platforms: s.platforms,
     channels: s.channels,
   }
-  if (schedule_asked && sameSchedule(s, offered)) {
-    out.schedule_asked = schedule_asked
-    if (suggested_question) out.suggested_question = suggested_question
-  }
+  if (schedule_asked && sameSchedule(s, offered)) out.schedule_asked = schedule_asked
   return out
+}
+
+/**
+ * What a sentence in Ask AI changed on a monitor already made (task #54): what it watches, the keywords,
+ * where, how often (time, days, interval, time zone together), where results go, its name and what it
+ * looks out for (`description`).
+ */
+export type MonitorPart = 'targets' | 'keywords' | 'platforms' | 'schedule' | 'channels' | 'name' | 'description'
+
+const MONITOR_PART_OF: Record<string, MonitorPart> = {
+  targets: 'targets',
+  keywords: 'keywords',
+  platforms: 'platforms',
+  channels: 'channels',
+  schedule: 'schedule',
+  frequency: 'schedule',
+  hour: 'schedule',
+  minute: 'schedule',
+  weekdays: 'schedule',
+  every: 'schedule',
+  every_hours: 'schedule',
+  timezone: 'schedule',
+  name: 'name',
+  subject: 'name',
+  description: 'description',
+  prompt: 'description',
+}
+
+const ALL_MONITOR_PARTS: MonitorPart[] = ['targets', 'keywords', 'platforms', 'schedule', 'channels', 'name', 'description']
+
+/** The backend's names for what it changed on a monitor, as parts; something changed under names this page does not know lights everything. */
+export function readMonitorParts(value: unknown): MonitorPart[] {
+  if (!Array.isArray(value)) return []
+  const parts = value.map((v) => (typeof v === 'string' ? MONITOR_PART_OF[v] : undefined)).filter((p): p is MonitorPart => Boolean(p))
+  if (!parts.length && value.length) return ALL_MONITOR_PARTS
+  return [...new Set(parts)]
 }

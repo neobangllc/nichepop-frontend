@@ -8,7 +8,7 @@ import LoginDialog from "@/components/LoginDialog"
 import { useGuestChat } from "@/components/workspace/guest-chat-provider"
 import { GUEST_DAILY_LIMIT, GuestAskError, type GuestQuestion } from "@/lib/api/guest-ask"
 import { Markdown } from "@/components/chat/markdown"
-import { MonitorOfferCard, type CardDrafts } from "@/components/chat/monitor-offer-card"
+import { MadeMonitorCard, MonitorOfferCard, type CardDrafts } from "@/components/chat/monitor-offer-card"
 import { cleaned } from "@/components/report-monitors/monitor-form"
 import { useCardDrafts } from "@/hooks/use-card-drafts"
 import { ReportOfferCard } from "@/components/chat/report-offer-card"
@@ -34,7 +34,7 @@ import { DEMO_MODE } from "@/lib/demo"
 import { useAuthGate } from "@/hooks/use-auth-gate"
 import { GUEST_DRAFT, boxOwnerChanged, keepLapsedDraft, tabStorage, takeLapsedDraft } from "@/lib/data/lapsed-draft"
 import { requestedByLabel } from "@/lib/requested-by"
-import { useFeishuBinding, useReportMonitors } from "@/hooks/use-report-monitors"
+import { useFeishuBinding, useMonitorCacheActions, useReportMonitors } from "@/hooks/use-report-monitors"
 import { useChatStore } from "@/components/workspace/chat-store"
 import { cancelRun, createConversation, getConversation, resumeRun, saveCardDraft, streamMessage, type StreamOptions } from "@/lib/api/agent"
 import { forgetRequest, refusedOutright, replyRetry, restartReply, retryStream, type ReplyRetry } from "@/lib/data/reply-retry"
@@ -49,8 +49,8 @@ import { failureCode } from "@/lib/api/report-list"
 import { askBlockedBy, currentRunId, followUpUnder, offerOpen, offerReopened, type CardView } from "@/lib/data/report-card"
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { heldPoints, reportStartError, runError } from "@/lib/data/run-error"
-import { offerMonitorView, type OfferMonitor } from "@/lib/data/ask-intents"
-import { SCHEDULE_EXAMPLE, applyRunEvent, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
+import { isMade, offerMonitorView, type OfferMonitor } from "@/lib/data/ask-intents"
+import { SCHEDULE_EXAMPLE, applyRunEvent, editedMonitorUnder, generateAgainCard, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import type { RunKind } from "@/lib/data/run-followers"
 import { foundNothing, toApi, type MonitorSettings, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
@@ -73,6 +73,8 @@ type MonitorOfferMessage = Extract<ChatMessage, { type: "monitor_offer" }>
 interface PageDrafts {
   monitor: (message: MonitorOfferMessage) => CardDrafts | undefined
   report: (message: OfferMessage) => { onEdit: (subject: string) => void; flush: () => Promise<void>; failed: boolean; retry: () => void } | undefined
+  /** A report card back to 「生成报告」 once its report was deleted (task #54): its subject, saved on its message. */
+  reportAgain?: (message: ReportMessage) => { onEdit: (subject: string) => void; flush: () => Promise<void>; failed: boolean; retry: () => void } | undefined
 }
 type TextMessage = Extract<ChatMessage, { type: "text" }>
 type ReportMessage = Extract<ChatMessage, { role: "report" }>
@@ -550,13 +552,16 @@ function ChatWorkspace() {
       updateConversation(conversationId, (messages) => {
         const marked = offerId ? messages.map((m) => (m.id === offerId && m.role === "ai" && m.type === "offer" ? { ...m, starting: true, draft: { kind, subject } } : m)) : messages
         const card: ChatMessage = { id: cardId, role: "report", kind, subject, ...(offerId ? { offerId } : {}), ...newRun() }
-        if (from.cardId) return marked.map((m) => (m.id === cardId && m.role === "report" ? { ...card, offerId: m.offerId } : m))
+        // Generated again in place (a refused start, or a card back from a deleted report, task #54): the
+        // saved card it comes from goes with every try.
+        if (from.cardId) return marked.map((m) => (m.id === cardId && m.role === "report" ? { ...card, offerId: m.offerId, ...(from.offerMessageId ?? m.againFrom ? { againFrom: from.offerMessageId ?? m.againFrom } : {}) } : m))
         // Where the offer was: taken, it shows nothing, and the report stands in its place (as after a reload).
         const at = offerId ? marked.findIndex((m) => m.id === offerId) : -1
         return at < 0 ? [...marked, card] : [...marked.slice(0, at + 1), card, ...marked.slice(at + 1)]
       })
       // The saved offer it came from, so the backend links the report to it even when the card's subject was changed.
-      const offerMessageId = from.offerMessageId ?? (offerId ? messagesOf(conversationId).find((m): m is OfferMessage => m.id === offerId && m.role === "ai" && m.type === "offer")?.offerMessageId : undefined)
+      const again = from.cardId ? messagesOf(conversationId).find((m): m is ReportMessage => m.id === from.cardId && m.role === "report")?.againFrom : undefined
+      const offerMessageId = from.offerMessageId ?? again ?? (offerId ? messagesOf(conversationId).find((m): m is OfferMessage => m.id === offerId && m.role === "ai" && m.type === "offer")?.offerMessageId : undefined)
       void follow(conversationId, cardId, (options) => streamReport(conversationId, kind, subject, requestId(), options, { offerMessageId }), undefined, "report")
     })
   const messagesOf = (conversationId: string) => conversations.find((c) => c.id === conversationId)?.messages ?? []
@@ -593,6 +598,20 @@ function ChatWorkspace() {
   )
   // The cards' changes, saved (task #52): signed in on the card's message, as a guest in the browser.
   const cardDrafts = useCardDrafts()
+  // A monitor changed by a sentence here (task #54): its page and the list read it again, once per change.
+  const { onMonitorUpdated } = useMonitorCacheActions()
+  const refreshedEdits = useRef(new Set<string>())
+  const liveEdits = (active?.messages ?? NO_MESSAGES).flatMap((m) => (m.role === "ai" && m.type === "text" && m.monitorEdit?.live && m.monitorEdit.key ? [{ id: m.monitorEdit.monitorId, key: m.monitorEdit.key }] : []))
+  const liveEditsKey = liveEdits.map((e) => e.key).join("\n")
+  useEffect(() => {
+    for (const edit of liveEdits) {
+      if (refreshedEdits.current.has(edit.key)) continue
+      refreshedEdits.current.add(edit.key)
+      onMonitorUpdated(edit.id)
+    }
+    // Only when a change comes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveEditsKey, onMonitorUpdated])
   const draftsActiveId = active?.id
   // Another conversation opened: what waits is sent now, so coming back reads it from the backend.
   useEffect(() => {
@@ -632,6 +651,21 @@ function ChatWorkspace() {
               flush: () => (key ? cardDrafts.flush(key) : Promise.resolve()),
               failed: Boolean(key && cardDrafts.failed.has(key)),
               retry: () => key && cardDrafts.retry(key),
+            }
+          },
+          reportAgain: (message) => {
+            const conversationId = active.id
+            const key = message.id
+            return {
+              onEdit: (subject) => {
+                const trimmed = subject.trim()
+                if (!trimmed) return
+                updateConversation(conversationId, (messages) => messages.map((m) => (m.id === message.id && m.role === "report" ? { ...m, subject: trimmed } : m)))
+                if (!DEMO_MODE) cardDrafts.queue(key, (leaving) => saveCardDraft(conversationId, key, { subject: trimmed }, leaving))
+              },
+              flush: () => cardDrafts.flush(key),
+              failed: cardDrafts.failed.has(key),
+              retry: () => cardDrafts.retry(key),
             }
           },
         }
@@ -1088,8 +1122,8 @@ interface MessageViewProps {
   /** What a report costs (GET /pricing `report_analysis`). */
   reportPrice?: number
   estimates?: Partial<Record<ReportKind, [number, number]>>
-  onGenerate: (kind: ReportKind, subject: string, from?: { offerId?: string; cardId?: string }) => void
-  /** Sends a question: in the box's mode, or in `asked` (a quick reply keeps its question's mode). */
+  onGenerate: (kind: ReportKind, subject: string, from?: { offerId?: string; cardId?: string; offerMessageId?: string }) => void
+  /** Sends a question: in the box's mode, or in `asked` (a retry or a quick reply keeps its question's mode). */
   onAsk: (text: string, asked?: AskMode) => void
   /** 「再试一次」 under a reply: its question again in place, in its mode (task #52). Without it, the question is asked again. */
   onRetryReply?: (replyId: string, text: string, asked: AskMode) => void
@@ -1153,8 +1187,10 @@ function MessageView(props: MessageViewProps) {
   if (message.role === "report") {
     // Refused before any report was made, from an offer still here: the offer says why and keeps waiting (rule 8).
     if (props.view?.kind === "refused" && message.offerId && messages.some((m) => m.id === message.offerId)) return null
-    // Deleted on the Reports page: gone from here too, its offer as if none was made (task #52, owner 2026-12-16).
-    if (props.view?.kind === "deleted") return null
+    // Deleted on the Reports page: gone from here too, its offer as if none was made (task #52, owner
+    // 2026-12-16). One the report mode started has no offer: it comes back in its place as a card to
+    // generate it again, its subject kept (task #54).
+    if (props.view?.kind === "deleted") return generateAgainCard(messages, message) ? <GenerateAgainCard {...props} message={message} /> : null
     const card = <ReportMessageView {...props} message={message} />
     // Its 「下一步建议」 go with it, right under the card, once the report is written (not while it is
     // written or written again, nor once it was deleted).
@@ -1173,7 +1209,7 @@ function MessageView(props: MessageViewProps) {
     const under = followsReply(messages, message)
     // The card keeps what the reader changed on it when new values come: a sentence in Ask AI changes
     // only its parts (rule 13); the chat read again starts it afresh (lib/data/monitor-offer.ts).
-    const card = <MonitorOfferCard key={`${message.id}:${message.offerMessageId ?? ""}`} offer={message.offer} offerMessageId={message.offerMessageId} edit={message.edit} monitor={offerMonitorView(message.monitor, props.monitorList)} readOnly={props.readOnly} onCreated={props.onMonitorMade} onUpgrade={props.onUpgrade} initialSettings={props.guestCards?.settings(message.id)} signInFirst={props.guestCards ? (settings) => props.guestCards?.signIn(message.id, settings) : undefined} drafts={props.readOnly ? undefined : props.drafts?.monitor(message)} />
+    const card = <MonitorOfferCard key={`${message.id}:${message.offerMessageId ?? ""}`} offer={message.offer} offerMessageId={message.offerMessageId} edit={message.edit} lit={message.lit} monitor={offerMonitorView(message.monitor, props.monitorList)} readOnly={props.readOnly} onCreated={props.onMonitorMade} onUpgrade={props.onUpgrade} initialSettings={props.guestCards?.settings(message.id)} signInFirst={props.guestCards ? (settings) => props.guestCards?.signIn(message.id, settings) : undefined} drafts={props.readOnly ? undefined : props.drafts?.monitor(message)} />
     // Under a reply: lined up with its text, as the rest of that reply (as a report offer is).
     return under ? <div className="-mt-2 space-y-3 pl-10">{card}</div> : <AiBubble>{card}</AiBubble>
   }
@@ -1195,7 +1231,46 @@ function MessageView(props: MessageViewProps) {
   const latest = !messages.slice(index + 1).some((m) => m.role === "user")
   const quick = latest && message.status === "done" && message.quickReplies?.length ? message.quickReplies : []
   const choose = (text: string) => !props.readOnly && !props.blocked && props.onAsk(text, asked)
-  return <ReplyView message={message} cap={props.cap} flat={props.flat} onRetry={retry} onStop={props.onStop} onUpgrade={props.onUpgrade} quickReplies={quick} onQuickReply={props.readOnly || props.blocked ? undefined : choose} />
+  const reply = <ReplyView message={message} cap={props.cap} flat={props.flat} onRetry={retry} onStop={props.onStop} onUpgrade={props.onUpgrade} quickReplies={quick} onQuickReply={props.readOnly || props.blocked ? undefined : choose} />
+  // It changed a monitor that has no card in this conversation (task #54): the monitor shows under it, as it is now.
+  const edited = offerMonitorView(editedMonitorUnder(messages, message), props.monitorList)
+  if (!isMade(edited) || !message.monitorEdit) return reply
+  const { changed, live } = message.monitorEdit
+  return (
+    <div className="space-y-3">
+      {reply}
+      <div className="-mt-2 pl-10">
+        <MadeMonitorCard monitor={edited} lit={{ n: live ? 1 : 0, changed, live }} />
+      </div>
+    </div>
+  )
+}
+
+/**
+ * A report the report mode started, deleted on the Reports page (task #54): back in its place as a card
+ * to generate it again, on the same subject (which can be changed, and is saved on its message). The new
+ * report takes this card's place (the backend links it to the same message).
+ */
+function GenerateAgainCard({ message, balance, reportPrice, onGenerate, onUpgrade, readOnly, drafts }: MessageViewProps & { message: ReportMessage }) {
+  const kind = message.kind === "product" ? "product" : "market"
+  const draft = readOnly ? undefined : drafts?.reportAgain?.(message)
+  return (
+    <AiBubble>
+      <ReportOfferCard
+        kind={kind}
+        subject={message.subject}
+        price={reportPrice ?? null}
+        balance={balance}
+        refusal={null}
+        readOnly={readOnly}
+        onUpgrade={onUpgrade}
+        onGenerate={(subject) => (draft?.flush() ?? Promise.resolve()).then(() => onGenerate(kind, subject, { cardId: message.id, offerMessageId: message.id }))}
+        onEdit={draft?.onEdit}
+        draftFailed={draft?.failed}
+        onRetryDraft={draft?.retry}
+      />
+    </AiBubble>
+  )
 }
 
 /**

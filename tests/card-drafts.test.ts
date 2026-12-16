@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { createDraftSaver } from "../lib/data/card-drafts";
 import { monitorPrefillHref, offerSettings, parseMonitorPrefill, readMonitorOffer, settingsPrefill } from "../lib/data/ask-intents";
-import { offerFromSettings, savedQuestion, scheduleAsked } from "../lib/data/monitor-offer";
+import { offerFromSettings } from "../lib/data/monitor-offer";
 import { readPlanReply } from "../lib/data/monitor-plan";
 import type { MonitorSettings, PlanSuggestion } from "../lib/api/report-monitors";
 
@@ -64,26 +64,15 @@ test("a failed save is said (onFailed) and sent again on retry; only the latest 
 
 const offer = readMonitorOffer({
   subject: "Vercel", prompt: "每 5 小时查一次 Vercel", schedule: "hourly", every: 6,
-  schedule_asked: "每 5 小时", suggested_question: "每 6 小时查一次 Vercel",
+  schedule_asked: "每 5 小时",
   targets: [{ name: "Vercel", domain: "vercel.com" }], keywords: ["pricing"], platforms: ["x"], channels: ["email"],
 })!;
 const offered = offerSettings(offer, "zh", "Asia/Shanghai");
 
-test("the backend's sentence with the frequency it runs at is read, only with what was asked for", () => {
-  assert.equal(offer.suggested_question, "每 6 小时查一次 Vercel");
-  assert.equal(readMonitorOffer({ subject: "x", prompt: "y", suggested_question: "z" })?.suggested_question, undefined);
-  const plan = readPlanReply({ targets: [{ name: "Vercel" }], keywords: [], platforms: ["x"], summary: "", schedule: "hourly", every: 6, schedule_asked: "每 5 小时", suggested_question: "每 6 小时查一次 Vercel" } as PlanSuggestion, offered);
-  assert.ok("patch" in plan && plan.suggestedQuestion === "每 6 小时查一次 Vercel");
-  const without = readPlanReply({ targets: [{ name: "Vercel" }], keywords: [], platforms: ["x"], summary: "", schedule: "hourly", every: 6, suggested_question: "z" } as PlanSuggestion, offered);
-  assert.ok("patch" in without && without.suggestedQuestion === undefined);
-});
-
-test("a monitor's title: the sentence with the frequency it runs at while it runs at it, else what was said", () => {
-  const asked = scheduleAsked(offer.schedule_asked, offered, offered);
-  assert.equal(savedQuestion(offered.question, offer.suggested_question, asked), "每 6 小时查一次 Vercel");
-  const byHand = { ...offered, every_hours: 8 };
-  assert.equal(savedQuestion(byHand.question, offer.suggested_question, scheduleAsked(offer.schedule_asked, byHand, offered)), "每 5 小时查一次 Vercel");
-  assert.equal(savedQuestion("每 5 小时查一次 Vercel", undefined, asked), "每 5 小时查一次 Vercel");
+test("task #54: no sentence with the frequency changed any more; what was said is saved as said", () => {
+  assert.equal("suggested_question" in readMonitorOffer({ subject: "x", prompt: "y", schedule_asked: "每 5 小时", suggested_question: "z" })!, false);
+  const plan = readPlanReply({ targets: [{ name: "Vercel" }], keywords: [], platforms: ["x"], summary: "", schedule: "hourly", every: 6, schedule_asked: "每 5 小时", suggested_question: "z" } as PlanSuggestion, offered);
+  assert.ok("patch" in plan && plan.scheduleAsked === "每 5 小时" && !("suggestedQuestion" in plan));
 });
 
 test("the card as saved: its values in the card's shape; what was asked for goes once how often is changed by hand", () => {
@@ -95,7 +84,6 @@ test("the card as saved: its values in the card's shape; what was asked for goes
   assert.deepEqual(kept.keywords, []);
   assert.deepEqual(kept.channels, []);
   assert.equal(kept.schedule_asked, "每 5 小时");
-  assert.equal(kept.suggested_question, "每 6 小时查一次 Vercel");
   assert.equal("hour" in kept, false);
   // Read back as the card is after a reload, it is the same card, keywords and channels left empty included
   // (joint run of task #52: no channel stays no channel, not the default ones).
@@ -104,14 +92,13 @@ test("the card as saved: its values in the card's shape; what was asked for goes
   const daily = offerFromSettings(offer, { ...offered, frequency: "daily", hour: 8, minute: 30 }, offered);
   assert.deepEqual([daily.schedule, daily.hour, daily.minute, daily.every], ["daily", 8, 30, undefined]);
   assert.equal(daily.schedule_asked, undefined);
-  assert.equal(daily.suggested_question, undefined);
 });
 
-test("「更多设置」 carries what was asked for and the sentence to save, so the form says and saves the same", () => {
-  const href = monitorPrefillHref(settingsPrefill(offered, "msg_1", { scheduleAsked: "每 5 小时", suggestedQuestion: "每 6 小时查一次 Vercel" }));
+test("「更多设置」 carries what was asked for, so the form says the same", () => {
+  const href = monitorPrefillHref(settingsPrefill(offered, "msg_1", "每 5 小时"));
   const back = parseMonitorPrefill(new URLSearchParams(href.split("?")[1]));
   assert.equal(back?.scheduleAsked, "每 5 小时");
-  assert.equal(back?.suggestedQuestion, "每 6 小时查一次 Vercel");
+  assert.equal(href.includes("suggested"), false);
   assert.equal(back?.prompt, "每 5 小时查一次 Vercel");
   const plain = parseMonitorPrefill(new URLSearchParams(monitorPrefillHref(settingsPrefill(offered, "msg_1")).split("?")[1]));
   assert.equal(plain?.scheduleAsked, undefined);
@@ -124,7 +111,7 @@ test("the pages: the card saves its changes, a monitor deleted leaves the card a
   const form = read("components/report-monitors/monitor-form.tsx");
   // Saved once the card could be made as it is, and before it is made.
   assert.match(card, /if \(drafts && !monitorCardProblem\(next, minInterval\)\)/);
-  assert.match(card, /await drafts\?\.flush\(\)\s*\/\/[^\n]*\n\s*const created = await createMonitor\(cleaned\(\{ \.\.\.s, question: savedQuestion\(/);
+  assert.match(card, /await drafts\?\.flush\(\)\s*const created = await createMonitor\(cleaned\(s\), \{ offerMessageId \}\)/);
   assert.match(card, /\{drafts\?\.failed && <DraftNotSaved onRetry=\{drafts\.retry\} \/>\}/);
   // Deleted: no 「已删除」 any more, the draft shows.
   assert.doesNotMatch(card, /t\.deleted/);
@@ -133,8 +120,8 @@ test("the pages: the card saves its changes, a monitor deleted leaves the card a
   assert.match(page, /saveCardDraft\(conversationId, key, \{ subject: trimmed \}, leaving\)/);
   assert.match(page, /save: \(settings\) => keepGuestCardEdit\(message\.id, \{ monitor: toApi\(settings\) \}\)/);
   assert.match(page, /keepGuestCardEdit\(message\.id, \{ subject: subject\.trim\(\) \}\)/);
-  // The form saves the sentence with the frequency it runs at.
-  assert.match(form, /onSubmit\(cleaned\(\{ \.\.\.s, question: savedQuestion\(s\.question, asked\?\.suggested, asked && scheduleAsked\(asked\.text, s, asked\.as\)\) \}\)\)/);
+  // The form saves what was said as said (task #54).
+  assert.match(form, /await onSubmit\(cleaned\(s\)\)/);
 });
 
 test("leaving the page: what waits is sent told so (kept alive), a save sent later is not", async () => {

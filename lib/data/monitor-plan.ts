@@ -10,7 +10,7 @@ import { offerSettings, readMonitorOffer, readTargets } from './ask-intents'
  */
 export type PlanReply =
   | { ask: string }
-  | { patch: Partial<MonitorSettings>; summary: string; scheduleAsked?: string; suggestedQuestion?: string }
+  | { patch: Partial<MonitorSettings>; summary: string; scheduleAsked?: string }
 
 export function readPlanReply(raw: PlanSuggestion, current: MonitorSettings): PlanReply {
   const data = raw as unknown as Record<string, unknown>
@@ -20,14 +20,12 @@ export function readPlanReply(raw: PlanSuggestion, current: MonitorSettings): Pl
   // How often, read as a card's is (only what monitors run at; anything else is dropped, never changed).
   const offer = readMonitorOffer({ ...data, subject: '-', prompt: '-' })
   let scheduleAsked: string | undefined
-  let suggestedQuestion: string | undefined
   if (offer?.schedule) {
     const timed = offerSettings(offer, current.locale, current.timezone)
     Object.assign(patch, { frequency: timed.frequency, hour: timed.hour, minute: timed.minute, weekdays: timed.weekdays, every_hours: timed.every_hours })
     scheduleAsked = offer.schedule_asked
-    suggestedQuestion = offer.suggested_question
   }
-  return { patch, summary: typeof raw.summary === 'string' ? raw.summary : '', ...(scheduleAsked ? { scheduleAsked } : {}), ...(scheduleAsked && suggestedQuestion ? { suggestedQuestion } : {}) }
+  return { patch, summary: typeof raw.summary === 'string' ? raw.summary : '', ...(scheduleAsked ? { scheduleAsked } : {}) }
 }
 
 /**

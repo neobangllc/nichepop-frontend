@@ -476,6 +476,8 @@ export const zh: Dictionary = {
       scheduleChanged: (asked: string, now: string) => `不支持${asked}，已改为${now}。`,
       keywords: '关键词',
       keywordsPlaceholder: '可不填，回车添加',
+      none: '无',
+      focus: '关注',
       platforms: '在哪看',
       frequency: '多久一次',
       channels: '推送到',

@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { ApiError } from "../lib/api";
 import type { Message, RunEvent } from "../lib/api/agent";
 import { demoResumeReport, demoSendMessage } from "../lib/data/agent-demo";
-import { monitorPrefillHref, offerSettings, parseMonitorPrefill, readMonitorOffer, settingsPrefill } from "../lib/data/ask-intents";
+import { monitorPrefillHref, offerSettings, parseMonitorPrefill, readMonitorOffer, readOfferMonitor, settingsPrefill } from "../lib/data/ask-intents";
 import { isModeCard, modeOfTurn, modeOnLoad, modeOnOpen, readMode, readQuickReplies, toggleMode } from "../lib/data/ask-modes";
 import { applyRunEvent, fromStored, isEmptyReply, isHiddenReply, messagesFromServer, newRun, type ChatMessage, type Conversation } from "../lib/data/chat";
 import { monitorCardProblem } from "../lib/data/monitor-offer";
@@ -298,7 +298,7 @@ test("rule 13 live: monitor.offer naming a draft card here with `changed` update
   // Without `changed` (the turn that made it, replayed), or once built: nothing changes.
   const plain = applyRunEvent([messages[0], { id: "c", role: "ai", type: "text", text: "", sources: [], ...newRun() }], "c", ev("monitor.offer", { subject: "X", prompt: "p", message_id: "mo" }, "1"));
   assert.equal(plain[0], messages[0]);
-  const built: ChatMessage = { ...(messages[0] as Extract<ChatMessage, { type: "monitor_offer" }>), monitor: { id: "rcfg", name: "Notion", schedule: { frequency: "daily" }, status: "active" } };
+  const built: ChatMessage = { ...(messages[0] as Extract<ChatMessage, { type: "monitor_offer" }>), monitor: readOfferMonitor({ id: "rcfg", name: "Notion", schedule: { frequency: "daily" }, status: "active" }) };
   const kept = applyRunEvent([built, { id: "d", role: "ai", type: "text", text: "", sources: [], ...newRun() }], "d", changedEvent);
   assert.equal(kept[0], built);
 });
@@ -366,7 +366,7 @@ test("a chat from before #254, whose last monitor-mode sentence changed the card
   const changedInPlace: ChatMessage = { id: "q2", role: "user", text: "改成每周一", mode: "monitor" };
   assert.equal(modeOnOpen([first, card, changedInPlace]), "ask");
   // Built since, or not: the same.
-  assert.equal(modeOnOpen([first, { ...card, monitor: { id: "rcfg", name: "Notion", schedule: { frequency: "weekly" }, status: "active" } } as ChatMessage, changedInPlace]), "ask");
+  assert.equal(modeOnOpen([first, { ...card, monitor: readOfferMonitor({ id: "rcfg", name: "Notion", schedule: { frequency: "weekly" }, status: "active" }) } as ChatMessage, changedInPlace]), "ask");
   // As saved: the card-only turns kept no text.
   const saved = messagesFromServer([
     message({ id: "q1", role: "user", content: "盯着 Notion", mode: "monitor" }),

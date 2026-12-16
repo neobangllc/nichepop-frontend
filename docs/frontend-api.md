@@ -120,7 +120,7 @@
 
 **第 13 条（owner 2026-12-14 定，改回第 11 条里「网页上不再用一句话改卡片」的一部分）：网页问 AI 里可以用一句话改最新的那张监控草稿卡片。** 监控模式仍是卡片一出来就结束（第 11 条不变）；回到问 AI 之后，AI 多一个「改草稿卡片」的能力：
 
-- 只改这个对话里**最新的那张未建的监控卡片**，改哪张由后端程序定；没有草稿卡片时没有这个能力。已建的监控不改，AI 明说「已建的监控请到[监控页](/monitors)修改。」并给链接。对话里的 Markdown 认站内链接（2026-12-14 联调后）：只认以单个 `/` 开头的路径，用站内跳转（同一标签页、不整页刷新）；`//` 开头、带反斜杠、`javascript:` 等一律不当链接，只显示文字；外部 http(s) 链接照旧新标签页打开。
+- 只改这个对话里**最新的那张未建的监控卡片**，改哪张由后端程序定；没有草稿卡片时没有这个能力。~~已建的监控不改，AI 明说「已建的监控请到[监控页](/monitors)修改。」并给链接。~~（任务 #54 起已建的监控在对话里直接改，见下面「任务 #54」；暂停、恢复、立即运行、删除仍只回监控页链接。）对话里的 Markdown 认站内链接（2026-12-14 联调后）：只认以单个 `/` 开头的路径，用站内跳转（同一标签页、不整页刷新）；`//` 开头、带反斜杠、`javascript:` 等一律不当链接，只显示文字；外部 http(s) 链接照旧新标签页打开。
 - 回应由后端程序按改动前后的差异写（「已把卡片改成每周一 09:00。」，多项列出；和现在一样时「卡片已经是每周一 09:00，没有变化。」），和飞书同一套拼法。只改了草稿的这一轮 0 点；同一句里还问了别的，照常回答扣 1 点。
 - 卡片原地更新（同一条消息）。前端只把这次改动的几项换成新值，用户在卡片上手动改过、还没建的其他项保留；改动的几项短暂高亮（约 2 秒）。刷新后以后端存的草稿为准。
 - **接口（2026-12-14 后端已按此实现）**：这一轮在流里发 `monitor.offer`，`message_id` 是那张草稿卡片的消息 id，带卡片改后的全部字段，另带 `changed: string[]`（改了的卡片字段名：`targets`、`keywords`、`platforms`、`channels`、`schedule`、`hour`、`minute`、`weekdays`、`every`、`subject`、`prompt`；时间相关的几个前端合成「多久一次」一项；和现在一样时为 `[]`；有改动但名字前端都不认识时，整张卡片换成新值）。前端收到：对话里有这张卡片、还没建、事件带 `changed` 数组时，原地换成新值（只换 `changed` 的那几项），并把这一轮的回答记成「改卡片」；同一个改动重放不重复应用。不带 `changed` 的同一张卡片（比如出卡片那一轮的事件重放）仍然不动。回应照常是 `message.completed` 的文字（后端程序写，如「已把卡片改成每周一 09:00。」「卡片已经是每周一 09:00，没有变化。」「卡片没有变化。推送渠道没有改：飞书还没连上。」；既改卡片又问了别的，模型的回答在前、程序那句在后，照常扣点）。这一轮的 `run.completed` 带 `card_edit_message_id`（被改卡片的消息 id），存下的这条助手消息 `payload.card_edit_message_id` 也有一份；前端据此认出这一轮（实时和刷新后都一样），`credits_charged` 为 0 时回答下面写「没有扣点」（"No points used"），扣了点照常写「本次用了 N 点」。
@@ -139,7 +139,7 @@
 
 - **「盯什么」标签不重复**（前端，固定规则）：网址已经包含名字时只显示网址。比较时忽略大小写、空格和标点；名字等于网址、或等于网址第一段（去掉 `www.`）都算包含：`nichepop` / `nichepop.app` / `NichePop` + `nichepop.app` → 「nichepop.app」，`Vercel` + `vercel.com` → 「vercel.com」。对不上时两段都留：`Copilot` + `github.com` → 「Copilot · github.com」。没有网址只显示名字。只是显示：存的 `name`、`domain` 不变。卡片、新建/编辑监控页、监控详情同一规则（`lib/data/monitor-targets.ts` 的 `targetParts`）。
 - **频率被换的说明写在一眼能看到的地方**（前端）：新建监控页第 2 步，接在顶部 AI 分析框（✦ 和 `summary`）里 `summary` 后面；问 AI 卡片写在标题下面的浅色提示框里。用户手动改了频率后不再显示。
-- **建议标题 `suggested_question: string`**（后端给）：频率被换了（有 `schedule_asked`）、且程序在原话里逐字找到频率那段换成实际频率时给，其余字不动（「每 5 小时查一次 Vercel」→「每 6 小时查一次 Vercel」）；没换或换不成不给。`POST /reports/monitors/plan` 的返回顶层、`monitor.offer` 事件和 `monitor_offer` 消息 `payload`（与 `schedule_asked` 同级）都带。前端建监控时（新建监控页、问 AI 卡片「建监控」、卡片「更多设置」进的新建页），卡片 / 表单的频率还是换后的那个时，用它作为 `POST /reports/monitors` 的 `question`（监控标题）；用户手动改了频率、或没有这个字段时用原话。新建监控页第 2 步「你说的」框仍显示原话。「更多设置」的链接另带 `asked`、`suggested` 两个参数，让新建页也显示那句说明、存同一个标题。
+- ~~**建议标题 `suggested_question`**~~（任务 #52 加，**任务 #54 去掉**）：前端不再读、不再用；建监控时 `question` 一律是用户原话。名字下面那一行改显示 `settings.description`（见下面「任务 #54」）。
 - **卡片上的改动保存下来**：`PATCH /agent/platform/conversations/:conversationID/messages/:messageID`，只有对话主人能改。
   - 报告卡片（`report_offer`）请求体 `{ "subject": "新的名字" }`，按生成报告的规则校验。
   - 监控卡片（`monitor_offer`）请求体 `{ "monitor": <和 POST /reports/monitors 一样的 body，不含 offer_message_id> }`，按建监控的规则校验。后端把它写回卡片 `payload` 的原格式：`subject`、`prompt` 不变；`targets`、`keywords`（空就存 `[]`）、`platforms`、`channels`、`schedule`、`hour`、`minute`（hourly 不写）、`weekdays`、`every` 换成改后的；频率和原来不一样时去掉 `schedule_asked`、`suggested_question`，一样就保留（问 AI 里一句话改卡片频率时同样）。`name`、`question`、`timezone`、`locale` 不进 `payload`。
@@ -147,7 +147,16 @@
   - 前端：卡片上每次手动改完，停 0.7 秒再存（连续改动合并成一次）；切到别的对话、离开页面时把还没存的立刻发出；点「建监控」前先存完，点「生成报告」前先发出。卡片本身不合规时（没有盯什么、没选平台、每周没选日子、比套餐允许的更频繁）先不存。保存失败时卡片上写「卡片上的改动没保存上，刷新后会变回原来的样子。」和「重新保存」。改动先显示在页面上（切走再回来立刻是改后的），读对话时以后端 `payload` 为准。
   - 未登录：前端每次改动写进本地这一轮的 `card_edits`，重新显示时按它覆盖卡片；导入时后端照旧校验并应用。后端不加接口。
   - 推送渠道全部取消时存 `channels: []`，读回来照原样显示（不推送）。新出卡片时后端读不到已连渠道就给 `["email"]`，所以 `[]` 只表示用户选了不推送（联调后定）。
-- **建出来的监控 / 报告被删后，卡片回到没建 / 没生成的样子**：删监控时后端解除卡片和监控的关联，读对话时指向已不存在监控的旧关联也当作没建，`monitor` 是 `null`。删报告（生成中、已停止、已完成都一样）后 `report_offer` 的 `report_id` 是 `""`；对话里那条 `type=report` 的消息仍在，`report: null`，前端不显示它。卡片显示保存的草稿，可改、可再点「建监控」/「生成报告」（带同一个 `offer_message_id`，后端关联到新的；再生成照常扣点）。不再显示「这个监控已删除。」「这份报告已删除。」。
+- **建出来的监控 / 报告被删后，卡片回到没建 / 没生成的样子**：删监控时后端解除卡片和监控的关联，读对话时指向已不存在监控的旧关联也当作没建，`monitor` 是 `null`。删报告（生成中、已停止、已完成都一样）后 `report_offer` 的 `report_id` 是 `""`；对话里那条 `type=report` 的消息仍在，`report: null`，前端不显示它（任务 #54 起：不是从 `report_offer` 生成的，在原位置显示「生成报告」卡片，见下面「任务 #54」）。卡片显示保存的草稿，可改、可再点「建监控」/「生成报告」（带同一个 `offer_message_id`，后端关联到新的；再生成照常扣点）。不再显示「这个监控已删除。」「这份报告已删除。」。
+
+**任务 #54（owner 2026-12-16）：问 AI 里直接改已建的监控；删后卡片回到新建**（替换第 13 条里「已建的监控请到监控页修改」）
+
+- **已建卡片读监控**：`monitor_offer` 消息顶层 `monitor` 是完整的监控对象（和 `GET /reports/monitors/:id` 同结构，含 `settings`、`status`、`paused_reason`、`actions`、`updated_at`、`settings_version`）；没建或已删是 `null`。卡片显示名称、「已建」、状态，以及盯什么（同 `targetParts` 规则）、关键词、关注（`settings.description`，空就不显示这一行）、在哪看、多久一次、推送到，都是监控现在的设置，和「去监控页」。不读卡片自己存的草稿。页面打开期间监控列表是刚读的时，按 `settings_version`（再按 `updated_at`）取较新的一份，状态取列表的；列表里没有就当已删，卡片回到草稿，草稿从监控删前的设置开始。旧的简短快照（`{ id, name, schedule, status }`）前端仍认，只显示频率和状态。
+- **一句话改已建监控**：这一轮流里发 **`monitor.updated`**，data `{ monitor: <完整监控对象>, changed: string[], message_id?: <这个对话里指向它的最近那张 monitor_offer 卡片 id> }`。`changed` 取值 `targets`、`keywords`、`platforms`、`channels`、`schedule`（含 `hour`/`minute`/`weekdays`/`every`/`timezone`）、`name`、`description`；没变化为 `[]`；名字前端都不认识时全部亮。前端：有对应卡片（`message_id`，没给就找最近一张建成这个监控的卡片）就原地换成新的监控，改过的项亮约 2 秒；没有就在这一轮回答下面出一张已建卡片（同一个监控只在最近改它的那一轮下面出一张）。同一事件重放只算一次。`run.completed` 带 `monitor_edit_id`（监控 id）；没收到 `monitor.updated` 时前端也重读监控列表。存下的回答 `payload.monitor_edit = { monitor_id, changed, card_message_id? }`，读对话时这条回答顶层带 `monitor`（完整对象，删了 `null`，`null` 时回答下面不出卡片）。只改监控的一轮 0 点，回答下面写「没有扣点」。回应文字由后端程序写，前端原样显示。改监控页上打开着的这个监控、监控列表在收到后重读。
+- **多个同名**：普通回答带 `quick_replies`（文字由后端保证唯一，如「Notion · 每天 09:00」「Notion · 每周一 09:00 · notion.so」），前端用现有的选项按钮显示，点了按问 AI 原样发回。前端不加新控件。
+- **「生成报告」模式的报告删后**：`type=report` 消息仍在，`payload` 保留 `kind`、`subject`、`report_id`（已删的 id），顶层 `report: null`。这份报告不是从对话里的 `report_offer` 生成的（看 `report_request.payload.offer_message_id`）时，前端在这条消息的位置画一张「生成报告」卡片，主题不变、可改（改了用 `PATCH …/messages/:id { subject }` 存到这条消息上）。点「生成报告」带 `offer_message_id = 这条 report 消息 id`，后端把这条消息原地改指新报告（`payload.report_id` 换成新的，顶层 `report` 是新报告），不新建卡片消息，所以对话里只有一张。从 `report_offer` 生成的报告删后照旧回到那张 `report_offer` 卡片。
+- **监控描述**：名字下面那一行（监控页列表、监控详情、运行页）显示 **`settings.description`**（不带频率；后端从 `question` 算，旧监控读时现算，算不通给 `""`，前端就不显示这一行）。前端 `POST` / `PUT` 都不带 `description`；`PUT` 时 `question` 变了后端按新的重算。
+- **监控页保存不覆盖别处的改动**：监控对象带 **`settings_version`**（整数，只在设置改了时 +1；运行、调度、暂停、恢复不变）。编辑页等读到最新的监控才打开表单，保存时 `PUT /reports/monitors/:id` 带 **`base_settings_version`**（打开时的值）。不一致后端回 **409 `MONITOR_CHANGED`**，`data` 里带 `monitor`（最新完整对象；没带前端自己 `GET` 一次）。前端不保存，表单换成最新内容，在表单上方醒目地写「这个监控刚在别处改过，已显示最新内容，请再改一次。」（英文 "This monitor was just changed elsewhere. Showing the latest; please make your change again."）。
 
 **第 15 条（owner 2026-12-15 定，改第 12 条的 c；任务 #34）**：只说产品名、没给网址时，AI 一定去搜网站；**搜到就直接生成**，不再问「是要分析 X（x.com）吗？」，报告上显示搜到的网址（用户看到不对会自己纠正）。仍要先确认的：搜索没有明确结果、只是模型自己给出的网站（如「是要分析 Statusly（statusly.io）吗？」）；几个产品没有主次、只能归成品类；对象从上文来；同一对象已有报告。有主要对象的比较（如「Linear，对比 Jira」）搜到网站也直接生成，报告照样写对比。网页报告模式、报告页弹窗、飞书一致。前端不用改：直接生成时，报告模式照常收到 `report.started`，弹窗直接收到 202。
 
@@ -197,7 +206,7 @@
   - `platforms`: 3.3 的取值，句子里没说时给默认的；
   - `channels`: `["feishu", "email"]` 的子集，**只给已连上的渠道**。
   - `schedule_asked`（可选，任务 #46 B）：用户要的频率做不到、换成了最接近的支持频率时，用户原话的频率，见 1 节「下一批（任务 #46）」。
-  - `suggested_question`（可选，任务 #52）：有 `schedule_asked` 时，原话里的频率换成实际频率后的句子，建监控时作为标题，见 1 节「任务 #52」。
+  - ~~`suggested_question`~~：任务 #54 起不再给，前端不读。
   `targets[].domain` 在卡片和新建监控页的「盯什么」标签里写成「名字 · 网址」，网址已包含名字时只写网址（任务 #46 B、#52）。
   四个字段**总是有**（后端 #232），可能是空数组。`targets` 为空时前端按 `[{ name: subject }]`；`platforms` 为空时按 `x、reddit、linkedin`；`channels` 照原样显示，空数组就是不推送（任务 #52 联调后：后端读不到已连渠道时给 `["email"]`）；完全没有这个字段（旧数据）时前端列出已连上的渠道（连接状态读到后去掉连不上的）。范围外的值前端丢掉。用户没说时间时 `schedule`、`hour`、`minute` 不给，前端按每天 9:00 预填。
 - **「建监控」不新增地址**：直接用现有 `POST /reports/monitors`，请求体和表单新建时一样（`name` 是卡片的 `subject`，`question` 是 `prompt`，时区是浏览器的），带 `offer_message_id`。后端把卡片和监控关联，读对话时卡片的 `monitor` 快照照旧（见下面"卡片记住建出来的监控"）。错误沿用新建监控的：403 `MONITOR_LIMIT`（卡片上提示并给「升级套餐」）/ `TOO_FREQUENT`、402 `INSUFFICIENT_CREDITS`。没连上的推送渠道不能选。
@@ -621,7 +630,7 @@
 - 这个接口失败时，前端提示"AI 暂时没能读懂"，用户可以手填，流程不断。
 - **任务 #46 起**（后端 #272，和问 AI 读监控描述同一套：搜官网、竞品追问、频率换算；这一步会慢几秒，等待提示不变），返回另有可选字段，没有时前端行为不变：
   - `schedule`、`hour`、`minute`、`weekdays`、`every`、`schedule_asked`：句子里说了频率才给，取值和监控卡片一样（1 节「监控卡片预填」）。前端预填「接收时间」；有 `schedule_asked` 时在第 2 步顶部 AI 分析框里 `summary` 后面接一句「不支持每 5 小时，已改为每 6 小时。」（任务 #52，不再写在「接收时间」下面），用户自己改了频率后不再显示。
-  - `suggested_question`（任务 #52）：有 `schedule_asked` 时，原话的频率换成实际频率后的句子。前端保存时用它作为监控的 `question`（标题），用户手动改了频率时用原话；「你说的」框仍显示原话。
+  - ~~`suggested_question`~~：任务 #54 起不再给，前端不读。
   - `question`：只说了「竞品」「我的产品」或看不出盯什么时给（这时 `targets` 是空数组，`summary` 为空，仍是 200）。前端把它用红字写在描述框下面（和报告弹窗的提示同样子），不填表单、不进下一步；用户改了描述再点「分析」。
   - `targets[].domain` 前端整理成主机名，标签写成「名字 · 网址」。
 
@@ -943,6 +952,7 @@
 
 | 顺序 | 事项 | 不做的后果 |
 |---|---|---|
+| 0 | 任务 #54（1 节「任务 #54」，2026-12-16）：`monitor_offer.monitor` 给完整监控；`monitor.updated` 事件、`run.completed.monitor_edit_id`、回答 `payload.monitor_edit` 和顶层 `monitor`；同名时 `quick_replies`；删后的 `report` 消息保留 `report_id`、用它的 id 重新生成时原地改指；`settings.description`；`settings_version` + `base_settings_version` + 409 `MONITOR_CHANGED` | 问 AI 里改不了已建的监控、已建卡片只有频率；「生成报告」模式的报告删后对话里什么都没有；监控名字下面写着旧频率；监控页保存会覆盖对话里刚改的 |
 | 0 | 任务 #52 第二批（1 节「任务 #52 第二批：再试一次」，2026-12-16）：`POST /agent/platform/runs/:runID/retry` 原地重跑失败 / 已停止的回答 | 前端按新接口调；后端没有时，已存到后端、运行失败或已停止的那句点「再试一次」会报错（前后端要一起合并） |
 | 0 | 任务 #52（1 节「任务 #52」，2026-12-16）：`suggested_question`；卡片草稿 `PATCH …/messages/:messageID`；删监控 / 删报告后卡片的关联解除（`monitor: null`、`report_id: ""`） | 监控标题和实际频率对不上；卡片上的改动切对话、刷新后丢掉；删了监控 / 报告后卡片不能再用 |
 | 0 | 下一批（1 节「下一批（任务 #46）」，2026-12-15）：网页搜索作为步骤 `web_search`（`detail` 是搜的词，可选 `urls`）；监控卡片 `targets[].domain` 填搜到的网址、频率被换时带 `schedule_asked`；比较直接生成、`subject` 写用户说的产品名；`POST /reports` 收到 `ASK_SITE` 后改过的整段描述重新读（不再需要 `earlier`、`asked`，旧请求仍兼容） | 卡片上只有名字没有网址；频率被换了用户不知道；弹窗里补了网址或「它是做什么的」再发仍被问网址 |

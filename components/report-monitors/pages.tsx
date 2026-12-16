@@ -22,10 +22,12 @@ import {
   createMonitor,
   creditsShort,
   deleteMonitor,
+  getMonitor,
   getRun,
   isRunning,
   isSettling,
   limitCode,
+  MonitorChanged,
   MONITOR_LIMITS,
   pauseMonitor,
   resumeMonitor,
@@ -467,8 +469,9 @@ function MonitorCard({ monitor }: { monitor: ReportMonitor }) {
         {/* Paused: no next run (rule 2). */}
         <span className="ml-auto truncate">{monitor.status === "active" && monitor.next_run_at ? t.nextRun(formatMoment(monitor.next_run_at, locale)) : ""}</span>
       </div>
-      <p className="mt-3 text-base font-semibold text-foreground group-hover:text-primary">{monitor.name}</p>
-      <p className="mt-0.5 text-sm leading-relaxed text-muted-foreground">{s.question}</p>
+      <p className="mt-3 min-w-0 break-words [overflow-wrap:anywhere] text-base font-semibold text-foreground group-hover:text-primary">{monitor.name}</p>
+      {/* What it watches, without how often (task #54): the clock above says that. None made: no line. */}
+      {s.description && <p className="mt-0.5 min-w-0 break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-muted-foreground">{s.description}</p>}
       <div className="mt-3 flex flex-wrap gap-1.5">
         <ChannelList monitor={monitor} chip />
       </div>
@@ -907,10 +910,13 @@ export function MonitorPage({ id }: { id: string }) {
               <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t.watching}</p>
               <StatusBadge monitor={m} className="font-semibold" />
             </div>
-            <p className="flex items-start gap-2 text-base leading-relaxed text-foreground">
-              <MessageSquare className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" />
-              {m.settings.question}
-            </p>
+            {m.settings.description && (
+              <p className="flex items-start gap-2 text-base leading-relaxed text-foreground">
+                <MessageSquare className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" />
+                {/* A long word or website wraps instead of running out of the box. */}
+                <span className="min-w-0 break-words [overflow-wrap:anywhere]">{m.settings.description}</span>
+              </p>
+            )}
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               <span className="inline-flex items-center gap-1">
                 <Clock className="h-3.5 w-3.5" />
@@ -1000,7 +1006,7 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
           {back}
           <div className="space-y-2">
             <h2 className="text-xl font-semibold tracking-tight text-foreground">{t.runTitle(formatMoment(r.created_at, locale))}</h2>
-            {monitor.data && <p className="text-sm leading-relaxed text-muted-foreground">{monitor.data.settings.question}</p>}
+            {monitor.data?.settings.description && <p className="min-w-0 break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-muted-foreground">{monitor.data.settings.description}</p>}
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
               {/* Done needs no tag (its findings are below); failed, stopped, queued or running still says so. */}
               {r.status !== "ready" && <span className="font-medium text-foreground">{runLabel(r, t)}</span>}
@@ -1049,7 +1055,7 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
 }
 
 /** What a link from Ask AI carries (lib/data/ask-intents.ts): the sentence, the time it said, the channels, and the card it came from. */
-export function settingsFromLink(params: URLSearchParams): { prefill: Partial<MonitorSettings>; fromAsk: boolean; offerMessageId?: string; planned?: boolean; asked?: { text: string; suggested?: string } } {
+export function settingsFromLink(params: URLSearchParams): { prefill: Partial<MonitorSettings>; fromAsk: boolean; offerMessageId?: string; planned?: boolean; asked?: { text: string } } {
   const link = parseMonitorPrefill(params)
   if (!link) return { prefill: {}, fromAsk: false }
   const prefill: Partial<MonitorSettings> = { question: link.prompt.slice(0, MONITOR_LIMITS.question) }
@@ -1070,8 +1076,8 @@ export function settingsFromLink(params: URLSearchParams): { prefill: Partial<Mo
   if (link.targets?.length) prefill.targets = link.targets
   // The card's channels as set there, none included (only on the web).
   if (planned) prefill.channels = link.channels
-  // The card ran at another frequency than asked for (task #52): the form says so and saves the card's sentence.
-  const asked = planned && link.scheduleAsked ? { text: link.scheduleAsked, ...(link.suggestedQuestion ? { suggested: link.suggestedQuestion } : {}) } : undefined
+  // The card ran at another frequency than asked for (task #52): the form says so.
+  const asked = planned && link.scheduleAsked ? { text: link.scheduleAsked } : undefined
   return { prefill, fromAsk: Boolean(link.prompt), ...(link.offerMessageId ? { offerMessageId: link.offerMessageId } : {}), ...(planned ? { planned } : {}), ...(asked ? { asked } : {}) }
 }
 
@@ -1151,26 +1157,49 @@ export function EditMonitorPage({ id }: { id: string }) {
   const { onMonitorUpdated } = useMonitorCacheActions()
   const href = `/monitors/${encodeURIComponent(id)}`
   const back = <BackLink href={href}>{monitor.data?.name ?? t.backToMonitor}</BackLink>
+  // The monitor as the form opened on it, fresh from the backend (task #54): its settings version goes
+  // with the save, so a change made meanwhile elsewhere (Ask AI, another tab) is not written over. Changed
+  // elsewhere: the form opens again on the monitor as it is now, and says so.
+  const [opened, setOpened] = useState<{ monitor: ReportMonitor; n: number; changed: boolean } | null>(null)
+  if (!opened && monitor.fresh && monitor.data) setOpened({ monitor: monitor.data, n: 0, changed: false })
+  const notice = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (opened?.changed) notice.current?.scrollIntoView({ behavior: "smooth", block: "center" })
+  }, [opened])
 
   return (
     <Frame title={t.form.editTitle}>
       {monitor.error ? (
         <ErrorState error={monitor.error} onRetry={() => void monitor.reload()} />
-      ) : monitor.loading && !monitor.data ? (
+      ) : !opened && (monitor.loading || (monitor.data && !monitor.fresh)) ? (
         <LoadingState />
-      ) : !monitor.data ? (
+      ) : !opened ? (
         <Missing back={<BackLink href="/monitors">{t.back}</BackLink>} text={t.notFound} />
       ) : (
         <div className="space-y-5">
           {back}
+          {opened.changed && (
+            <p ref={notice} role="alert" className="scroll-mt-32 rounded-lg bg-warning-soft px-4 py-3 text-sm font-medium leading-relaxed text-foreground lg:scroll-mt-20">
+              {t.form.changedElsewhere}
+            </p>
+          )}
           <MonitorForm
-            key={monitor.data.id}
-            initial={newMonitorSettings(monitor.data.settings.locale, monitor.data.settings)}
+            key={`${opened.monitor.id}:${opened.n}`}
+            initial={newMonitorSettings(opened.monitor.settings.locale, opened.monitor.settings)}
             isNew={false}
             minIntervalHours={list.fresh ? list.data?.limits.min_interval_hours : undefined}
             cancelHref={href}
             onSubmit={async (settings) => {
-              await updateMonitor(id, settings)
+              try {
+                await updateMonitor(id, settings, opened.monitor.settings_version)
+              } catch (error) {
+                if (!(error instanceof MonitorChanged)) throw error
+                const latest = error.latest ?? (await getMonitor(id, settings.locale))
+                onMonitorUpdated(id)
+                if (!latest) throw error
+                setOpened({ monitor: latest, n: opened.n + 1, changed: true })
+                return
+              }
               onMonitorUpdated(id)
               // Saved: back to the monitor, which reads it again (#57).
               router.push(href)
