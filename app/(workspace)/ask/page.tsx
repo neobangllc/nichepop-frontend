@@ -71,7 +71,7 @@ type MonitorOfferMessage = Extract<ChatMessage, { type: "monitor_offer" }>
  */
 interface PageDrafts {
   monitor: (message: MonitorOfferMessage) => CardDrafts | undefined
-  report: (message: OfferMessage) => { onEdit: (subject: string) => void; flush: () => void; failed: boolean; retry: () => void } | undefined
+  report: (message: OfferMessage) => { onEdit: (subject: string) => void; flush: () => Promise<void>; failed: boolean; retry: () => void } | undefined
 }
 type TextMessage = Extract<ChatMessage, { type: "text" }>
 type ReportMessage = Extract<ChatMessage, { role: "report" }>
@@ -559,7 +559,7 @@ function ChatWorkspace() {
   const drafts: PageDrafts | undefined = guestMode
     ? {
         monitor: (message) => ({ save: (settings) => keepGuestCardEdit(message.id, { monitor: toApi(settings) }), flush: () => Promise.resolve(), failed: false, retry: () => undefined }),
-        report: (message) => ({ onEdit: (subject) => void (subject.trim() && keepGuestCardEdit(message.id, { subject: subject.trim() })), flush: () => undefined, failed: false, retry: () => undefined }),
+        report: (message) => ({ onEdit: (subject) => void (subject.trim() && keepGuestCardEdit(message.id, { subject: subject.trim() })), flush: () => Promise.resolve(), failed: false, retry: () => undefined }),
       }
     : active
       ? {
@@ -570,7 +570,7 @@ function ChatWorkspace() {
               save: (settings, offer) => {
                 // Shown so at once, here and on coming back; the backend has it a moment later.
                 updateConversation(conversationId, (messages) => messages.map((m) => (m.id === message.id && m.role === "ai" && m.type === "monitor_offer" ? { ...m, offer } : m)))
-                if (key && !DEMO_MODE) cardDrafts.queue(key, () => saveCardDraft(conversationId, key, { monitor: toApi(cleaned(settings)) }))
+                if (key && !DEMO_MODE) cardDrafts.queue(key, (leaving) => saveCardDraft(conversationId, key, { monitor: toApi(cleaned(settings)) }, leaving))
               },
               flush: () => (key ? cardDrafts.flush(key) : Promise.resolve()),
               failed: Boolean(key && cardDrafts.failed.has(key)),
@@ -584,9 +584,9 @@ function ChatWorkspace() {
               onEdit: (subject) => {
                 updateConversation(conversationId, (messages) => messages.map((m) => (m.id === message.id && m.role === "ai" && m.type === "offer" ? { ...m, draft: { kind: m.draft?.kind ?? m.kind, subject } } : m)))
                 const trimmed = subject.trim()
-                if (key && trimmed && !DEMO_MODE) cardDrafts.queue(key, () => saveCardDraft(conversationId, key, { subject: trimmed }))
+                if (key && trimmed && !DEMO_MODE) cardDrafts.queue(key, (leaving) => saveCardDraft(conversationId, key, { subject: trimmed }, leaving))
               },
-              flush: () => void (key && cardDrafts.flush(key)),
+              flush: () => (key ? cardDrafts.flush(key) : Promise.resolve()),
               failed: Boolean(key && cardDrafts.failed.has(key)),
               retry: () => key && cardDrafts.retry(key),
             }
@@ -1180,9 +1180,8 @@ function OfferCard({ message, messages, views, balance, reportPrice, onGenerate,
       readOnly={readOnly}
       onUpgrade={onUpgrade}
       onGenerate={(subject) => {
-        // A change still waiting to be saved goes first (task #52).
-        draft?.flush()
-        onGenerate(kind, subject, { offerId: message.id, ...(refused ? { cardId: refused.id } : {}) })
+        // A change still waiting to be saved is saved first (task #52): the card's draft is what the report was made from.
+        void (draft?.flush() ?? Promise.resolve()).then(() => onGenerate(kind, subject, { offerId: message.id, ...(refused ? { cardId: refused.id } : {}) }))
       }}
       onEdit={draft?.onEdit}
       draftFailed={draft?.failed}

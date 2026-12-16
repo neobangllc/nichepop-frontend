@@ -25,7 +25,7 @@ export function useCardDrafts() {
   const saver = useRef(createDraftSaver({ wait: DRAFT_SAVE_MS, onSaved: (key) => mark(key, false), onFailed: (key) => mark(key, true) }))
   // Leaving the page (another page, a reload, the tab closed): what is waiting is sent at once.
   useEffect(() => {
-    const leave = () => void saver.current.flush()
+    const leave = () => void saver.current.flush(undefined, true)
     window.addEventListener("pagehide", leave)
     return () => {
       window.removeEventListener("pagehide", leave)
@@ -35,7 +35,7 @@ export function useCardDrafts() {
   return useMemo(
     () => ({
       failed,
-      queue: (key: string, send: () => Promise<unknown>) => saver.current.queue(key, send),
+      queue: (key: string, send: (leaving: boolean) => Promise<unknown>) => saver.current.queue(key, send),
       flush: (key?: string) => saver.current.flush(key),
       retry: (key: string) => saver.current.retry(key),
     }),

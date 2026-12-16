@@ -36,6 +36,10 @@ test("the tag is only shown so: a kept tag keeps its name, removing and typing w
   const typed = targetFromInput("nichepop.app")!;
   assert.equal(targetLabel(typed), "nichepop.app");
   assert.deepEqual(targetsFromLabels(["Copilot · github.com", targetLabel(typed)], current), [current[1], { name: "nichepop", domain: "nichepop.app" }]);
+  // Typed as 「NichePop · nichepop.app」: its tag shows the website alone, the name typed is kept (the tag box looks it up among what was typed).
+  const named = targetFromInput("NichePop · nichepop.app")!;
+  assert.equal(targetLabel(named), "nichepop.app");
+  assert.deepEqual(targetsFromLabels(["nichepop.app"], [...current, named]), [{ name: "NichePop", domain: "nichepop.app" }]);
 });
 
 test("typing a website brings it; a name is a name; a tag reads back to its target", () => {

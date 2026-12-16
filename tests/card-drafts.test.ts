@@ -129,10 +129,28 @@ test("the pages: the card saves its changes, a monitor deleted leaves the card a
   // Deleted: no 「已删除」 any more, the draft shows.
   assert.doesNotMatch(card, /t\.deleted/);
   // Signed in: PATCH on the card's message; as a guest: card_edits in the browser on every change.
-  assert.match(page, /saveCardDraft\(conversationId, key, \{ monitor: toApi\(cleaned\(settings\)\) \}\)/);
-  assert.match(page, /saveCardDraft\(conversationId, key, \{ subject: trimmed \}\)/);
+  assert.match(page, /saveCardDraft\(conversationId, key, \{ monitor: toApi\(cleaned\(settings\)\) \}, leaving\)/);
+  assert.match(page, /saveCardDraft\(conversationId, key, \{ subject: trimmed \}, leaving\)/);
   assert.match(page, /save: \(settings\) => keepGuestCardEdit\(message\.id, \{ monitor: toApi\(settings\) \}\)/);
   assert.match(page, /keepGuestCardEdit\(message\.id, \{ subject: subject\.trim\(\) \}\)/);
   // The form saves the sentence with the frequency it runs at.
   assert.match(form, /onSubmit\(cleaned\(\{ \.\.\.s, question: savedQuestion\(s\.question, asked\?\.suggested, asked && scheduleAsked\(asked\.text, s, asked\.as\)\) \}\)\)/);
+});
+
+test("leaving the page: what waits is sent told so (kept alive), a save sent later is not", async () => {
+  const told: boolean[] = [];
+  const saver = createDraftSaver({ wait: 5, onSaved: () => undefined, onFailed: () => undefined });
+  saver.queue("a", async (leaving) => told.push(leaving));
+  await saver.flush(undefined, true);
+  saver.queue("a", async (leaving) => told.push(leaving));
+  await tick(20);
+  assert.deepEqual(told, [true, false]);
+});
+
+test("review fixes: the save on leaving is kept alive; 「生成报告」 waits for the save; a typed 「名字 · 网址」 keeps its name", () => {
+  const read = (path: string) => readFileSync(join(process.cwd(), path), "utf8");
+  assert.match(read("lib/api/agent.ts"), /\.\.\.\(leaving \? \{ keepalive: true \} : \{\}\)/);
+  assert.match(read("hooks/use-card-drafts.ts"), /saver\.current\.flush\(undefined, true\)/);
+  assert.match(read("app/(workspace)/ask/page.tsx"), /void \(draft\?\.flush\(\) \?\? Promise\.resolve\(\)\)\.then\(\(\) => onGenerate\(/);
+  assert.match(read("components/report-monitors/targets-input.tsx"), /targetsFromLabels\(labels, \[\.\.\.targets, \.\.\.\[\.\.\.typed\.current\]\.reverse\(\)\]\)/);
 });

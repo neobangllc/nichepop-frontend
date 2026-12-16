@@ -11,6 +11,8 @@ import { apiUrl } from '../env'
 import type { AskMode } from '../data/ask-modes'
 import type { Locale } from '../i18n'
 import type { RadarReport, ReportKind } from '../types'
+import { apiRequest } from '../api'
+import { readSession } from '../auth'
 import { apiClient, segment } from './client'
 import type { ReportSnapshot } from './report-list'
 import { followRun } from './run-stream'
@@ -447,7 +449,9 @@ export function getPricing(): Promise<Pricing> {
  * another device. A report card (report_offer) takes `{ subject }`, a monitor card (monitor_offer)
  * `{ monitor }`, the body of POST /reports/monitors. Answers the message as GET .../messages has it.
  * 400 INVALID_CARD: not what a report or a monitor takes; 409 CARD_USED: made already.
+ * `leaving`: sent as the page goes (a reload, the tab closed), kept alive so the browser does not drop it.
  */
-export function saveCardDraft(conversationId: string, messageId: string, change: { subject: string } | { monitor: Record<string, unknown> }): Promise<Message> {
-  return liveOnly(async () => (await apiClient.patch<{ message: Message }>(`/agent/platform/conversations/${segment(conversationId)}/messages/${segment(messageId)}`, change)).message)
+export function saveCardDraft(conversationId: string, messageId: string, change: { subject: string } | { monitor: Record<string, unknown> }, leaving = false): Promise<Message> {
+  const path = `/agent/platform/conversations/${segment(conversationId)}/messages/${segment(messageId)}`
+  return liveOnly(async () => (await apiRequest<{ message: Message }>(path, { method: 'PATCH', authToken: readSession()?.token, json: change, ...(leaving ? { keepalive: true } : {}) })).message)
 }

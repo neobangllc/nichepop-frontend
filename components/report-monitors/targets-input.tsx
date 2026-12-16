@@ -1,5 +1,6 @@
 "use client"
 
+import { useRef } from "react"
 import { TagInput } from "@/components/radar/tag-input"
 import { MONITOR_LIMITS, type MonitorTarget } from "@/lib/api/report-monitors"
 import { targetFromInput, targetLabel, targetsFromLabels } from "@/lib/data/monitor-targets"
@@ -10,6 +11,8 @@ import { targetFromInput, targetLabel, targetsFromLabels } from "@/lib/data/moni
  * or a website, which brings itself.
  */
 export function TargetsInput({ targets, onChange, placeholder, disabled }: { targets: MonitorTarget[]; onChange: (targets: MonitorTarget[]) => void; placeholder: string; disabled?: boolean }) {
+  // What was just typed, by its tag: 「NichePop · nichepop.app」 keeps its name though its tag shows only the website (task #52).
+  const typed = useRef<MonitorTarget[]>([])
   return (
     <TagInput
       disabled={disabled}
@@ -18,9 +21,10 @@ export function TargetsInput({ targets, onChange, placeholder, disabled }: { tar
       placeholder={placeholder}
       normalize={(value) => {
         const target = targetFromInput(value)
+        if (target) typed.current = [...typed.current.slice(-9), target]
         return target ? targetLabel(target) : ""
       }}
-      onChange={(labels) => onChange(targetsFromLabels(labels, targets))}
+      onChange={(labels) => onChange(targetsFromLabels(labels, [...targets, ...[...typed.current].reverse()]))}
     />
   )
 }
