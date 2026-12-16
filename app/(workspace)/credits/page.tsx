@@ -36,7 +36,7 @@ export default function CreditsPage() {
   }, [revalidateHistory, revalidateBalance, refreshAccount])
   usePageReturn(update)
 
-  const numbers = new Intl.NumberFormat(locale === "zh" ? "zh-CN" : "en-US")
+  const numbers = new Intl.NumberFormat("en-US")
   const rows = history.data?.items ?? []
 
   return (
@@ -45,7 +45,7 @@ export default function CreditsPage() {
       intro={t.intro}
       actions={<Link href={localizedHref("/pricing", locale)} className={cn(buttonStyles.secondary, "h-9")}>{t.buy}</Link>}
     >
-      <AccountGate>
+      <AccountGate page="credits">
         <CreditCheckoutNotice token={token} onConfirmed={update} />
         <ApiErrorNotice error={balance.error} onRetry={() => void balance.refresh()} />
         <div className="flex flex-col gap-3 sm:flex-row">
@@ -62,8 +62,32 @@ export default function CreditsPage() {
           <p className="mb-3 mt-1 text-xs text-muted-foreground">{t.historyNote}</p>
           <ApiErrorNotice error={history.error} onRetry={() => void history.refresh()} />
           {!history.error && (
-            <div className={cn(cardStyles, "overflow-x-auto")}>
-              <table className="w-full min-w-[560px] text-sm">
+            <div className={cn(cardStyles, "overflow-hidden")}>
+              {/* Phones: one card per record (task #55, item 17); wider screens: the table. */}
+              <ul className="divide-y divide-border text-sm sm:hidden">
+                {rows.map((item) => {
+                  const description = creditNote(item, locale)
+                  return (
+                    <li key={item.id} className="space-y-1 px-4 py-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <span className="min-w-0">
+                          <span className="block font-medium text-foreground">{pick(creditSource(item))}</span>
+                          {description && <span className="block text-xs text-muted-foreground">{description}</span>}
+                        </span>
+                        <span className={cn("shrink-0 font-semibold tabular-nums", item.amount > 0 ? "text-success" : "text-foreground")}>{signedCredits(item.amount)}</span>
+                      </div>
+                      <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs tabular-nums text-muted-foreground">
+                        <span>{formatDate(item.created_at)}</span>
+                        <span>{t.balanceAfter} {numbers.format(item.balance_after)}</span>
+                        {item.expires_at && <span>{t.expires} {formatDate(item.expires_at)}</span>}
+                      </div>
+                    </li>
+                  )
+                })}
+                {rows.length === 0 && <li className="px-4 py-6 text-center text-muted-foreground">{history.loading ? t.loading : t.empty}</li>}
+              </ul>
+              <div className="hidden overflow-x-auto sm:block">
+              <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-left text-xs text-muted-foreground">
                     <th className="px-4 py-2.5 font-medium">{t.source}</th>
@@ -81,7 +105,6 @@ export default function CreditsPage() {
                         <td className="px-4 py-2.5">
                           <span className="font-medium text-foreground">{pick(creditSource(item))}</span>
                           {description && <span className="block text-xs text-muted-foreground">{description}</span>}
-                          {item.related_transaction_id ? <span className="block text-xs text-muted-foreground">{t.refundOf(String(item.related_transaction_id))}</span> : null}
                         </td>
                         <td className={cn("px-2 py-2.5 text-right font-semibold tabular-nums", item.amount > 0 ? "text-success" : "text-foreground")}>{signedCredits(item.amount)}</td>
                         <td className="px-2 py-2.5 text-right tabular-nums text-body">{numbers.format(item.balance_after)}</td>
@@ -97,6 +120,7 @@ export default function CreditsPage() {
                   )}
                 </tbody>
               </table>
+              </div>
               {history.data && (
                 <Pager page={page} limit={history.data.limit || 20} total={history.data.total || 0} loading={history.loading} onPage={setPage} />
               )}

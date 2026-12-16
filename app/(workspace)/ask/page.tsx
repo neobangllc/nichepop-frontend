@@ -120,12 +120,14 @@ function ChatWorkspace() {
   }
   // The account the box's text belongs to: the signed-in one, or the one whose session expired ("" for a
   // guest). Another account signing in starts with an empty box: an unsent question of the previous one
-  // is never sent, or left to send, under it (lib/data/lapsed-draft.ts boxOwnerChanged).
+  // is never sent, or left to send, under it; signing out empties it too, so the account's words never
+  // pass as a guest's to whoever signs in next. An expired session is not a sign-out: its words stay
+  // (lib/data/lapsed-draft.ts boxOwnerChanged).
   const boxAccount = user?.id || lapsedUser
   const [boxOwner, setBoxOwner] = useState(boxAccount)
   if (boxOwner !== boxAccount) {
     setBoxOwner(boxAccount)
-    if (boxOwnerChanged(boxOwner, boxAccount)) {
+    if (boxOwnerChanged(boxOwner, boxAccount, lapsed)) {
       setDraft("")
       setComposerError(null)
       keepLapsedDraft(tabStorage(), "", "")

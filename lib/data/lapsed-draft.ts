@@ -52,9 +52,12 @@ export function tabStorage(): Store | null {
 
 /**
  * The text in the Ask AI box belongs to an account (the signed-in one, or the one whose session expired;
- * "" for a guest). Whether moving from `before` to `after` is another account taking over the box, so the
- * box and any kept question are cleared. A guest signing in, or the same account signing in again, keeps it.
+ * "" for a guest). Whether moving from `before` to `after` takes the box from its account, so the box and
+ * any kept question are cleared: another account taking over, or the account signing out (`after` is ""
+ * and the session did not just expire, `lapsed`). A guest signing in, the same account signing in again,
+ * or the session expiring keeps it.
  */
-export function boxOwnerChanged(before: string, after: string): boolean {
-  return Boolean(before) && Boolean(after) && before !== after
+export function boxOwnerChanged(before: string, after: string, lapsed = false): boolean {
+  if (!before || before === after) return false
+  return Boolean(after) || !lapsed
 }

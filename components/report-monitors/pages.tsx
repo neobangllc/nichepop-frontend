@@ -8,7 +8,7 @@ import { AlertTriangle, ArrowLeft, Check, ChevronRight, CircleSlash, Clock, Load
 import { AccountGate, ApiErrorNotice } from "@/components/account/ui"
 import { ReportFrame, formatMoment } from "@/components/daily-reports/report-frame"
 import { ReportView } from "@/components/daily-reports/report-view"
-import { useLocale, useT } from "@/components/i18n/locale-provider"
+import { useLocale, useLocalizedHref, useT } from "@/components/i18n/locale-provider"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { useChatStore } from "@/components/workspace/chat-store"
 import { EmptyState, ErrorState, LoadingState } from "@/components/workspace/resource-states"
@@ -188,6 +188,7 @@ type RunProblem = { message?: string; upgrade?: boolean; error?: unknown }
  * changed meanwhile (409): the page reads it again and says so where the row's change does not take it away.
  */
 function RunButtons({ monitorId, run, onChanged, size = "h-8" }: { monitorId: string; run: MonitorRun; onChanged: (run?: MonitorRun, changed?: boolean) => void; size?: string }) {
+  const hrefOf = useLocalizedHref()
   const t = useT().reportMonitors
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<RunProblem | null>(null)
@@ -228,7 +229,7 @@ function RunButtons({ monitorId, run, onChanged, size = "h-8" }: { monitorId: st
         <span role="alert" className="text-xs text-destructive">
           {problem.message}
           {problem.upgrade && (
-            <Link href="/pricing" className="ml-1 font-medium underline">
+            <Link href={hrefOf("/pricing")} className="ml-1 font-medium underline">
               {t.topUp}
             </Link>
           )}
@@ -244,6 +245,7 @@ function RunButtons({ monitorId, run, onChanged, size = "h-8" }: { monitorId: st
  * Delete asks once more in place. "Run now" waits while a run is going.
  */
 function MonitorActions({ monitor, running, minIntervalHours, onChanged, onDeleted, onRan }: { monitor: ReportMonitor; running: boolean; minIntervalHours?: number; onChanged: () => void; onDeleted: () => void; onRan: (run: MonitorRun) => void }) {
+  const hrefOf = useLocalizedHref()
   const t = useT().reportMonitors
   const tf = t.form
   const locale = useLocale()
@@ -343,7 +345,7 @@ function MonitorActions({ monitor, running, minIntervalHours, onChanged, onDelet
       {problem?.message && (
         <p role="alert" className="text-sm text-destructive">
           {problem.message}{" "}
-          <Link href="/pricing" className="font-medium underline">
+          <Link href={hrefOf("/pricing")} className="font-medium underline">
             {t.upgrade}
           </Link>
         </p>
@@ -379,16 +381,17 @@ function StatusBadge({ monitor, className }: { monitor: ReportMonitor; className
  * schedule slowed by a plan change (rule 5). `compact`: the list's card, one line each, no links.
  */
 function MonitorNotes({ monitor, compact = false }: { monitor: ReportMonitor; compact?: boolean }) {
+  const hrefOf = useLocalizedHref()
   const t = useT().reportMonitors
   const notes: { key: string; text: string; href?: string; fix?: string }[] = []
-  if (monitor.credit_skip) notes.push({ key: "credits", text: t.creditSkip(monitor.credit_skip.count), href: "/pricing", fix: t.topUp })
+  if (monitor.credit_skip) notes.push({ key: "credits", text: t.creditSkip(monitor.credit_skip.count), href: hrefOf("/pricing"), fix: t.topUp })
   // The list's card keeps to the credits (rule 8); the reasons are on the monitor's page. A channel
   // that will not deliver is its tag ("飞书 · 未连接", ChannelList), not a line here.
-  if (!compact && monitor.status === "paused" && monitor.paused_reason === "over_plan") notes.push({ key: "over_plan", text: t.overPlanText, href: "/pricing", fix: t.upgrade })
+  if (!compact && monitor.status === "paused" && monitor.paused_reason === "over_plan") notes.push({ key: "over_plan", text: t.overPlanText, href: hrefOf("/pricing"), fix: t.upgrade })
   for (const [index, notice] of compact ? [] : monitor.notices.entries()) {
     if (notice.code !== "SCHEDULE_SLOWED" || !notice.from?.frequency) continue
     const from = describeSchedule({ ...notice.from, frequency: notice.from.frequency }, t.schedule)
-    notes.push({ key: `slowed-${index}`, text: t.slowed(from, describeSchedule(monitor.settings, t.schedule)), href: "/pricing", fix: t.upgrade })
+    notes.push({ key: `slowed-${index}`, text: t.slowed(from, describeSchedule(monitor.settings, t.schedule)), href: hrefOf("/pricing"), fix: t.upgrade })
   }
   if (notes.length === 0) return null
   return (
@@ -476,11 +479,12 @@ function MonitorCard({ monitor }: { monitor: ReportMonitor }) {
 
 /** No room for another monitor: none in the plan (no plan yet), or all in use. */
 function MonitorLimitNotice({ max, className }: { max: number; className?: string }) {
+  const hrefOf = useLocalizedHref()
   const t = useT().reportMonitors
   return (
     <div className={cn(cardStyles, "flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between", className)}>
       <p className="text-sm text-body">{max === 0 ? t.form.errors.noMonitors : t.form.errors.monitorLimit}</p>
-      <Link href="/pricing" className={cn(buttonStyles.primary, "h-9 shrink-0")}>
+      <Link href={hrefOf("/pricing")} className={cn(buttonStyles.primary, "h-9 shrink-0")}>
         {t.upgrade}
       </Link>
     </div>

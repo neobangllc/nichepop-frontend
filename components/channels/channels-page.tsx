@@ -9,6 +9,7 @@ import { ArrowUpRight, Bell, Check, CircleCheck, CircleHelp, CircleMinus, Circle
 import { AccountGate, AccountPage, ApiErrorNotice } from "@/components/account/ui"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { cardStyles } from "@/components/radar/ui"
+import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ErrorState, LoadingState } from "@/components/workspace/resource-states"
@@ -26,7 +27,7 @@ import {
   listFeishuChats,
   recheckFeishu,
   refusedChecks,
-  resubscribeEmail,
+  setEmailSubscribed,
   saveFeishuApp,
   testFeishu,
   unbindFeishu,
@@ -874,8 +875,8 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
           <dl className="space-y-2 rounded-lg bg-paper-2 px-4 py-3.5 ring-1 ring-rule">
             {/* chat_name is the group's own name from Feishu's group list (backend internal/feishu); there is no organisation name to show (#57). */}
             <Row label={t.group}>
+              {/* The group's ID only stands in for a group with no name (task #55, item 8). */}
               <span>{b.chat_name || b.chat_id}</span>
-              {b.chat_name && b.chat_id && <span className="ml-2 font-mono text-[11px] font-normal text-muted-foreground">{b.chat_id}</span>}
             </Row>
             <Row label={t.app}>
               <span className="font-mono text-[13px]">{b.app_id}</span>
@@ -1020,7 +1021,25 @@ function EmailPanel({ mail }: { mail: MailState }) {
   const { owner } = useWorkspaceOwner()
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<unknown>(null)
+  const [confirming, setConfirming] = useState(false)
   const unsubscribed = mail.data?.subscribed === false
+  // Subscribing again or unsubscribing (task #55, item 11): monitors say "邮件已退订" or not, so they are read again.
+  const change = async (on: boolean) => {
+    setBusy(true)
+    setFailure(null)
+    try {
+      mail.set(await setEmailSubscribed(on))
+      setConfirming(false)
+      if (owner) {
+        void client.invalidateQueries({ queryKey: workspaceKeys.monitorsAll(owner) })
+        void client.invalidateQueries({ queryKey: ["workspace", owner, "monitor"] })
+      }
+    } catch (error) {
+      setFailure(error)
+    } finally {
+      setBusy(false)
+    }
+  }
   const status = mail.data ? <Status tone={unsubscribed ? "off" : "on"}>{unsubscribed ? t.unsubscribed : t.subscribed}</Status> : null
   return (
     <div className="space-y-6">
@@ -1041,33 +1060,39 @@ function EmailPanel({ mail }: { mail: MailState }) {
       ) : unsubscribed ? (
         <div className="space-y-3 rounded-lg bg-warning-soft px-4 py-3.5">
           <p className="text-sm leading-relaxed text-body">{t.unsubscribedText}</p>
-          <Button
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true)
-              setFailure(null)
-              try {
-                mail.set(await resubscribeEmail())
-                // Monitors said "邮件已退订": read them again, so they say what the backend says now.
-                if (owner) {
-                  void client.invalidateQueries({ queryKey: workspaceKeys.monitorsAll(owner) })
-                  void client.invalidateQueries({ queryKey: ["workspace", owner, "monitor"] })
-                }
-              } catch (error) {
-                setFailure(error)
-              } finally {
-                setBusy(false)
-              }
-            }}
-          >
+          <Button disabled={busy} onClick={() => void change(true)}>
             {busy && <Loader2 className="h-4 w-4 animate-spin" />}
             {t.resubscribe}
           </Button>
           {failure != null && <ApiErrorNotice error={failure} />}
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">{t.subscribedText}</p>
+        <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">{t.subscribedText}</p>
+          <Button variant="secondary" disabled={busy} onClick={() => setConfirming(true)}>
+            {t.unsubscribe}
+          </Button>
+          {failure != null && !confirming && <ApiErrorNotice error={failure} />}
+        </div>
       )}
+      <AlertDialog open={confirming} onOpenChange={(open) => !busy && setConfirming(open)}>
+        <AlertDialogContent className="radar-theme max-w-md bg-paper">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t.unsubscribeTitle}</AlertDialogTitle>
+            <AlertDialogDescription>{t.unsubscribeText}</AlertDialogDescription>
+          </AlertDialogHeader>
+          {failure != null && <ApiErrorNotice error={failure} />}
+          <AlertDialogFooter className="gap-2">
+            <Button variant="secondary" disabled={busy} onClick={() => setConfirming(false)}>
+              {t.keep}
+            </Button>
+            <Button disabled={busy} onClick={() => void change(false)}>
+              {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+              {t.unsubscribe}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
@@ -1162,7 +1187,7 @@ export function ChannelsPage() {
         {DEMO_MODE ? (
           <Channels />
         ) : (
-          <AccountGate>
+          <AccountGate page="channels">
             <Channels />
           </AccountGate>
         )}

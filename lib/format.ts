@@ -31,3 +31,8 @@ export function maskToken(token?: string | null): string {
   }
   return `${token.slice(0, 10)}...${token.slice(-8)}`;
 }
+
+/** Points with thousands separators, the same in both languages: 2,299. */
+export function formatPoints(value: number): string {
+  return value.toLocaleString("en-US")
+}

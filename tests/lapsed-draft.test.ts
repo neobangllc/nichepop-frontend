@@ -48,14 +48,16 @@ test("another account signing in never gets the previous account's unsent questi
   assert.equal(takeLapsedDraft(storage, "/ask", "user_a"), "");
 });
 
-test("the box is cleared only when another account takes it over", () => {
+test("the box is cleared when another account takes it over or the account signs out", () => {
   assert.equal(boxOwnerChanged("user_a", "user_b"), true);
   // The same account again, after its session expired.
   assert.equal(boxOwnerChanged("user_a", "user_a"), false);
   // A guest signing up or in keeps what they typed.
   assert.equal(boxOwnerChanged("", "user_b"), false);
-  // Signing out (not an expiry) leaves the box to a guest.
-  assert.equal(boxOwnerChanged("user_a", ""), false);
+  // Signing out (task #55, item 4): the account's words never pass as a guest's to the next account.
+  assert.equal(boxOwnerChanged("user_a", ""), true);
+  // The session expired and the account is not known: not a sign-out, the words stay.
+  assert.equal(boxOwnerChanged("user_a", "", true), false);
 });
 
 test("a guest's unsent question comes back after signing in with Google, whichever account it is", () => {

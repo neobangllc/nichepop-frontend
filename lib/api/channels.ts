@@ -307,14 +307,18 @@ export function getEmailSubscription(): Promise<EmailSubscription> {
   return apiClient.get<PushSettings>('/push/settings').then(readSubscription)
 }
 
-/** PUT /push/settings `{ subscribed: { daily_report: true } }`: monitor emails are sent again. */
-export function resubscribeEmail(): Promise<EmailSubscription> {
+/**
+ * PUT /push/settings `{ subscribed: { daily_report: on } }`: monitor emails are sent again (true) or
+ * no longer (false, task #55 item 11). Sign-in codes are not part of it.
+ */
+export function setEmailSubscribed(on: boolean): Promise<EmailSubscription> {
   if (DEMO_MODE) {
     return later(() => {
-      demoSubscribed = true
-      demoChannelFixed('email', 'UNSUBSCRIBED')
+      demoSubscribed = on
+      if (on) demoChannelFixed('email', 'UNSUBSCRIBED')
       return demoSubscription()
     }, 300)
   }
-  return apiClient.put<PushSettings>('/push/settings', { subscribed: { [MONITOR_EMAIL_CATEGORY]: true } }).then(readSubscription)
+  return apiClient.put<PushSettings>('/push/settings', { subscribed: { [MONITOR_EMAIL_CATEGORY]: on } }).then(readSubscription)
 }
+

@@ -2,23 +2,35 @@
 
 import Link from "next/link"
 import { useEffect, useRef, useState } from "react"
-import { Bell, User, LogOut, Gift, CreditCard, Crown, TrendingUp, Check, ChevronsUpDown, Coins, Receipt, UserRound, Users, Shield } from "lucide-react"
+import { Bell, User, LogOut, Gift, CreditCard, Crown, TrendingUp, Check, ChevronsUpDown, Gauge, Globe, Receipt, UserRound, Users, Shield } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuPortal,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Badge } from "@/components/ui/badge"
 import { useAccount } from "@/hooks/use-account"
-import { useT } from "@/components/i18n/locale-provider"
+import { useSwitchLocale } from "@/components/i18n/language-switcher"
+import { useLocale, useT } from "@/components/i18n/locale-provider"
+import { formatPoints } from "@/lib/format"
+import { inviteLinkIn } from "@/lib/referral-rewards"
+import type { Locale } from "@/lib/i18n"
 import { getReferralCode } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 /** The admin dashboard (the go-modules template, deployed on its own in admin-only mode, at its root; docs/template.md). */
 const ADMIN_URL = process.env.NEXT_PUBLIC_ADMIN_URL?.trim().replace(/\/+$/, "") || ""
+
+const LANGUAGE_NAMES: Record<Locale, string> = { zh: "中文", en: "English" }
 
 interface UserMenuProps {
   /** `icon`: avatar-only trigger (site header). `sidebar`: full-width row with name and email (workspace sidebar). */
@@ -34,6 +46,9 @@ export function UserMenu({ variant = "icon", side, className }: UserMenuProps) {
   const nav = useT().account.nav
   const channelsNav = useT().channels.nav
   const planNames = useT().usage.planNames as Record<string, string>
+  const languageLabel = useT().switcher.label
+  const locale = useLocale()
+  const switchLocale = useSwitchLocale()
   const [loggingOut, setLoggingOut] = useState(false)
   const [copied, setCopied] = useState(false)
   const [copying, setCopying] = useState(false)
@@ -65,7 +80,7 @@ export function UserMenu({ variant = "icon", side, className }: UserMenuProps) {
       if (inviteLink.current?.token !== session.token) {
         inviteLink.current = { token: session.token, link: (await getReferralCode(session.token)).link }
       }
-      await navigator.clipboard.writeText(inviteLink.current.link)
+      await navigator.clipboard.writeText(inviteLinkIn(inviteLink.current.link, locale))
       setCopied(true)
       copiedTimer.current = setTimeout(() => setCopied(false), 2000)
     } catch {
@@ -118,7 +133,7 @@ export function UserMenu({ variant = "icon", side, className }: UserMenuProps) {
     { href: "/account", label: nav.account, icon: UserRound },
     { href: "/channels", label: channelsNav, icon: Bell },
     { href: "/billing", label: nav.billing, icon: Receipt },
-    { href: "/credits", label: nav.credits, icon: Coins },
+    { href: "/usage", label: t.usage, icon: Gauge },
     { href: "/referrals", label: nav.referrals, icon: Users },
   ]
 
@@ -176,12 +191,12 @@ export function UserMenu({ variant = "icon", side, className }: UserMenuProps) {
 
         {/* Points */}
         <div className="px-2 py-2">
-          <Link href="/credits" className="flex items-center justify-between p-2 rounded-md bg-indigo-50 dark:bg-indigo-950/30">
+          <Link href="/usage" className="flex items-center justify-between p-2 rounded-md bg-indigo-50 dark:bg-indigo-950/30">
             <div className="flex items-center gap-2">
               <CreditCard className="h-4 w-4 text-indigo-600" />
               <span className="text-sm font-medium">{t.points}</span>
             </div>
-            <Badge className="rounded-md bg-indigo-600 text-white">{usage ? usage.credits.balance : "…"}</Badge>
+            <Badge className="rounded-md bg-indigo-600 text-white">{usage ? formatPoints(usage.credits.balance) : "…"}</Badge>
           </Link>
         </div>
 
@@ -204,6 +219,27 @@ export function UserMenu({ variant = "icon", side, className }: UserMenuProps) {
             </a>
           </DropdownMenuItem>
         )}
+
+        {/* Language: the only place in the workspace to change it; the choice is saved for every page. */}
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger className="cursor-pointer">
+            <Globe className="mr-2 h-4 w-4" />
+            <span>{languageLabel}</span>
+            <span className="ml-auto text-xs text-muted-foreground">{LANGUAGE_NAMES[locale]}</span>
+          </DropdownMenuSubTrigger>
+          {/* In a portal: the menu scrolls, and would clip a submenu drawn inside it. */}
+          <DropdownMenuPortal>
+          <DropdownMenuSubContent collisionPadding={12}>
+            <DropdownMenuRadioGroup value={locale} onValueChange={(value) => switchLocale(value as Locale)} aria-label={languageLabel}>
+              {(["zh", "en"] as const).map((option) => (
+                <DropdownMenuRadioItem key={option} value={option} lang={option === "zh" ? "zh-CN" : "en"} className="cursor-pointer">
+                  {LANGUAGE_NAMES[option]}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuSubContent>
+          </DropdownMenuPortal>
+        </DropdownMenuSub>
 
         <DropdownMenuSeparator />
 

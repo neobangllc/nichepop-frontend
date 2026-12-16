@@ -6,22 +6,21 @@
 
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import { QueryClientContext } from "@tanstack/react-query"
-import { useT } from "@/components/i18n/locale-provider"
+import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { AccountGate, AccountPage, Card, Metric, Notice, Pager, useAccountDate } from "@/components/account/ui"
 import { buttonStyles, cardStyles, inputStyles } from "@/components/radar/ui"
-import { CopyDiagnostics } from "@/components/workspace/diagnostics"
 import { usePageReturn } from "@/components/use-page-return"
 import { useAccount } from "@/hooks/use-account"
 import { workspaceKeys } from "@/lib/data/workspace-cache"
 import {
   getCapabilities,
   getReferralCode,
-  getReferralStats,
-  listReferrals,
   type CapabilitiesView,
   type ReferralCodeResult,
-  type ReferralStats,
 } from "@/lib/api"
+import { getReferrals, type Referrals } from "@/lib/account"
+import { formatPoints } from "@/lib/format"
+import { REFERRAL_REWARD, inviteLinkIn } from "@/lib/referral-rewards"
 import { readSession } from "@/lib/auth"
 import {
   beginRequestGeneration,
@@ -39,7 +38,6 @@ import {
 } from "@/lib/request-state"
 import { cn } from "@/lib/utils"
 
-const REWARD = { signup: { you: 200, friend: 200 }, payment: { you: 200, friend: 200 } }
 
 const STATUS_STYLES: Record<string, string> = {
   pending: "bg-paper-3 text-body",
@@ -53,7 +51,6 @@ function FailureNotice({ failure, message, onRetry }: { failure: RequestFailure;
   return (
     <Notice tone="error">
       <span>{message}</span>
-      {failure.requestId && <CopyDiagnostics text={`request_id: ${failure.requestId}`} className="mt-1 flex" />}
       {failure.retryable && onRetry && (
         <button type="button" onClick={onRetry} className={cn(buttonStyles.secondary, "mt-2 h-8")}>
           {t.retry}
@@ -63,12 +60,24 @@ function FailureNotice({ failure, message, onRetry }: { failure: RequestFailure;
   )
 }
 
+/** Nothing to show in a cell: no deadline, not paid yet, a deleted account (task #55, item 7). */
+const NONE = "-"
+
+function StatusTag({ status, label, help }: { status: string; label: string; help?: string }) {
+  return (
+    <span title={help} className={cn("whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium", STATUS_STYLES[status] ?? STATUS_STYLES.pending)}>
+      {label}
+    </span>
+  )
+}
+
 function Empty({ children }: { children: ReactNode }) {
   return <p role="status" className="text-sm text-muted-foreground">{children}</p>
 }
 
 export default function ReferralsPage() {
   const t = useT().referrals
+  const locale = useLocale()
   const formatDate = useAccountDate()
   const { session, user } = useAccount()
   const client = useContext(QueryClientContext)
@@ -82,25 +91,26 @@ export default function ReferralsPage() {
   const [stateOwner, setStateOwner] = useState(sessionToken)
   const [capabilitiesState, setCapabilitiesState] = useState<ResourceState<CapabilitiesView>>(() => readCached<CapabilitiesView>("referral-capabilities"))
   const [codeState, setCodeState] = useState<ResourceState<ReferralCodeResult>>(() => readCached<ReferralCodeResult>("referral-code"))
-  const [statsState, setStatsState] = useState<ResourceState<ReferralStats>>(() => readCached<ReferralStats>("referral-stats"))
-  const [listState, setListState] = useState<ResourceState<Awaited<ReturnType<typeof listReferrals>>>>(() => readCached("referral-list", 1))
+  // The invitations and their totals come together (GET /referrals, task #55): the totals count the
+  // points actually given, the signup reward included.
+  const [listState, setListState] = useState<ResourceState<Referrals>>(() => readCached("referrals", 1))
   // Never keep another account's referral state across a direct account switch (even for one render).
   if (stateOwner !== sessionToken) {
     setStateOwner(sessionToken)
     setCodeState(readCached<ReferralCodeResult>("referral-code"))
-    setStatsState(readCached<ReferralStats>("referral-stats"))
-    setListState(readCached("referral-list", 1))
+    setListState(readCached("referrals", 1))
   }
   const [status, setStatus] = useState("")
   const [actionFailure, setActionFailure] = useState<RequestFailure | null>(null)
   const capabilitiesGenerationRef = useRef(0)
   const capabilitiesMountedRef = useRef(false)
   const codeGenerationRef = useRef(0)
-  const statsGenerationRef = useRef(0)
   const listGenerationRef = useRef(0)
   const copyGenerationRef = useRef(0)
   const code = codeState.data
-  const stats = statsState.data
+  // The link opens the invite page in the inviter's language (task #55, item 12).
+  const link = code?.link ? inviteLinkIn(code.link, locale) : ""
+  const stats = listState.data?.stats
   const items = listState.data?.items || []
   const page = listState.data?.page || 1
   const referralEnabled = capabilitiesState.status === "ready" && capabilitiesState.data.referral.enabled
@@ -119,27 +129,14 @@ export default function ReferralsPage() {
     }
   }, [client, ownerId])
 
-  const loadStatsState = useCallback(async (token: string, background = false) => {
-    if (readSession()?.token !== token) return
-    const generation = beginRequestGeneration(statsGenerationRef)
-    setStatsState((current) => startResourceRefresh(current, background || current.data !== null))
-    const nextState = await settleResource(getReferralStats(token), "Referral statistics")
-    if (readSession()?.token === token && isCurrentRequestGeneration(statsGenerationRef, generation)) {
-      if (nextState.status === "ready" && client && ownerId && readSession()?.user.id === ownerId) {
-        client.setQueryData(workspaceKeys.accountResource(ownerId, "referral-stats"), nextState.data)
-      }
-      setStatsState((current) => reconcileResourceRefresh(current, nextState, background || current.data !== null))
-    }
-  }, [client, ownerId])
-
   const loadListState = useCallback(async (token: string, requestedPage = 1, background = false) => {
     if (readSession()?.token !== token) return
     const generation = beginRequestGeneration(listGenerationRef)
     setListState((current) => startResourceRefresh(current, background || current.data !== null))
-    const nextState = await settleResource(listReferrals(token, requestedPage), "Referral history")
+    const nextState = await settleResource(getReferrals(token, requestedPage), "Referral history")
     if (readSession()?.token === token && isCurrentRequestGeneration(listGenerationRef, generation)) {
       if (nextState.status === "ready" && client && ownerId && readSession()?.user.id === ownerId) {
-        client.setQueryData(workspaceKeys.accountResource(ownerId, "referral-list", requestedPage), nextState.data)
+        client.setQueryData(workspaceKeys.accountResource(ownerId, "referrals", requestedPage), nextState.data)
       }
       setListState((current) => reconcileResourceRefresh(current, nextState, background || current.data !== null))
     }
@@ -148,10 +145,9 @@ export default function ReferralsPage() {
   const load = useCallback(async (token: string, background = false, requestedPage = 1) => {
     await Promise.all([
       loadCodeState(token, background),
-      loadStatsState(token, background),
       loadListState(token, requestedPage, background),
     ])
-  }, [loadCodeState, loadListState, loadStatsState])
+  }, [loadCodeState, loadListState])
 
   const updateOnReturn = useCallback(() => {
     if (sessionToken && referralEnabled) void load(sessionToken, true, page)
@@ -183,11 +179,9 @@ export default function ReferralsPage() {
   useEffect(() => {
     if (!sessionToken || !referralEnabled) {
       invalidateRequestGeneration(codeGenerationRef)
-      invalidateRequestGeneration(statsGenerationRef)
       invalidateRequestGeneration(listGenerationRef)
       invalidateRequestGeneration(copyGenerationRef)
       setCodeState(idleResource())
-      setStatsState(idleResource())
       setListState(idleResource())
       setStatus("")
       setActionFailure(null)
@@ -196,7 +190,6 @@ export default function ReferralsPage() {
     void load(sessionToken)
     return () => {
       invalidateRequestGeneration(codeGenerationRef)
-      invalidateRequestGeneration(statsGenerationRef)
       invalidateRequestGeneration(listGenerationRef)
       invalidateRequestGeneration(copyGenerationRef)
     }
@@ -209,7 +202,7 @@ export default function ReferralsPage() {
     setActionFailure(null)
     setStatus("")
     try {
-      await navigator.clipboard.writeText(code.link)
+      await navigator.clipboard.writeText(link)
       if (readSession()?.token === requestToken && isCurrentRequestGeneration(copyGenerationRef, generation)) {
         setStatus(t.copied)
       }
@@ -234,7 +227,7 @@ export default function ReferralsPage() {
           <Notice>{t.unavailable}</Notice>
         ) : null}
 
-        <AccountGate>
+        <AccountGate page="referrals">
           {capabilitiesState.status !== "error" && !referralDisabled && (
             <>
               <Card title={t.link}>
@@ -246,7 +239,7 @@ export default function ReferralsPage() {
                         id="referral-link"
                         type="text"
                         readOnly
-                        value={code.link || ""}
+                        value={link}
                         onFocus={(event) => event.currentTarget.select()}
                         className={cn(inputStyles, "min-w-0 flex-1 font-mono text-xs")}
                       />
@@ -274,13 +267,13 @@ export default function ReferralsPage() {
                   <tbody className="divide-y divide-border tabular-nums">
                     <tr>
                       <th scope="row" className="py-2 text-left font-normal text-body">{t.signup}</th>
-                      <td className="py-2 text-right font-semibold text-foreground">+{REWARD.signup.you}</td>
-                      <td className="py-2 text-right font-semibold text-foreground">+{REWARD.signup.friend}</td>
+                      <td className="py-2 text-right font-semibold text-foreground">+{REFERRAL_REWARD.signup.you}</td>
+                      <td className="py-2 text-right font-semibold text-foreground">+{REFERRAL_REWARD.signup.friend}</td>
                     </tr>
                     <tr>
                       <th scope="row" className="py-2 text-left font-normal text-body">{t.payment}</th>
-                      <td className="py-2 text-right font-semibold text-foreground">+{REWARD.payment.you}</td>
-                      <td className="py-2 text-right font-semibold text-foreground">+{REWARD.payment.friend}</td>
+                      <td className="py-2 text-right font-semibold text-foreground">+{REFERRAL_REWARD.payment.you}</td>
+                      <td className="py-2 text-right font-semibold text-foreground">+{REFERRAL_REWARD.payment.friend}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -298,14 +291,12 @@ export default function ReferralsPage() {
                 <h2 id="referral-stats" className="mb-3 text-sm font-semibold text-foreground">{t.stats}</h2>
                 {stats ? (
                   <div className="flex flex-col gap-3 sm:flex-row">
-                    <Metric label={t.total} value={stats.total_referred} />
-                    <Metric label={t.activated} value={stats.activated} />
-                    <Metric label={t.credits} value={stats.total_reward_credits} />
+                    <Metric label={t.total} value={formatPoints(stats.total_referred)} />
+                    <Metric label={t.activated} value={formatPoints(stats.activated)} />
+                    <Metric label={t.credits} value={formatPoints(stats.total_reward_credits)} />
                   </div>
-                ) : statsState.status === "error" ? (
-                  <FailureNotice failure={statsState.failure} message={t.failed} onRetry={() => session && void loadStatsState(session.token)} />
-                ) : (
-                  <Empty>{statsState.status === "loading" ? t.loadingStats : t.emptyStats}</Empty>
+                ) : listState.status === "error" ? null : (
+                  <Empty>{listState.status === "loading" ? t.loadingStats : t.emptyStats}</Empty>
                 )}
               </section>
 
@@ -318,13 +309,30 @@ export default function ReferralsPage() {
                 )}
                 {items.length > 0 ? (
                   <div className={cn(cardStyles, "overflow-hidden")}>
-                    <div className="overflow-x-auto" aria-busy={listState.status === "loading"}>
-                      <table className="w-full min-w-[640px] text-sm">
+                    {/* Phones: one card per friend (task #55, item 17); wider screens: the table. */}
+                    <ul className="divide-y divide-border text-sm sm:hidden" aria-busy={listState.status === "loading"}>
+                      {items.map((item) => (
+                        <li key={item.id} className="space-y-1.5 px-4 py-3">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="min-w-0 truncate text-foreground">{item.invitee_email || NONE}</span>
+                            <span className="shrink-0 font-semibold tabular-nums text-foreground">+{formatPoints(item.reward_credits)}</span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                            <StatusTag status={item.status} label={statusLabel(item.status)} help={statusHelp(item.status)} />
+                            <span>{t.joined} {formatDate(item.created_at)}</span>
+                            <span>{t.deadline} {item.expires_at ? formatDate(item.expires_at) : NONE}</span>
+                            {item.activated_at && <span>{t.activatedAt} {formatDate(item.activated_at)}</span>}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="hidden overflow-x-auto sm:block" aria-busy={listState.status === "loading"}>
+                      <table className="w-full text-sm">
                         <thead>
                           <tr className="border-b border-border text-left text-xs text-muted-foreground">
                             <th className="px-4 py-2.5 font-medium">{t.person}</th>
                             <th className="px-2 py-2.5 font-medium">{t.state}</th>
-                            <th className="px-2 py-2.5 text-right font-medium">{t.credits}</th>
+                            <th className="whitespace-nowrap px-2 py-2.5 text-right font-medium">{t.credits}</th>
                             <th className="px-2 py-2.5 font-medium">{t.joined}</th>
                             <th className="px-2 py-2.5 font-medium">{t.deadline}</th>
                             <th className="px-4 py-2.5 font-medium">{t.activatedAt}</th>
@@ -333,18 +341,16 @@ export default function ReferralsPage() {
                         <tbody className="divide-y divide-border">
                           {items.map((item) => (
                             <tr key={item.id}>
-                              <td className="max-w-[10rem] px-4 py-2.5">
-                                <span className="block truncate font-mono text-xs text-foreground" title={item.referee_id}>{item.referee_id}</span>
+                              <td className="max-w-[14rem] px-4 py-2.5">
+                                <span className="block truncate text-foreground">{item.invitee_email || NONE}</span>
                               </td>
                               <td className="px-2 py-2.5">
-                                <span title={statusHelp(item.status)} className={cn("rounded-full px-2 py-0.5 text-xs font-medium", STATUS_STYLES[item.status] ?? STATUS_STYLES.pending)}>
-                                  {statusLabel(item.status)}
-                                </span>
+                                <StatusTag status={item.status} label={statusLabel(item.status)} help={statusHelp(item.status)} />
                               </td>
-                              <td className="px-2 py-2.5 text-right tabular-nums text-foreground">{item.reward_credits}</td>
+                              <td className="px-2 py-2.5 text-right tabular-nums text-foreground">{formatPoints(item.reward_credits)}</td>
                               <td className="px-2 py-2.5 tabular-nums text-muted-foreground">{formatDate(item.created_at)}</td>
-                              <td className="px-2 py-2.5 tabular-nums text-muted-foreground">{item.expires_at ? formatDate(item.expires_at) : t.noDeadline}</td>
-                              <td className="px-4 py-2.5 tabular-nums text-muted-foreground">{formatDate(item.activated_at)}</td>
+                              <td className="px-2 py-2.5 tabular-nums text-muted-foreground">{item.expires_at ? formatDate(item.expires_at) : NONE}</td>
+                              <td className="px-4 py-2.5 tabular-nums text-muted-foreground">{item.activated_at ? formatDate(item.activated_at) : NONE}</td>
                             </tr>
                           ))}
                         </tbody>

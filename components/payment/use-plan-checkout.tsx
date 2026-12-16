@@ -13,7 +13,6 @@ import Link from "next/link"
 import { useCallback, useEffect, useRef, useState } from "react"
 import LoginDialog from "@/components/LoginDialog"
 import { Notice } from "@/components/account/ui"
-import { CopyDiagnostics } from "@/components/workspace/diagnostics"
 import { SubscriptionChangeDialog } from "@/components/account/subscription-change-dialog"
 import { useLocale, usePick, useT } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
@@ -28,7 +27,7 @@ import { subscriptionChangeBlocker } from "@/lib/subscription-change"
 /** The purchase a signed-out reader started in this tab, resumed after Google sign-in (as in the template). */
 const RESUME_KEY = "go-modules.pricing-purchase"
 
-type Feedback = { tone: "info" | "error"; message: string; requestId?: string; manage?: boolean }
+type Feedback = { tone: "info" | "error"; message: string; manage?: boolean }
 type SubscriptionIntent = Extract<BillingIntent, { product: "subscription" }>
 
 export function usePlanCheckout() {
@@ -71,7 +70,7 @@ export function usePlanCheckout() {
     } catch (error) {
       if (!current()) return
       const failure = pricingCheckoutFailure(error)
-      setFeedback({ tone: "error", message: pick(failure.messages), requestId: failure.requestId, manage: failure.manage })
+      setFeedback({ tone: "error", message: pick(failure.messages), manage: failure.manage })
     } finally {
       inFlight.current = false
       if (mounted.current) {
@@ -163,7 +162,6 @@ export function usePlanCheckout() {
   const notice = feedback ? (
     <Notice tone={feedback.tone}>
       {feedback.message}
-      {feedback.requestId && <CopyDiagnostics text={`request_id: ${feedback.requestId}`} className="mt-1 flex" />}
       {feedback.manage && (
         <Link href="/billing" className="mt-1 block font-medium text-primary hover:text-primary-hover">{t.openBilling} →</Link>
       )}

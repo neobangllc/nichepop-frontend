@@ -57,6 +57,13 @@ const nextConfig = {
       { source: '/trends/:path*', destination: '/ask', permanent: false },
       // The keyword-era pages (new keywords, the keyword blog, use cases for bloggers and affiliates) are off the
       // AI-marketing-agent positioning: they go to the homepage. Their code stays.
+      // A reader who chose Chinese lands on the Chinese home page (the cookie is np_locale, lib/i18n/index.ts).
+      ...['/new-keywords', '/blog', '/blog/:path*', '/use-cases', '/use-cases/:path*'].map((source) => ({
+        source,
+        has: [{ type: 'cookie', key: 'np_locale', value: 'zh' }],
+        destination: '/zh',
+        permanent: false,
+      })),
       { source: '/new-keywords', destination: '/', permanent: false },
       { source: '/zh/new-keywords', destination: '/zh', permanent: false },
       { source: '/blog', destination: '/', permanent: false },

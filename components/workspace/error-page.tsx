@@ -3,20 +3,19 @@
 // The reader's side of an error that reached the root (#190): plain words in their language, no error text.
 
 import { useEffect, useSyncExternalStore } from 'react';
-import { CopyDiagnostics } from '@/components/workspace/diagnostics';
-import { LOCALE_COOKIE, getDictionary, type Locale } from '@/lib/i18n';
+import { LOCALE_COOKIE, localizedHref, type Locale } from '@/lib/i18n';
 
 const COPY = {
   en: {
     title: 'This page could not be shown',
-    text: 'Something on our side went wrong. Try again, or go back to the homepage.',
+    text: 'Something went wrong. Please try again later.',
     retry: 'Try again',
     home: 'Go to homepage',
     support: 'If it keeps happening, email',
   },
   zh: {
     title: '这个页面没能打开',
-    text: '我们这边出了点问题。可以再试一次，或者回到首页。',
+    text: '出错了，请稍后再试。',
     retry: '再试一次',
     home: '回到首页',
     support: '一直这样的话，请发邮件到',
@@ -33,7 +32,7 @@ function readLocale(): Locale {
 
 /**
  * The page app/error.tsx and app/global-error.tsx show (Next.js 错误处理页面).
- * The error itself only goes to the console and the copied diagnostics (#190): never on the page.
+ * The error itself only goes to the console (#190): never on the page.
  */
 export function ErrorPage({
   error,
@@ -50,7 +49,6 @@ export function ErrorPage({
   }, [error]);
 
   const t = COPY[locale];
-  const diagnostics = [error.digest && `digest: ${error.digest}`, `error: ${error.name}: ${error.message}`].filter(Boolean).join('\n');
 
   return (
       <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -78,7 +76,7 @@ export function ErrorPage({
               {t.retry}
             </button>
             <button
-              onClick={() => (window.location.href = '/')}
+              onClick={() => (window.location.href = localizedHref('/', locale))}
               className="rounded-full border border-border bg-background px-6 py-3 text-sm font-semibold text-foreground transition hover:bg-muted"
             >
               {t.home}
@@ -92,7 +90,6 @@ export function ErrorPage({
                 support@nichepop.app
               </a>
             </p>
-            <CopyDiagnostics text={diagnostics} className="mx-auto" words={getDictionary(locale).common} />
           </div>
         </div>
       </div>

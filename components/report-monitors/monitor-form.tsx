@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "re
 import Link from "next/link"
 import { ArrowRight, Check, Loader2, RefreshCw, Sparkles } from "lucide-react"
 import { ApiErrorNotice } from "@/components/account/ui"
-import { useT } from "@/components/i18n/locale-provider"
+import { useLocalizedHref, useT } from "@/components/i18n/locale-provider"
 import { TagInput } from "@/components/radar/tag-input"
 import { TargetsInput } from "@/components/report-monitors/targets-input"
 import { buttonStyles, cardStyles, inputStyles } from "@/components/radar/ui"
@@ -171,6 +171,7 @@ export function MonitorForm({
   cancelHref: string
 }) {
   const dict = useT()
+  const hrefOf = useLocalizedHref()
   const t = dict.reportMonitors
   const tf = t.form
   const [s, setS] = useState<MonitorSettings>(initial)
@@ -553,7 +554,7 @@ export function MonitorForm({
         {limitMessage && (
           <p role="alert" className="text-sm text-destructive">
             {limitMessage}{" "}
-            <Link href="/pricing" className="font-medium underline">
+            <Link href={hrefOf("/pricing")} className="font-medium underline">
               {t.upgrade}
             </Link>
           </p>
