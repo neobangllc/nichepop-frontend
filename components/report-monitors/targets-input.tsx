@@ -6,7 +6,7 @@ import { targetFromInput, targetLabel, targetsFromLabels } from "@/lib/data/moni
 
 /**
  * 「盯什么」 on a monitor card and on /monitors/new (task #46 B): one tag per target, its website in the
- * tag (「nichepop · nichepop.app」). Changing a website is removing the tag and typing it again: a name,
+ * tag (「Copilot · github.com」, or 「nichepop.app」 alone when it says the name: targetLabel). Changing a website is removing the tag and typing it again: a name,
  * or a website, which brings itself.
  */
 export function TargetsInput({ targets, onChange, placeholder, disabled }: { targets: MonitorTarget[]; onChange: (targets: MonitorTarget[]) => void; placeholder: string; disabled?: boolean }) {

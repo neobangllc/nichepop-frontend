@@ -19,8 +19,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { cn } from "@/lib/utils"
 import { browserZone, timeZones } from "@/lib/utils/timezones"
 import { describeSchedule } from "@/components/report-monitors/schedule"
-import { scheduleAsked } from "@/lib/data/monitor-offer"
-import { readPlanReply } from "@/lib/data/monitor-plan"
+import { savedQuestion, scheduleAsked } from "@/lib/data/monitor-offer"
+import { planAnswer, readPlanReply } from "@/lib/data/monitor-plan"
 
 const pad = (n: number) => String(n).padStart(2, "0")
 const HOURS = Array.from({ length: 24 }, (_, h) => h)
@@ -149,6 +149,7 @@ export function MonitorForm({
   isNew,
   readAtOnce = false,
   planned = false,
+  initialAsked,
   minIntervalHours = 1,
   noMonitors = false,
   onSubmit,
@@ -160,6 +161,8 @@ export function MonitorForm({
   readAtOnce?: boolean
   /** The plan comes settled (an Ask AI card's 「更多设置」): the page opens on confirming it. */
   planned?: boolean
+  /** A card that runs at another frequency than the one asked for (task #52): said here too, and its sentence saved. */
+  initialAsked?: { text: string; suggested?: string }
   /** The plan's fastest schedule. */
   minIntervalHours?: number
   /** The plan includes no monitors at all (no plan yet): a refused save says so, not "all in use". */
@@ -176,7 +179,8 @@ export function MonitorForm({
   // The AI's reading in a sentence, or that it could not read the sentence.
   const [reply, setReply] = useState<{ summary?: string; failed?: boolean; offline?: boolean } | null>(null)
   // How often the sentence asked for, when monitors cannot run at it (task #46), and the schedule put in its place.
-  const [asked, setAsked] = useState<{ text: string; as: MonitorSettings } | null>(null)
+  // `suggested`: the sentence with the frequency it runs at, saved as the title while that holds (task #52).
+  const [asked, setAsked] = useState<{ text: string; as: MonitorSettings; suggested?: string } | null>(initialAsked ? { ...initialAsked, as: initial } : null)
   const [errors, setErrors] = useState<Partial<Record<ErrorKey, string>>>({})
   const [failure, setFailure] = useState<unknown>(null)
   const [limitMessage, setLimitMessage] = useState("")
@@ -222,7 +226,7 @@ export function MonitorForm({
       }
       update(read.patch)
       setReply({ summary: read.summary })
-      setAsked(read.scheduleAsked ? { text: read.scheduleAsked, as: { ...s, ...read.patch } } : null)
+      setAsked(read.scheduleAsked ? { text: read.scheduleAsked, as: { ...s, ...read.patch }, suggested: read.suggestedQuestion } : null)
     } catch (error) {
       setReply({ failed: true, offline: isNetworkError(error) })
     } finally {
@@ -257,7 +261,8 @@ export function MonitorForm({
     }
     setSaving(true)
     try {
-      await onSubmit(cleaned(s))
+      // The title says the frequency it runs at (task #52); 「你说的」 above still shows what was said.
+      await onSubmit(cleaned({ ...s, question: savedQuestion(s.question, asked?.suggested, asked && scheduleAsked(asked.text, s, asked.as)) }))
       setSaved(true)
     } catch (error) {
       const limit = limitCode(error)
@@ -372,10 +377,12 @@ export function MonitorForm({
           {reading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
           {reading ? tf.analyzing : tf.reanalyze}
         </button>
-        {reply?.summary && (
+        {/* The AI's answer: its reading, then, when asked for a frequency monitors cannot run at, what it runs at
+            instead (task #52: where it is seen at once, not under the time), until the time is changed by hand. */}
+        {(reply?.summary || scheduleNote) && (
           <p className="flex items-start gap-2.5 rounded-lg bg-sky-soft px-4 py-3 text-sm leading-relaxed text-foreground">
             <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-sky-ink" />
-            {reply.summary}
+            {planAnswer(reply?.summary, scheduleNote)}
           </p>
         )}
         {reply?.failed && <p className="rounded-lg bg-warning-soft px-4 py-3 text-sm leading-relaxed text-body">{reply.offline ? tf.planOffline : tf.planFailed}</p>}
@@ -418,8 +425,6 @@ export function MonitorForm({
               </Chip>
             ))}
           </div>
-          {/* Asked for a frequency monitors cannot run at: what it runs at instead, as on the card, until changed by hand. */}
-          {scheduleNote && <p className="text-xs text-muted-foreground">{scheduleNote}</p>}
           {s.frequency === "weekly" && (
             <div className="space-y-1.5">
               <span className="block text-xs text-muted-foreground">{tf.days}</span>

@@ -6,8 +6,9 @@ import { QueryClient } from "@tanstack/react-query";
 import type { Message, Run, RunEvent } from "../lib/api/agent";
 import type { AnyReport, OneOffReport, ReportRow } from "../lib/api/report-list";
 import { activeRunMessage, applyRunEvent, failRun, markReportsDeleted, messagesFromServer, newRun, runEventUpdate, type ChatMessage } from "../lib/data/chat";
-import { askBlockedBy, cardView, currentRunId, isGenerating, missingBody, offerOpen, type CardView } from "../lib/data/report-card";
+import { askBlockedBy, cardView, currentRunId, isGenerating, missingBody, offerOpen, offerReopened, type CardView } from "../lib/data/report-card";
 import { showReport } from "../lib/data/report-retry";
+import { zh } from "../lib/i18n/zh";
 import { newReportError } from "../lib/data/new-report";
 import { ApiError } from "../lib/api";
 import { workspaceKeys } from "../lib/data/workspace-cache";
@@ -179,6 +180,30 @@ test("a report deleted on the Reports page: its card says so and its offer can b
   const after = markReportsDeleted(messages, [{ id: "rpt_1" }]);
   assert.equal(offerOpen(after[0] as Extract<ChatMessage, { type: "offer" }>), true);
   assert.deepEqual(cardView(after[1] as ReportMessage), { kind: "deleted" });
+});
+
+test("a report deleted elsewhere (written, stopped or being written): no 「已删除」, its offer back as if none was made (task #52)", () => {
+  const offer = { id: "offer", role: "ai", type: "offer", offer: { kind: "product", subject: "Vercel", estimate_credits: [20, 20], kinds: [] }, kind: "product", reportId: "rpt_1" } as Extract<ChatMessage, { type: "offer" }>;
+  const report = card();
+  const messages: ChatMessage[] = [offer, report];
+  for (const status of ["ready", "canceled", "generating"] as const) {
+    const shown = card({ snapshot: { id: "rpt_1", status, actions: ["delete"] } });
+    const all: ChatMessage[] = [offer, shown];
+    assert.equal(offerReopened(offer, all, new Map([[shown.id, cardView(shown)]])), false, status);
+    // Deleted whatever it was: the report read by id is gone (404), or the conversation says so (report: null).
+    assert.equal(offerReopened(offer, all, new Map([[shown.id, cardView(shown, { data: null })]])), true, status);
+    assert.equal(offerReopened(offer, all, new Map([[shown.id, cardView({ ...shown, deleted: true })]])), true, status);
+  }
+  // Read by id: no such report any more (404).
+  const gone = new Map<string, CardView>([[report.id, cardView(report, { data: null })]]);
+  assert.equal(offerReopened(offer, messages, gone), true);
+  assert.equal(offerReopened({ ...offer, starting: true }, messages, gone), false);
+  assert.equal(offerReopened({ ...offer, reportId: undefined }, messages, gone), false);
+  const page = read("app/(workspace)/ask/page.tsx");
+  assert.match(page, /if \(props\.view\?\.kind === "deleted"\) return null/);
+  assert.match(page, /if \(!offerOpen\(message\) && !offerReopened\(message, messages, views\)\) return null/);
+  assert.ok(!page.includes("reportDeleted"));
+  assert.equal("reportDeleted" in zh.ask, false);
 });
 
 /* ---------- The card: one cell of the owner's table each ---------- */

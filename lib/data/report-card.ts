@@ -134,3 +134,13 @@ export class ReportBodyMissing extends Error {
 
 /** A report read that says ready but carries no body to show. */
 export const missingBody = (read: AnyReport | null) => Boolean(read && read.kind !== 'daily' && read.oneOff.status === 'ready' && !read.oneOff.report)
+
+/**
+ * An offer whose report was deleted (task #52, owner 2026-12-16): as if none was made from it. The
+ * backend unlinks them (the offer's report_id goes); until the conversation is read again, the report's
+ * card here says it is gone. The offer shows its saved draft, to change and generate again.
+ */
+export function offerReopened(offer: Extract<ChatMessage, { type: 'offer' }>, messages: readonly ChatMessage[], views: ReadonlyMap<string, CardView>): boolean {
+  if (!offer.reportId || offer.starting) return false
+  return messages.some((m) => m.role === 'report' && m.reportId === offer.reportId && views.get(m.id)?.kind === 'deleted')
+}

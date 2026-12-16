@@ -10,12 +10,13 @@ import type { RunError } from "@/lib/data/chat"
 import { offerProblem, startProblem, type OfferKind } from "@/lib/data/report-offer"
 import { heldPoints } from "@/lib/data/run-error"
 import { cn } from "@/lib/utils"
+import { DraftNotSaved } from "./monitor-offer-card"
 
 /**
  * The card the analyst suggests a report with in Ask AI (report_offer): nothing starts until
  * 「生成报告 · 20 点」 is clicked. While it waits, the reader may change what it is on; the kind is the
  * backend's own and never shown or picked (2026-12-12: to the reader there is only 「报告」). The change
- * stays on this page only (a reload shows what the analyst suggested). A refusal (not enough points, a
+ * is saved on the card's message (`onEdit`, task #52): it shows so after a reload. A refusal (not enough points, a
  * subject the backend cannot use, the same report being generated) is said on the card, nothing
  * starts, and the card keeps waiting.
  */
@@ -28,6 +29,9 @@ export function ReportOfferCard({
   readOnly,
   onGenerate,
   onUpgrade,
+  onEdit,
+  draftFailed,
+  onRetryDraft,
 }: {
   /** The backend's kind: only its words for an unusable subject depend on it. */
   kind: OfferKind
@@ -41,6 +45,11 @@ export function ReportOfferCard({
   readOnly?: boolean
   onGenerate: (subject: string) => void
   onUpgrade: () => void
+  /** The subject changed by hand, to save on the card's message (task #52). */
+  onEdit?: (subject: string) => void
+  /** The last save of a change did not go through: said on the card, with `onRetryDraft`. */
+  draftFailed?: boolean
+  onRetryDraft?: () => void
 }) {
   const dict = useT()
   const t = dict.ask.reportOffer
@@ -80,7 +89,11 @@ export function ReportOfferCard({
           maxLength={400}
           aria-invalid={problem?.code === "INVALID" || problem?.code === "empty" || problem?.code === "long" ? true : undefined}
           placeholder={t.placeholder[kind]}
-          onChange={(e) => edit(() => setSubject(e.target.value))}
+          onChange={(e) => {
+            const value = e.target.value
+            edit(() => setSubject(value))
+            onEdit?.(value)
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.nativeEvent.isComposing) {
               e.preventDefault()
@@ -99,6 +112,7 @@ export function ReportOfferCard({
         </Button>
         <span className="text-xs text-muted-foreground">{t.duration}</span>
       </div>
+      {draftFailed && onRetryDraft && <DraftNotSaved onRetry={onRetryDraft} />}
       {words && (
         <p role="alert" className={cn("mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs", problem?.code === "canceled" ? "text-muted-foreground" : "text-destructive")}>
           {words}

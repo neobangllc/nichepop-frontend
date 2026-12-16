@@ -60,6 +60,8 @@ export interface PlanSuggestion extends MonitorPlan {
   weekdays?: number[]
   every?: number
   schedule_asked?: string
+  /** With `schedule_asked`: the sentence with its frequency changed, saved as the monitor's title (task #52). */
+  suggested_question?: string
   question?: string
 }
 

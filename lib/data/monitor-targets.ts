@@ -1,7 +1,8 @@
 import { MONITOR_LIMITS, type MonitorTarget } from '../api/report-monitors'
 
 // What a monitor watches, as a tag (task #46 B, owner 2026-12-15): the name and its website in one tag,
-// 「nichepop · nichepop.app」, or the name alone when it has none. No field of its own for the website: to
+// 「Copilot · github.com」, the website alone when it already says the name (「nichepop.app」, task #52),
+// or the name alone when it has none. No field of its own for the website: to
 // change it, the tag is removed and typed again, a name or a website (a website brings itself).
 
 /** Between the name and the website in a tag. */
@@ -30,9 +31,34 @@ export function siteOf(text: string, typed = false): string {
   return host.replace(/^www\./, '')
 }
 
-/** The tag of a target: `name · domain`, or the name alone. */
+/** Text compared without case, spaces or punctuation: 「Niche Pop」, 「nichepop」 and 「NichePop!」 read the same. */
+const bare = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+
+/**
+ * Whether a website already says the name (task #52, owner 2026-12-16): the name is the website itself
+ * (`nichepop.app`) or its first part without `www.` (`nichepop`, `NichePop`, `Vercel` for `vercel.com`).
+ * A name the website does not say (`Copilot` for `github.com`) is kept beside it, to show a wrong match.
+ */
+function siteSaysName(name: string, domain: string): boolean {
+  const said = bare(name.trim().toLowerCase().replace(/^(?:https?:\/\/)?www\./, ''))
+  if (!said) return false
+  const host = domain.trim().toLowerCase().replace(/^www\./, '')
+  return said === bare(host) || said === bare(host.split('.')[0])
+}
+
+/**
+ * What a target shows: its website alone when the website already says the name, else the name and
+ * its website, or the name alone without one. Only shown so: the target keeps its name and website.
+ */
+export function targetParts(target: MonitorTarget): { name?: string; domain?: string } {
+  if (!target.domain) return { name: target.name }
+  return siteSaysName(target.name, target.domain) ? { domain: target.domain } : { name: target.name, domain: target.domain }
+}
+
+/** The tag of a target: `nichepop.app`, `Copilot · github.com`, or the name alone (targetParts). */
 export function targetLabel(target: MonitorTarget): string {
-  return target.domain ? `${target.name}${JOIN}${target.domain}` : target.name
+  const { name, domain } = targetParts(target)
+  return [name, domain].filter(Boolean).join(JOIN)
 }
 
 /**

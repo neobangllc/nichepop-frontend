@@ -179,6 +179,11 @@ export interface MonitorOffer {
    * and the card's schedule is the nearest one they can (task #46 B). Absent otherwise.
    */
   schedule_asked?: string
+  /**
+   * With `schedule_asked`, the reader's sentence with its frequency changed to the one the card runs at
+   * (「每 6 小时查一次 Vercel」, task #52): saved as the monitor's sentence (its title). Absent otherwise.
+   */
+  suggested_question?: string
 }
 
 export interface ToolEventData {
@@ -434,4 +439,15 @@ export interface Pricing {
 
 export function getPricing(): Promise<Pricing> {
   return demoOr(demoPricing, () => apiClient.get<Pricing>('/agent/platform/pricing'))
+}
+
+/**
+ * PATCH /agent/platform/conversations/:conversationID/messages/:messageID (task #52): what the reader
+ * changed on a card in the chat, saved on the card's message so it shows so after a reload or on
+ * another device. A report card (report_offer) takes `{ subject }`, a monitor card (monitor_offer)
+ * `{ monitor }`, the body of POST /reports/monitors. Answers the message as GET .../messages has it.
+ * 400 INVALID_CARD: not what a report or a monitor takes; 409 CARD_USED: made already.
+ */
+export function saveCardDraft(conversationId: string, messageId: string, change: { subject: string } | { monitor: Record<string, unknown> }): Promise<Message> {
+  return liveOnly(async () => (await apiClient.patch<{ message: Message }>(`/agent/platform/conversations/${segment(conversationId)}/messages/${segment(messageId)}`, change)).message)
 }

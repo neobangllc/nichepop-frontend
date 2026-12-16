@@ -321,6 +321,9 @@ export const en = {
       report: (n: number | null) => `A report costs ${n ?? 20} points once written · back to Ask AI when it starts`,
       monitor: (n: number | null) => `Building a monitor is free${n ? ` · ${n} points per run` : ''} · back to Ask AI once the card is out`,
     },
+    /** A card's changes not saved (task #52). */
+    draftNotSaved: "Your changes to this card weren't saved; a reload would undo them.",
+    draftRetry: 'Save again',
     reportOffer: {
       title: 'Generate a report',
       subject: 'Who to analyse',
@@ -383,7 +386,6 @@ export const en = {
     spentSoFar: (n: number) => `${n} ${n === 1 ? 'point' : 'points'} used`,
     stop: 'Stop',
     stopped: 'Stopped.',
-    reportDeleted: 'This report was deleted.',
     reportStopped: 'Generation was stopped. Nothing was charged.',
     viewReport: 'View report',
     regenerate: 'Generate again',
@@ -470,7 +472,6 @@ export const en = {
       note: 'On the next step the AI works out what to watch for you to confirm, and you can change the time and where results go.',
       made: 'Built',
       toMonitor: 'Go to the monitor',
-      deleted: 'This monitor was deleted.',
       createAgain: 'Set it up again',
       weekdays: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
       daily: (time: string) => `Every day at ${time}`,

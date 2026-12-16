@@ -113,3 +113,18 @@ test("a delete refused while it is still being written (an older backend): BUSY,
   assert.equal(refused(500, null), false);
   assert.equal(client.refusedWhileGenerating(new Error("offline")), false);
 });
+
+test("a card's changes are saved on its message with PATCH (task #52); a refusal keeps its code", async () => {
+  const { agent, api } = loadLayer();
+  const saved = { id: "m9", type: "monitor_offer", payload: "{}" };
+  const calls = recordFetch((url, init) => (init?.method === "PATCH" && url.endsWith("/m9") ? jsonResponse(200, { code: 200, data: { message: saved } }) : jsonResponse(409, { code: 409, msg: "used", data: { error: "CARD_USED" } })));
+  assert.deepEqual(await agent.saveCardDraft("c1", "m9", { monitor: { frequency: "daily" } }), saved);
+  assert.equal(calls[0].url, "https://api.example.com/api/v1/agent/platform/conversations/c1/messages/m9");
+  assert.equal(calls[0].init?.method, "PATCH");
+  assert.deepEqual(JSON.parse(String(calls[0].init?.body)), { monitor: { frequency: "daily" } });
+  await agent.saveCardDraft("c1", "m8", { subject: "Notion" }).catch((error: unknown) => {
+    assert.ok(error instanceof api.ApiError);
+    assert.equal(error.status, 409);
+  });
+  assert.deepEqual(JSON.parse(String(calls[1].init?.body)), { subject: "Notion" });
+});
