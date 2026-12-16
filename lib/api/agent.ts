@@ -249,7 +249,8 @@ export interface RunEventData {
    * `changed` (2026-12-14 rule 13): a sentence in Ask AI changed the draft card saved as `message_id`;
    * the card's fields it changed (`schedule`, `hour`, `platforms`…), [] when it was already so.
    */
-  'monitor.offer': MonitorOffer & { message_id?: string; changed?: string[] }
+  /** `monitor` (backend #279): the monitor a card new under a reply stands for, when this turn changed one that had no card here. */
+  'monitor.offer': MonitorOffer & { message_id?: string; changed?: string[]; monitor?: unknown }
   /**
    * A sentence in Ask AI changed a monitor already made (task #54): `monitor`, the whole monitor as it
    * is now (as GET /reports/monitors/:id); `changed`, what it changed (`targets`, `keywords`,

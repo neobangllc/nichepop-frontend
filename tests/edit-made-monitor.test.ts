@@ -242,3 +242,40 @@ test("joint run: a long word or website in the description wraps on the made car
     assert.match(pages, new RegExp(line.source.replace("MW", wraps.source)));
   }
 });
+
+test("backend #279: a monitor changed with no card here gets a real card under the reply (monitor.offer with the monitor, then monitor.updated), one card only, kept after a reload; deleted, it is a draft of its last settings", () => {
+  const changed = apiMonitor({ settings_version: 4 }, { frequency: "weekly", weekdays: [5], hour: 17 });
+  const offer = { subject: "Linear", prompt: "Linear 的新动态", message_id: "mo2", monitor: changed };
+  let live = applyRunEvent([reply("r")], "r", ev("message.completed", { content: "已把「Linear」改成每周五 17:00。" }));
+  live = applyRunEvent(live, "r", ev("monitor.offer", offer, "2"));
+  live = applyRunEvent(live, "r", ev("monitor.updated", { monitor: changed, changed: ["schedule"], message_id: "mo2" }, "3"));
+  live = applyRunEvent(live, "r", ev("run.completed", { credits_charged: 0, monitor_edit_id: "rcfg_1" }, "4"));
+  assert.equal(live.length, 2);
+  const [answer, made] = live;
+  assert.ok(made.role === "ai" && made.type === "monitor_offer" && made.offerMessageId === "mo2" && isMade(made.monitor) && made.monitor.settings.frequency === "weekly");
+  // Its change lights on it, though it came made: a card new in this visit.
+  assert.ok(made.role === "ai" && made.type === "monitor_offer" && made.lit?.n === 1 && made.lit.live === true && made.lit.changed[0] === "schedule");
+  assert.ok(answer.role === "ai" && answer.type === "text" && answer.monitorEdit?.cardMessageId === "mo2" && answer.cardEdit);
+  assert.equal(editedMonitorUnder(live, answer), null);
+  // A replayed stream adds nothing.
+  assert.deepEqual(applyRunEvent(live, "r", ev("monitor.offer", offer, "2")), live);
+  assert.deepEqual(applyRunEvent(live, "r", ev("monitor.updated", { monitor: changed, changed: ["schedule"], message_id: "mo2" }, "3")), live);
+
+  // Read again: the card is a plain monitor_offer saved after the reply; nothing is drawn under the reply.
+  const saved = (monitor: unknown) => messagesFromServer([
+    message({ id: "q", content: "把 Linear 那个监控改成每周五下午 5 点", sequence: 1 }),
+    message({ id: "a", role: "assistant", content: "已改。", sequence: 2, payload: { monitor_edit: { monitor_id: "rcfg_1", changed: ["schedule"], card_message_id: "mo2" } }, monitor } as Partial<Message>),
+    message({ id: "mo2", role: "assistant", type: "monitor_offer", sequence: 3, payload: { subject: "Linear", prompt: "Linear 的新动态", frequency: "weekly", weekdays: [5], hour: 17 }, monitor } as Partial<Message>),
+  ]);
+  const loaded = saved(changed);
+  assert.deepEqual(loaded.map((m) => m.id), ["q", "a", "mo2"]);
+  assert.equal(editedMonitorUnder(loaded, loaded[1]), null);
+  assert.equal(loaded.filter((m) => m.role === "ai" && m.type === "monitor_offer").length, 1);
+  // Replayed onto the read conversation: still one card.
+  assert.equal(applyRunEvent(loaded, "a", ev("monitor.offer", offer, "2")).length, 3);
+  // The monitor deleted: the card is a draft again, of the settings it had (its payload).
+  const gone = saved(null);
+  const draft = gone[2];
+  assert.ok(draft.role === "ai" && draft.type === "monitor_offer" && draft.monitor === null && draft.offer.subject === "Linear");
+  assert.equal(editedMonitorUnder(gone, gone[1]), null);
+});
