@@ -109,7 +109,7 @@ export default function CreditsPage() {
                         <td className={cn("px-2 py-2.5 text-right font-semibold tabular-nums", item.amount > 0 ? "text-success" : "text-foreground")}>{signedCredits(item.amount)}</td>
                         <td className="px-2 py-2.5 text-right tabular-nums text-body">{numbers.format(item.balance_after)}</td>
                         <td className="px-2 py-2.5 tabular-nums text-muted-foreground">{formatDate(item.created_at)}</td>
-                        <td className="px-4 py-2.5 tabular-nums text-muted-foreground">{item.expires_at ? formatDate(item.expires_at) : "—"}</td>
+                        <td className="px-4 py-2.5 tabular-nums text-muted-foreground">{item.expires_at ? formatDate(item.expires_at) : "-"}</td>
                       </tr>
                     )
                   })}

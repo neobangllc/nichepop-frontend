@@ -24,7 +24,7 @@ export const reportMonitorsEn = {
   usage: (used: number, max: number) => (max < 0 ? `${used} monitors` : `${used} of ${max} monitors`),
   fastest: (h: number) => (h >= 24 ? 'your plan runs once a day at most' : h === 1 ? 'your plan runs every hour at most' : `your plan runs every ${h} hours at most`),
   perRun: (n: number) => `${n} credits a run`,
-  balance: (n: number) => `${n.toLocaleString('en-US')} credits left`,
+  balance: (n: number) => `${n.toLocaleString('en-US')} points left`,
   emptyTitle: 'Nothing is being watched yet',
   emptyText: 'Tell NichePop what to keep an eye on: your product, a competitor, or a market. It checks on your schedule and only what is new reaches you.',
   latest: 'Latest',

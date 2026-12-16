@@ -942,6 +942,7 @@ export const en = {
     title: 'Usage',
     intro: 'Where your AI points went and how many monitors you use. Plan points come with each payment and last until the period it paid for ends (yearly plans: a batch each month on the day you subscribed).',
     plan: 'Plan',
+    planLabel: 'Plan: ',
     planNames: { free: 'Free', starter: 'Starter', growth: 'Growth', team: 'Team', pro: 'Growth', premium: 'Team' } as Record<string, string>,
     points: 'AI points',
     used: (used: number, max: number) => `${used.toLocaleString('en-US')} of ${max.toLocaleString('en-US')} used`,

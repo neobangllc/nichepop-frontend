@@ -902,7 +902,7 @@
 - `stats`：`total_referred`（已注册）、`activated`（已付费）、`pending`、`total_reward_credits`（邀请人收到的全部邀请奖励，**含注册奖励**）。页面「奖励点数」读它。
 - 模板的 `/referral/list`、`/referral/stats` 页面不再读（`stats.TotalRewardCredits` 只算付费奖励，所以以前一直是 0）。
 - 手机宽度下每条邀请是一张卡片（第 17 条）。
-- **邀请链接带邀请人的语言**（第 12 条）：中文界面复制的链接加 `lang=zh`（`lib/referral-rewards.ts` 的 `inviteLinkIn`），邀请页按它显示，右上角能切换语言。从邀请页注册成功（`user.is_new`，含 Google 登录回来）直接进问 AI，提示「注册成功，你和好友各得 200 点」（200 是后端 `host_hooks.go` 的数）；「你已经登录了。邀请只对新注册的账户有效。」只给本来就登录着、或用老账号登录的人。
+- **邀请链接带邀请人的语言**（第 12 条）：中文界面复制的链接加 `lang=zh`（`lib/referral-rewards.ts` 的 `inviteLinkIn`），邀请页按它显示，右上角能切换语言。从邀请页注册成功（`user.is_new`；Google 登录会回到邀请页，`/invite` 已加进 `lib/oauth-flow.ts` 的回跳白名单）直接进问 AI，提示「注册成功，你和好友各得 200 点」（200 是后端 `host_hooks.go` 的数）；「你已经登录了。邀请只对新注册的账户有效。」只给本来就登录着、或用老账号登录的人。
 
 ---
 

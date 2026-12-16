@@ -131,7 +131,7 @@ function DemoUsage() {
   const locale = useLocale()
   const t = useT()
   const tu = t.usage
-  const { plan, limits, xPostsUsed } = usePlan()
+  const { plan } = usePlan()
   // The same starting points as the sidebar: the signup bonus without a plan (components/monitors/use-plan.ts).
   const { monthly } = usePoints()
   const dateFormat = new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en-US", { month: "short", day: "numeric" })
@@ -140,7 +140,6 @@ function DemoUsage() {
     <>
       <div className="flex flex-col gap-3 sm:flex-row">
         <Meter label={tu.points} value={tu.used(DEMO_POINTS_USED[plan], monthly)} used={DEMO_POINTS_USED[plan]} max={monthly} />
-        <Meter label={tu.xPosts} value={limits.xPosts > 0 ? tu.used(xPostsUsed, limits.xPosts) : tu.xLocked} used={xPostsUsed} max={limits.xPosts} />
       </div>
 
       <section className="mt-8">
@@ -174,7 +173,7 @@ function DemoUsage() {
   )
 }
 
-/** Where the AI points and X posts went, so the point system stays trustworthy. */
+/** Where the AI points went and how many monitors are in use, so the point system stays trustworthy. */
 export default function UsagePage() {
   const t = useT()
   const tu = t.usage
@@ -200,7 +199,7 @@ export default function UsagePage() {
           {/* Signed out there is no plan to show (task #55, item 16). */}
           {(DEMO_MODE || isAuthenticated) && <div className="flex items-center gap-3">
             <span className="whitespace-nowrap text-sm text-body">
-              {tu.plan}: <strong className="text-foreground">{tu.planNames[plan]}</strong>
+              {tu.planLabel}<strong className="text-foreground">{tu.planNames[plan]}</strong>
             </span>
             {/* A payment due is settled in Plan & billing, not by buying a plan again. */}
             {billingActionReady && (

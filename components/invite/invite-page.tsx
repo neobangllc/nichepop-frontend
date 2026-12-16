@@ -131,7 +131,14 @@ function InvitePageInner() {
         </section>
       </main>
 
-      <LoginDialog open={signInOpen} onClose={() => setSignInOpen(false)} />
+      <LoginDialog
+        open={signInOpen}
+        onClose={() => {
+          setSignInOpen(false)
+          // Closed without signing up: the sign-up this page started is given up.
+          if (!readSession()) takeInviteSignup(tabStorage())
+        }}
+      />
     </div>
   )
 }

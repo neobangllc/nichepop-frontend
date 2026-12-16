@@ -46,3 +46,9 @@ test("a returned charge says what it returned", () => {
   assert.equal(creditNote(report, "zh"), "报告 · canva.com");
   assert.equal(creditNote(report, "en"), "Report · canva.com");
 });
+
+test("a lookup whose call id has a colon, and a report's reply step, still read right", () => {
+  const lookup = row("agent_run", "run_3:tool:functions.web:3:refund", "refund · AI reply · Google results", "refund");
+  assert.equal(creditNote(lookup, "zh"), "问 AI");
+  assert.deepEqual(creditSource(row("agent_run", "run_4:reply", "报告 · canva.com")), { en: "Report · canva.com", zh: "报告 · canva.com" });
+});

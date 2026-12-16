@@ -261,7 +261,7 @@ const PLAN_CHARGES = ["report", "monitor_run", "ask"]
 type Row = Pick<CreditTransaction, "source" | "kind" | "actor_id"> & Partial<Pick<CreditTransaction, "source_id" | "reason">>
 
 /** An Ask AI run's steps (backend internal/service/agent_credits.go): run:reply, run:analysis, run:tool:<call>; a return adds :refund. */
-const AGENT_STEP = /:(reply|analysis|tool:[^:]+)(:refund)?$/
+const AGENT_STEP = /:(reply|analysis|tool:.+?)(:refund)?$/
 /** The labels the backend writes in front of a run's charge, e.g. "报告：canva.com · analysis", "AI reply · answer". */
 const ASK_LABEL = /^(问 AI|Ask AI|AI 回答|AI reply|AI analyst reply)(\s·|$)/
 // Older records read "报告：canva.com · analysis"; from task #55 on, "报告 · canva.com" (backend).
@@ -276,11 +276,12 @@ export function agentCharge(row: Row): { kind: "ask" } | { kind: "report"; subje
   const agentRun = row.source === "agent_run" || row.source === "agent_reply"
   const step = AGENT_STEP.exec(row.source_id ?? "")?.[1] ?? ""
   if (!agentRun && !(row.kind === "refund" && step)) return null
-  if (row.source === "agent_reply" || step === "reply") return { kind: "ask" }
+  if (row.source === "agent_reply") return { kind: "ask" }
   let reason = (row.reason ?? "").trim()
   if (reason.startsWith("refund · ")) reason = reason.slice("refund · ".length)
   if (ASK_LABEL.test(reason)) return { kind: "ask" }
   const label = REPORT_LABEL.exec(reason)
+  if (step === "reply" && !label) return { kind: "ask" }
   if (step === "analysis" || label) {
     let subject = label ? reason.slice(label[0].length) : ""
     // The step's code ("analysis") or a lookup's name ("Google results") after the subject is not shown.

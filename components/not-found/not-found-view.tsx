@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { buttonStyles } from "@/components/radar/ui"
 import { getDictionary, localizedHref } from "@/lib/i18n"
 import { getRequestLocale } from "@/lib/i18n/server"
 import { BackButton } from "./back-button"
@@ -12,7 +13,7 @@ export async function NotFoundView({ shared = false }: { shared?: boolean }) {
   const t = getDictionary(locale).notFoundPage
 
   return (
-    <div lang={locale === "zh" ? "zh-CN" : "en"} className="flex min-h-screen items-center justify-center bg-background px-4">
+    <div lang={locale === "zh" ? "zh-CN" : "en"} className="radar-theme flex min-h-screen items-center justify-center bg-background px-4">
       <div className="w-full max-w-md space-y-6 text-center">
         <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-muted text-muted-foreground">
           <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
@@ -24,7 +25,7 @@ export async function NotFoundView({ shared = false }: { shared?: boolean }) {
           <p className="text-sm text-muted-foreground">{shared ? t.sharedText : t.text}</p>
         </div>
         <div className="flex flex-col gap-3 sm:flex-row sm:justify-center">
-          <Link href={localizedHref("/", locale)} className="rounded-full bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground transition hover:bg-primary-hover">
+          <Link href={localizedHref("/", locale)} className={buttonStyles.primary}>
             {t.home}
           </Link>
           <BackButton label={t.back} />

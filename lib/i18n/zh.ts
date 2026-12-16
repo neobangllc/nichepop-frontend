@@ -931,6 +931,7 @@ export const zh: Dictionary = {
     title: '用量',
     intro: 'AI 点数花在了哪里，监控用了几个。套餐点数每次扣款后发放、到这一期结束时到期（按年付每月订阅日发一批）。',
     plan: '套餐',
+    planLabel: '套餐：',
     planNames: { free: '免费版', starter: 'Starter', growth: 'Growth', team: 'Team', pro: 'Growth', premium: 'Team' } as Record<string, string>,
     points: 'AI 点数',
     used: (used: number, max: number) => `已用 ${used.toLocaleString('en-US')} / ${max.toLocaleString('en-US')}`,
@@ -1027,7 +1028,7 @@ export const zh: Dictionary = {
   notFoundPage: {
     title: '找不到页面',
     text: '这个页面不存在或已经移走。',
-    sharedTitle: '找不到分享',
+    sharedTitle: '找不到分享链接',
     sharedText: '这个分享链接不存在或已关闭。',
     home: '回到首页',
     back: '返回',

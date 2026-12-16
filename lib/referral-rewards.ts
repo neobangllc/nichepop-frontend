@@ -4,25 +4,30 @@
  */
 export const REFERRAL_REWARD = { signup: { you: 200, friend: 200 }, payment: { you: 200, friend: 200 } }
 
-/** Set in this tab when a sign-up starts on the invite page, so the page knows a new account came from it (Google sign-in leaves and comes back). */
+/**
+ * Set in this tab when a sign-up starts on the invite page, so the page knows a new account came from it
+ * (Google sign-in leaves and comes back to /invite, lib/oauth-flow.ts). Kept for a while only: a sign-up
+ * given up and done later elsewhere is not welcomed as the invitation's.
+ */
 export const INVITE_SIGNUP_KEY = "nichepop.invite-signup"
+const INVITE_SIGNUP_MS = 30 * 60 * 1000
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">
 
-export function markInviteSignup(storage: Store | null): void {
+export function markInviteSignup(storage: Store | null, now = Date.now()): void {
   try {
-    storage?.setItem(INVITE_SIGNUP_KEY, "1")
+    storage?.setItem(INVITE_SIGNUP_KEY, String(now))
   } catch {
     // Storage blocked: an email sign-up still stays on the page and is seen there.
   }
 }
 
-/** Whether a sign-up started on the invite page in this tab; reading it forgets it. */
-export function takeInviteSignup(storage: Store | null): boolean {
+/** Whether a sign-up started on the invite page in this tab lately; reading it forgets it. */
+export function takeInviteSignup(storage: Store | null, now = Date.now()): boolean {
   try {
-    const marked = storage?.getItem(INVITE_SIGNUP_KEY) === "1"
+    const at = Number(storage?.getItem(INVITE_SIGNUP_KEY) ?? NaN)
     storage?.removeItem(INVITE_SIGNUP_KEY)
-    return marked
+    return Number.isFinite(at) && at <= now && now - at < INVITE_SIGNUP_MS
   } catch {
     return false
   }
