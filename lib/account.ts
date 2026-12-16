@@ -245,8 +245,10 @@ const SOURCES: Record<string, Copy> = {
   plan_credits: { en: "Plan points", zh: "套餐点数" },
   manual_plan_credits: { en: "Plan points", zh: "套餐点数" },
   trial_credits: { en: "Trial points", zh: "试用点数" },
-  agent_run: { en: "AI analysis", zh: "AI 分析" },
-  agent_reply: { en: "AI analyst reply", zh: "AI 分析师回答" },
+  // Charges of Ask AI and reports (agent_run) are named by agentCharge below; these are the fallbacks.
+  agent_run: { en: "Ask AI", zh: "问 AI" },
+  // Before agent runs (#1xx), a reply was charged on its own.
+  agent_reply: { en: "Ask AI", zh: "问 AI" },
   mcp_tool: { en: "Data lookup via API", zh: "通过 API 查询数据" },
   // Charges named by backend internal/plans (Source(use)): a report, a monitor run, a question to the AI.
   report: { en: "Report", zh: "报告" },
@@ -256,8 +258,53 @@ const SOURCES: Record<string, Copy> = {
 
 const PLAN_CHARGES = ["report", "monitor_run", "ask"]
 
+type Row = Pick<CreditTransaction, "source" | "kind" | "actor_id"> & Partial<Pick<CreditTransaction, "source_id" | "reason">>
+
+/** An Ask AI run's steps (backend internal/service/agent_credits.go): run:reply, run:analysis, run:tool:<call>; a return adds :refund. */
+const AGENT_STEP = /:(reply|analysis|tool:.+?)(:refund)?$/
+/** The labels the backend writes in front of a run's charge, e.g. "报告：canva.com · analysis", "AI reply · answer". */
+const ASK_LABEL = /^(问 AI|Ask AI|AI 回答|AI reply|AI analyst reply)(\s·|$)/
+// Older records read "报告：canva.com · analysis"; from task #55 on, "报告 · canva.com" (backend).
+const REPORT_LABEL = /^(?:关键词报告|想法报告|报告|Keyword report|Idea report|Report)\s*(?:[:：]|\s·)\s*/
+
+/**
+ * What a charge of an Ask AI run was for (task #55, item 6): a question ("问 AI") or a report and its
+ * subject ("报告 · canva.com"). Read from source_id's step and the reason's label, so older records read
+ * the same; the step codes ("answer", "analysis", a tool's name) never show. null for other records.
+ */
+export function agentCharge(row: Row): { kind: "ask" } | { kind: "report"; subject: string } | null {
+  const agentRun = row.source === "agent_run" || row.source === "agent_reply"
+  const step = AGENT_STEP.exec(row.source_id ?? "")?.[1] ?? ""
+  if (!agentRun && !(row.kind === "refund" && step)) return null
+  if (row.source === "agent_reply") return { kind: "ask" }
+  let reason = (row.reason ?? "").trim()
+  if (reason.startsWith("refund · ")) reason = reason.slice("refund · ".length)
+  if (ASK_LABEL.test(reason)) return { kind: "ask" }
+  const label = REPORT_LABEL.exec(reason)
+  if (step === "reply" && !label) return { kind: "ask" }
+  if (step === "analysis" || label) {
+    let subject = label ? reason.slice(label[0].length) : ""
+    // The step's code ("analysis") or a lookup's name ("Google results") after the subject is not shown.
+    const at = subject.lastIndexOf(" · ")
+    if (at >= 0 && (step.startsWith("tool:") || /^(analysis|answer)$/.test(subject.slice(at + 3).trim()))) subject = subject.slice(0, at)
+    return { kind: "report", subject: subject.trim() }
+  }
+  return { kind: "ask" }
+}
+
+const ASK: Copy = { en: "Ask AI", zh: "问 AI" }
+const POINTS_RETURNED: Copy = { en: "Points returned", zh: "点数退回" }
+
+function agentChargeName(charge: NonNullable<ReturnType<typeof agentCharge>>): Copy {
+  if (charge.kind === "ask") return ASK
+  return charge.subject ? { en: `Report · ${charge.subject}`, zh: `报告 · ${charge.subject}` } : { en: "Report", zh: "报告" }
+}
+
 /** Where a credit transaction came from, NichePop's sources first. */
-export function creditSource(row: Pick<CreditTransaction, "source" | "kind" | "actor_id">): Copy {
+export function creditSource(row: Row): Copy {
+  const charge = agentCharge(row)
+  if (charge) return row.kind === "refund" ? POINTS_RETURNED : agentChargeName(charge)
+  if (row.kind === "refund") return POINTS_RETURNED
   if (row.kind === "consume" || row.kind === "grant") {
     const own = Object.prototype.hasOwnProperty.call(SOURCES, row.source) ? SOURCES[row.source] : null
     if (own && !row.actor_id) return own
@@ -297,8 +344,10 @@ function planGrantNote(row: Pick<CreditTransaction, "source" | "kind" | "reason"
 }
 
 /** The transaction's note in the page's language, without the API's English labels for plan points and replies. */
-export function creditNote(row: Pick<CreditTransaction, "source" | "kind" | "actor_id" | "reason">, locale: "en" | "zh" = "en"): string {
-  if (row.source === "agent_reply") return ""
+export function creditNote(row: Row & Pick<CreditTransaction, "reason">, locale: "en" | "zh" = "en"): string {
+  // A run's charge says everything in its name; a return of one says what it returned.
+  const charge = agentCharge(row)
+  if (charge) return row.kind === "refund" ? agentChargeName(charge)[locale] : ""
   // An administrator's plan grant may carry the administrator as actor; the backend's own wording still never shows.
   if (PLAN_GRANTS.includes(row.source) && row.kind !== "refund" && (!row.actor_id || row.source === "manual_plan_credits" || /^(Plan|Trial|Monthly) credits\b/.test(row.reason.trim()))) return planGrantNote(row, locale)
   // Charges for a report or a monitor run read "Monitor run · <name>" in English: the source already says what, so the name is the note.
@@ -316,4 +365,33 @@ export function creditNote(row: Pick<CreditTransaction, "source" | "kind" | "act
     return charged
   }
   return creditDescription(row)
+}
+
+/** One invitation as GET /referrals gives it (backend, task #55): the friend's email masked, the points actually given. */
+export type Referral = {
+  id: number
+  /** Masked by the backend ("te***@example.com"); "" when the account was deleted. */
+  invitee_email: string
+  status: "pending" | "activated" | "expired" | string
+  created_at: string
+  activated_at: string | null
+  /** When the friend's first payment must come by for the payment reward; null: no limit. */
+  expires_at: string | null
+  /** Points the inviter got for this friend: signup_credits + paid_credits. */
+  reward_credits: number
+  signup_credits: number
+  paid_credits: number
+}
+
+export type Referrals = {
+  items: Referral[]
+  total: number
+  page: number
+  limit: number
+  stats: { total_referred: number; activated: number; pending: number; total_reward_credits: number }
+}
+
+/** The reader's invitations and their totals, newest first (GET /referrals, backend task #55; docs/frontend-api.md). */
+export function getReferrals(token: string, page = 1, limit = 20): Promise<Referrals> {
+  return apiRequest<Referrals>(`/referrals?page=${page}&limit=${limit}`, { authToken: token })
 }

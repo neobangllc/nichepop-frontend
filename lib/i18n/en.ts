@@ -338,7 +338,7 @@ export const en = {
     inputLabel: 'Message',
     send: 'Send',
     // n undefined: signed out, no balance to show.
-    costHint: (n: number | null | undefined, reply: number) => `Answers ~${reply} ${reply === 1 ? 'point' : 'points'}${n === undefined ? '' : ` · ${n === null ? '…' : n} points left`}`,
+    costHint: (n: number | null | undefined, reply: number) => `Answers ~${reply} ${reply === 1 ? 'point' : 'points'}${n === undefined ? '' : ` · ${n === null ? '…' : n.toLocaleString('en-US')} points left`}`,
     todayTitle: 'From today',
     todayTrend: (keyword: string, h: number) => `"${keyword}" appeared ${h}h ago — worth building?`,
     todayPosts: (n: number, name: string) => `${n} high-intent ${n === 1 ? 'post' : 'posts'} about ${name}`,
@@ -453,7 +453,7 @@ export const en = {
     freshNote: (window: number, hours: number) =>
       ` This word is still inside the ${window}h Pro window, so the page won't be indexed by search engines for another ${hours}h.`,
     balanceLabel: 'AI points',
-    balance: (n: number) => `${n} points left`,
+    balance: (n: number) => `${n.toLocaleString('en-US')} points left`,
     usageLink: 'Details',
     trialPoints: (monthly: number) => (monthly > 0 ? `Trial points · ${monthly.toLocaleString('en-US')} come with your first payment` : 'Trial points'),
     notEnough: 'Not enough points left for this report.',
@@ -940,8 +940,9 @@ export const en = {
   usage: {
     metaTitle: 'Usage',
     title: 'Usage',
-    intro: 'Where your AI points and X posts went. Plan points come with each payment and last until the period it paid for ends (yearly plans: a batch each month on the day you subscribed); X posts are counted by calendar month.',
+    intro: 'Where your AI points went and how many monitors you use. Plan points come with each payment and last until the period it paid for ends (yearly plans: a batch each month on the day you subscribed).',
     plan: 'Plan',
+    planLabel: 'Plan: ',
     planNames: { free: 'Free', starter: 'Starter', growth: 'Growth', team: 'Team', pro: 'Growth', premium: 'Team' } as Record<string, string>,
     points: 'AI points',
     used: (used: number, max: number) => `${used.toLocaleString('en-US')} of ${max.toLocaleString('en-US')} used`,
@@ -971,7 +972,8 @@ export const en = {
     usedThisMonth: 'Points used this month',
     periodRange: (start: string, end: string) => `${start} – ${end}`,
     xPostsHint: 'Counted by calendar month, resets on the 1st',
-    monitors: 'Active monitors',
+    monitors: 'Monitors',
+    gate: 'Sign in to see your points and monitors.',
     apiKeys: 'API keys',
     recent: 'Recent activity',
     allHistory: 'Full point history',
@@ -1018,6 +1020,7 @@ export const en = {
     copying: 'Copying…',
     copied: 'Link copied!',
     copyFailed: 'Could not copy the link. Please allow clipboard access and try again.',
+    usage: 'Usage',
     admin: 'Admin dashboard',
     loggingOut: 'Logging out…',
     logOut: 'Log out',
@@ -1032,6 +1035,14 @@ export const en = {
   reportMonitors: reportMonitorsEn,
   switcher: {
     label: 'Language',
+  },
+  notFoundPage: {
+    title: 'Page not found',
+    text: 'This page doesn’t exist or has moved.',
+    sharedTitle: 'Shared link not found',
+    sharedText: 'This shared link doesn’t exist or has been turned off.',
+    home: 'Go to homepage',
+    back: 'Go back',
   },
 }
 

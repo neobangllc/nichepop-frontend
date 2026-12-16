@@ -14,16 +14,15 @@ import { switchLocalePath, type Locale } from "@/lib/i18n"
 import { setLocaleCookie, useLocale, useT } from "./locale-provider"
 
 /**
- * Language menu. Marketing pages move to the other language's URL; app pages switch in place.
- * `compact` keeps the same menu with a smaller trigger for tight headers.
+ * Switches the reading language and saves the choice. Only the language menus call it (this one and the
+ * account menu's); opening a page never changes the saved language. Marketing pages move to the other
+ * language's URL; app pages switch in place.
  */
-export function LanguageSwitcher({ className, compact = false }: { className?: string; compact?: boolean }) {
+export function useSwitchLocale() {
   const locale = useLocale()
-  const t = useT()
   const pathname = usePathname()
   const router = useRouter()
-
-  const switchTo = (target: Locale) => {
+  return (target: Locale) => {
     if (target === locale) return
     setLocaleCookie(target)
     const href = switchLocalePath(pathname, target)
@@ -41,6 +40,16 @@ export function LanguageSwitcher({ className, compact = false }: { className?: s
       router.refresh()
     }
   }
+}
+
+/**
+ * Language menu. Marketing pages move to the other language's URL; app pages switch in place.
+ * `compact` keeps the same menu with a smaller trigger for tight headers.
+ */
+export function LanguageSwitcher({ className, compact = false }: { className?: string; compact?: boolean }) {
+  const locale = useLocale()
+  const t = useT()
+  const switchTo = useSwitchLocale()
 
   return (
     <DropdownMenu>

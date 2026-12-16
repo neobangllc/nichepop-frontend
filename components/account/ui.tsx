@@ -7,10 +7,10 @@ import { useState, type ReactNode } from "react"
 import LoginDialog from "@/components/LoginDialog"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
-import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnostics"
 import { useAccount } from "@/hooks/use-account"
 import { ApiError } from "@/lib/api"
 import { formatDate } from "@/lib/format"
+import type { AccountDictionary } from "@/lib/i18n/account"
 import { cn } from "@/lib/utils"
 
 /** The page frame: title, one line of intro, optional actions on the right. */
@@ -63,7 +63,7 @@ export function Notice({ tone = "info", children }: { tone?: keyof typeof NOTICE
   )
 }
 
-/** What went wrong with an account request, in the reader's words, with the request ID for support. */
+/** What went wrong with an account request, in the reader's words; system problems all say one line. */
 export function ApiErrorNotice({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const t = useT().account.errors
   if (!error) return null
@@ -75,12 +75,9 @@ export function ApiErrorNotice({ error, onRetry }: { error: unknown; onRetry?: (
     : api?.status === 503 || api?.status === 404 ? t.notReady
     : api?.status === 0 || error instanceof TypeError ? t.offline
     : t.generic
-  // The request ID and the backend's own words are for support only (#190): copied, not shown.
-  const diagnostics = api && (api.status >= 500 || api.status === 0) ? diagnosticsOf(api) : ""
   return (
     <Notice tone="error">
       <span>{message}</span>
-      {diagnostics && <CopyDiagnostics text={diagnostics} className="mt-1 flex" />}
       {onRetry && (
         <button type="button" onClick={onRetry} className={cn(buttonStyles.secondary, "mt-2 h-8")}>
           {t.retry}
@@ -91,8 +88,8 @@ export function ApiErrorNotice({ error, onRetry }: { error: unknown; onRetry?: (
 }
 
 /** Shows children only to a signed-in reader; others get a sign-in prompt. */
-/** `text` says what signing in shows on this page; the default speaks of the account pages. */
-export function AccountGate({ children, text }: { children: ReactNode; text?: string }) {
+/** `text` (or the account page's own line, `page`) says what signing in shows on this page (task #55, item 16). */
+export function AccountGate({ children, text, page }: { children: ReactNode; text?: string; page?: keyof AccountDictionary["gate"]["pages"] }) {
   const t = useT().account.gate
   const { ready, isAuthenticated } = useAccount()
   const [open, setOpen] = useState(false)
@@ -101,7 +98,7 @@ export function AccountGate({ children, text }: { children: ReactNode; text?: st
     return (
       <div className={cn(cardStyles, "p-8 text-center")}>
         <h2 className="text-lg font-semibold text-foreground">{t.title}</h2>
-        <p className="mt-2 text-sm text-muted-foreground">{text ?? t.text}</p>
+        <p className="mt-2 text-sm text-muted-foreground">{text ?? (page ? t.pages[page] : t.text)}</p>
         <button type="button" onClick={() => setOpen(true)} className={cn(buttonStyles.primary, "mt-5")}>
           {t.signIn}
         </button>

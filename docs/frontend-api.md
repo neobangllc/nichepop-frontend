@@ -794,7 +794,7 @@
 | 方法 | 地址 | 用途 | 状态 |
 |---|---|---|---|
 | GET | `/push/settings` | 前端只读 `email` 和 `subscribed.daily_report`（监控邮件的类别，后端 `CategoryDailyReport`）。`false` = 已退订；没有这个键按已订阅 | 已有，**要改**：`subscribed` 里要带上 `daily_report` |
-| PUT | `/push/settings` | 重新订阅：入参 `{ "subscribed": { "daily_report": true } }`，返回同 GET。后端按类别逐个改（现有行为），不影响其他类别；`daily_report` 要在后端的 `Categories` 里，否则会回 400 `unknown category` | 已有 |
+| PUT | `/push/settings` | 重新订阅：入参 `{ "subscribed": { "daily_report": true } }`；退订（任务 #55 第 11 条，邮件页「退订」按钮，先确认「退订后所有监控都不再发邮件给你，登录验证码不受影响。」）：`{ "subscribed": { "daily_report": false } }`。返回同 GET。后端按类别逐个改（现有行为），不影响其他类别；`daily_report` 要在后端的 `Categories` 里，否则会回 400 `unknown category` | 已有 |
 
 - 退订后后端在选了邮件的监控上给 `channel_issues: [{ channel: "email", code: "UNSUBSCRIBED" }]`，重新订阅后去掉。
 - 邮件底部「通知设置」链接改到前端的连接与推送页 `${WebURL}/channels?tab=email`（现在指向不存在的 `/settings`，后端改）。
@@ -840,7 +840,9 @@
 - `trialing`：试用中（试用中选了"周期末取消"也是 true）。这时只有试用点数，`credits.monthly` 是付款后才发的数：用量页写"试用中：只有试用点数，第一笔扣款成功后发 M 点"，侧栏点数条下写"试用点数 · 付款后发 M 点"，进度条按试用点数（`max(balance, granted_this_period)`）画，不按 `monthly`；订阅与账单页的状态写"试用中"、日期写"试用结束"。
 - `period_start` / `period_end`：**这一期**（订阅的计费周期；年付是其中这一个月；试用是试用期；没有套餐时是本自然月）。套餐点数在 `period_end` 到期。用量页"本周期已用点数"下写这一期的起止，"剩余点数"下写"每个付费周期发 M 点 · 本周期的 {period_end} 到期"；没有套餐（`monthly` 为 0 且不在试用）时标题写"本月已用点数"。
 - `credits.balance`、`credits.monthly`（这一档整期给多少）；`credits.used_this_period`（这一期已用），没有时退回旧名 `used_this_month`（同一个数）；`credits.granted_this_period` 只在试用中拿来当试用点数条的上限，**不拿它画套餐的进度条**（升级补差、晚付、重订时会比 `monthly` 大）。
-- X 帖子（`x_posts`）和监控仍按自然月，和点数分开写："本月 X 帖子读取"，下面写"按自然月计，每月 1 日重置"。
+- `monitors.used` / `monitors.limit`（任务 #55 第 3 条，后端改）：和监控页 `GET /reports/monitors` 的 `limits.used` / `limits.monitors` 同一个来源：`used` = 没暂停的监控个数，`limit` = 套餐上限，没套餐 = `host.reports.free_monitors`（默认 1）；没有上限时 `-1`。用量页标题写「监控」，数写「已用 1 / 1 个监控」，和监控页同一句（`reportMonitors.usage`）。
+- `x_posts`：后端保留，**前端不显示**（任务 #55 第 9 条，定套餐时再说）。
+- 未登录打开用量页：不显示「套餐」和「升级」，提示「登录后查看点数和监控用量。」
 - 用量页和订阅与账单页按同一套判断（`lib/account.ts` 的 `planPointsStatus`）写点数的那句话。它要读三样东西：`/usage`；`GET /stripe/subscription`；最近 100 条 `GET /credits/transactions`（接口不能按来源筛，一页最多 100 条）。
   - **没有订阅**：`/stripe/subscription` 对没有订阅的人返回 `status: "inactive"` 的对象，不是 null。`inactive`、空、`canceled`、`incomplete_expired`、`expired`，以及终身版（`plan: "lifetime"`，或会员是终身版），都按没有订阅处理。
   - **试用点数和套餐点数分开算**：`granted_this_period` 把还没过期的试用点数和套餐点数加在一起，分不出这一期的套餐点数发了没有，所以从点数明细里分别加：还没过期的 `plan_credits` / `manual_plan_credits` / `monthly_credits` 发放算套餐点数，`trial_credits` 算试用点数。这 100 条可能没覆盖到最近 62 天（套餐点数最长约一个月有效，试用点数到试用结束那个月的月底）时，算「不确定」，不下结论。
@@ -863,6 +865,8 @@
   - 开新周期的（`immediate_reset_cycle`）：「付款成功后发新套餐的点数，扣掉原套餐本期没用完的部分」；
   - 下期生效的：「变更后的第一次扣款起发新套餐的点数」。
 
+**点数明细里的问 AI 和报告**（任务 #55 第 6 条，`lib/account.ts` 的 `agentCharge`）：`source` 是 `agent_run`（以前的 `agent_reply` 也算），按 `source_id` 的后缀认：`…:reply` → 来源写「问 AI」，没有说明；`…:analysis` → 「报告 · 主题」；`…:tool:…`（查资料的扣点）按 `reason` 开头认是问 AI 还是报告。主题从 `reason` 取：后端以后写「报告 · canva.com」「Report · canva.com」「关键词报告 · …」，旧记录是「报告：canva.com · analysis」「Report: canva.com · analysis」，去掉前缀和末尾的 ` · analysis` / ` · answer` / 查资料的名字。问 AI 新记录的 `reason` 是「问 AI」/「Ask AI」，旧的「AI 回答 · answer」「AI reply · answer」也显示「问 AI」。退回（`kind: refund`，`source_id` 末尾多 `:refund`）的来源写「点数退回」，说明写退的是什么（「问 AI」或「报告 · 主题」）。英文界面同理（Ask AI / Report · subject / Points returned），不出现 answer、analysis 这些代码。原来退回下面的「退回 #编号」不再显示。
+
 **点数明细**（`GET /credits/transactions`，`lib/account.ts` 的 `creditSource`、`creditNote`）：来源 `plan_credits`、`manual_plan_credits` 显示"套餐点数"，`trial_credits` 显示"试用点数"，以前的 `monthly_credits` 仍显示"每月套餐点数"。套餐点数的说明只显示它覆盖的日期（"12月8日–1月8日"），账单只付了一部分（`reason` 里有 `paid X of Y`）时加"按实付比例"；不显示后端的英文 `reason`、档位、金额，也从不显示 `source_id`（里面是账单编号）。到期时间读每一行的 `expires_at`（现在是下次扣款日，不是月底）。
 
 **免费版**：`/plans` 里没有免费档，定价页按创始人 11-28 的决定不放免费档（没有价格为 0 的卡片，也没有"免费开始"）。没付费的用户 `GET /usage` 的 `plan` 是 `free`，工作台里显示"免费版"。
@@ -884,8 +888,21 @@
   - 英文版门户的按钮名没有实测过，英文文案写「the Pay button next to the unpaid invoice」，不写死按钮全名。
 - **有待付款**（`status: incomplete`，或有 `pending_payment`，比如升级要补的钱还没付）：顶部用中性底色提示「有一笔付款还没完成」，主按钮同样是「更新付款方式」。
 - `pending_payment.invoice_url` 是 `https://invoice.stripe.com/…` 时（实际只在有待付款时才有）旁边再加「付这笔账单 ↗」（新标签页打开 Stripe 的账单页直接付）；付款逾期或有待付款时「更改套餐」降为次要按钮。
-- **打不开门户**：不显示后端原话。登录失效 → 「登录已失效」+ 登录按钮；400 `billing: no billing customer` → 「这个账号还没有绑过卡或付过款」，不给重试；请求没有任何回应（断网，或者后端停了，前端分不出来）→ 「服务暂时不可用，请稍后重试」+ 重试，不说成用户的网络问题；其他 → 「请稍后再试」+ 重试 + 复制诊断信息。
+- **打不开门户**：不显示后端原话。登录失效 → 「登录已失效」+ 登录按钮；400 `billing: no billing customer` → 「这个账号还没有绑过卡或付过款」，不给重试；请求没有任何回应（断网，或者后端停了，前端分不出来）和其他情况 → 「出错了，请稍后再试。」+ 重试，不说成用户的网络问题（任务 #55 第 15 条：系统错误统一这一句，登录、账户、账单、邀请这些页面不再有「复制诊断信息」；飞书检查里的「复制诊断信息」是排查飞书设置用的，保留）。
 - **付款记录里未付的账单**：`GET /stripe/invoices` 的 `AmountUSD` 现在是**已付金额**（go-modules `amount_paid`，neobangllc/go-modules#46 还没修），未付的账单会是 0。所以只有 `paid` / `no_payment_required` 显示金额；`void` / `canceled` / `draft` 等不会再收钱或还没开出的显示「—」；其他状态（`open`、`uncollectible` 等）金额栏写「未付」，表格上方提示「有账单还没付。未付账单的金额请看发票（下载），或在 Stripe 页面查看」，能打开门户时带「管理付款方式」链接。go-modules#46 修好、返回应付金额以后，可以改回显示金额。
+
+**邀请好友**（任务 #55 第 5、7 条，`lib/account.ts` 的 `getReferrals`、`app/(workspace)/referrals/page.tsx`）：
+
+| 方法 | 地址 | 用途 | 状态 |
+|---|---|---|---|
+| GET | `/referrals?page=&limit=` | 邀请记录和合计，一次读完。最新在前，`limit` 默认 20、最多 200 | 后端任务 #55 新增 |
+| GET | `/referral/code` | 邀请链接 | 已有（模板） |
+
+- 返回 `{ items, total, page, limit, stats }`。`items[]`：`id`、`invitee_email`（后端已打码，如 `te***@example.com`；账户删了是 `""`，前端显示「-」）、`status`（`pending` / `activated` / `expired`）、`created_at`、`activated_at`、`expires_at`（拿付费奖励的截止时间，`null` 显示「-」）、`reward_credits`（= `signup_credits` + `paid_credits`，邀请人实际拿到的）。不再给用户 ID。
+- `stats`：`total_referred`（已注册）、`activated`（已付费）、`pending`、`total_reward_credits`（邀请人收到的全部邀请奖励，**含注册奖励**）。页面「奖励点数」读它。
+- 模板的 `/referral/list`、`/referral/stats` 页面不再读（`stats.TotalRewardCredits` 只算付费奖励，所以以前一直是 0）。
+- 手机宽度下每条邀请是一张卡片（第 17 条）。
+- **邀请链接带邀请人的语言**（第 12 条）：中文界面复制的链接加 `lang=zh`（`lib/referral-rewards.ts` 的 `inviteLinkIn`），邀请页按它显示，右上角能切换语言。从邀请页注册成功（`user.is_new`；Google 登录会回到邀请页，`/invite` 已加进 `lib/oauth-flow.ts` 的回跳白名单）直接进问 AI，提示「注册成功，你和好友各得 200 点」（200 是后端 `host_hooks.go` 的数）；「你已经登录了。邀请只对新注册的账户有效。」只给本来就登录着、或用老账号登录的人。
 
 ---
 

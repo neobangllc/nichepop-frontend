@@ -35,7 +35,7 @@ const loadRecent = (token: string) => listCreditTransactions(token, 1)
 
 /**
  * This period's points (backend #210: the billing period, a trial, or without a plan the calendar
- * month), monitors and this month's X posts from GET /usage, and the latest point transactions.
+ * month) and monitors from GET /usage, and the latest point transactions.
  */
 function AccountUsage({ subscription }: { subscription: { data: SubscriptionView | null; settled: boolean } }) {
   const locale = useLocale()
@@ -89,8 +89,8 @@ function AccountUsage({ subscription }: { subscription: { data: SubscriptionView
         <Meter label={tu.left} value={credits.balance.toLocaleString("en-US")} used={credits.balance} max={scale} hint={leftHint} />
         {/* With a plan (or a trial) points are counted by billing period; without one /usage's period is the calendar month. */}
         <Meter label={periodic ? tu.usedThisPeriod : tu.usedThisMonth} value={used.toLocaleString("en-US")} used={used} max={trialing ? scale : credits.monthly} hint={range} />
-        <Meter label={tu.monitors} value={tu.used(usage.monitors.used, usage.monitors.limit)} used={usage.monitors.used} max={usage.monitors.limit} />
-        <Meter label={tu.xPosts} value={usage.x_posts.limit > 0 ? tu.used(usage.x_posts.used, usage.x_posts.limit) : tu.xLocked} used={usage.x_posts.used} max={usage.x_posts.limit} hint={usage.x_posts.limit > 0 ? tu.xPostsHint : undefined} />
+        {/* The monitors page's count and limit (backend, task #55: the same source), in its words. X posts are not shown until plans say what they are (item 9). */}
+        <Meter label={tu.monitors} value={t.reportMonitors.usage(usage.monitors.used, usage.monitors.limit)} used={usage.monitors.used} max={usage.monitors.limit} />
         {usage.api_keys.limit > 0 && (
           <Meter label={tu.apiKeys} value={tu.used(usage.api_keys.used, usage.api_keys.limit)} used={usage.api_keys.used} max={usage.api_keys.limit} />
         )}
@@ -131,7 +131,7 @@ function DemoUsage() {
   const locale = useLocale()
   const t = useT()
   const tu = t.usage
-  const { plan, limits, xPostsUsed } = usePlan()
+  const { plan } = usePlan()
   // The same starting points as the sidebar: the signup bonus without a plan (components/monitors/use-plan.ts).
   const { monthly } = usePoints()
   const dateFormat = new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en-US", { month: "short", day: "numeric" })
@@ -140,7 +140,6 @@ function DemoUsage() {
     <>
       <div className="flex flex-col gap-3 sm:flex-row">
         <Meter label={tu.points} value={tu.used(DEMO_POINTS_USED[plan], monthly)} used={DEMO_POINTS_USED[plan]} max={monthly} />
-        <Meter label={tu.xPosts} value={limits.xPosts > 0 ? tu.used(xPostsUsed, limits.xPosts) : tu.xLocked} used={xPostsUsed} max={limits.xPosts} />
       </div>
 
       <section className="mt-8">
@@ -174,7 +173,7 @@ function DemoUsage() {
   )
 }
 
-/** Where the AI points and X posts went, so the point system stays trustworthy. */
+/** Where the AI points went and how many monitors are in use, so the point system stays trustworthy. */
 export default function UsagePage() {
   const t = useT()
   const tu = t.usage
@@ -197,9 +196,10 @@ export default function UsagePage() {
             <h1 className="text-3xl font-semibold tracking-tight text-foreground">{tu.title}</h1>
             <p className="mt-2 text-sm text-muted-foreground">{tu.intro}</p>
           </div>
-          <div className="flex items-center gap-3">
-            <span className="text-sm text-body">
-              {tu.plan}: <strong className="text-foreground">{tu.planNames[plan]}</strong>
+          {/* Signed out there is no plan to show (task #55, item 16). */}
+          {(DEMO_MODE || isAuthenticated) && <div className="flex items-center gap-3">
+            <span className="whitespace-nowrap text-sm text-body">
+              {tu.planLabel}<strong className="text-foreground">{tu.planNames[plan]}</strong>
             </span>
             {/* A payment due is settled in Plan & billing, not by buying a plan again. */}
             {billingActionReady && (
@@ -211,11 +211,11 @@ export default function UsagePage() {
                 </button>
               )
             )}
-          </div>
+          </div>}
         </header>
 
         <div className="mt-6">
-          {ready && !isAuthenticated && DEMO_MODE ? <DemoUsage /> : <AccountGate><AccountUsage subscription={subscriptionView} /></AccountGate>}
+          {ready && !isAuthenticated && DEMO_MODE ? <DemoUsage /> : <AccountGate text={tu.gate}><AccountUsage subscription={subscriptionView} /></AccountGate>}
         </div>
       </main>
 

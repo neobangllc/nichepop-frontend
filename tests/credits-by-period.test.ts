@@ -7,7 +7,7 @@ import { billingEn, billingZh } from "../lib/i18n/billing";
 
 // Backend #210 (PR #212): plan points come with each paid invoice and last until the period it paid for ends.
 
-const grant = (source: string, reason: string) => ({ source, kind: "grant", actor_id: undefined, reason });
+const grant = (source: string, reason: string) => ({ source, source_id: "", kind: "grant", actor_id: undefined, reason });
 
 test("plan, administrator and trial grants are named in words, never by their source code", () => {
   assert.deepEqual(creditSource(grant("plan_credits", "")), { en: "Plan points", zh: "套餐点数" });

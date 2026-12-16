@@ -16,7 +16,7 @@ test("the charges of backend internal/plans are named in both languages", () => 
 });
 
 test("a returned charge reads as a return, whatever it was for", () => {
-  assert.equal(creditSource({ source: "monitor_run", kind: "refund", actor_id: undefined }).zh, "积分退回");
+  assert.equal(creditSource({ source: "monitor_run", kind: "refund", actor_id: undefined }).zh, "点数退回");
 });
 
 test("a report or monitor run charge is noted by what it was for, without the API's English label", () => {

@@ -127,5 +127,6 @@ test("overdue copy names both steps with the portal's own buttons, and the retur
 test("no answer from the service is not blamed on the reader's network", () => {
   assert.doesNotMatch(billingZh.portal.failures.unreachable, /网络/);
   assert.doesNotMatch(billingEn.portal.failures.unreachable, /connection/);
-  assert.match(billingZh.portal.failures.unreachable, /服务暂时不可用，请稍后重试/);
+  // A system problem says the one line (task #55, item 15).
+  assert.equal(billingZh.portal.failures.unreachable, "出错了，请稍后再试。");
 });

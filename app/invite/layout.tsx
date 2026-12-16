@@ -1,6 +1,9 @@
-import { createAppLayout } from '@/lib/i18n/app-layout'
+import type { ReactNode } from "react"
 
-const { generateMetadata, Layout } = createAppLayout((t) => t.referrals.invite)
-
-export { generateMetadata }
-export default Layout
+/**
+ * The invite page sets its own language (?lang= from the inviter's link, then the saved one) and its
+ * title in app/invite/page.tsx, so this layout adds no LocaleProvider of its own.
+ */
+export default function InviteLayout({ children }: { children: ReactNode }) {
+  return children
+}

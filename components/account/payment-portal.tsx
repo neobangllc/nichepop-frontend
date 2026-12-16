@@ -10,14 +10,13 @@ import LoginDialog from "@/components/LoginDialog"
 import { useT } from "@/components/i18n/locale-provider"
 import { buttonStyles } from "@/components/radar/ui"
 import { Notice } from "@/components/account/ui"
-import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnostics"
 import { createBillingPortalSession } from "@/lib/api"
 import { readSession } from "@/lib/auth"
 import { markPortalOpened, portalFailureKind, portalReturnURL, type PortalFailureKind } from "@/lib/billing-portal"
 import { appEnv } from "@/lib/env"
 import { cn } from "@/lib/utils"
 
-type Failure = { kind: PortalFailureKind; diagnostics: string }
+type Failure = { kind: PortalFailureKind }
 
 /** Key it by the session token, so a new sign-in starts without the last one's state. */
 export function PaymentPortalButton({
@@ -72,7 +71,7 @@ export function PaymentPortalButton({
     } catch (error) {
       if (current !== attempt.current) return
       const kind = portalFailureKind(error)
-      setFailure({ kind, diagnostics: kind === "other" ? diagnosticsOf(error, { action: "open billing portal" }) : "" })
+      setFailure({ kind })
       setBusy(false)
     }
   }
@@ -93,7 +92,6 @@ export function PaymentPortalButton({
         <Notice tone="error">
           <strong className="block font-semibold">{t.failures.title}</strong>
           <p className="mt-1">{t.failures[failure.kind]}</p>
-          {failure.diagnostics && <CopyDiagnostics text={failure.diagnostics} className="mt-1 flex" />}
           {failure.kind === "auth" ? (
             <>
               <button type="button" onClick={() => setSignIn(true)} className={cn(buttonStyles.secondary, "mt-2 h-8")}>

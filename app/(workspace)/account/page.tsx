@@ -24,7 +24,7 @@ export default function AccountProfilePage() {
 
   return (
     <AccountPage title={t.title} intro={t.intro}>
-      <AccountGate>
+      <AccountGate page="account">
         <Card>
           <dl className="divide-y divide-border text-sm">
             <div className="pb-4">

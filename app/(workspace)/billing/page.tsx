@@ -492,7 +492,7 @@ export default function BillingPage() {
         <Notice>{pick(billingText.checkoutCanceled)}</Notice>
       ) : null}
 
-      <AccountGate>
+      <AccountGate page="billing">
         {attention && (
           <section
             id="payment-attention"

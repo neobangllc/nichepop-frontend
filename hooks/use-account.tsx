@@ -8,6 +8,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { logout } from "@/lib/api"
+import { keepLapsedDraft, tabStorage } from "@/lib/data/lapsed-draft"
 import { homeAfterSignOut } from "@/lib/sign-out"
 import { expiredBetween, readExpiredUser, readSession, readSessionExpired, SESSION_EVENT, SESSION_KEY, writeSession, type AuthSession, type SessionUser } from "@/lib/auth"
 import { getUsage, planTier, type PlanId, type Usage } from "@/lib/account"
@@ -130,6 +131,8 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     // Revokes the token on the API; this browser is signed out either way.
     if (current) await logout(current.token).catch(() => undefined)
     writeSession(null)
+    // The unsent question kept in this tab belongs to the account that left (lib/data/lapsed-draft.ts).
+    keepLapsedDraft(tabStorage(), "", "")
     // Off the page the previous account was on: to the home page, replacing it in the history (lib/sign-out.ts).
     if (typeof window !== "undefined") window.location.replace(homeAfterSignOut(document.cookie))
   }, [])

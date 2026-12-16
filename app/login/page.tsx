@@ -5,7 +5,7 @@ import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { SignInForm } from "@/components/auth/sign-in-form"
 import { BrandMark } from "@/components/brand-logo"
-import { useT } from "@/components/i18n/locale-provider"
+import { useLocalizedHref, useT } from "@/components/i18n/locale-provider"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { readSession, writeReferralCode } from "@/lib/auth"
 import { exchangeOAuthCodeOnce } from "@/lib/oauth-exchange"
@@ -22,6 +22,7 @@ const HOME = "/ask"
  */
 function LoginPageInner() {
   const t = useT().account.loginPage
+  const hrefOf = useLocalizedHref()
   const router = useRouter()
   const searchParams = useSearchParams()
   const code = searchParams.get("code")
@@ -78,7 +79,7 @@ function LoginPageInner() {
   return (
     <div className="radar-theme grid min-h-dvh place-items-center bg-radar-bg px-4 py-12 text-radar-text">
       <div className="w-full max-w-md">
-        <Link href="/" className="mb-6 flex items-center justify-center gap-2">
+        <Link href={hrefOf("/")} className="mb-6 flex items-center justify-center gap-2">
           <BrandMark className="h-8 w-8" />
           <span className="text-lg font-semibold tracking-tight text-foreground">NichePop</span>
         </Link>
