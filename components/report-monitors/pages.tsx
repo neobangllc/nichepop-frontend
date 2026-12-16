@@ -44,6 +44,7 @@ import {
 import { offerMonitorOf, parseMonitorPrefill } from "@/lib/data/ask-intents"
 import { linkMonitorOffer } from "@/lib/data/chat"
 import { quietLine, sayingItAll } from "@/lib/data/monitor-history"
+import { targetParts } from "@/lib/data/monitor-targets"
 import { DEMO_MODE } from "@/lib/demo"
 import { feishuDownFor } from "@/lib/monitor-channels"
 import { LIMIT_CHECK_MS, limitsJustTimedOut, monitorRoom } from "@/lib/monitor-limit"
@@ -608,12 +609,16 @@ function PlanFacts({ settings }: { settings: MonitorSettings }) {
         <div className="flex items-baseline gap-3 sm:col-span-2">
           <dt className="w-12 shrink-0 text-xs text-muted-foreground">{t.plan.targets}</dt>
           <dd className="flex min-w-0 flex-wrap gap-1.5">
-            {settings.targets.map((target, index) => (
-              <span key={`${target.name}-${index}`} className={pill}>
-                <span className="font-medium">{target.name}</span>
-                {target.domain && <span className="text-muted-foreground">{target.domain}</span>}
-              </span>
-            ))}
+            {settings.targets.map((target, index) => {
+              // The website alone when it already says the name (task #52), as on the tags.
+              const { name, domain } = targetParts(target)
+              return (
+                <span key={`${target.name}-${index}`} className={pill}>
+                  {name && <span className="font-medium">{name}</span>}
+                  {domain && <span className={name ? "text-muted-foreground" : "font-medium"}>{domain}</span>}
+                </span>
+              )
+            })}
           </dd>
         </div>
       )}
@@ -1022,7 +1027,7 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
 }
 
 /** What a link from Ask AI carries (lib/data/ask-intents.ts): the sentence, the time it said, the channels, and the card it came from. */
-export function settingsFromLink(params: URLSearchParams): { prefill: Partial<MonitorSettings>; fromAsk: boolean; offerMessageId?: string; planned?: boolean } {
+export function settingsFromLink(params: URLSearchParams): { prefill: Partial<MonitorSettings>; fromAsk: boolean; offerMessageId?: string; planned?: boolean; asked?: { text: string; suggested?: string } } {
   const link = parseMonitorPrefill(params)
   if (!link) return { prefill: {}, fromAsk: false }
   const prefill: Partial<MonitorSettings> = { question: link.prompt.slice(0, MONITOR_LIMITS.question) }
@@ -1043,7 +1048,9 @@ export function settingsFromLink(params: URLSearchParams): { prefill: Partial<Mo
   if (link.targets?.length) prefill.targets = link.targets
   // The card's channels as set there, none included (only on the web).
   if (planned) prefill.channels = link.channels
-  return { prefill, fromAsk: Boolean(link.prompt), ...(link.offerMessageId ? { offerMessageId: link.offerMessageId } : {}), ...(planned ? { planned } : {}) }
+  // The card ran at another frequency than asked for (task #52): the form says so and saves the card's sentence.
+  const asked = planned && link.scheduleAsked ? { text: link.scheduleAsked, ...(link.suggestedQuestion ? { suggested: link.suggestedQuestion } : {}) } : undefined
+  return { prefill, fromAsk: Boolean(link.prompt), ...(link.offerMessageId ? { offerMessageId: link.offerMessageId } : {}), ...(planned ? { planned } : {}), ...(asked ? { asked } : {}) }
 }
 
 function NewMonitor() {
@@ -1081,6 +1088,7 @@ function NewMonitor() {
             isNew
             readAtOnce={link.fromAsk && !link.planned}
             planned={link.planned}
+            initialAsked={link.asked}
             noMonitors={limits?.monitors === 0}
             minIntervalHours={limits?.min_interval_hours}
             cancelHref="/monitors"

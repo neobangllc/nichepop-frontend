@@ -3,12 +3,14 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { ArrowUp, Bot, CalendarClock, Check, CircleAlert, Copy, ExternalLink, Eye, FileText, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Square, Trash2, type LucideIcon } from "lucide-react"
+import { ArrowUp, Bot, CalendarClock, Check, CircleAlert, Copy, ExternalLink, Eye, FileText, Lightbulb, Loader2, Map, Package, RotateCcw, Search, Send, Share2, Square, type LucideIcon } from "lucide-react"
 import LoginDialog from "@/components/LoginDialog"
 import { useGuestChat } from "@/components/workspace/guest-chat-provider"
 import { GUEST_DAILY_LIMIT, GuestAskError, type GuestQuestion } from "@/lib/api/guest-ask"
 import { Markdown } from "@/components/chat/markdown"
-import { MonitorOfferCard } from "@/components/chat/monitor-offer-card"
+import { MonitorOfferCard, type CardDrafts } from "@/components/chat/monitor-offer-card"
+import { cleaned } from "@/components/report-monitors/monitor-form"
+import { useCardDrafts } from "@/hooks/use-card-drafts"
 import { ReportOfferCard } from "@/components/chat/report-offer-card"
 import { Button } from "@/components/ui/button"
 import { Toggle } from "@/components/ui/toggle"
@@ -34,7 +36,7 @@ import { GUEST_DRAFT, boxOwnerChanged, keepLapsedDraft, tabStorage, takeLapsedDr
 import { requestedByLabel } from "@/lib/requested-by"
 import { useFeishuBinding, useReportMonitors } from "@/hooks/use-report-monitors"
 import { useChatStore } from "@/components/workspace/chat-store"
-import { cancelRun, createConversation, getConversation, resumeRun, streamMessage, type StreamOptions } from "@/lib/api/agent"
+import { cancelRun, createConversation, getConversation, resumeRun, saveCardDraft, streamMessage, type StreamOptions } from "@/lib/api/agent"
 import { useQueryClient } from "@tanstack/react-query"
 import { useWorkspaceOwner } from "@/hooks/use-cached-query"
 import { forgetReportsFromCache } from "@/hooks/use-daily-reports"
@@ -43,7 +45,7 @@ import { useReportCards } from "@/hooks/use-report-cards"
 import { usePageShown } from "@/hooks/use-page-shown"
 import { useStickToBottom } from "@/hooks/use-stick-to-bottom"
 import { failureCode } from "@/lib/api/report-list"
-import { askBlockedBy, currentRunId, followUpUnder, offerOpen, type CardView } from "@/lib/data/report-card"
+import { askBlockedBy, currentRunId, followUpUnder, offerOpen, offerReopened, type CardView } from "@/lib/data/report-card"
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { heldPoints, reportStartError, runError } from "@/lib/data/run-error"
 import { offerMonitorView, type OfferMonitor } from "@/lib/data/ask-intents"
@@ -60,6 +62,17 @@ import type { RadarReport, ReportKind } from "@/lib/types"
 const KIND_ICONS: Record<ReportKind, LucideIcon> = { keyword: Search, idea: Lightbulb, product: Package, market: Map }
 
 type OfferMessage = Extract<ChatMessage, { type: "offer" }>
+type MonitorOfferMessage = Extract<ChatMessage, { type: "monitor_offer" }>
+
+/**
+ * Saving what the reader changes on the cards of the conversation shown (task #52): a monitor card's
+ * settings, a report card's subject. Signed in, on the card's message (PATCH, a moment after the last
+ * change); as a guest, in the guest conversation kept in the browser (`card_edits`).
+ */
+interface PageDrafts {
+  monitor: (message: MonitorOfferMessage) => CardDrafts | undefined
+  report: (message: OfferMessage) => { onEdit: (subject: string) => void; flush: () => Promise<void>; failed: boolean; retry: () => void } | undefined
+}
 type TextMessage = Extract<ChatMessage, { type: "text" }>
 type ReportMessage = Extract<ChatMessage, { role: "report" }>
 type FollowUpMessage = Extract<ChatMessage, { type: "followup" }>
@@ -535,6 +548,51 @@ function ChatWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [guestMode, guest.monitorSettings],
   )
+  // The cards' changes, saved (task #52): signed in on the card's message, as a guest in the browser.
+  const cardDrafts = useCardDrafts()
+  const draftsActiveId = active?.id
+  // Another conversation opened: what waits is sent now, so coming back reads it from the backend.
+  useEffect(() => {
+    if (draftsActiveId) return () => void cardDrafts.flush()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftsActiveId])
+  const drafts: PageDrafts | undefined = guestMode
+    ? {
+        monitor: (message) => ({ save: (settings) => keepGuestCardEdit(message.id, { monitor: toApi(settings) }), flush: () => Promise.resolve(), failed: false, retry: () => undefined }),
+        report: (message) => ({ onEdit: (subject) => void (subject.trim() && keepGuestCardEdit(message.id, { subject: subject.trim() })), flush: () => Promise.resolve(), failed: false, retry: () => undefined }),
+      }
+    : active
+      ? {
+          monitor: (message) => {
+            const conversationId = active.id
+            const key = message.offerMessageId
+            return {
+              save: (settings, offer) => {
+                // Shown so at once, here and on coming back; the backend has it a moment later.
+                updateConversation(conversationId, (messages) => messages.map((m) => (m.id === message.id && m.role === "ai" && m.type === "monitor_offer" ? { ...m, offer } : m)))
+                if (key && !DEMO_MODE) cardDrafts.queue(key, (leaving) => saveCardDraft(conversationId, key, { monitor: toApi(cleaned(settings)) }, leaving))
+              },
+              flush: () => (key ? cardDrafts.flush(key) : Promise.resolve()),
+              failed: Boolean(key && cardDrafts.failed.has(key)),
+              retry: () => key && cardDrafts.retry(key),
+            }
+          },
+          report: (message) => {
+            const conversationId = active.id
+            const key = message.offerMessageId
+            return {
+              onEdit: (subject) => {
+                updateConversation(conversationId, (messages) => messages.map((m) => (m.id === message.id && m.role === "ai" && m.type === "offer" ? { ...m, draft: { kind: m.draft?.kind ?? m.kind, subject } } : m)))
+                const trimmed = subject.trim()
+                if (key && trimmed && !DEMO_MODE) cardDrafts.queue(key, (leaving) => saveCardDraft(conversationId, key, { subject: trimmed }, leaving))
+              },
+              flush: () => (key ? cardDrafts.flush(key) : Promise.resolve()),
+              failed: Boolean(key && cardDrafts.failed.has(key)),
+              retry: () => key && cardDrafts.retry(key),
+            }
+          },
+        }
+      : undefined
   const guestErrorCode = guestError?.code
   // Above the box: how many free questions are left, or that they are used up (2026-12-15, rule 3).
   const guestExpired = Boolean(guest.chat?.expired) || guestErrorCode === "GUEST_INVALID"
@@ -617,6 +675,7 @@ function ChatWorkspace() {
                   onUpgrade={() => setGuestLogin("guest")}
                   readOnly={!guestMode}
                   guestCards={guestCards}
+                  drafts={drafts}
                 />
               )
               // Cut off midway (2026-12-15, rule 2): what was written stays, marked, and is asked again in place (no free question used).
@@ -699,6 +758,7 @@ function ChatWorkspace() {
                 onStop={stop}
                 onUpgrade={() => setShowPricing(true)}
                 readOnly={showingCached}
+                drafts={drafts}
               />
             ))}
           </div>
@@ -997,6 +1057,8 @@ interface MessageViewProps {
   guestCards?: { settings: (cardId: string) => MonitorSettings | undefined; signIn: (cardId: string, settings: MonitorSettings) => void }
   /** True while displaying a browser-cached snapshot before fresh server messages arrive. */
   readOnly?: boolean
+  /** Saving the cards' changes (task #52). */
+  drafts?: PageDrafts
 }
 
 function UserBubble({ children }: { children: React.ReactNode }) {
@@ -1045,6 +1107,8 @@ function MessageView(props: MessageViewProps) {
   if (message.role === "report") {
     // Refused before any report was made, from an offer still here: the offer says why and keeps waiting (rule 8).
     if (props.view?.kind === "refused" && message.offerId && messages.some((m) => m.id === message.offerId)) return null
+    // Deleted on the Reports page: gone from here too, its offer as if none was made (task #52, owner 2026-12-16).
+    if (props.view?.kind === "deleted") return null
     const card = <ReportMessageView {...props} message={message} />
     // Its 「下一步建议」 go with it, right under the card, once the report is written (not while it is
     // written or written again, nor once it was deleted).
@@ -1063,7 +1127,7 @@ function MessageView(props: MessageViewProps) {
     const under = followsReply(messages, message)
     // The card keeps what the reader changed on it when new values come: a sentence in Ask AI changes
     // only its parts (rule 13); the chat read again starts it afresh (lib/data/monitor-offer.ts).
-    const card = <MonitorOfferCard key={`${message.id}:${message.offerMessageId ?? ""}`} offer={message.offer} offerMessageId={message.offerMessageId} edit={message.edit} monitor={offerMonitorView(message.monitor, props.monitorList)} readOnly={props.readOnly} onCreated={props.onMonitorMade} onUpgrade={props.onUpgrade} initialSettings={props.guestCards?.settings(message.id)} signInFirst={props.guestCards ? (settings) => props.guestCards?.signIn(message.id, settings) : undefined} />
+    const card = <MonitorOfferCard key={`${message.id}:${message.offerMessageId ?? ""}`} offer={message.offer} offerMessageId={message.offerMessageId} edit={message.edit} monitor={offerMonitorView(message.monitor, props.monitorList)} readOnly={props.readOnly} onCreated={props.onMonitorMade} onUpgrade={props.onUpgrade} initialSettings={props.guestCards?.settings(message.id)} signInFirst={props.guestCards ? (settings) => props.guestCards?.signIn(message.id, settings) : undefined} drafts={props.readOnly ? undefined : props.drafts?.monitor(message)} />
     // Under a reply: lined up with its text, as the rest of that reply (as a report offer is).
     return under ? <div className="-mt-2 space-y-3 pl-10">{card}</div> : <AiBubble>{card}</AiBubble>
   }
@@ -1091,10 +1155,10 @@ function MessageView(props: MessageViewProps) {
  * this card, which keeps waiting. Once taken it shows nothing: the report's own card, a window on the
  * report, stands for it. Under a reply it is lined up with the reply's text; on its own it is the answer.
  */
-function OfferCard({ message, messages, views, balance, reportPrice, onGenerate, onUpgrade, readOnly }: MessageViewProps & { message: OfferMessage }) {
+function OfferCard({ message, messages, views, balance, reportPrice, onGenerate, onUpgrade, readOnly, drafts }: MessageViewProps & { message: OfferMessage }) {
   // Taken already (the backend names the report made from it; one on the same subject being written
   // keeps it taken). A reply or another report being written in the conversation does not hold it back.
-  if (!offerOpen(message)) return null
+  if (!offerOpen(message) && !offerReopened(message, messages, views)) return null
   const { offer } = message
   // What was last sent from it (a refused start shows it again), else what the analyst suggested.
   const shown = message.draft ?? { kind: message.kind, subject: offer.subject }
@@ -1105,6 +1169,7 @@ function OfferCard({ message, messages, views, balance, reportPrice, onGenerate,
   const refusedView = refused ? views.get(refused.id) : undefined
   const refusal = refusedView?.kind === "refused" ? refusedView.error : null
   const price = reportPrice ?? (kind === offer.kind ? offer.estimate_credits?.[1] : undefined) ?? null
+  const draft = readOnly ? undefined : drafts?.report(message)
   const card = (
     <ReportOfferCard
       kind={kind}
@@ -1114,7 +1179,13 @@ function OfferCard({ message, messages, views, balance, reportPrice, onGenerate,
       refusal={refusal}
       readOnly={readOnly}
       onUpgrade={onUpgrade}
-      onGenerate={(subject) => onGenerate(kind, subject, { offerId: message.id, ...(refused ? { cardId: refused.id } : {}) })}
+      onGenerate={(subject) => {
+        // A change still waiting to be saved is saved first (task #52): the card's draft is what the report was made from.
+        return (draft?.flush() ?? Promise.resolve()).then(() => onGenerate(kind, subject, { offerId: message.id, ...(refused ? { cardId: refused.id } : {}) }))
+      }}
+      onEdit={draft?.onEdit}
+      draftFailed={draft?.failed}
+      onRetryDraft={draft?.retry}
     />
   )
   // Under a reply: no avatar of its own, lined up with the reply's text and close under it, so it reads as the rest of that reply.
@@ -1296,8 +1367,8 @@ function ReportMessageView({ message, messages, view = { kind: "starting" }, lat
     </div>
   )
 
-  // Deleted on the Reports page (while it was being written too): there is nothing left to show or stop.
-  if (view.kind === "deleted") return line(<Trash2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />, ta.reportDeleted)
+  // Deleted on the Reports page: not drawn (MessageView), its offer back as if none was made (task #52).
+  if (view.kind === "deleted") return null
   if (view.kind === "unreadable" || (view.kind === "report" && view.bodyError)) {
     // Reading it failed, not the report: it is read again, never generated again (nothing is charged).
     return line(

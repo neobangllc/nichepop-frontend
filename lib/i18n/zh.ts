@@ -316,6 +316,9 @@ export const zh: Dictionary = {
       report: (n: number | null) => `报告写完扣 ${n ?? 20} 点 · 开始生成后回到问 AI`,
       monitor: (n: number | null) => `建监控不扣点${n ? ` · 每次运行 ${n} 点` : ''} · 出卡片后回到问 AI`,
     },
+    /** A card's changes not saved (task #52). */
+    draftNotSaved: '卡片上的改动没保存上，刷新后会变回原来的样子。',
+    draftRetry: '重新保存',
     reportOffer: {
       title: '生成报告',
       subject: '分析谁',
@@ -375,7 +378,6 @@ export const zh: Dictionary = {
     spentSoFar: (n: number) => `已用 ${n} 点`,
     stop: '停止',
     stopped: '已停止生成。',
-    reportDeleted: '这份报告已删除。',
     reportStopped: '已停止生成，没有扣点。',
     viewReport: '查看报告',
     regenerate: '重新生成',
@@ -459,7 +461,6 @@ export const zh: Dictionary = {
       note: '下一步 AI 会拆出要盯的内容让你确认，时间和推送渠道也可以改。',
       made: '已建',
       toMonitor: '去监控页',
-      deleted: '这个监控已删除。',
       createAgain: '重新设监控',
       weekdays: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'],
       daily: (time: string) => `每天 ${time}`,

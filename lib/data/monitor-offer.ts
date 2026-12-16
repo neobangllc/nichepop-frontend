@@ -1,3 +1,4 @@
+import type { MonitorOffer } from '../api/agent'
 import { intervalHours, type LimitCode, type MonitorSettings } from '../api/report-monitors'
 
 /**
@@ -87,4 +88,43 @@ export function sameSchedule(a: MonitorSettings, b: MonitorSettings): boolean {
  */
 export function scheduleAsked(asked: string | undefined, card: MonitorSettings, offered: MonitorSettings): string | null {
   return asked && sameSchedule(card, offered) ? asked : null
+}
+
+/**
+ * The sentence a monitor is saved with, its title (task #52): the backend's, with the frequency it runs
+ * at (「每 6 小时查一次 Vercel」), while it still runs at the one put in place of what was asked for
+ * (`stillAsked`, from scheduleAsked); otherwise what the reader said.
+ */
+export function savedQuestion(question: string, suggested: string | undefined, stillAsked: string | null | false | undefined): string {
+  return stillAsked && suggested?.trim() ? suggested.trim() : question
+}
+
+/**
+ * A monitor card as the reader left it (task #52), in the card's own shape, as the backend saves it on the
+ * message: what it watches, the keywords, where, how often and where results go take the card's values;
+ * the subject and the sentence stay. `offered`: the settings the card started from (offerSettings of
+ * `offer`). Once how often is changed by hand, what was asked for and the sentence with the frequency
+ * changed (`schedule_asked`, `suggested_question`) no longer hold, and go.
+ */
+export function offerFromSettings(offer: MonitorOffer, s: MonitorSettings, offered: MonitorSettings): MonitorOffer {
+  const { schedule_asked, suggested_question, ...rest } = offer
+  delete rest.hour
+  delete rest.minute
+  delete rest.weekdays
+  delete rest.every
+  const out: MonitorOffer = {
+    ...rest,
+    schedule: s.frequency,
+    ...(s.frequency === 'hourly' ? { every: s.every_hours } : { hour: s.hour, minute: s.minute }),
+    ...(s.frequency === 'weekly' ? { weekdays: s.weekdays } : {}),
+    targets: s.targets.map((t) => (t.domain ? { name: t.name, domain: t.domain } : { name: t.name })),
+    keywords: s.keywords,
+    platforms: s.platforms,
+    channels: s.channels,
+  }
+  if (schedule_asked && sameSchedule(s, offered)) {
+    out.schedule_asked = schedule_asked
+    if (suggested_question) out.suggested_question = suggested_question
+  }
+  return out
 }

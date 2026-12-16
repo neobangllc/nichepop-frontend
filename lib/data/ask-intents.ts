@@ -52,6 +52,12 @@ export interface MonitorPrefill {
   channels: MonitorChannel[]
   /** The Ask AI card (monitor_offer message) it came from. */
   offerMessageId?: string
+  /**
+   * The card ran at another frequency than the one asked for, still (task #52): what was asked for
+   * (`schedule_asked`) and the sentence to save instead (`suggested_question`), so the form says so too.
+   */
+  scheduleAsked?: string
+  suggestedQuestion?: string
   /** Set on the card (2026-12-11): the plan, so the form does not read the sentence again. */
   name?: string
   targets?: MonitorTarget[]
@@ -76,6 +82,10 @@ export function monitorPrefillHref(prefill: MonitorPrefill): string {
   if (prefill.targets?.length) params.set('targets', JSON.stringify(prefill.targets.map((t) => (t.domain ? { name: t.name, domain: t.domain } : { name: t.name }))))
   for (const keyword of prefill.keywords ?? []) params.append('keyword', keyword)
   if (prefill.platforms?.length) params.set('platforms', prefill.platforms.join(','))
+  if (prefill.scheduleAsked) {
+    params.set('asked', prefill.scheduleAsked)
+    if (prefill.suggestedQuestion) params.set('suggested', prefill.suggestedQuestion)
+  }
   return `/monitors/new?${params.toString()}`
 }
 
@@ -119,6 +129,12 @@ export function parseMonitorPrefill(params: URLSearchParams): MonitorPrefill | n
   if (keywords.length) prefill.keywords = keywords
   const platforms = readPlatforms((params.get('platforms') ?? '').split(','))
   if (platforms.length) prefill.platforms = platforms
+  const asked = (params.get('asked') ?? '').trim().slice(0, 60)
+  if (asked) {
+    prefill.scheduleAsked = asked
+    const suggested = (params.get('suggested') ?? '').trim().slice(0, MONITOR_LIMITS.question)
+    if (suggested) prefill.suggestedQuestion = suggested
+  }
   return prefill
 }
 
@@ -171,6 +187,13 @@ const isEvery = (value: unknown): value is number => (EVERY_HOURS as readonly nu
 export const SCHEDULE_ASKED = 'schedule_asked'
 
 /**
+ * With `schedule_asked`, the reader's sentence with its frequency changed to the one monitors run at
+ * (「每 5 小时查一次 Vercel」 → 「每 6 小时查一次 Vercel」, task #52): saved as the monitor's sentence, its
+ * title, instead of what was said. The backend's name, here in one place.
+ */
+export const SUGGESTED_QUESTION = 'suggested_question'
+
+/**
  * A `monitor.offer` event or a saved `monitor_offer` message as the page keeps it, or null without
  * the two fields it needs (`subject`, `prompt`). A field outside the contract is dropped, so the card
  * and the form fall back to their defaults instead of showing it.
@@ -196,15 +219,19 @@ export function readMonitorOffer(data: unknown): MonitorOffer | null {
   // How often the reader asked for, when the card runs at the nearest supported one instead (task #46 B).
   const asked = raw[SCHEDULE_ASKED]
   if (typeof asked === 'string' && asked.trim()) offer.schedule_asked = asked.trim().slice(0, 60)
+  // And the sentence with the frequency it runs at, saved as the monitor's title (task #52): only with the above.
+  const suggested = raw[SUGGESTED_QUESTION]
+  if (offer.schedule_asked && typeof suggested === 'string' && suggested.trim()) offer.suggested_question = suggested.trim().slice(0, MONITOR_LIMITS.question)
   // The plan prefilled from the sentence (2026-12-11). Values outside the contract are dropped.
   const targets = readTargets(raw.targets)
   if (targets.length) offer.targets = targets
   if (Array.isArray(raw.keywords)) offer.keywords = readWords(raw.keywords, MONITOR_LIMITS.keywords, MONITOR_LIMITS.keyword)
   const platforms = readPlatforms(raw.platforms)
   if (platforms.length) offer.platforms = platforms
-  // None given (or none connected): the card offers the channels that are connected.
-  const channels = readChannels(raw.channels)
-  if (channels.length) offer.channels = channels
+  // Given, an empty list included: as given (task #52: [] is the reader's choice of no channel, saved on the card;
+  // the backend gives ["email"] for a new card when it could not read what is connected). Not given at all:
+  // the card offers the channels that are connected.
+  if (Array.isArray(raw.channels)) offer.channels = readChannels(raw.channels)
   return offer
 }
 
@@ -238,7 +265,7 @@ export function offerSettings(offer: MonitorOffer, locale: Locale, timezone: str
 }
 
 /** The card's settings as a link to /monitors/new (「更多设置」): the whole plan, so the form opens on it. */
-export function settingsPrefill(settings: MonitorSettings, offerMessageId?: string): MonitorPrefill {
+export function settingsPrefill(settings: MonitorSettings, offerMessageId?: string, asked?: { scheduleAsked: string; suggestedQuestion?: string } | null): MonitorPrefill {
   return {
     prompt: settings.question,
     schedule: settings.frequency,
@@ -250,6 +277,7 @@ export function settingsPrefill(settings: MonitorSettings, offerMessageId?: stri
     targets: settings.targets,
     keywords: settings.keywords,
     platforms: settings.platforms,
+    ...(asked ? { scheduleAsked: asked.scheduleAsked, ...(asked.suggestedQuestion ? { suggestedQuestion: asked.suggestedQuestion } : {}) } : {}),
   }
 }
 

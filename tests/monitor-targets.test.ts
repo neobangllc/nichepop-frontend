@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { readMonitorOffer, offerSettings } from "../lib/data/ask-intents";
-import { siteOf, targetFromInput, targetLabel, targetsFromLabels } from "../lib/data/monitor-targets";
+import { siteOf, targetFromInput, targetLabel, targetParts, targetsFromLabels } from "../lib/data/monitor-targets";
 import { sameSchedule, scheduleAsked } from "../lib/data/monitor-offer";
 import { zh } from "../lib/i18n/zh";
 import { en } from "../lib/i18n/en";
@@ -10,9 +10,36 @@ import { en } from "../lib/i18n/en";
 // Task #46 B (owner 2026-12-15): what a monitor watches shows its website in the tag
 // (「nichepop · nichepop.app」), no field of its own; changed by removing the tag and typing it again.
 
-test("a target's tag: the name and its website, or the name alone", () => {
-  assert.equal(targetLabel({ name: "nichepop", domain: "nichepop.app" }), "nichepop · nichepop.app");
+test("a target's tag: the website alone when it says the name, else the name and its website, or the name alone (task #52)", () => {
+  // The website says the name (case, spaces and punctuation aside; the name is the website or its first part).
+  for (const name of ["nichepop", "nichepop.app", "NichePop", "Niche Pop", "www.nichepop.app"]) {
+    assert.equal(targetLabel({ name, domain: "nichepop.app" }), "nichepop.app", name);
+  }
+  assert.equal(targetLabel({ name: "Vercel", domain: "vercel.com" }), "vercel.com");
+  assert.equal(targetLabel({ name: "vercel", domain: "www.vercel.com" }), "www.vercel.com");
+  assert.deepEqual(targetParts({ name: "Vercel", domain: "vercel.com" }), { domain: "vercel.com" });
+  // It does not: both, so a wrong match shows.
+  assert.equal(targetLabel({ name: "Copilot", domain: "github.com" }), "Copilot · github.com");
+  assert.equal(targetLabel({ name: "nichepop", domain: "nichepop-blog.com" }), "nichepop · nichepop-blog.com");
+  assert.equal(targetLabel({ name: "app", domain: "nichepop.app" }), "app · nichepop.app");
+  assert.deepEqual(targetParts({ name: "Copilot", domain: "github.com" }), { name: "Copilot", domain: "github.com" });
+  // No website: the name alone; a name of punctuation only is never said by a website.
+  assert.equal(targetLabel({ name: "AI 视频生成" }), "AI 视频生成");
   assert.equal(targetLabel({ name: "AI 笔记工具" }), "AI 笔记工具");
+  assert.equal(targetLabel({ name: "··", domain: "x.com" }), "·· · x.com");
+});
+
+test("the tag is only shown so: a kept tag keeps its name, removing and typing works as before (task #52)", () => {
+  const current = [{ name: "Vercel", domain: "vercel.com" }, { name: "Copilot", domain: "github.com" }];
+  assert.deepEqual(targetsFromLabels(current.map(targetLabel), current), current);
+  // Vercel's tag removed; nichepop.app typed: its name is the website's first part, shown as the website alone.
+  const typed = targetFromInput("nichepop.app")!;
+  assert.equal(targetLabel(typed), "nichepop.app");
+  assert.deepEqual(targetsFromLabels(["Copilot · github.com", targetLabel(typed)], current), [current[1], { name: "nichepop", domain: "nichepop.app" }]);
+  // Typed as 「NichePop · nichepop.app」: its tag shows the website alone, the name typed is kept (the tag box looks it up among what was typed).
+  const named = targetFromInput("NichePop · nichepop.app")!;
+  assert.equal(targetLabel(named), "nichepop.app");
+  assert.deepEqual(targetsFromLabels(["nichepop.app"], [...current, named]), [{ name: "NichePop", domain: "nichepop.app" }]);
 });
 
 test("typing a website brings it; a name is a name; a tag reads back to its target", () => {
@@ -34,12 +61,12 @@ test("typing a website brings it; a name is a name; a tag reads back to its targ
 
 test("the tag box: kept tags keep their target, a new one is read from what was typed, a removed one goes", () => {
   const current = [{ name: "Notion", domain: "notion.so" }, { name: "Obsidian" }];
-  assert.deepEqual(targetsFromLabels(["Notion · notion.so", "nichepop · nichepop.app"], current), [
+  assert.deepEqual(targetsFromLabels(["notion.so", "nichepop.app"], current), [
     { name: "Notion", domain: "notion.so" },
     { name: "nichepop", domain: "nichepop.app" },
   ]);
   // Its website changed: the tag removed and typed again as a website.
-  assert.deepEqual(targetsFromLabels(["Obsidian", "notion · notion.com"], current), [{ name: "Obsidian" }, { name: "notion", domain: "notion.com" }]);
+  assert.deepEqual(targetsFromLabels(["Obsidian", "notion.com"], current), [{ name: "Obsidian" }, { name: "notion", domain: "notion.com" }]);
 });
 
 test("a card's targets keep their website as a host; one that is not a website is dropped", () => {

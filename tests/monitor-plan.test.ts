@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { MonitorSettings, PlanSuggestion } from "../lib/api/report-monitors";
-import { readPlanReply } from "../lib/data/monitor-plan";
+import { planAnswer, readPlanReply } from "../lib/data/monitor-plan";
 import { scheduleAsked } from "../lib/data/monitor-offer";
 
 // Task #46: POST /reports/monitors/plan reads a sentence as Ask AI's monitor card does (sites, a
@@ -46,7 +46,21 @@ test("a question back (only 「竞品」, or nothing to watch): said under the s
   // In red under the sentence, as a missing sentence is; no move to the second step.
   assert.match(form, /if \("ask" in read\) \{[\s\S]{0,200}?setErrors\(\{ question: read\.ask \}\)[\s\S]{0,80}?return\s*\}/);
   assert.match(form, /\{errors\.question && \(\s*<p role="alert" className="text-sm text-destructive">/);
-  // The card's sentence under 「接收时间」.
+  // The card's sentence, in the AI's answer box at the top of step 2 (task #52), not in grey under 「接收时间」.
   assert.match(form, /dict\.ask\.monitorOffer\.scheduleChanged\(stillAsked, describeSchedule\(s, t\.schedule\)\)/);
-  assert.match(form, /\{scheduleNote && <p className="text-xs text-muted-foreground">\{scheduleNote\}<\/p>\}/);
+  assert.match(form, /\(reply\?\.summary \|\| scheduleNote\) && \(\s*<p className="[^"]*bg-sky-soft[^"]*">[\s\S]{0,120}?\{planAnswer\(reply\?\.summary, scheduleNote\)\}/);
+  assert.doesNotMatch(form, /text-muted-foreground">\{scheduleNote\}/);
+  // On the Ask AI card: in a tinted box under its title, not in grey under 「多久一次」.
+  const card = readFileSync(join(process.cwd(), "components/chat/monitor-offer-card.tsx"), "utf8");
+  assert.match(card, /\{t\.newTitle\}<\/p>\s*\{\/\*[\s\S]*?\*\/\}\s*\{asked && \(\s*<p className="[^"]*bg-primary-soft[^"]*text-sm[^"]*">/);
+  assert.doesNotMatch(card, /text-muted-foreground">\{t\.scheduleChanged/);
+});
+
+test("the AI's answer on the form: the summary, then the frequency it changed, in one box (task #52)", () => {
+  const note = "不支持每 5 小时，已改为每 6 小时。";
+  assert.equal(planAnswer("盯 Vercel 在各平台的讨论。", note), "盯 Vercel 在各平台的讨论。不支持每 5 小时，已改为每 6 小时。");
+  assert.equal(planAnswer("Watching Vercel.", "Every 5 hours isn't supported; changed to every 6 hours."), "Watching Vercel. Every 5 hours isn't supported; changed to every 6 hours.");
+  assert.equal(planAnswer("", note), note);
+  assert.equal(planAnswer(" 盯 Vercel。 ", null), "盯 Vercel。");
+  assert.equal(planAnswer(undefined, null), "");
 });

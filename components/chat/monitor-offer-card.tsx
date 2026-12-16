@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react"
 import Link from "next/link"
-import { ArrowRight, CalendarClock, Clock, SlidersHorizontal } from "lucide-react"
+import { ArrowRight, CalendarClock, Clock, SlidersHorizontal, Sparkles } from "lucide-react"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { TagInput } from "@/components/radar/tag-input"
 import { cleaned } from "@/components/report-monitors/monitor-form"
@@ -17,7 +17,7 @@ import type { MonitorOffer } from "@/lib/api/agent"
 import { REPORT_PLATFORMS, type ReportPlatform } from "@/lib/api/daily-reports"
 import { createMonitor, EVERY_HOURS, limitCode, MONITOR_CHANNELS, MONITOR_LIMITS, type MonitorChannel, type MonitorFrequency, type MonitorSettings } from "@/lib/api/report-monitors"
 import { monitorPrefillHref, offerMonitorOf, offerSettings, settingsPrefill, type OfferMonitor } from "@/lib/data/ask-intents"
-import { applyCardEdit, monitorCardProblem, scheduleAsked, type CardPart, type MonitorCardProblem } from "@/lib/data/monitor-offer"
+import { applyCardEdit, monitorCardProblem, offerFromSettings, savedQuestion, scheduleAsked, type CardPart, type MonitorCardProblem } from "@/lib/data/monitor-offer"
 import { canChoose, withoutMissing } from "@/lib/monitor-channels"
 import { cn } from "@/lib/utils"
 import { browserZone } from "@/lib/utils/timezones"
@@ -29,6 +29,17 @@ const CHIP = "h-7 flex-none rounded-full border border-border px-2.5 text-xs fir
 const SELECT = "h-8 rounded-lg px-2.5 text-xs shadow-none"
 
 /**
+ * Saving a card's changes on its message (task #52, the page's useCardDrafts): `save` a moment after
+ * the last change, `flush` what waits now, `failed` when the last save did not go through.
+ */
+export interface CardDrafts {
+  save: (settings: MonitorSettings, offer: MonitorOffer) => void
+  flush: () => Promise<void>
+  failed: boolean
+  retry: () => void
+}
+
+/**
  * The card to confirm a monitor (monitor_offer). It is only a way in (rule 1 of monitors): the
  * monitor, once made, is its own thing. While none is made it is a draft (tagged so) and every part of
  * it can be changed here by hand (2026-12-11): what it watches, the keywords, where, how often and
@@ -38,7 +49,10 @@ const SELECT = "h-8 rounded-lg px-2.5 text-xs shadow-none"
  * the card says (POST /reports/monitors with the card's `offer_message_id`); 「更多设置」 opens the new
  * monitor form prefilled with it. A refusal (all the plan's monitors in use, too often, no points) is
  * said on the card, which keeps waiting. Once a monitor was made from it the card shows that monitor
- * as the backend has it; once it was deleted, that it was, and it can be made again.
+ * as the backend has it; once that monitor is deleted, the card is as if none was made (task #52,
+ * owner 2026-12-16): it shows its saved draft, to change and make again. What the reader changes on it
+ * is saved on its message (`onDraft`, task #52): it shows so after switching chats, a reload, or on
+ * another device.
  */
 export function MonitorOfferCard({
   offer,
@@ -50,9 +64,12 @@ export function MonitorOfferCard({
   onUpgrade,
   initialSettings,
   signInFirst,
+  drafts,
 }: {
   offer: MonitorOffer
   offerMessageId?: string
+  /** Saving what is changed on the card (task #52); absent: the changes stay on this page. */
+  drafts?: CardDrafts
   /** Changed by a sentence in Ask AI (rule 13): which parts, and a count so each change is applied once. */
   edit?: { n: number; changed: CardPart[] }
   monitor: OfferMonitor | null
@@ -101,7 +118,8 @@ export function MonitorOfferCard({
     )
   }
 
-  return <MonitorDraft offer={offer} offerMessageId={offerMessageId} edit={edit} deleted={Boolean(monitor?.deleted)} readOnly={readOnly} onCreated={onCreated} onUpgrade={onUpgrade} initialSettings={initialSettings} signInFirst={signInFirst} />
+  // None made, or the one made was deleted: the card as it was before, its saved draft (task #52).
+  return <MonitorDraft offer={offer} offerMessageId={offerMessageId} edit={edit} readOnly={readOnly} onCreated={onCreated} onUpgrade={onUpgrade} initialSettings={initialSettings} signInFirst={signInFirst} drafts={drafts} />
 }
 
 /** The card's state once a monitor is made from it: 「已建」 (2026-12-15: a card not built yet carries no tag). */
@@ -113,22 +131,22 @@ function MonitorDraft({
   offer,
   offerMessageId,
   edit,
-  deleted,
   readOnly,
   onCreated,
   onUpgrade,
   initialSettings,
   signInFirst,
+  drafts,
 }: {
   offer: MonitorOffer
   offerMessageId?: string
   edit?: { n: number; changed: CardPart[] }
-  deleted: boolean
   readOnly?: boolean
   onCreated: (monitor: OfferMonitor) => void
   onUpgrade: () => void
   initialSettings?: MonitorSettings
   signInFirst?: (settings: MonitorSettings) => void
+  drafts?: CardDrafts
 }) {
   const dict = useT()
   const locale = useLocale()
@@ -142,13 +160,15 @@ function MonitorDraft({
   const [seen, setSeen] = useState({ n: edit?.n ?? 0, offer: JSON.stringify(offer) })
   const [lit, setLit] = useState<{ parts: CardPart[]; n: number } | null>(null)
   const offerKey = JSON.stringify(offer)
+  // The card's own changes, as saved on its message (task #52): coming back as the offer, they change nothing here.
+  const [own, setOwn] = useState<string[]>([])
   if (edit && edit.n !== seen.n) {
     setSeen({ n: edit.n, offer: offerKey })
     setS((previous) => applyCardEdit(previous, offerSettings(offer, locale, browserZone()), edit.changed))
     setLit({ parts: edit.changed, n: edit.n })
   } else if (offerKey !== seen.offer) {
     setSeen({ n: edit?.n ?? 0, offer: offerKey })
-    setS(offerSettings(offer, locale, browserZone()))
+    if (!own.includes(offerKey)) setS(offerSettings(offer, locale, browserZone()))
   } else if (!edit && seen.n !== 0) {
     // Read again with the chat (no change counted any more): the next change, counted from 1, is still one.
     setSeen({ n: 0, offer: offerKey })
@@ -173,8 +193,15 @@ function MonitorDraft({
     setS((previous) => ({ ...previous, channels: withoutMissing(previous.channels, channelStates) }))
   }
   const update = (patch: Partial<MonitorSettings>) => {
-    setS((previous) => ({ ...previous, ...patch }))
+    const next = { ...s, ...patch }
+    setS(next)
     setProblem(null)
+    // Saved as the card's draft (task #52), once the card could be made as it is; until then it stays here.
+    if (drafts && !monitorCardProblem(next, minInterval)) {
+      const saved = offerFromSettings(offer, next, offerSettings(offer, locale, browserZone()))
+      setOwn((before) => [...before.slice(-9), JSON.stringify(saved)])
+      drafts.save(next, saved)
+    }
   }
 
   const build = async () => {
@@ -185,7 +212,10 @@ function MonitorDraft({
     setProblem(null)
     setSaving(true)
     try {
-      const created = await createMonitor(cleaned(s), { offerMessageId })
+      // A change still waiting to be saved goes first: the card's draft is what the monitor was made from.
+      await drafts?.flush()
+      // The title says the frequency it runs at (task #52), while the card still runs at it.
+      const created = await createMonitor(cleaned({ ...s, question: savedQuestion(s.question, offer.suggested_question, asked) }), { offerMessageId })
       onMonitorCreated(created)
       onCreated(offerMonitorOf(created))
     } catch (error) {
@@ -214,9 +244,16 @@ function MonitorDraft({
 
   return (
     <div className="space-y-2">
-      {deleted && <p className="text-sm text-muted-foreground">{t.deleted}</p>}
       <Card className="gap-0 py-0 p-4">
         <p className="mb-3 text-sm font-semibold text-foreground">{t.newTitle}</p>
+        {/* Asked for a frequency monitors cannot run at (task #52): said where it is seen at once, as the AI's
+            answer on the new monitor form, until the time is changed by hand. */}
+        {asked && (
+          <p className="mb-3 flex items-start gap-2 rounded-lg bg-primary-soft px-3 py-2 text-sm leading-relaxed text-foreground">
+            <Sparkles className="mt-0.5 size-3.5 shrink-0 text-primary" />
+            {t.scheduleChanged(asked, describeSchedule(s, tm.schedule))}
+          </p>
+        )}
         <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-3 text-sm">
           <Row label={t.targets} invalid={problem?.code === "plan"} lit={glows("targets")}>
             <TargetsInput disabled={readOnly} targets={s.targets} placeholder={t.targetsPlaceholder} onChange={(targets) => update({ targets })} />
@@ -235,7 +272,6 @@ function MonitorDraft({
           </Row>
           <Row label={t.frequency} invalid={problem?.code === "weekdays"} lit={glows("schedule")}>
             <Schedule s={s} minInterval={minInterval} disabled={readOnly} onChange={update} />
-            {asked && <p className="mt-1 text-xs text-muted-foreground">{t.scheduleChanged(asked, describeSchedule(s, tm.schedule))}</p>}
           </Row>
           <Row label={t.channels} lit={glows("channels")}>
             <ToggleGroup type="multiple" variant="outline" size="sm" value={s.channels} disabled={readOnly} onValueChange={(channels) => update({ channels: MONITOR_CHANNELS.filter((c) => channels.includes(c)) })} className="flex-wrap gap-1.5" aria-label={t.channels}>
@@ -263,7 +299,7 @@ function MonitorDraft({
           </Button>
           <Button asChild variant="secondary" size="sm" disabled={readOnly || saving}>
             <Link
-              href={monitorPrefillHref(settingsPrefill(s, offerMessageId))}
+              href={monitorPrefillHref(settingsPrefill(s, offerMessageId, asked ? { scheduleAsked: asked, suggestedQuestion: offer.suggested_question } : null))}
               onClick={(event) => {
                 if (!signInFirst) return
                 event.preventDefault()
@@ -276,6 +312,7 @@ function MonitorDraft({
           </Button>
           <span className="text-xs text-muted-foreground">{t.runCost(limits?.run_credits ?? 5)}</span>
         </div>
+        {drafts?.failed && <DraftNotSaved onRetry={drafts.retry} />}
         {words && (
           <p role="alert" className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-destructive">
             {words}
@@ -288,6 +325,19 @@ function MonitorDraft({
         )}
       </Card>
     </div>
+  )
+}
+
+/** The card's changes did not reach the backend (task #52): said on it, never dropped quietly; tried again on a click. */
+export function DraftNotSaved({ onRetry }: { onRetry: () => void }) {
+  const ta = useT().ask
+  return (
+    <p role="alert" className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-destructive">
+      {ta.draftNotSaved}
+      <button type="button" onClick={onRetry} className="cursor-pointer font-medium text-primary hover:text-primary-hover">
+        {ta.draftRetry}
+      </button>
+    </p>
   )
 }
 
