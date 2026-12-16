@@ -21,7 +21,7 @@ export const reportMonitorsEn = {
     manage: 'Manage monitors',
     close: 'Close',
   },
-  usage: (used: number, max: number) => (max < 0 ? `${used} monitors` : `${used} of ${max} monitors`),
+  usage: (used: number, max: number) => (max < 0 ? `${used} ${used === 1 ? 'monitor' : 'monitors'} used` : `${used} / ${max} monitors used`),
   fastest: (h: number) => (h >= 24 ? 'your plan runs once a day at most' : h === 1 ? 'your plan runs every hour at most' : `your plan runs every ${h} hours at most`),
   perRun: (n: number) => `${n} credits a run`,
   balance: (n: number) => `${n.toLocaleString('en-US')} points left`,
