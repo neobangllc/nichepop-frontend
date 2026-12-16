@@ -419,6 +419,21 @@ export function streamMessage(conversationId: string, content: string, requestId
   )
 }
 
+/**
+ * POST /agent/platform/runs/:runID/retry (task #52, issue 11): a reply that failed or was stopped,
+ * written again in place: the same question (its message and mode), no new one. Streams the new run
+ * as POST …/messages does (run.created names it). The same `requestId` again answers that new run, not
+ * a second one. 409 RUN_NOT_RETRYABLE (`data.run_id`: the question's run now), 409 BUSY, 402
+ * INSUFFICIENT_CREDITS, 404. Demo builds have no runs to retry: `demoAgain` answers the question again.
+ */
+export function streamRetry(runId: string, requestId: string, options: StreamOptions, demoAgain?: () => Promise<void>): Promise<void> {
+  if (DEMO_MODE && demoAgain) return demoAgain()
+  return followStream(
+    apiClient.stream(`/agent/platform/runs/${segment(runId)}/retry`, { method: 'POST', data: { request_id: requestId, ...withLocale(options.locale) }, signal: options.signal }),
+    options,
+  )
+}
+
 /** GET /agent/platform/pricing: what replies, reports and lookups cost (backend docs/agent-credits.md). */
 export interface Pricing {
   /** `credits`: charged step by step in points; `quota`: the monthly quota of PR #40. */

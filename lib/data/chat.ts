@@ -154,8 +154,11 @@ export type ChatMessage =
    * `modeReportId`: the report that turn started or pointed to (run.completed `report_id`): one already
    * here (the same subject still being written) needs no reading of the conversation again.
    * `needsPoints`: the mode's turn did not start for want of points (message.completed `refused`).
+   * `requestId`: the `request_id` its question was sent with in this visit, sent again by 「再试一次」 while
+   * the backend has not answered (lib/data/reply-retry.ts). `retryOf`: a retry of run `runId` sent with
+   * `requestId` and not answered clearly yet, so clicking again sends the same one.
    */
-  | ({ id: string; role: 'ai'; type: 'text'; text: string; sources: string[]; quickReplies?: string[]; final?: boolean; modeDone?: boolean; modeReportId?: string; needsPoints?: boolean; /** Its turn changed a monitor draft card (rule 13): a reply charged nothing says so. */ cardEdit?: boolean } & RunState)
+  | ({ id: string; role: 'ai'; type: 'text'; text: string; sources: string[]; quickReplies?: string[]; final?: boolean; modeDone?: boolean; modeReportId?: string; needsPoints?: boolean; /** Its turn changed a monitor draft card (rule 13): a reply charged nothing says so. */ cardEdit?: boolean; requestId?: string; retryOf?: { runId: string; requestId: string } } & RunState)
   /**
    * The analyst suggests a report and what it costs; `kind` is the one picked. It follows the reply when
    * the question was about a product or a market, or stands alone when the reader asked for the report.

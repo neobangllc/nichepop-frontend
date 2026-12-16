@@ -22,7 +22,6 @@ import {
   createMonitor,
   creditsShort,
   deleteMonitor,
-  foundNothing,
   getRun,
   isRunning,
   isSettling,
@@ -43,7 +42,7 @@ import {
 } from "@/lib/api/report-monitors"
 import { offerMonitorOf, parseMonitorPrefill } from "@/lib/data/ask-intents"
 import { linkMonitorOffer } from "@/lib/data/chat"
-import { quietLine, sayingItAll } from "@/lib/data/monitor-history"
+import { FIRST_READ_MS, opensDetails, quietLine, runMoved, runStateLabel, runsAhead, sayingItAll } from "@/lib/data/monitor-history"
 import { targetParts } from "@/lib/data/monitor-targets"
 import { DEMO_MODE } from "@/lib/demo"
 import { feishuDownFor } from "@/lib/monitor-channels"
@@ -177,12 +176,8 @@ export function runReason(run: MonitorRun, t: Words): string {
   return ""
 }
 
-/** A run's state as a short label: "排队中：下一个就轮到它", "运行中", "失败"… */
-export function runLabel(run: MonitorRun, t: Words): string {
-  if (run.status === "queued") return t.runStatus.queued(run.queue_position)
-  const label = (t.runStatus as Record<string, unknown>)[run.status]
-  return typeof label === "string" ? label : run.status
-}
+/** A run's state as a short label: "排队中：前面大约还有 2 个", "运行中", "失败"… */
+export const runLabel = (run: MonitorRun, t: Words): string => runStateLabel(run, t)
 
 /** A failed refusal of a run action, said in place. */
 type RunProblem = { message?: string; upgrade?: boolean; error?: unknown }
@@ -645,7 +640,7 @@ type TimelineEntry = { type: "found"; run: MonitorRun } | { type: "state"; run: 
 
 type RunKind = "found" | "quiet" | "running" | "failed" | "stopped" | "skipped"
 const kindOf = (run: MonitorRun): RunKind =>
-  isRunning(run) ? "running" : run.status === "skipped" ? "skipped" : run.status === "canceled" ? "stopped" : run.status !== "ready" ? "failed" : foundNothing(run) ? "quiet" : "found"
+  opensDetails(run) ? "found" : isRunning(run) ? "running" : run.status === "skipped" ? "skipped" : run.status === "canceled" ? "stopped" : run.status !== "ready" ? "failed" : "quiet"
 
 export function timeline(runs: MonitorRun[], onlyFound: boolean): TimelineEntry[] {
   const entries: TimelineEntry[] = []
@@ -711,11 +706,7 @@ function StateLine({ monitorId, run, onChanged }: { monitorId: string; run: Moni
       {reason && !said && <span className="text-muted-foreground">{reason}</span>}
       {run.kind === "manual" && <span className="text-xs text-muted-foreground">{t.manual}</span>}
       <RunButtons monitorId={monitorId} run={run} onChanged={onChanged} />
-      {run.status !== "skipped" && (
-        <Link href={`/monitors/${encodeURIComponent(monitorId)}/runs/${encodeURIComponent(run.id)}`} className="text-xs font-semibold text-sky-ink hover:underline">
-          {t.details}
-        </Link>
-      )}
+      {/* No 「查看详情」 here (task #52, issue 8): only a run that found something has more to show. */}
     </li>
   )
 }
@@ -833,6 +824,10 @@ export function MonitorPage({ id }: { id: string }) {
   // A run finished but reading the history or the monitor again failed: the next read only does that.
   const [stale, setStale] = useState(false)
 
+  // A run just started or run again is read once more soon (it usually starts within 2 s), then every 10 s.
+  const soon = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(soon.current), [])
+
   const afterRunAction = (run?: MonitorRun, changed = false) => {
     setRunChanged(changed)
     setStarted(run ?? null)
@@ -841,17 +836,33 @@ export function MonitorPage({ id }: { id: string }) {
       if (ok) setStarted(null)
     })
     void monitor.reload()
+    if (run && isSettling(run)) {
+      clearTimeout(soon.current)
+      soon.current = setTimeout(() => void wait.retry(), FIRST_READ_MS)
+    }
   }
 
   // While a run is queued or going, read it every 10 s or so; once one ends, read the history and the
   // monitor again, and the balance (a run is charged when it is done). A failed read leaves the page as it is.
+  // One that moved on (queued → running, its place in the queue) has the history read again, so the line says so.
   const wait = useWaitFor(running || stale, async () => {
-    const result = await checkRuns(going, (runId) => getRun(id, runId), async () => (await Promise.all([history.refresh(), monitor.refresh()])).every(Boolean), stale, isSettling)
+    const shown = new globalThis.Map(runs.map((r) => [r.id, r]))
+    let moved = false
+    const read = async (runId: string) => {
+      const now = await getRun(id, runId)
+      if (runMoved(shown.get(runId), now)) moved = true
+      return now
+    }
+    const result = await checkRuns(going, read, async () => (await Promise.all([history.refresh(), monitor.refresh()])).every(Boolean), stale, isSettling)
     setStale(result.stale)
     if (result.outcome === "done") {
       setStarted(null)
       onMonitorRan(id)
       void refreshAccount()
+    } else if (result.outcome === "running" && moved) {
+      void history.refresh().then((ok) => {
+        if (ok) setStarted(null)
+      })
     }
     return result.outcome
   })
@@ -968,6 +979,9 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
   const back = <BackLink href={`/monitors/${encodeURIComponent(id)}`}>{monitor.data?.name ?? t.backToMonitor}</BackLink>
   const r = run.data
   const [runChanged, setRunChanged] = useState(false)
+  // Run again: read once more after 2 s (it usually starts by then), then every 10 s (task #52, issue 9).
+  const soon = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(soon.current), [])
 
   return (
     <Frame title={monitor.data?.name ?? t.title}>
@@ -991,10 +1005,14 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
                 monitorId={id}
                 run={r}
                 size="h-8"
-                onChanged={(_run, changed) => {
+                onChanged={(next, changed) => {
                   setRunChanged(Boolean(changed))
                   onMonitorRan(id)
                   void run.reload()
+                  if (next && isSettling(next)) {
+                    clearTimeout(soon.current)
+                    soon.current = setTimeout(() => void run.refresh(), FIRST_READ_MS)
+                  }
                 }}
               />
             </p>
@@ -1013,7 +1031,7 @@ export function MonitorRunPage({ id, runId }: { id: string; runId: string }) {
             <div className="space-y-3">
               <p role="status" className={cn(cardStyles, "flex items-center justify-center gap-2 px-5 py-8 text-center text-sm text-muted-foreground")}>
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" />
-                {r.status === "queued" ? t.runStatus.queued(r.queue_position) : t.runGenerating}
+                {runsAhead(r) > 0 ? t.runStatus.queued(r.queue_position) : t.runGenerating}
               </p>
               {wait.stuck && <StuckNotice onRetry={() => void wait.retry()} />}
             </div>
