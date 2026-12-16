@@ -378,7 +378,10 @@ function readMonitorEdit(value: unknown, monitor: unknown): MonitorEdit | undefi
 export function editedMonitorUnder(messages: readonly ChatMessage[], reply: ChatMessage): OfferMonitor | null {
   if (reply.role !== 'ai' || reply.type !== 'text' || !reply.monitorEdit?.monitor) return null
   const { monitorId, cardMessageId } = reply.monitorEdit
-  const onCard = messages.some((m) => m.role === 'ai' && m.type === 'monitor_offer' && ((cardMessageId && m.offerMessageId === cardMessageId) || (isMade(m.monitor) && m.monitor.id === monitorId)))
+  // The turn names its card (always since backend #279: one is saved under the reply when the monitor had
+  // none here): that card shows it, and nothing is drawn under the reply. Older replies name none.
+  if (cardMessageId) return null
+  const onCard = messages.some((m) => m.role === 'ai' && m.type === 'monitor_offer' && isMade(m.monitor) && m.monitor.id === monitorId)
   if (onCard) return null
   const later = messages.slice(messages.indexOf(reply) + 1).some((m) => m.role === 'ai' && m.type === 'text' && m.monitorEdit?.monitorId === monitorId && m.monitorEdit.monitor)
   return later ? null : reply.monitorEdit.monitor
@@ -772,7 +775,7 @@ function monitorUpdated(messages: ChatMessage[], index: number, data: { monitor:
   return messages.map((m, i) => {
     if (i === index && m.role === 'ai' && m.type === 'text') return { ...m, cardEdit: true, monitorEdit: edit }
     // A card the page still showed as a draft becomes the made card now: its changes light on it too.
-    if (i === at && m.role === 'ai' && m.type === 'monitor_offer') return { ...m, monitor, ...(changed.length ? { lit: { n: (m.lit?.n ?? 0) + 1, changed, ...(isMade(m.monitor) ? {} : { live: true }) } } : {}) }
+    if (i === at && m.role === 'ai' && m.type === 'monitor_offer') return { ...m, monitor, ...(changed.length ? { lit: { n: (m.lit?.n ?? 0) + 1, changed, ...(isMade(m.monitor) && !m.lit?.live ? {} : { live: true }) } } : {}) }
     return m
   })
 }
@@ -842,7 +845,11 @@ export function applyRunEvent(messages: ChatMessage[], messageId: string, event:
       if (!monitor) return messages
       // The live event names the message it was saved as (`message_id`), as a report offer's does.
       const saved = (event.data as { message_id?: unknown }).message_id
-      offer = { id: monitorOfferIdOf(message.id, monitor), role: 'ai', type: 'monitor_offer', offer: monitor, ...(typeof saved === 'string' && saved ? { offerMessageId: saved } : {}), monitor: null }
+      // A card of a monitor this turn changed that had none here (backend #279, task #54): it comes with
+      // the monitor (`monitor`), so it is the made card at once; its monitor.updated follows and lights it.
+      const made = readOfferMonitor(event.data.monitor)
+      const pointer = isMade(made) ? { monitor: made, lit: { n: 0, changed: [], live: true } } : { monitor: null }
+      offer = { id: monitorOfferIdOf(message.id, monitor), role: 'ai', type: 'monitor_offer', offer: monitor, ...(typeof saved === 'string' && saved ? { offerMessageId: saved } : {}), ...pointer }
     }
     if (messages.some((m) => m.id === offer.id)) return messages
     let at = index + 1
