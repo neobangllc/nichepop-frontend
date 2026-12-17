@@ -97,6 +97,30 @@ export function withSource(sources: readonly string[], url: string): readonly st
 /** Web addresses, each once (anchors dropped). */
 export const pageUrls = (values: readonly unknown[]): string[] => [...new Set(values.map(pageUrl).filter((v): v is string => v !== null))]
 
+/**
+ * What each of a reply's sources shows (#64): the site alone, or with the page's path when another
+ * source is on the same site, so two pages of one site never look like the same source twice.
+ */
+export function sourceLabels(urls: readonly string[]): string[] {
+  const parts = urls.map((url) => {
+    try {
+      const u = new URL(url)
+      return { host: u.hostname.toLowerCase().replace(/^www\./, ''), path: `${u.pathname.replace(/\/+$/, '')}${u.search}` }
+    } catch {
+      return { host: url, path: '' }
+    }
+  })
+  return parts.map(({ host, path }) => (path && parts.filter((p) => p.host === host).length > 1 ? `${host}${decodeSafe(path)}` : host))
+}
+
+const decodeSafe = (text: string) => {
+  try {
+    return decodeURI(text)
+  } catch {
+    return text
+  }
+}
+
 /** A reply's sources: each page once (anchors dropped; pageKey, #64). */
 export const sourceUrls = (values: readonly unknown[]): string[] =>
   values

@@ -50,7 +50,7 @@ import { askBlockedBy, currentRunId, followUpUnder, offerOpen, offerReopened, ty
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { heldPoints, refusedNewChat, reportStartError, runError } from "@/lib/data/run-error"
 import { isMade, offerMonitorView, type OfferMonitor } from "@/lib/data/ask-intents"
-import { SCHEDULE_EXAMPLE, applyRunEvent, editedMonitorUnder, generateAgainCard, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
+import { SCHEDULE_EXAMPLE, applyRunEvent, editedMonitorUnder, generateAgainCard, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, sourceLabels, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import type { RunKind } from "@/lib/data/run-followers"
 import { foundNothing, toApi, type MonitorSettings, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
@@ -414,7 +414,8 @@ function ChatWorkspace() {
       starting.current = false
       // The chat goes into the address bar now, before its message is sent: a reload at once stays on it.
       // Not when the reader went elsewhere while the conversation was being made: the page stays there.
-      if (id !== activeId && chatLinks.current === linksBefore) pinChat(id)
+      // Not when the reader left Ask AI meanwhile (the first message is opened before this, #64).
+      if (id !== activeId && chatLinks.current === linksBefore && window.location.pathname === "/ask") pinChat(id)
       const conversation = id
       // Refused for want of points as the first message: the backend deleted the conversation (#169).
       // It has left the sidebar; the page goes back to a new chat, the question back in the box and
@@ -1446,10 +1447,11 @@ function ReplyView({
       {message.sources.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           {ta.replySources}
-          {message.sources.map((url, index) => (
-            <a key={`${url}-${index}`} href={url} target="_blank" rel="noreferrer noopener" className="inline-flex max-w-[16rem] items-center gap-1 truncate rounded-md border border-border bg-card px-2 py-0.5 text-body hover:text-foreground">
+          {/* The site, with the page when two are on the same site (#64); the whole address on hover. */}
+          {sourceLabels(message.sources).map((label, index) => (
+            <a key={`${message.sources[index]}-${index}`} href={message.sources[index]} title={message.sources[index]} target="_blank" rel="noreferrer noopener" className="inline-flex max-w-[16rem] items-center gap-1 truncate rounded-md border border-border bg-card px-2 py-0.5 text-body hover:text-foreground">
               <ExternalLink className="h-3 w-3 shrink-0" />
-              <span className="truncate">{hostOf(url)}</span>
+              <span className="truncate">{label}</span>
             </a>
           ))}
         </div>
@@ -1460,14 +1462,6 @@ function ReplyView({
       {message.status === "done" && message.points === 0 && message.cardEdit && <p className="text-xs text-muted-foreground">{ta.notCharged}</p>}
     </AiBubble>
   )
-}
-
-function hostOf(url: string) {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "")
-  } catch {
-    return url
-  }
 }
 
 /**

@@ -96,8 +96,7 @@ test("#64: a first question refused for want of points is refused before the cha
   assert.equal(runErrors.refusedNewChat(error), true);
   assert.deepEqual(runErrors.runError(error), { code: "INSUFFICIENT_CREDITS", need: 1, balance: 0, conversationDeleted: true });
   assert.deepEqual(calls, ["POST https://api.example.com/api/v1/agent/platform/conversations/c1/messages"]);
-  // Busy, or 402 on a later message (the conversation stays): not this case.
-  assert.equal(runErrors.refusedNewChat(await agent.openMessage("c1", "hi", "r2", "ask", "zh", abort.signal).catch((e: unknown) => e)), true);
+  // A 402 on a later message (the conversation stays), or busy: not this case.
   globalThis.fetch = (async () => refusal(402, { code: "INSUFFICIENT_CREDITS", need: 1, balance: 0 })) as typeof fetch;
   assert.equal(runErrors.refusedNewChat(await agent.openMessage("c1", "hi", "r3", "ask", "zh", abort.signal).catch((e: unknown) => e)), false);
   globalThis.fetch = (async () => refusal(409, { code: "BUSY" })) as typeof fetch;
@@ -116,6 +115,8 @@ test("#64: the page sends a new chat's first message before showing it, and a re
   assert.match(send, /if \(!opened \|\| refusedNewChat\(error\)\) \{\n\s+setDraft\(\(current\) => current \|\| value\)\n\s+setComposerError\(runError\(error\)\)\n\s+starting\.current = false\n\s+return/);
   // The stream opened is the one read on: the message is not sent twice.
   assert.match(send, /followOpened\(first\.response, options\)/);
+  // The reader left Ask AI while it opened: the address is not changed under the page they went to.
+  assert.match(send, /chatLinks\.current === linksBefore && window\.location\.pathname === "\/ask"\) pinChat\(id\)/);
 });
 
 test("D7: the program's sentence comes first and stays first, as it streamed and after a reload", () => {
@@ -150,4 +151,40 @@ test("D7: the program's sentence comes first and stays first, as it streamed and
   const reloaded = saved.find((m) => m.id === "a1");
   assert.ok(reloaded && reloaded.role === "ai" && reloaded.type === "text");
   assert.equal(reloaded.text, live.text);
+});
+
+test("item 9: a card with only a product name shows it, edits it, saves a website typed instead, and generates as it is", async () => {
+  const { readMonitorOffer, readTargets } = require("../lib/data/ask-intents") as typeof import("../lib/data/ask-intents");
+  const { targetLabel, targetFromInput } = require("../lib/data/monitor-targets") as typeof import("../lib/data/monitor-targets");
+  const { monitorCardProblem } = require("../lib/data/monitor-offer") as typeof import("../lib/data/monitor-offer");
+  const { startProblem } = require("../lib/data/report-offer") as typeof import("../lib/data/report-offer");
+  // Monitor card: no website (none, empty or not a website): the name alone, no empty website tag.
+  const offer = readMonitorOffer({ subject: "nichepop", prompt: "盯 nichepop 的新讨论", targets: [{ name: "nichepop", domain: "" }, { name: "飞书" }, { name: "Linear", domain: null }] });
+  assert.ok(offer);
+  assert.deepEqual(readTargets([{ name: "nichepop", domain: "" }, { name: "飞书" }]), [{ name: "nichepop" }, { name: "飞书" }]);
+  assert.deepEqual(readTargets([{ name: "nichepop", domain: "" }]).map(targetLabel), ["nichepop"]);
+  assert.deepEqual(readTargets([{ name: "飞书" }]).map(targetLabel), ["飞书"]);
+  // Changed to a website: it brings itself, and is what a save sends.
+  assert.deepEqual(targetFromInput("https://www.nichepop.app/"), { name: "nichepop", domain: "nichepop.app" });
+  const settings = { name: "", question: "q", targets: [{ name: "nichepop" }], keywords: [], platforms: ["x"], locale: "zh", frequency: "daily", hour: 9, minute: 0, timezone: "Asia/Shanghai", channels: [] } as unknown as import("../lib/api/report-monitors").MonitorSettings;
+  // A name alone can be made at once.
+  assert.equal(monitorCardProblem(settings), null);
+  process.env.NEXT_PUBLIC_API_BASE_URL = "https://api.example.com/api/v1";
+  delete process.env.NEXT_PUBLIC_DEMO_MODE;
+  for (const mod of ["../lib/env", "../lib/api", "../lib/auth", "../lib/demo", "../lib/api/client", "../lib/api/report-monitors"]) delete require.cache[require.resolve(mod)];
+  const monitors = require("../lib/api/report-monitors") as typeof import("../lib/api/report-monitors");
+  assert.deepEqual(monitors.toApi(settings).targets, [{ name: "nichepop" }]);
+  assert.deepEqual(monitors.toApi(settings).brand, { name: "nichepop" });
+  // Report card: a lower-case or Chinese name starts as it is (the backend looks for the website).
+  for (const subject of ["nichepop", "飞书", "nichepop.app"]) assert.equal(startProblem(subject, 20, 100), null, subject);
+  assert.deepEqual(startProblem("  ", 20, 100), { code: "empty" });
+});
+
+test("#64: sources show the site, and the page too when two are on the same site", () => {
+  const { chat } = load();
+  assert.deepEqual(
+    chat.sourceLabels(["https://www.notion.so/releases/", "https://notion.so/blog/ai", "https://news.ycombinator.com/item?id=1", "https://example.com/"]),
+    ["notion.so/releases", "notion.so/blog/ai", "news.ycombinator.com", "example.com"],
+  );
+  assert.deepEqual(chat.sourceLabels(["https://中文.example/路径", "https://中文.example/"]).length, 2);
 });
