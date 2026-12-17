@@ -863,7 +863,7 @@
 
 **结账**：入参 `{ product_type: "subscription", plan: <billing_plan>, interval: "monthly" | "yearly", success_url, cancel_url, metadata? }`。付完回 `/billing?checkout=success`，取消回定价页（带 `checkout=cancelled`）。没登录先弹登录，登录后接着买。
 
-**`GET /usage` 什么时候重新取**（12-17 C7）：全站共用一份（`hooks/use-account.tsx`）。除了登录后、切回久离的用量页，还在这些时候重新取：进入用量页、打开账户菜单；建、删、暂停、恢复、编辑监控，立即运行、停止（`useMonitorCacheActions` 里统一取）；运行跑完（监控详情和运行页）；报告生成完或停止；问 AI 每次回答结束。先显示旧数、取到后换新数。左下角点数卡片的「明细」进 `/credits`（E4），账户菜单「用量」仍进 `/usage`。
+**`GET /usage` 什么时候重新取**（12-17 C7）：全站共用一份（`hooks/use-account.tsx`）。除了登录后，还在这些时候重新取：在工作台里切回这个标签页（不论离开多久，联调问题 5；用量页的点数记录仍是离开 60 秒以上才重读）、进入用量页、打开账户菜单；建、删、暂停、恢复、编辑监控，立即运行、停止（`useMonitorCacheActions` 里统一取）；运行跑完（监控详情和运行页）；报告生成完或停止；问 AI 每次回答结束。先显示旧数、取到后换新数。左下角点数卡片的「明细」进 `/credits`（E4），账户菜单「用量」仍进 `/usage`。
 
 **`GET /usage` 前端读的字段**（`lib/account.ts`，后端 #205、#210）：
 

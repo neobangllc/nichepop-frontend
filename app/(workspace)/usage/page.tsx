@@ -49,7 +49,8 @@ function AccountUsage({ subscription }: { subscription: { data: SubscriptionView
   const grants = useAccountResource(session?.token || "", getRecentGrants, undefined, ["recent-grants"])
   const { revalidate } = recent
   const { revalidate: revalidateGrants } = grants
-  usePageReturn(useCallback(() => void Promise.all([refresh(), revalidate(), revalidateGrants()]), [refresh, revalidate, revalidateGrants]))
+  // The usage itself is read again on every return by the workspace (WorkspaceShell); the records after a longer absence.
+  usePageReturn(useCallback(() => void Promise.all([revalidate(), revalidateGrants()]), [revalidate, revalidateGrants]))
   // The account's usage is shared by every page and read once per sign-in: opening this page reads it
   // again, so it never stays on what an earlier page saw (C7). What was shown stays until the new one comes.
   useEffect(() => {

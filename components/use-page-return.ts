@@ -1,13 +1,13 @@
 "use client";
 import { useEffect, useRef } from "react";
-import { createPageReturnRefresh } from "@/lib/page-return";
+import { createPageReturnRefresh, PAGE_RETURN_STALE_MS } from "@/lib/page-return";
 
-/** Revalidate after a longer absence, without requesting on every screen switch. */
-export function usePageReturn(update: () => void) {
+/** Revalidate after a longer absence (`staleMs`, 60 s by default), without requesting on every screen switch. */
+export function usePageReturn(update: () => void, staleMs: number = PAGE_RETURN_STALE_MS) {
  const latestUpdate = useRef(update);
  useEffect(() => { latestUpdate.current = update; }, [update]);
  useEffect(() => {
-  const refresh = createPageReturnRefresh();
+  const refresh = createPageReturnRefresh(Date.now, staleMs);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const onLeave = () => { clearTimeout(timer); refresh.leave(); };
   const onReturn = () => {
@@ -28,5 +28,5 @@ export function usePageReturn(update: () => void) {
    window.removeEventListener("focus", onReturn);
    document.removeEventListener("visibilitychange", onVisibility);
   };
- }, []);
+ }, [staleMs]);
 }
