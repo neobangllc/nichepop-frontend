@@ -750,11 +750,11 @@
 | 方法 | 地址 | 用途 | 状态 |
 |---|---|---|---|
 | GET | `/feishu/setup` | 引导页内容：权限批量导入 JSON（`scopes_import`）、权限表、事件、回调 | 新增（后端 #193，PR #199） |
-| GET | `/feishu/binding` | 飞书连接状态，**多了 `status` 和 `health`**（见下面"连接状态"） | 已有，**加字段**（2026-12-10 飞书重整） |
-| PUT | `/feishu/binding` | 保存应用，入参 `{ app_id, app_secret }`；返回 `{ binding, chats, checks, ready }`。已选群后重新填同一个 App ID 的 Secret（密钥失效时），群不变 | 返回改了（#193） |
-| POST | `/feishu/binding/check` | 重新检查（不用 Secret），返回同上；**选好群以后也能用**（会多查机器人是否还在群里、群是否还在），`binding` 里带最新 `status` / `health`；Secret 解不开时 400 `SECRET_UNREADABLE` | 新增（#193），**选群后也可用**（2026-12-10） |
-| GET | `/feishu/chats` | 机器人所在的群（只在「换一个群」时用） | 已有 |
-| PUT | `/feishu/binding/chat` | 选群，入参 `{ chat_id }`；选完后端立即检查，返回最新 `status` | 已有 |
+| GET | `/feishu/binding` | 飞书连接状态，**多了 `status` 和 `health`**（见下面"连接状态"）；任务 #62 起还带 `events`、`stage`、`steps`、`remaining`（按上一次检查算，不问飞书，见下面"四屏引导"） | 已有，**加字段**（2026-12-10 飞书重整；任务 #62，后端 PR #278） |
+| PUT | `/feishu/binding` | 保存应用，入参 `{ app_id, app_secret }`；返回 `{ binding, chats, checks, ready, stage, steps, remaining }`（后三个任务 #62 新加）。已选群后重新填同一个 App ID 的 Secret（密钥失效时），群不变 | 返回改了（#193） |
+| POST | `/feishu/binding/check` | 重新检查（不用 Secret），返回同上；**选好群以后也能用**（会多查机器人是否还在群里、群是否还在），`binding` 里带最新 `status` / `health`；Secret 解不开时 400 `SECRET_UNREADABLE`。**每分钟限 5 次**：任务 #62 起页面只在用户点「做完了，检查」「刷新」「重新检查」时调，打开页面不再自动调（旧后端的绑定里没有 `stage` 时才自动调一次） | 新增（#193），**选群后也可用**（2026-12-10） |
+| GET | `/feishu/chats` | 机器人所在的群：「换一个群」时用；任务 #62 起，打开页面时绑定已经是 `stage: choose_chat`（还没在本页检查过）也用它列群 | 已有 |
+| PUT | `/feishu/binding/chat` | 选群，入参 `{ chat_id }`；选完后端立即检查，返回最新 `binding`。任务 #62 起 `status` 一般是 `awaiting_message`（等群里 @机器人），之前在这个群 @ 过则直接 `ok` | 已有，**返回值多一种状态** |
 | POST | `/feishu/binding/test` | 发一张测试卡片 | 已有 |
 | DELETE | `/feishu/binding` | 断开 | 已有 |
 
@@ -769,14 +769,32 @@
               "detail": "feishu_code=99991672", "checked_at": "2026-12-10T08:00:00Z" } }
 ```
 
-- `status`：`unbound` 未连接 / `choose_chat` 待选群 / `ok` 正常 / `problem` 有问题 / `unknown` 还没检查出结果（前端按正常显示）。没绑定时 `{ bound: false, status: "unbound", health: { status: "unbound" } }`。没有 `status` 的旧后端按 `bound` + `state` 显示。
+- `status`：`unbound` 未连接 / `choose_chat` 待选群 / `awaiting_message` 选了群、还没收到这个群的 @（任务 #62，不算已连接）/ `ok` 正常 / `problem` 有问题 / `unknown` 还没检查出结果（前端按正常显示）。还没选群时 `status` 可能是 `problem`（例如没发布），前端这时不显示「有问题」，按「接入未完成」显示。没绑定时 `{ bound: false, status: "unbound", health: { status: "unbound" } }`。没有 `status` 的旧后端按 `bound` + `state` 显示。
 - `health.reason`（`problem` 时）：`bad_credentials`（密钥失效或应用停用）、`secret_unreadable`（要重新填 Secret）、`app_disabled`、`not_published`、`pending_approval`、`no_bot`（没开机器人能力）、`missing_scopes`（列在 `missing_scopes`）、`connection_failed`（长连接连不上）、`bot_not_in_chat`（机器人被移出绑定的群）、`chat_dissolved`（群已解散）。事件、回调配没配好查不到，不会出现在这里。不认识的 reason 显示通用说明。
 - `health.detail` 是飞书的错误码等，**只放进「复制诊断信息」**，页面上不显示。
 - 后端每 10 分钟自动检查，推送或回复被飞书拒绝时立即检查；页面上随时可以点「重新检查」（`POST /feishu/binding/check`）。
-- 前端（`lib/feishu-checks.ts` 的 `feishuStatus`、`describeHealth`）：标签和标签页圆点显示 未连接 / 还差一步 / 已连接 / 有问题；已选群时显示一个状态框：正常（带上次检查时间）或「飞书没连上」+ 原因 + 去哪一步修（「看第 N 步」展开步骤并跳过去，能在飞书后台修的给链接）+「重新检查」+「复制诊断信息」。`bad_credentials`、`secret_unreadable` 时状态框里直接出现 Secret 表单（App ID 已填好），保存后群不变。
+- 前端（`lib/feishu-checks.ts` 的 `feishuStatus`、`describeHealth`）：标签和标签页圆点显示 未连接 / 接入未完成 · 还差 N 步 / 已连接 / 有问题；已选群时显示一个状态框：正常（带上次检查时间）或「飞书没连上」+ 原因 + 去哪一步修（「看「某一步」」展开步骤并跳过去，能在飞书后台修的给链接）+「重新检查」+「复制诊断信息」。`bad_credentials`、`secret_unreadable` 时状态框里直接出现 Secret 表单（App ID 已填好），保存后群不变。
 - 监控：已选群且 `status: problem` 时，选了飞书的监控上渠道标签显示「飞书 · 未连接」（和 `channel_issues` 的 `NOT_CONNECTED` 同一个标签，不另加一行提示；鼠标悬停说明"最近一次检查发现有问题"，监控详情页上点标签去 `/channels?tab=feishu`）；监控自己的 `channel_issues` 已经有飞书时以它为准。
 
-**接入引导（2026-12-10 飞书重整）**：
+**四屏引导（任务 #62，2026-12-16，后端 PR #278，后端说明在后端 `docs/feishu.md`「接入引导」）**：一次只显示当前一屏。
+
+| 屏 | 什么时候 | 显示 |
+|---|---|---|
+| 1 准备应用 | 没绑定，或 `stage: prepare`（凭证不能用了） | 建应用 + 机器人、导入权限（权限表默认收起）、填 App ID / Secret；按钮上方「保存后还要回飞书做 3 件事」，按钮「保存，继续」（保存中「正在核对…」）。填错只在表单下一句红字 |
+| 2 还差 N 步 | `stage: steps` | 只列 ① 配事件和回调 ② 创建版本并发布 ③ 把机器人拉进群；系统查到了才打勾；有问题只在那一步下一句红字；8 行检查收在「检查详情」里（含「复制诊断信息」）；按钮「做完了，检查」 |
+| 3 选一个群 | `stage: choose_chat` | 列群 + 刷新（刷新 = 重新检查） |
+| 3 之后 · 等 @ | `stage: awaiting_message`（或旧后端 `status: awaiting_message`）。等 @ 时又出了问题（`status: problem`）仍是这屏：标签「有问题」，问题写在对应那一步下（`steps` 里的 problem，没有时按 `health.reason`），Secret 失效就在这屏重填 | 「最后一步：去群里 @机器人 说一句」，每 5 秒拉一次 `GET /feishu/binding`（页面在前台时），变成 `ok` 进第 4 屏；`events.status: no_message`（选群后 3 分钟没收到）或 `steps` 里 events 是 `problem/no_message` 时，在「配事件和回调」那一步下写「机器人没收到消息，请检查事件配置」 |
+| 4 已连接 | 已选群，`stage` 不是 `awaiting_message` | 群、应用、连接状态 + 重新检查、换群 / 断开；连接正常时才有测试卡片和「现在试试」（`status: problem` 时不显示）；「再看一遍步骤」展开第 1、2 屏的内容，三步按实际状态打勾（正常时都打勾） |
+
+- `stage`：`prepare` / `steps` / `choose_chat` / `awaiting_message` / `connected`。
+- `steps`：固定 events → publish → group，每项 `{ id, status: done | todo | problem, reason?, missing_scopes? }`。前端只给 `problem` 写红字；`todo` 只有 `publish:pending_approval`（在等管理员审核）写一句灰字，其他 `todo` 不写字。红字的 reason：`events` 的 `no_message`、`connection_failed`（NichePop 还没连上应用：这时才写「先发布一次、再配事件、再发布一次」）；`publish` 的 `app_disabled`、`no_bot`、`missing_scopes`（带去「权限管理」的链接）；`group` 的 `missing_scopes`、`bot_not_in_chat`、`chat_dissolved`。不认识的 reason 写通用一句。
+- `remaining`：`steps` 里不是 `done` 的个数。标签「接入未完成 · 还差 N 步」：第 2 屏用 `remaining`；第 3 屏（选群）写 **还差 2 步**（选群 + 去群里 @，前端定的，不写「还差一步：选一个群」，因为选完还要 @ 一下）；等 @ 时写还差 1 步。
+- **屏按 `stage`，标签按 `status`**（联调后，2026-12-17）。还没选群时 `stage: prepare`（Secret 被重置）回第 1 屏，表单下写和填错时同样的那句红字。**已选群时不回第 1 屏**：在「有问题」卡片里就地重填 Secret，群不用重选；旧后端已选群时给的 `prepare` 也按这样处理。
+- 事件只认「收到这个群的 @」，不再用「发布通过」推断。旧绑定（升级前已选好群）后端算已收到 @，仍是已连接。
+- 旧后端（没有 `stage`/`steps`）：前端按 `checks` 推出同样的三步（`stepsFromChecks`），事件这一步永远不会因为发布通过而打勾。
+- 步骤编号：第 1 屏 1–3，第 2 屏 ①–③；检查文字里不再写「第 N 步」，「看某一步」按步骤名跳。
+
+**接入引导（2026-12-10 飞书重整，任务 #62 前的七步版，已被上面四屏替代）**：
 
 - 顺序改成只发布一次版本：1 创建应用、加机器人 → 2 在这里填 App ID / Secret（NichePop 马上连上长连接）→ 3 导入权限 → 4 事件和回调（长连接在线才能保存）→ 5 创建版本并发布（只这一次）→ 6 拉机器人进群 → 7 重新检查、选群。以前要先发布一次让权限生效、配完事件再发布一次。
 - 保存 App ID 后，步骤里给直达飞书后台的链接：权限管理 `https://open.feishu.cn/app/<app_id>/auth`、凭证与基础信息 `https://open.feishu.cn/app/<app_id>/baseinfo`。事件与回调、版本管理与发布的网址格式没能确认，只链到 `https://open.feishu.cn/app`，步骤里写清在哪点。
@@ -787,11 +805,11 @@
 
 - 保存成功后直接用返回里的 `binding` 和 `chats`，不再调 `GET /feishu/chats`。`ready: true` 时马上显示「已连接」并列出 `chats` 让用户选群。
 - 每项的文字由前端按 `id` + `status` + `reason` 定（`lib/feishu-checks.ts`，文字在 `lib/i18n/channels.ts` 的 `feishu.check.words`）；不认识的 reason 或 status 按 status 显示通用文字，不报错。`manual`（事件、回调）显示「请自己确认」，不算通过。
-- 「无法自动检查」的项一律显示成「请自己确认」，不算通过：`manual`（事件、回调），以及 `unknown / cannot_check`（后端 #199 复查后：飞书看不出是否已发布时的 `published`，和这时说「没有机器人」的 `bot`）。它们和 `fail` 一起排在顶部「还要处理或确认」的提示里。
+- 「无法自动检查」的项一律显示成「请自己确认」，不算通过：`manual`（事件、回调），以及 `unknown / cannot_check`（后端 #199 复查后：飞书看不出是否已发布时的 `published`，和这时说「没有机器人」的 `bot`）。（任务 #62 起这 8 行只在「检查详情」里。）
 - `bot` 是 `unknown` 时，`chats` 那一项按「等前面的步骤」显示（`skipped / needs_bot`），不再单独提示（`presentChecks`）。
 - `scopes` 也可能是 `unknown`（`feishu_error` / `unavailable`）；重新检查时 `credentials` 是 `unknown`（超时、限流），`connection` 照常检查。
 - 飞书的原文和错误码不显示在页面上（后端 #190）：`binding.connection_error`、`feishu_code` 只放进检查下面的「复制诊断信息」（点了才复制，页面上不展示）；每种情况用自己的中英文说明和要做的事。
-- 页面打开时，已保存但还没选群的应用会自动重新检查一次。
+- 页面打开时，已保存但还没选群的应用会自动重新检查一次（任务 #62 起：只在绑定里没有 `stage` 的旧后端上这样做）。
 - 凭证不对：400 `BAD_CREDENTIALS`，`data.checks` 里只有 credentials 一项，前端显示在表单下面，不保存。
 
 错误码 `BAD_CREDENTIALS`、`APP_TAKEN`、`CHAT_NOT_FOUND`、`NOT_BOUND`、`INVALID`、`SECRET_UNREADABLE`、`FEISHU_ERROR`（502，带 `feishu_code`，可能带 `reason`：`not_published` / `app_disabled` / `not_enabled` / `missing`，前端按 reason 说是哪步没做；11207、99991662 现在算 `not_published`，文字里含「或被停用」）、`FEISHU_UNAVAILABLE`（502，连不上飞书）前端各有提示。网关超时（504）显示「飞书太久没有回应」。

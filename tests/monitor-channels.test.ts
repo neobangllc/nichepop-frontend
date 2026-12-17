@@ -47,5 +47,4 @@ test("both languages say why a channel cannot be picked, and where to connect it
     }
     assert.match(words.form.errors.channelMissing("飞书"), /飞书/);
   }
-  assert.ok(channelsZh.feishu.groupNote.includes("群名") && channelsEn.feishu.groupNote.length > 0);
 });

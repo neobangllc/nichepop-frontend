@@ -40,15 +40,17 @@ test("the binding's status and health come through as the backend sends them", a
   assert.deepEqual(binding.health, health);
 });
 
-test("the label is the backend's state: not connected, a group to pick, connected (unknown too), or a problem", () => {
+test("the label is the backend's state: not connected, setup not finished, connected (unknown too), or a problem", () => {
   const { checks } = loadLayer();
-  assert.deepEqual(checks.feishuStatus({ bound: false, status: "unbound" }, false), { tone: "off", label: "notConnected" });
-  assert.deepEqual(checks.feishuStatus({ bound: true, state: "pending", status: "choose_chat" }, true), { tone: "half", label: "pickGroup" });
-  assert.deepEqual(checks.feishuStatus({ bound: true, state: "active", status: "ok" }, false), { tone: "on", label: "connected" });
-  assert.deepEqual(checks.feishuStatus({ bound: true, state: "active", status: "unknown" }, false), { tone: "on", label: "connected" });
-  assert.deepEqual(checks.feishuStatus({ bound: true, state: "active", status: "problem" }, false), { tone: "bad", label: "problem" });
+  assert.deepEqual(checks.feishuStatus({ bound: false, status: "unbound" }), { tone: "off", label: "notConnected" });
+  assert.deepEqual(checks.feishuStatus({ bound: true, state: "pending", status: "choose_chat" }, { stage: "choose_chat", remaining: 1 }), { tone: "half", label: "unfinished", left: 2 });
+  assert.deepEqual(checks.feishuStatus({ bound: true, state: "active", status: "ok" }), { tone: "on", label: "connected" });
+  assert.deepEqual(checks.feishuStatus({ bound: true, state: "active", status: "unknown" }), { tone: "on", label: "connected" });
+  assert.deepEqual(checks.feishuStatus({ bound: true, state: "active", status: "problem" }), { tone: "bad", label: "problem" });
+  // A group picked, no @ from it yet (task #62): not connected yet, one step left.
+  assert.deepEqual(checks.feishuStatus({ bound: true, state: "active", status: "awaiting_message" }), { tone: "half", label: "unfinished", left: 1 });
   // A backend from before `status`: read from bound and state, as before.
-  assert.deepEqual(checks.feishuStatus({ bound: true, state: "active" }, false), { tone: "on", label: "connected" });
+  assert.deepEqual(checks.feishuStatus({ bound: true, state: "active" }), { tone: "on", label: "connected" });
   assert.equal(checks.feishuBroken({ bound: true, state: "active", status: "problem" }), true);
   assert.equal(checks.feishuBroken({ bound: true, state: "active", status: "ok" }), false);
   assert.equal(checks.feishuBroken({ bound: true, state: "pending", status: "problem" }), false);
@@ -101,25 +103,27 @@ test("the diagnostics carry the health and Feishu's detail (scrubbed); the page 
   assert.doesNotMatch(text, /token=abc/);
 });
 
-test("one publish: the App ID is saved before the events, and the version is published after the permissions, the event and the callback", () => {
+test("one publish, said once: the app is prepared and saved before the events, the version is published once the events are in (task #62)", () => {
   const { checks } = loadLayer();
   const s = checks.FEISHU_STEP;
-  assert.ok(s.app < s.credentials && s.credentials < s.scopes && s.scopes < s.events && s.events < s.publish && s.publish < s.group && s.group < s.pick);
+  assert.deepEqual(Object.values(s), ["app", "scopes", "credentials", "events", "publish", "group"]);
   for (const words of [channelsEn.feishu, channelsZh.feishu]) {
-    assert.equal(words.steps.length, 7);
-    assert.equal(words.steps[s.credentials - 1].where, "here");
-    // Only one step asks to create and publish a version.
-    const publishing = words.steps.filter((step) => step.points.some((p) => /创建版本|Create a version/.test(p)));
-    assert.equal(publishing.length, 1);
-    assert.equal(words.steps.indexOf(publishing[0]) + 1, s.publish);
-    assert.ok(words.oncePublish);
-    // Not tried on a real Feishu yet: "usually once", with the way out when step 4 cannot be saved.
-    assert.match(words.check.words.texts["callbacks:manual"], /第 5 步|step 5/);
+    // Screen 2 lists exactly the three things left in Feishu, in this order.
+    assert.deepEqual(Object.keys(words.steps), ["events", "publish", "group"]);
+    for (const key of Object.values(s)) assert.ok(words.stepNames[key], key);
+    // Before saving, the page says three things are left after it.
+    assert.match(words.prepare.afterTitle, /3/);
+    // "Publish twice" is only the way out when NichePop cannot connect, under the event step.
+    assert.match(words.stepProblems["events:connection_failed"], /②.*①/);
+    assert.equal((words as Record<string, unknown>).oncePublish, undefined);
+    // No step number points into the old seven steps.
+    assert.doesNotMatch(JSON.stringify(words.check.words.texts), /第 \d 步|step \d/);
   }
-  assert.match(channelsZh.feishu.oncePublish, /通常只需要发布一次.*如果第 4 步保存不了，先发布一次，配好事件和回调后再发布一次/);
-  assert.match(channelsEn.feishu.oncePublish, /Usually.*If Feishu will not save step 4, publish a version first/);
-  assert.doesNotMatch(channelsZh.feishu.check.words.texts["callbacks:manual"], /加完再发布一个版本/);
-  assert.doesNotMatch(channelsEn.feishu.check.words.texts["callbacks:manual"], /Then publish a version again/);
+  assert.equal(channelsZh.feishu.save, "保存，继续");
+  assert.equal(channelsZh.feishu.saving, "正在核对…");
+  assert.equal(channelsZh.feishu.stepProblems["events:no_message"], "机器人没收到消息，请检查事件配置。");
+  assert.equal(channelsZh.setupLeft(2), "接入未完成 · 还差 2 步");
+  assert.equal(channelsEn.setupLeft(1), "Setup not finished · 1 step left");
 });
 
 test("the app's own console pages: only the confirmed addresses, with a real App ID", () => {
@@ -142,10 +146,9 @@ test("the guide has no screenshot placeholders, and disconnecting no longer prom
   assert.match(channelsZh.feishu.unbindConfirm, /正在生成的报告照常生成、结果在网页上；之后飞书不再推送/);
   assert.doesNotMatch(channelsEn.feishu.unbindConfirm, /email/i);
   assert.match(channelsZh.feishu.changeGroupNote, /正在生成的报告照常生成、结果在网页上/);
-  // "Try it now": a private chat only points back to the group, and the report is confirmed on the card.
-  assert.match(channelsZh.feishu.tryNote, /私聊机器人不会回答问题/);
-  assert.doesNotMatch(channelsZh.feishu.tryNote, /需要到网页上确认/);
-  assert.match(channelsEn.feishu.tryNote, /private chat/);
+  // "Try it now" in one sentence (task #62): it only answers an @ in this group.
+  assert.equal(channelsZh.feishu.tryNote, "群里所有人都能问，用你的点数；只在这个群里 @ 才回答。");
+  assert.match(channelsEn.feishu.tryNote, /only answers an @ in this group/);
   assert.ok(channelsEn.feishu.permissionWhy["im:message.p2p_msg:readonly"]);
 });
 
@@ -207,7 +210,5 @@ test("group conversations stay in Feishu (backend #255): the copy no longer send
     assert.doesNotMatch(words.tryNote, /Feishu · name|飞书 · 名字/);
   }
   assert.match(channelsZh.feishu.askHintConnected("测试群"), /群里的对话只在飞书里；群里生成的报告和建的监控，在报告页、监控页能看到/);
-  assert.match(channelsZh.feishu.tryNote, /群里的对话只在飞书里；群里生成的报告和建的监控，在网页的报告页、监控页能看到/);
   assert.match(channelsEn.feishu.askHintConnected("Team"), /stay in Feishu; reports and monitors made there show on the Reports and Monitors pages/);
-  assert.match(channelsEn.feishu.tryNote, /stay in Feishu/);
 });

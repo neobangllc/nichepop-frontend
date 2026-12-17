@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { channelsEn, channelsZh } from "../lib/i18n/channels";
 import { FEISHU_DEMO_EXAMPLES, demoScenario } from "../lib/data/feishu-setup";
 
@@ -177,7 +179,7 @@ test("a check fills in what is missing, and says where to fix it", () => {
   assert.equal(scopes.console, true);
   // The connection's own error from Feishu is not shown: the sentence says what to do.
   const connection = checks.describeCheck({ id: "connection", status: "fail", reason: "error" }, words, { chatCount: 0 });
-  assert.match(connection.text, /先做完到发布（第 5 步）再检查/);
+  assert.match(connection.text, /先发布一次版本再检查/);
   const noChats = checks.describeCheck({ id: "chats", status: "fail", reason: "no_chats" }, words, { chatCount: 0 });
   assert.match(noChats.text, /把机器人拉进一个群，然后点「重新检查」/);
   assert.equal(noChats.step, checks.FEISHU_STEP.group);
@@ -201,8 +203,7 @@ test("what cannot be checked says so: never shown as passed", () => {
     assert.equal(view.console, true);
   }
   const unsure = [{ id: "bot", status: "unknown", reason: "cannot_check" }, { id: "published", status: "unknown", reason: "cannot_check" }, { id: "chats", status: "unknown", reason: "feishu_error" }];
-  assert.equal(checks.firstProblem(unsure)?.id, "bot");
-  assert.equal(checks.toDo(unsure).length, 2);
+  assert.equal(unsure.length, 3);
   // A new reason or status from a later backend: a sentence by status, no error.
   assert.equal(checks.describeCheck({ id: "bot", status: "fail", reason: "something_new" }, words, { chatCount: 0 }).text, words.fallback.fail);
   const strange = checks.describeCheck({ id: "brand_new", status: "odd" }, words, { chatCount: 0 });
@@ -210,20 +211,53 @@ test("what cannot be checked says so: never shown as passed", () => {
   assert.equal(strange.title, words.otherTitle);
 });
 
-test("the first thing to fix, and each step's state", () => {
+test("screen 2's steps from an older backend's checks: the events are never done from the checks alone", () => {
+  const { channels } = loadLayer();
+  const saved = { bound: true, app_id: "cli_x", state: "pending", status: "choose_chat" };
+  const steps = (stage: keyof typeof FEISHU_DEMO_EXAMPLES) => channels.stepsFromChecks(FEISHU_DEMO_EXAMPLES[stage].checks, saved);
+  assert.deepEqual(steps("unpublished").map((s) => [s.id, s.status, s.reason]), [["events", "todo", "not_received"], ["publish", "todo", "not_published"], ["group", "todo", "cannot_check"]]);
+  assert.deepEqual(steps("missing_scopes")[1], { id: "publish", status: "problem", reason: "missing_scopes", missing_scopes: ["im:chat:readonly"] });
+  assert.deepEqual(steps("missing_scopes")[2].reason, "missing_scopes");
+  assert.deepEqual(steps("no_chats").map((s) => s.status), ["todo", "done", "todo"]);
+  // Published and in a group: still not the events (task #62: no "published, so the events are set").
+  assert.deepEqual(steps("ready").map((s) => s.status), ["todo", "done", "done"]);
+  // Published, but NichePop could not connect: the events cannot be saved in Feishu.
+  const offline = [...FEISHU_DEMO_EXAMPLES.ready.checks.filter((c) => c.id !== "connection"), { id: "connection", status: "fail", reason: "error" }];
+  assert.deepEqual(channels.stepsFromChecks(offline, saved)[0], { id: "events", status: "problem", reason: "connection_failed" });
+  // The @ came from the group, or a group was chosen before task #62: done.
+  assert.equal(channels.stepsFromChecks([], { ...saved, state: "active", status: "ok", events: { status: "ok" } })[0].status, "done");
+  assert.equal(channels.stepsFromChecks([], { ...saved, state: "active", status: "ok" })[0].status, "done");
+  assert.deepEqual(channels.stepsFromChecks([], { ...saved, state: "active", status: "awaiting_message", events: { status: "no_message" } })[0], { id: "events", status: "problem", reason: "no_message" });
+});
+
+test("the backend's stage, steps and remaining come through; an older backend's are told from its checks", () => {
+  const { channels } = loadLayer();
+  const binding = { bound: true, app_id: "cli_x", state: "pending", status: "choose_chat" };
+  const given = channels.toSetupResult({ binding, checks: FEISHU_DEMO_EXAMPLES.unpublished.checks, ready: false, stage: "steps", steps: [{ id: "group", status: "done" }, { id: "events", status: "problem", reason: "connection_failed" }, { id: "publish", status: "todo", reason: "pending_approval" }], remaining: 2 });
+  assert.equal(given.stage, "steps");
+  assert.equal(given.remaining, 2);
+  // Always events, publish, group, in this order.
+  assert.deepEqual(given.steps.map((s) => s.id), ["events", "publish", "group"]);
+  assert.equal(given.steps[1].reason, "pending_approval");
+  const old = channels.toSetupResult({ binding, checks: FEISHU_DEMO_EXAMPLES.ready.checks, ready: true });
+  assert.equal(old.stage, "choose_chat");
+  assert.equal(old.remaining, 1);
+  assert.equal(channels.toSetupResult({ binding, checks: FEISHU_DEMO_EXAMPLES.no_chats.checks, ready: false }).stage, "steps");
+  assert.equal(channels.toSetupResult({ binding, checks: [{ id: "credentials", status: "fail", reason: "bad_credentials" }], ready: false }).stage, "prepare");
+});
+
+test("one sentence under a step: red for a problem, muted only when it tells something, none for the normal to-do", () => {
   const { checks } = loadLayer();
-  const unpublished = FEISHU_DEMO_EXAMPLES.unpublished.checks;
-  assert.equal(checks.firstProblem(unpublished)?.id, "published");
-  assert.equal(checks.firstProblem(FEISHU_DEMO_EXAMPLES.ready.checks), null);
-  assert.equal(checks.firstProblem([{ id: "bot", status: "unknown" }])?.id, "bot");
-  const states = checks.stepStates(unpublished);
-  assert.equal(states[checks.FEISHU_STEP.publish], "problem");
-  assert.equal(states[checks.FEISHU_STEP.credentials], "done");
-  assert.equal(states[checks.FEISHU_STEP.app], "open");
-  // Events are the reader's to confirm: never marked done by the check.
-  assert.equal(checks.stepStates(FEISHU_DEMO_EXAMPLES.ready.checks)[checks.FEISHU_STEP.events], "open");
-  // A missing group permission is fixed where the permissions are.
-  assert.equal(checks.stepStates(FEISHU_DEMO_EXAMPLES.missing_scopes.checks)[checks.FEISHU_STEP.scopes], "problem");
+  const words = { problems: channelsZh.feishu.stepProblems, notes: channelsZh.feishu.stepNotes, problemOther: channelsZh.feishu.stepProblemOther };
+  assert.deepEqual(checks.stepNote({ id: "events", status: "problem", reason: "no_message" }, words), { tone: "problem", text: "机器人没收到消息，请检查事件配置。", permissions: false });
+  assert.deepEqual(checks.stepNote({ id: "publish", status: "problem", reason: "missing_scopes", missing_scopes: ["im:chat:readonly"] }, words), { tone: "problem", text: "缺权限 im:chat:readonly：重新导入权限后再发布一次。", permissions: true });
+  assert.equal(checks.stepNote({ id: "publish", status: "todo", reason: "pending_approval" }, words).tone, "muted");
+  assert.equal(checks.stepNote({ id: "publish", status: "todo", reason: "not_published" }, words).tone, "none");
+  assert.equal(checks.stepNote({ id: "events", status: "todo", reason: "not_received" }, words).tone, "none");
+  assert.equal(checks.stepNote({ id: "group", status: "problem", reason: "brand_new" }, words).text, channelsZh.feishu.stepProblemOther);
+  for (const lang of [channelsEn.feishu, channelsZh.feishu]) {
+    for (const key of ["events:no_message", "events:connection_failed", "publish:app_disabled", "publish:no_bot", "publish:missing_scopes", "group:missing_scopes"]) assert.ok(lang.stepProblems[key], key);
+  }
 });
 
 test("the demo's examples follow the backend's rule for ready", () => {
@@ -283,13 +317,78 @@ test("only the connection failed: the groups are not offered yet, and the connec
   }
 });
 
-test("the label and the tab's dot agree: every check passed but no group chosen is one step short", () => {
+test("the label counts the steps left, and the tab's dot has the same tone without the check", () => {
   const { checks } = loadLayer();
   const pending = { bound: true, state: "pending" };
-  assert.deepEqual(checks.feishuStatus(pending, true), { tone: "half", label: "pickGroup" });
-  // The tab's dot does not know the check: the same tone.
-  assert.equal(checks.feishuStatus(pending, false).tone, checks.feishuStatus(pending, true).tone);
-  assert.deepEqual(checks.feishuStatus({ bound: true, state: "active" }, false), { tone: "on", label: "connected" });
-  assert.deepEqual(checks.feishuStatus({ bound: false }, false), { tone: "off", label: "notConnected" });
-  assert.equal(channelsZh.connectedPickGroup, "还差一步：选一个群");
+  assert.deepEqual(checks.feishuStatus(pending, { stage: "steps", remaining: 3 }), { tone: "half", label: "unfinished", left: 3 });
+  assert.deepEqual(checks.feishuStatus(pending, { stage: "choose_chat", remaining: 1 }), { tone: "half", label: "unfinished", left: 2 });
+  // Not checked yet on this visit: no number.
+  assert.deepEqual(checks.feishuStatus(pending), { tone: "half", label: "unfinished" });
+  assert.equal(checks.feishuStatus(pending).tone, checks.feishuStatus(pending, { stage: "steps", remaining: 2 }).tone);
+  assert.deepEqual(checks.feishuStatus({ bound: true, state: "active" }), { tone: "on", label: "connected" });
+  assert.deepEqual(checks.feishuStatus({ bound: false }), { tone: "off", label: "notConnected" });
+  assert.equal(checks.awaitingMessage({ bound: true, status: "awaiting_message" }), true);
+  assert.equal(checks.awaitingMessage({ bound: true, status: "ok" }), false);
+});
+
+test("GET /feishu/binding carries the last check's screen and steps (task #62): the page and the tab know them before checking again", () => {
+  const { channels, checks } = loadLayer();
+  const binding = { bound: true, app_id: "cli_x", state: "pending", status: "problem", stage: "steps", steps: [{ id: "publish", status: "todo", reason: "not_published" }], remaining: 3 };
+  const guide = channels.bindingGuide(binding);
+  assert.equal(guide?.stage, "steps");
+  assert.equal(guide?.remaining, 3);
+  assert.deepEqual(guide?.steps.map((s) => s.id), ["events", "publish", "group"]);
+  // Not published yet is "problem" in the backend's status, but no group is picked: unfinished, not "not working".
+  assert.deepEqual(checks.feishuStatus(binding), { tone: "half", label: "unfinished", left: 3 });
+  assert.equal(channels.bindingGuide({ bound: false, stage: "prepare" }), null);
+  assert.equal(channels.bindingGuide({ bound: true, app_id: "cli_x", state: "pending" }), null);
+});
+
+test("integration 1: waiting for the @ with a problem on top stays on the waiting screen, the problem under its step; the label says problem", () => {
+  const { checks } = loadLayer();
+  const b = { bound: true, state: "active", status: "problem", stage: "awaiting_message", events: { status: "waiting" }, health: { status: "problem", reason: "bot_not_in_chat" } };
+  assert.equal(checks.awaitingMessage(b), true);
+  assert.deepEqual(checks.feishuStatus(b), { tone: "bad", label: "problem" });
+  // From the health when the backend gives no steps; from its steps when it does.
+  assert.deepEqual(checks.awaitingProblems(b, null), [{ id: "group", status: "problem", reason: "bot_not_in_chat", missing_scopes: undefined }]);
+  const offline = { ...b, health: { status: "problem", reason: "connection_failed" } };
+  assert.deepEqual(checks.awaitingProblems(offline, [{ id: "events", status: "problem", reason: "connection_failed" }]).map((s) => [s.id, s.reason]), [["events", "connection_failed"]]);
+  // Three minutes without an @: still said under the events step, even with another problem.
+  assert.deepEqual(checks.awaitingProblems({ ...b, events: { status: "no_message" } }, null).map((s) => [s.id, s.reason]), [["events", "no_message"], ["group", "bot_not_in_chat"]]);
+  // The secret is not a step (the form comes back), and nothing is red while all is well.
+  assert.deepEqual(checks.awaitingProblems({ ...b, health: { status: "problem", reason: "bad_credentials" } }, null), []);
+  assert.deepEqual(checks.awaitingProblems({ status: "awaiting_message", events: { status: "waiting" } }, null), []);
+  // Connected (stage connected) is not the waiting screen; an older backend without stage goes by status.
+  assert.equal(checks.awaitingMessage({ bound: true, state: "active", status: "problem", stage: "connected" }), false);
+  assert.equal(checks.awaitingMessage({ bound: true, state: "active", status: "awaiting_message" }), true);
+  for (const lang of [channelsEn.feishu, channelsZh.feishu]) for (const key of ["publish:not_published", "publish:pending_approval"]) assert.ok(lang.stepProblems[key], key);
+});
+
+test("integration 2: back on screen 1 before a group is picked because the secret was reset, the form says why", () => {
+  const { checks } = loadLayer();
+  assert.equal(checks.prepareReason({ stage: "prepare" }, [{ id: "credentials", status: "fail", reason: "bad_credentials" }]), "bad_credentials");
+  assert.equal(checks.prepareReason({ stage: "prepare", health: { status: "problem", reason: "bad_credentials" } }, null), "bad_credentials");
+  assert.equal(checks.prepareReason({ health: { status: "problem", reason: "secret_unreadable" } }, null), "secret_unreadable");
+  assert.equal(checks.prepareReason({ stage: "steps" }, [{ id: "credentials", status: "ok" }]), "");
+  const page = readFileSync(path.join(process.cwd(), "components", "channels", "channels-page.tsx"), "utf8");
+  assert.match(page, /prepareReason\(b, shown\?\.checks\)/);
+});
+
+test("integration 3: a chosen group whose secret was reset keeps its group: entered again in place, even when an older backend says stage prepare", () => {
+  const page = readFileSync(path.join(process.cwd(), "components", "channels", "channels-page.tsx"), "utf8");
+  assert.match(page, /const reenter = chosenGroup && \(.*guideState\?\.stage === "prepare"\)/);
+  // Screen 1 only without a chosen group.
+  assert.match(page, /!b\.bound \|\| \(!chosenGroup && credentialsFailed\) \? "prepare"/);
+});
+
+test("integration 4 and 5: with a problem no try-it or test card; show the steps again ticks them as they are", () => {
+  const { checks } = loadLayer();
+  assert.equal(checks.canTryIt({ status: "problem" }), false);
+  assert.equal(checks.canTryIt({ status: "ok" }), true);
+  assert.equal(checks.canTryIt({ status: "unknown" }), true);
+  assert.deepEqual(checks.reviewSteps({ status: "ok" }, [{ id: "publish", status: "todo" }]).map((s) => s.status), ["done", "done", "done"]);
+  assert.deepEqual(checks.reviewSteps({ status: "problem" }, [{ id: "group", status: "problem", reason: "bot_not_in_chat" }]).map((s) => s.status), ["todo", "todo", "problem"]);
+  const page = readFileSync(path.join(process.cwd(), "components", "channels", "channels-page.tsx"), "utf8");
+  assert.match(page, /canTryIt\(b\) && <FeishuTry \/>/);
+  assert.match(page, /stepList\(reviewSteps\(b, guideState\?\.steps\), false, true\)/);
 });

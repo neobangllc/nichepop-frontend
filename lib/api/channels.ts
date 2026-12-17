@@ -25,13 +25,36 @@ export interface FeishuBinding {
    */
   status?: FeishuConnStatus
   health?: FeishuHealth
+  /**
+   * Whether the bot got an @ from the chosen group (task #62): the only proof the event is set up, since
+   * Feishu does not let NichePop read the event settings. Absent on a backend from before it.
+   */
+  events?: FeishuEvents
+  /**
+   * The guide's screen, its three steps and how many are left, as of the last check (task #62): GET
+   * answers them too, so the page opens on the right screen before checking again. Absent on an older backend.
+   */
+  stage?: FeishuStage
+  steps?: FeishuStep[] | null
+  remaining?: number
   /** Old: whether the server that answered holds a live connection. Kept by the backend, not read any more (status/health say it). */
   connected?: boolean
   connection_error?: string
   updated_at?: string
 }
 
-export type FeishuConnStatus = 'unbound' | 'choose_chat' | 'ok' | 'problem' | 'unknown' | (string & {})
+/** `awaiting_message`: a group is chosen, no @ from it yet (task #62). */
+export type FeishuConnStatus = 'unbound' | 'choose_chat' | 'awaiting_message' | 'ok' | 'problem' | 'unknown' | (string & {})
+
+/**
+ * `ok`: an @ came from the chosen group. `waiting`: not yet. `no_message`: nothing three minutes after
+ * the group was chosen, so the event is most likely not set up.
+ */
+export interface FeishuEvents {
+  status: 'ok' | 'waiting' | 'no_message' | (string & {})
+  waiting_since?: string
+  received_at?: string
+}
 
 /**
  * The last health check of the binding (backend docs/feishu.md): checked every 10 minutes, at once
@@ -113,6 +136,28 @@ export interface FeishuCheck {
   feishu_code?: number
 }
 
+/**
+ * Which screen of the guide the saved app is at (task #62): `prepare` the saved secret no longer works
+ * (the form again), `steps` events / publish / group left to do in Feishu, `choose_chat` a group to pick,
+ * `awaiting_message` a group is picked and no @ came from it yet, `connected`.
+ */
+export type FeishuStage = 'prepare' | 'steps' | 'choose_chat' | 'awaiting_message' | 'connected' | (string & {})
+
+/** The three things done in Feishu after saving the app, in this order. */
+export type FeishuStepId = 'events' | 'publish' | 'group'
+
+/**
+ * One of them as NichePop found it: `done` only when NichePop saw it done (the events only once an @
+ * came from the chosen group), `todo` not done yet (normal, not red), `problem` something to fix
+ * (one red sentence by `reason`).
+ */
+export interface FeishuStep {
+  id: FeishuStepId | (string & {})
+  status: 'done' | 'todo' | 'problem' | (string & {})
+  reason?: string
+  missing_scopes?: string[]
+}
+
 /** What saving the app and checking it again both answer. */
 export interface FeishuSetupResult {
   binding: FeishuBinding
@@ -121,18 +166,84 @@ export interface FeishuSetupResult {
   checks: FeishuCheck[]
   /** Nothing failed, is unknown or skipped: only the group is left to pick. */
   ready: boolean
+  stage: FeishuStage
+  /** events, publish, group, in this order. */
+  steps: FeishuStep[]
+  /** How many of the steps are not done: the "N steps left". */
+  remaining: number
 }
 
-type SetupAnswer = { binding: FeishuBinding; chats?: FeishuChat[] | null; checks?: FeishuCheck[] | null; ready?: boolean }
+type SetupAnswer = { binding: FeishuBinding; chats?: FeishuChat[] | null; checks?: FeishuCheck[] | null; ready?: boolean; stage?: string | null; steps?: FeishuStep[] | null; remaining?: number | null }
+
+const STEP_IDS: FeishuStepId[] = ['events', 'publish', 'group']
+
+/**
+ * The steps as a backend from before task #62 tells them, from its checks: the events are never done
+ * from the checks alone (only an @ from the group proves them), whatever the publishing says.
+ */
+export function stepsFromChecks(checks: FeishuCheck[], binding: FeishuBinding): FeishuStep[] {
+  const get = (id: string) => checks.find((c) => c.id === id)
+  const passed = (c?: FeishuCheck) => c?.status === 'ok' || c?.status === 'warn'
+  const received = binding.events?.status === 'ok' || (binding.state === 'active' && binding.status !== 'awaiting_message' && !binding.events)
+  const events: FeishuStep = received
+    ? { id: 'events', status: 'done' }
+    : binding.events?.status === 'no_message'
+      ? { id: 'events', status: 'problem', reason: 'no_message' }
+      : get('connection')?.status === 'fail' && passed(get('published'))
+        ? { id: 'events', status: 'problem', reason: 'connection_failed' }
+        : { id: 'events', status: 'todo', reason: 'not_received' }
+  const published = get('published')
+  const bot = get('bot')
+  const scopes = get('scopes')
+  let publish: FeishuStep
+  if (published?.reason === 'app_disabled') publish = { id: 'publish', status: 'problem', reason: 'app_disabled' }
+  else if (published?.status === 'fail') publish = { id: 'publish', status: 'todo', reason: published.reason === 'pending_approval' ? 'pending_approval' : 'not_published' }
+  else if (bot?.status === 'fail') publish = { id: 'publish', status: 'problem', reason: 'no_bot' }
+  else if (scopes?.status === 'fail' && scopes.reason === 'missing') publish = { id: 'publish', status: 'problem', reason: 'missing_scopes', missing_scopes: scopes.missing_scopes }
+  else if (passed(published) && passed(bot) && passed(scopes)) publish = { id: 'publish', status: 'done' }
+  else publish = { id: 'publish', status: 'todo', reason: published?.status === 'unknown' ? 'cannot_check' : 'not_published' }
+  const chats = get('chats')
+  const group: FeishuStep =
+    chats?.status === 'ok'
+      ? { id: 'group', status: 'done' }
+      : chats?.status === 'fail' && chats.reason === 'missing'
+        ? { id: 'group', status: 'problem', reason: 'missing_scopes', missing_scopes: chats.missing_scopes }
+        : { id: 'group', status: 'todo', reason: chats?.status === 'fail' ? 'no_chats' : 'cannot_check' }
+  return [events, publish, group]
+}
+
+/** The stage a backend from before task #62 implies. */
+function stageOf(binding: FeishuBinding, checks: FeishuCheck[], ready: boolean): FeishuStage {
+  if (!binding.bound) return 'prepare'
+  if (checks.some((c) => c.id === 'credentials' && c.status === 'fail')) return 'prepare'
+  if (binding.status === 'awaiting_message') return 'awaiting_message'
+  if (binding.state === 'active') return 'connected'
+  return ready ? 'choose_chat' : 'steps'
+}
+
+/** The guide's state a binding carries from its last check (GET /feishu/binding, task #62), or null on an older backend. */
+export function bindingGuide(binding: FeishuBinding): Pick<FeishuSetupResult, 'stage' | 'steps' | 'remaining'> | null {
+  if (!binding.bound || typeof binding.stage !== 'string' || !binding.stage) return null
+  const { stage, steps, remaining } = toSetupResult({ binding, checks: [], ready: binding.stage === 'choose_chat', stage: binding.stage, steps: binding.steps, remaining: binding.remaining })
+  return { stage, steps, remaining }
+}
 
 export function toSetupResult(data: SetupAnswer): FeishuSetupResult {
   const checks = Array.isArray(data.checks) ? data.checks.filter((c) => c && typeof c.id === 'string' && typeof c.status === 'string') : []
+  // A backend from before the check (#193) answers neither: then the groups are shown as before.
+  const ready = typeof data.ready === 'boolean' ? data.ready : data.checks == null
+  const given = Array.isArray(data.steps) ? data.steps.filter((s) => s && typeof s.id === 'string' && typeof s.status === 'string') : []
+  // Always the three steps in their order; one the answer leaves out is told from the checks.
+  const fallback = stepsFromChecks(checks, data.binding)
+  const steps = STEP_IDS.map((id, i) => given.find((s) => s.id === id) ?? fallback[i])
   return {
     binding: data.binding,
     chats: Array.isArray(data.chats) ? data.chats : [],
     checks,
-    // A backend from before the check (#193) answers neither: then the groups are shown as before.
-    ready: typeof data.ready === 'boolean' ? data.ready : data.checks == null,
+    ready,
+    stage: typeof data.stage === 'string' && data.stage ? data.stage : stageOf(data.binding, checks, ready),
+    steps,
+    remaining: typeof data.remaining === 'number' ? data.remaining : steps.filter((s) => s.status !== 'done').length,
   }
 }
 
@@ -171,13 +282,23 @@ const refuse = (code: FeishuErrorCode, status = 400, data: Record<string, unknow
 }
 const demoAnswer = (): FeishuSetupResult => {
   const example = FEISHU_DEMO_EXAMPLES[demoStage]
-  return { binding: demoBinding, chats: example.chats, checks: example.checks, ready: example.ready }
+  return toSetupResult({ binding: demoBinding, chats: example.chats, checks: example.checks, ready: example.ready })
+}
+// In the demo, the @ from the group "arrives" a few seconds after the group is picked.
+const DEMO_AT_AFTER_MS = 8000
+const demoNow = (): FeishuBinding => {
+  const since = demoBinding.events?.waiting_since
+  if (demoBinding.status === 'awaiting_message' && since && Date.now() - Date.parse(since) > DEMO_AT_AFTER_MS) {
+    const at = new Date().toISOString()
+    demoBinding = { ...demoBinding, status: 'ok', health: { status: 'ok', checked_at: at }, events: { status: 'ok', waiting_since: since, received_at: at } }
+  }
+  return demoBinding
 }
 
 /** GET /feishu/binding: `{bound: false}` before an app is saved. */
 export function getFeishuBinding(): Promise<FeishuBinding> {
   return demoOr(
-    () => demoBinding,
+    demoNow,
     () => apiClient.get<FeishuBinding>('/feishu/binding'),
   )
 }
@@ -213,8 +334,9 @@ export function recheckFeishu(): Promise<FeishuSetupResult> {
     return later(() => {
       if (!demoBinding.bound) refuse('NOT_BOUND', 404)
       if (demoBinding.state === 'active') {
-        demoBinding = { ...demoBinding, status: 'ok', health: { status: 'ok', checked_at: new Date().toISOString() } }
-        return { binding: demoBinding, chats: FEISHU_DEMO_EXAMPLES.ready.chats, checks: FEISHU_DEMO_EXAMPLES.ready.checks, ready: true }
+        const binding = demoNow()
+        if (binding.status !== 'awaiting_message') demoBinding = { ...binding, status: 'ok', health: { status: 'ok', checked_at: new Date().toISOString() } }
+        return toSetupResult({ binding: demoBinding, chats: FEISHU_DEMO_EXAMPLES.ready.chats, checks: FEISHU_DEMO_EXAMPLES.ready.checks, ready: true })
       }
       // The demo walks on as if the reader did the missing step.
       demoStage = DEMO_NEXT[demoStage] ?? demoStage
@@ -253,12 +375,18 @@ export function listFeishuChats(): Promise<FeishuChat[]> {
   )
 }
 
-/** PUT /feishu/binding/chat: binds the group, sends it a welcome card, and checks the connection at once (the answer has the new status). */
+/**
+ * PUT /feishu/binding/chat: binds the group, sends it a welcome card, and checks the connection at once.
+ * The answer's status is `awaiting_message` until an @ comes from that group (`ok` at once when one
+ * already came before it was picked).
+ */
 export function chooseFeishuChat(chatId: string): Promise<FeishuBinding> {
   if (DEMO_MODE) {
     return later(() => {
       const chat = FEISHU_DEMO_EXAMPLES.ready.chats.find((c) => c.chat_id === chatId) ?? refuse('CHAT_NOT_FOUND')
-      demoBinding = { ...demoBinding, state: 'active', status: 'ok', health: { status: 'ok', checked_at: new Date().toISOString() }, chat_id: chat.chat_id, chat_name: chat.name, updated_at: new Date().toISOString() }
+      // Picked: the group gets the welcome card, and the page waits for an @ from it (task #62).
+      const now = new Date().toISOString()
+      demoBinding = { ...demoBinding, state: 'active', status: 'awaiting_message', health: { status: 'awaiting_message', checked_at: now }, events: { status: 'waiting', waiting_since: now }, chat_id: chat.chat_id, chat_name: chat.name, updated_at: now }
       return demoBinding
     })
   }
