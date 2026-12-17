@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { channelsEn, channelsZh } from "../lib/i18n/channels";
 import { FEISHU_DEMO_EXAMPLES, demoScenario } from "../lib/data/feishu-setup";
 
@@ -340,4 +342,53 @@ test("GET /feishu/binding carries the last check's screen and steps (task #62): 
   assert.deepEqual(checks.feishuStatus(binding), { tone: "half", label: "unfinished", left: 3 });
   assert.equal(channels.bindingGuide({ bound: false, stage: "prepare" }), null);
   assert.equal(channels.bindingGuide({ bound: true, app_id: "cli_x", state: "pending" }), null);
+});
+
+test("integration 1: waiting for the @ with a problem on top stays on the waiting screen, the problem under its step; the label says problem", () => {
+  const { checks } = loadLayer();
+  const b = { bound: true, state: "active", status: "problem", stage: "awaiting_message", events: { status: "waiting" }, health: { status: "problem", reason: "bot_not_in_chat" } };
+  assert.equal(checks.awaitingMessage(b), true);
+  assert.deepEqual(checks.feishuStatus(b), { tone: "bad", label: "problem" });
+  // From the health when the backend gives no steps; from its steps when it does.
+  assert.deepEqual(checks.awaitingProblems(b, null), [{ id: "group", status: "problem", reason: "bot_not_in_chat", missing_scopes: undefined }]);
+  const offline = { ...b, health: { status: "problem", reason: "connection_failed" } };
+  assert.deepEqual(checks.awaitingProblems(offline, [{ id: "events", status: "problem", reason: "connection_failed" }]).map((s) => [s.id, s.reason]), [["events", "connection_failed"]]);
+  // Three minutes without an @: still said under the events step, even with another problem.
+  assert.deepEqual(checks.awaitingProblems({ ...b, events: { status: "no_message" } }, null).map((s) => [s.id, s.reason]), [["events", "no_message"], ["group", "bot_not_in_chat"]]);
+  // The secret is not a step (the form comes back), and nothing is red while all is well.
+  assert.deepEqual(checks.awaitingProblems({ ...b, health: { status: "problem", reason: "bad_credentials" } }, null), []);
+  assert.deepEqual(checks.awaitingProblems({ status: "awaiting_message", events: { status: "waiting" } }, null), []);
+  // Connected (stage connected) is not the waiting screen; an older backend without stage goes by status.
+  assert.equal(checks.awaitingMessage({ bound: true, state: "active", status: "problem", stage: "connected" }), false);
+  assert.equal(checks.awaitingMessage({ bound: true, state: "active", status: "awaiting_message" }), true);
+  for (const lang of [channelsEn.feishu, channelsZh.feishu]) for (const key of ["publish:not_published", "publish:pending_approval"]) assert.ok(lang.stepProblems[key], key);
+});
+
+test("integration 2: back on screen 1 before a group is picked because the secret was reset, the form says why", () => {
+  const { checks } = loadLayer();
+  assert.equal(checks.prepareReason({ stage: "prepare" }, [{ id: "credentials", status: "fail", reason: "bad_credentials" }]), "bad_credentials");
+  assert.equal(checks.prepareReason({ stage: "prepare", health: { status: "problem", reason: "bad_credentials" } }, null), "bad_credentials");
+  assert.equal(checks.prepareReason({ health: { status: "problem", reason: "secret_unreadable" } }, null), "secret_unreadable");
+  assert.equal(checks.prepareReason({ stage: "steps" }, [{ id: "credentials", status: "ok" }]), "");
+  const page = readFileSync(path.join(process.cwd(), "components", "channels", "channels-page.tsx"), "utf8");
+  assert.match(page, /prepareReason\(b, shown\?\.checks\)/);
+});
+
+test("integration 3: a chosen group whose secret was reset keeps its group: entered again in place, even when an older backend says stage prepare", () => {
+  const page = readFileSync(path.join(process.cwd(), "components", "channels", "channels-page.tsx"), "utf8");
+  assert.match(page, /const reenter = chosenGroup && \(.*guideState\?\.stage === "prepare"\)/);
+  // Screen 1 only without a chosen group.
+  assert.match(page, /!b\.bound \|\| \(!chosenGroup && credentialsFailed\) \? "prepare"/);
+});
+
+test("integration 4 and 5: with a problem no try-it or test card; show the steps again ticks them as they are", () => {
+  const { checks } = loadLayer();
+  assert.equal(checks.canTryIt({ status: "problem" }), false);
+  assert.equal(checks.canTryIt({ status: "ok" }), true);
+  assert.equal(checks.canTryIt({ status: "unknown" }), true);
+  assert.deepEqual(checks.reviewSteps({ status: "ok" }, [{ id: "publish", status: "todo" }]).map((s) => s.status), ["done", "done", "done"]);
+  assert.deepEqual(checks.reviewSteps({ status: "problem" }, [{ id: "group", status: "problem", reason: "bot_not_in_chat" }]).map((s) => s.status), ["todo", "todo", "problem"]);
+  const page = readFileSync(path.join(process.cwd(), "components", "channels", "channels-page.tsx"), "utf8");
+  assert.match(page, /canTryIt\(b\) && <FeishuTry \/>/);
+  assert.match(page, /stepList\(reviewSteps\(b, guideState\?\.steps\), false, true\)/);
 });

@@ -783,12 +783,13 @@
 | 1 准备应用 | 没绑定，或 `stage: prepare`（凭证不能用了） | 建应用 + 机器人、导入权限（权限表默认收起）、填 App ID / Secret；按钮上方「保存后还要回飞书做 3 件事」，按钮「保存，继续」（保存中「正在核对…」）。填错只在表单下一句红字 |
 | 2 还差 N 步 | `stage: steps` | 只列 ① 配事件和回调 ② 创建版本并发布 ③ 把机器人拉进群；系统查到了才打勾；有问题只在那一步下一句红字；8 行检查收在「检查详情」里（含「复制诊断信息」）；按钮「做完了，检查」 |
 | 3 选一个群 | `stage: choose_chat` | 列群 + 刷新（刷新 = 重新检查） |
-| 3 之后 · 等 @ | `binding.status: awaiting_message` | 「最后一步：去群里 @机器人 说一句」，每 5 秒拉一次 `GET /feishu/binding`（页面在前台时），变成 `ok` 进第 4 屏；`events.status: no_message`（选群后 3 分钟没收到）或 `steps` 里 events 是 `problem/no_message` 时，在「配事件和回调」那一步下写「机器人没收到消息，请检查事件配置」 |
-| 4 已连接 | 已选群，`status` 是 `ok` / `unknown` / `problem` | 群、应用、连接状态 + 重新检查、测试卡片 / 换群 / 断开、一句「现在试试」；「再看一遍步骤」展开第 1、2 屏的内容（不打勾） |
+| 3 之后 · 等 @ | `stage: awaiting_message`（或旧后端 `status: awaiting_message`）。等 @ 时又出了问题（`status: problem`）仍是这屏：标签「有问题」，问题写在对应那一步下（`steps` 里的 problem，没有时按 `health.reason`），Secret 失效就在这屏重填 | 「最后一步：去群里 @机器人 说一句」，每 5 秒拉一次 `GET /feishu/binding`（页面在前台时），变成 `ok` 进第 4 屏；`events.status: no_message`（选群后 3 分钟没收到）或 `steps` 里 events 是 `problem/no_message` 时，在「配事件和回调」那一步下写「机器人没收到消息，请检查事件配置」 |
+| 4 已连接 | 已选群，`stage` 不是 `awaiting_message` | 群、应用、连接状态 + 重新检查、换群 / 断开；连接正常时才有测试卡片和「现在试试」（`status: problem` 时不显示）；「再看一遍步骤」展开第 1、2 屏的内容，三步按实际状态打勾（正常时都打勾） |
 
 - `stage`：`prepare` / `steps` / `choose_chat` / `awaiting_message` / `connected`。
 - `steps`：固定 events → publish → group，每项 `{ id, status: done | todo | problem, reason?, missing_scopes? }`。前端只给 `problem` 写红字；`todo` 只有 `publish:pending_approval`（在等管理员审核）写一句灰字，其他 `todo` 不写字。红字的 reason：`events` 的 `no_message`、`connection_failed`（NichePop 还没连上应用：这时才写「先发布一次、再配事件、再发布一次」）；`publish` 的 `app_disabled`、`no_bot`、`missing_scopes`（带去「权限管理」的链接）；`group` 的 `missing_scopes`、`bot_not_in_chat`、`chat_dissolved`。不认识的 reason 写通用一句。
 - `remaining`：`steps` 里不是 `done` 的个数。标签「接入未完成 · 还差 N 步」：第 2 屏用 `remaining`；第 3 屏（选群）写 **还差 2 步**（选群 + 去群里 @，前端定的，不写「还差一步：选一个群」，因为选完还要 @ 一下）；等 @ 时写还差 1 步。
+- **屏按 `stage`，标签按 `status`**（联调后，2026-12-17）。还没选群时 `stage: prepare`（Secret 被重置）回第 1 屏，表单下写和填错时同样的那句红字。**已选群时不回第 1 屏**：在「有问题」卡片里就地重填 Secret，群不用重选；旧后端已选群时给的 `prepare` 也按这样处理。
 - 事件只认「收到这个群的 @」，不再用「发布通过」推断。旧绑定（升级前已选好群）后端算已收到 @，仍是已连接。
 - 旧后端（没有 `stage`/`steps`）：前端按 `checks` 推出同样的三步（`stepsFromChecks`），事件这一步永远不会因为发布通过而打勾。
 - 步骤编号：第 1 屏 1–3，第 2 屏 ①–③；检查文字里不再写「第 N 步」，「看某一步」按步骤名跳。

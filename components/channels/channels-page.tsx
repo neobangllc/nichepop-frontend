@@ -42,7 +42,7 @@ import {
   type FeishuStep,
 } from "@/lib/api/channels"
 import { DEMO_MODE } from "@/lib/demo"
-import { FEISHU_STEP, awaitingMessage, checkContext, describeCheck, describeHealth, feishuConsoleUrl, feishuDiagnostics, feishuErrorMessage, feishuStatus, needsSecretAgain, presentChecks, stepNote, type CheckView, type FeishuGuideStep } from "@/lib/feishu-checks"
+import { FEISHU_STEP, awaitingMessage, awaitingProblems, canTryIt, checkContext, describeCheck, describeHealth, feishuConsoleUrl, feishuDiagnostics, feishuErrorMessage, feishuStatus, needsSecretAgain, prepareReason, presentChecks, reviewSteps, stepNote, type CheckView, type FeishuGuideStep } from "@/lib/feishu-checks"
 import { formatMoment } from "@/components/daily-reports/report-frame"
 import { cn } from "@/lib/utils"
 
@@ -442,7 +442,7 @@ const CIRCLED = ["①", "②", "③"]
  * One of screen 2's steps: ticked only when NichePop saw it done, one red sentence when something is
  * wrong, otherwise just what to do. The events are only ticked once an @ came from the chosen group.
  */
-function StepCard({ step, index, appId, plain = false, alone = false }: { step: FeishuStep; index: number; appId?: string; plain?: boolean; alone?: boolean }) {
+function StepCard({ step, index, appId, plain = false, alone = false, review = false }: { step: FeishuStep; index: number; appId?: string; plain?: boolean; alone?: boolean; review?: boolean }) {
   const t = useT().channels.feishu
   const id = (["events", "publish", "group"] as const).find((k) => k === step.id) ?? "events"
   const words = t.steps[id]
@@ -466,8 +466,8 @@ function StepCard({ step, index, appId, plain = false, alone = false }: { step: 
         </p>
         {id !== "group" && <ConsoleLink small href={feishuConsoleUrl(appId)}>{t.open}</ConsoleLink>}
       </div>
-      {!done && <p className={cn("mt-1 text-[13px] leading-relaxed text-body", !alone && "pl-7")}>{words.text}</p>}
-      {!done && !alone && id === "events" && <p className="mt-1 pl-7 text-[13px] leading-relaxed text-muted-foreground">{t.eventsConfirm}</p>}
+      {(!done || review) && <p className={cn("mt-1 text-[13px] leading-relaxed text-body", !alone && "pl-7")}>{words.text}</p>}
+      {!done && !alone && !review && id === "events" && <p className="mt-1 pl-7 text-[13px] leading-relaxed text-muted-foreground">{t.eventsConfirm}</p>}
       {note.tone !== "none" && (
         <p role={problem ? "alert" : undefined} className={cn("mt-1.5 text-[13px] leading-relaxed", !alone && "pl-7", problem ? "font-medium text-destructive" : "text-muted-foreground")}>
           {note.text}
@@ -644,12 +644,14 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
     // A reply that lands after the reader changed the group or disconnected is about the old state: dropped.
     let cancelled = false
     const chatId = b.chat_id
+    const status = b.status
+    const stage = b.stage
     const timer = setInterval(() => {
       if (document.visibilityState !== "visible") return
       getFeishuBinding().then(
         (next) => {
           if (cancelled || !alive.current || busyRef.current || next.chat_id !== chatId) return
-          if (next.status !== "awaiting_message" || next.events?.status !== eventsStatus) onChange(next)
+          if (next.status !== status || next.stage !== stage || next.events?.status !== eventsStatus) onChange(next)
         },
         // A failed ask is asked again at the next tick.
         () => undefined,
@@ -659,7 +661,7 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
       cancelled = true
       clearInterval(timer)
     }
-  }, [awaiting, b.chat_id, eventsStatus, onChange])
+  }, [awaiting, b.chat_id, b.status, b.stage, eventsStatus, onChange])
 
   useEffect(() => {
     if (failed === 0) return
@@ -750,7 +752,9 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
   const health = describeHealth(b.health, t.health.reasons)
   // "Check again" answered SECRET_UNREADABLE for this app.
   const lost = Boolean(b.app_id) && secretLost === b.app_id
-  const reenter = chosenGroup && ((b.status === "problem" && health.reenter) || lost)
+  // A chosen group keeps its group: the secret is entered again in place, never back to screen 1, even when an
+  // older backend answers `stage: prepare` for it (task #62).
+  const reenter = chosenGroup && ((b.status === "problem" && health.reenter) || lost || guideState?.stage === "prepare")
   const credentialsFailed = guideState?.stage === "prepare" || Boolean(shown?.checks.some((c) => c.id === "credentials" && c.status === "fail")) || reenter || lost
   // The form comes back with the App ID of the saved app filled in.
   const [filledFor, setFilledFor] = useState("")
@@ -758,7 +762,16 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
     setFilledFor(b.app_id)
     if (!appId) setAppId(b.app_id)
   }
-  const refusedText = refused.length > 0 ? describeCheck(refused[0], t.check.words, { chatCount: 0 }).text : ""
+  // Back on screen 1 because the saved secret stopped working (before a group is picked): said in the same words as a refused save.
+  const backReason = b.bound && !chosenGroup && credentialsFailed && !lost ? prepareReason(b, shown?.checks) : ""
+  const refusedText =
+    refused.length > 0
+      ? describeCheck(refused[0], t.check.words, { chatCount: 0 }).text
+      : backReason === "secret_unreadable"
+        ? t.health.reasons.secret_unreadable
+        : backReason
+          ? describeCheck({ id: "credentials", status: "fail", reason: "bad_credentials" }, t.check.words, { chatCount: 0 }).text
+          : ""
   const form = (
     <form onSubmit={save} noValidate className="space-y-3.5">
       <div className="grid gap-4 sm:grid-cols-2">
@@ -900,10 +913,10 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
   )
 
   // Screen 2's three steps; before the first check of this visit they are only what to do.
-  const stepList = (steps: FeishuStep[], plain: boolean) => (
+  const stepList = (steps: FeishuStep[], plain: boolean, review = false) => (
     <ol className="space-y-2.5">
       {steps.map((step, i) => (
-        <StepCard key={step.id} step={step} index={i} appId={b.app_id} plain={plain} />
+        <StepCard key={step.id} step={step} index={i} appId={b.app_id} plain={plain} review={review} />
       ))}
     </ol>
   )
@@ -975,8 +988,8 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
     )
   } else if (screen === "awaiting") {
     const group = b.chat_name || b.chat_id || ""
-    const fromSteps = guideState?.steps.find((st) => st.id === "events")
-    const events: FeishuStep = b.events?.status === "no_message" ? { id: "events", status: "problem", reason: "no_message" } : fromSteps?.status === "problem" ? fromSteps : { id: "events", status: "todo" }
+    const problems = awaitingProblems(b, guideState?.steps)
+    const eventsProblem = problems.some((st) => st.id === "events")
     body = (
       <section className="space-y-4">
         <DoneRow items={[t.doneSaved, t.donePublished, t.doneGroup(group)]} />
@@ -986,14 +999,33 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
           <p className="mt-2 w-fit max-w-full rounded-lg bg-raised px-3 py-2 font-mono text-[13px] text-foreground ring-1 ring-rule">{t.awaitExample}</p>
           <p role="status" className="mt-2.5 flex items-center gap-2 text-xs text-body">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            {events.status === "problem" ? t.awaitingAgain : t.awaiting}
+            {eventsProblem ? t.awaitingAgain : t.awaiting}
           </p>
         </div>
-        {/* Nothing came from the group: the event is most likely not set up; said under that step (task #62). */}
-        {events.status === "problem" && (
-          <ol>
-            <StepCard step={events} index={0} appId={b.app_id} alone />
+        {/* Nothing came from the group (the event is most likely not set up), or something broke meanwhile: said under its step (task #62). */}
+        {problems.length > 0 && (
+          <ol className="space-y-2.5">
+            {problems.map((st) => (
+              <StepCard key={st.id} step={st} index={0} appId={b.app_id} alone />
+            ))}
           </ol>
+        )}
+        {/* The saved secret stopped working: entered again here, the group stays. */}
+        {reenter && (
+          <div className="space-y-2 rounded-lg bg-coral-soft px-4 py-3.5">
+            <p className="text-sm text-foreground">{health.text}</p>
+            <p className="text-sm font-medium text-foreground">{t.health.fixHere}</p>
+            {form}
+          </div>
+        )}
+        {b.status === "problem" && (
+          <div className="flex flex-wrap items-center gap-3">
+            <Button variant="secondary" size="sm" onClick={() => recheck()} loading={busy === "check"} disabled={busy !== "" && busy !== "check"}>
+              <RefreshCw />
+              {t.check.recheck}
+            </Button>
+            {busy === "check" && <span className="text-xs text-body">{t.check.checking}</span>}
+          </div>
         )}
         {!picking && !confirming && (
           <div className="flex flex-wrap items-center gap-2">
@@ -1032,20 +1064,22 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
         {!reenter && problem}
         {unbindControls(t.unbind, t.unbindConfirm) ?? (
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="secondary"
-              onClick={() =>
-                void act("test", async () => {
-                  await testFeishu()
-                  if (alive.current) setTested(true)
-                })
-              }
-              loading={busy === "test"}
-              disabled={busy !== ""}
-            >
-              <Send />
-              {t.test}
-            </Button>
+            {canTryIt(b) && (
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  void act("test", async () => {
+                    await testFeishu()
+                    if (alive.current) setTested(true)
+                  })
+                }
+                loading={busy === "test"}
+                disabled={busy !== ""}
+              >
+                <Send />
+                {t.test}
+              </Button>
+            )}
             {!picking && (
               <Button variant="secondary" onClick={() => setPicking(true)} disabled={busy !== ""}>
                 {t.changeGroup}
@@ -1062,7 +1096,7 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
             )}
           </div>
         )}
-        <FeishuTry />
+        {canTryIt(b) && <FeishuTry />}
         <div className="border-t border-border pt-5">
           <button type="button" onClick={() => setShowSteps((v) => !v)} aria-expanded={showSteps} className="cursor-pointer text-sm font-medium text-sky-ink hover:underline">
             {showSteps ? t.hideSteps : t.showSteps}
@@ -1078,7 +1112,7 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
               </div>
               <div className="space-y-3">
                 <h3 className="text-sm font-semibold text-foreground">{t.stepsTitle}</h3>
-                {stepList(UNCHECKED, true)}
+                {stepList(reviewSteps(b, guideState?.steps), false, true)}
               </div>
             </div>
           )}

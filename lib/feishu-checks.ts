@@ -136,15 +136,72 @@ export function feishuStatus(binding: Pick<FeishuBinding, 'bound' | 'state' | 's
   if (!binding?.bound || binding.status === 'unbound') return { tone: 'off', label: 'notConnected' }
   // Without a check on this page, the binding's own (its last check, task #62).
   if (!setup && binding.stage && typeof binding.remaining === 'number') setup = { stage: binding.stage, remaining: binding.remaining }
-  if (binding.status === 'awaiting_message') return { tone: 'half', label: 'unfinished', left: 1 }
-  if (binding.state === 'active') return binding.status === 'problem' ? { tone: 'bad', label: 'problem' } : { tone: 'on', label: 'connected' }
+  // A group is picked: a problem shows as one, also while waiting for the @ (the screen still asks for the @).
+  if (binding.state === 'active' && binding.status === 'problem') return { tone: 'bad', label: 'problem' }
+  if (awaitingMessage(binding)) return { tone: 'half', label: 'unfinished', left: 1 }
+  if (binding.state === 'active') return { tone: 'on', label: 'connected' }
   if (setup?.stage === 'choose_chat') return { tone: 'half', label: 'unfinished', left: 2 }
   if (setup?.stage === 'steps' && setup.remaining > 0) return { tone: 'half', label: 'unfinished', left: setup.remaining }
   return { tone: 'half', label: 'unfinished' }
 }
 
-/** Waiting for an @ from the chosen group (task #62): the page asks the binding again every few seconds. */
-export const awaitingMessage = (binding: Pick<FeishuBinding, 'bound' | 'status'> | null | undefined) => Boolean(binding?.bound && binding.status === 'awaiting_message')
+/**
+ * Waiting for an @ from the chosen group (task #62): the page asks the binding again every few seconds.
+ * The screen follows `stage`: a group picked, no @ yet and a problem on top (`status: problem`, `stage:
+ * awaiting_message`) is still this screen, with the problem under its step. A backend without `stage`: by status.
+ */
+export const awaitingMessage = (binding: Pick<FeishuBinding, 'bound' | 'status' | 'state' | 'stage'> | null | undefined) =>
+  Boolean(binding?.bound && (binding.status === 'awaiting_message' || (binding.state === 'active' && binding.stage === 'awaiting_message')))
+
+/** Which step a health problem belongs to, while waiting for the @ (a backend that gives no `steps`). */
+const HEALTH_STEP_OF: Record<string, 'events' | 'publish' | 'group'> = {
+  connection_failed: 'events',
+  not_published: 'publish',
+  pending_approval: 'publish',
+  app_disabled: 'publish',
+  no_bot: 'publish',
+  missing_scopes: 'publish',
+  bot_not_in_chat: 'group',
+  chat_dissolved: 'group',
+}
+
+/**
+ * The steps to show with a red sentence on the waiting-for-@ screen: the events when no @ came in time,
+ * and any step the backend found broken meanwhile (its `steps`, or else the health's reason). The secret
+ * (bad_credentials, secret_unreadable) is not a step: the form comes back instead.
+ */
+export function awaitingProblems(binding: Pick<FeishuBinding, 'status' | 'health' | 'events'>, steps: FeishuStep[] | null | undefined): FeishuStep[] {
+  const out: FeishuStep[] = []
+  const given = (steps ?? []).filter((st) => st.status === 'problem')
+  if (binding.events?.status === 'no_message') out.push({ id: 'events', status: 'problem', reason: 'no_message' })
+  for (const st of given) if (!out.some((o) => o.id === st.id)) out.push(st)
+  const reason = binding.health?.reason ?? ''
+  const at = HEALTH_STEP_OF[reason]
+  if (binding.status === 'problem' && at && !out.some((o) => o.id === at)) out.push({ id: at, status: 'problem', reason, missing_scopes: binding.health?.missing_scopes })
+  const order = ['events', 'publish', 'group']
+  return out.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
+}
+
+/**
+ * Why the form is back before a group is picked (task #62): the saved secret stopped working, said in the
+ * same words as a refused save. '' when it is not about the secret.
+ */
+export function prepareReason(binding: Pick<FeishuBinding, 'stage' | 'health'>, checks: FeishuCheck[] | null | undefined): 'bad_credentials' | 'secret_unreadable' | '' {
+  if (binding.health?.reason === 'secret_unreadable') return 'secret_unreadable'
+  if (checks?.some((c) => c.id === 'credentials' && c.status === 'fail')) return 'bad_credentials'
+  if (binding.health?.reason === 'bad_credentials' || binding.stage === 'prepare') return 'bad_credentials'
+  return ''
+}
+
+/** "Try it now" and the test card only help while the connection works (task #62). */
+export const canTryIt = (binding: Pick<FeishuBinding, 'status'>) => binding.status !== 'problem'
+
+/** The three steps in "show the steps again" of a chosen group: all done while it works, else as last checked. */
+export function reviewSteps(binding: Pick<FeishuBinding, 'status'>, steps: FeishuStep[] | null | undefined): FeishuStep[] {
+  const ids = ['events', 'publish', 'group'] as const
+  if (binding.status !== 'problem') return ids.map((id) => ({ id, status: 'done' }))
+  return ids.map((id) => steps?.find((st) => st.id === id) ?? { id, status: 'todo' })
+}
 
 /** What one step of screen 2 says under its title: nothing, a muted note (todo), or one red sentence (problem). */
 export interface StepNote {
