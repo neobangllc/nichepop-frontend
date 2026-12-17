@@ -1,7 +1,7 @@
 "use client"
 /* Hallmark · genre: playful · macrostructure: workbench · design-system: design.md · designed-as-app */
 
-import { Suspense, useEffect, useState, type ReactNode } from "react"
+import { Suspense, useCallback, useEffect, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { ArrowUpRight, Bell, Bot, Eye, LogIn, Menu, Newspaper, Plus, Sparkles, X } from "lucide-react"
@@ -17,6 +17,8 @@ import { buttonStyles } from "@/components/radar/ui"
 import { DEMO_MODE } from "@/lib/demo"
 import { localizedHref } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
+import { USAGE_RETURN_STALE_MS } from "@/lib/page-return"
+import { usePageReturn } from "@/components/use-page-return"
 import { followChatLink } from "@/lib/data/chat-url"
 import { RecentChats } from "./chat-list"
 import { useChatStore } from "./chat-store"
@@ -112,7 +114,8 @@ function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () =
           <div className="rounded-xl bg-raised p-3 ring-1 ring-rule">
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium text-muted-foreground">{t.ask.balanceLabel}</span>
-              <Link href="/usage" onClick={onNavigate} className="font-medium text-primary hover:text-primary-hover">
+              {/* 明细 is the points' ledger (E4); the account menu's 用量 still opens /usage. */}
+              <Link href="/credits" onClick={onNavigate} className="font-medium text-primary hover:text-primary-hover">
                 {t.ask.usageLink}
               </Link>
             </div>
@@ -176,7 +179,10 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const locale = useLocale()
   const pathname = usePathname()
   const navItems = useNavItems()
-  const { user, isAuthenticated } = useAccount()
+  const { user, isAuthenticated, refresh: refreshUsage } = useAccount()
+  // Back on the tab, however briefly away: the points card and /usage read GET /usage again (it is cheap,
+  // and points change in other tabs and in Feishu; batch-1217 integration, issue 5).
+  usePageReturn(useCallback(() => void refreshUsage(), [refreshUsage]), USAGE_RETURN_STALE_MS)
   const [drawer, setDrawer] = useState(false)
   const [showPricing, setShowPricing] = useState(false)
   const [showLogin, setShowLogin] = useState(false)

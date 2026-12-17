@@ -425,6 +425,19 @@ export function streamMessage(conversationId: string, content: string, requestId
 }
 
 /**
+ * POST …/messages, open only (#64): resolves once the backend took the message (its stream opened), or
+ * rejects with the refusal (402 INSUFFICIENT_CREDITS deleting a new conversation, 409 BUSY…) before
+ * any event. `followOpened` then reads it as streamMessage does. For a conversation's first message,
+ * so a refused one never shows as a chat.
+ */
+export function openMessage(conversationId: string, content: string, requestId: string, mode: AskMode, locale: Locale | undefined, signal: AbortSignal): Promise<Response> {
+  return apiClient.stream(`/agent/platform/conversations/${segment(conversationId)}/messages`, { method: 'POST', data: { content, request_id: requestId, mode, ...withLocale(locale) }, signal })
+}
+
+/** Reads a message opened by `openMessage` to its last event (followStream). */
+export const followOpened = (opened: Promise<Response>, options: StreamOptions): Promise<void> => followStream(opened, options)
+
+/**
  * POST /agent/platform/runs/:runID/retry (task #52, issue 11): a reply that failed or was stopped,
  * written again in place: the same question (its message and mode), no new one. Streams the new run
  * as POST …/messages does (run.created names it). The same `requestId` again answers that new run, not

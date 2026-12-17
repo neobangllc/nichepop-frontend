@@ -41,7 +41,7 @@ interface UserMenuProps {
 }
 
 export function UserMenu({ variant = "icon", side, className }: UserMenuProps) {
-  const { session, user, usage, plan, signOut } = useAccount()
+  const { session, user, usage, plan, signOut, refresh } = useAccount()
   const t = useT().userMenu
   const nav = useT().account.nav
   const channelsNav = useT().channels.nav
@@ -138,7 +138,8 @@ export function UserMenu({ variant = "icon", side, className }: UserMenuProps) {
   ]
 
   return (
-    <DropdownMenu>
+    // Opening the menu reads the points again (C7): it shows what was known until the new number comes.
+    <DropdownMenu onOpenChange={(open) => { if (open) void refresh() }}>
       <DropdownMenuTrigger asChild>
         {variant === "sidebar" ? (
           <button

@@ -4,7 +4,6 @@
 import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
-import { useQueryClient } from "@tanstack/react-query"
 import { ArrowUpRight, Check, ChevronRight, CircleCheck, CircleHelp, CircleMinus, CircleX, Copy, Loader2, Mail, RefreshCw, Search, Send, SquareCheck, TriangleAlert } from "lucide-react"
 import { AccountGate, AccountPage, ApiErrorNotice } from "@/components/account/ui"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
@@ -15,13 +14,12 @@ import { Input } from "@/components/ui/input"
 import { ErrorState, LoadingState } from "@/components/workspace/resource-states"
 import { useAccount } from "@/hooks/use-account"
 import { useCachedQuery, useWorkspaceOwner } from "@/hooks/use-cached-query"
-import { useFeishuBinding, useUpdateFeishuBindingCache } from "@/hooks/use-report-monitors"
+import { useEmailSubscription, useFeishuBinding, useUpdateEmailSubscriptionCache, useUpdateFeishuBindingCache } from "@/hooks/use-report-monitors"
 import { useResource, type Resource } from "@/hooks/use-resource"
 import { workspaceKeys } from "@/lib/data/workspace-cache"
 import {
   chooseFeishuChat,
   feishuErrorCode,
-  getEmailSubscription,
   getFeishuBinding,
   getFeishuSetupGuide,
   bindingGuide,
@@ -33,7 +31,6 @@ import {
   saveFeishuApp,
   testFeishu,
   unbindFeishu,
-  type EmailSubscription,
   type FeishuBinding,
   type FeishuChat,
   type FeishuCheck,
@@ -42,7 +39,7 @@ import {
   type FeishuStep,
 } from "@/lib/api/channels"
 import { DEMO_MODE } from "@/lib/demo"
-import { FEISHU_STEP, awaitingMessage, awaitingProblems, canTryIt, checkContext, describeCheck, describeHealth, feishuConsoleUrl, feishuDiagnostics, feishuErrorMessage, feishuStatus, needsSecretAgain, prepareReason, presentChecks, reviewSteps, stepNote, type CheckView, type FeishuGuideStep } from "@/lib/feishu-checks"
+import { FEISHU_STEP, askState, canTryIt, checkContext, describeCheck, describeHealth, feishuConsoleUrl, feishuDiagnostics, feishuErrorMessage, feishuStatus, needsSecretAgain, prepareReason, presentChecks, reviewSteps, stepNote, type CheckView, type FeishuGuideStep } from "@/lib/feishu-checks"
 import { formatMoment } from "@/components/daily-reports/report-frame"
 import { cn } from "@/lib/utils"
 
@@ -93,6 +90,30 @@ function FeishuTry() {
       <p className="mt-2 w-fit max-w-full rounded-lg bg-raised px-3 py-2 font-mono text-[13px] text-foreground ring-1 ring-rule">{t.tryExample}</p>
       <p className="mt-2 text-xs leading-relaxed text-body">{t.tryNote}</p>
     </div>
+  )
+}
+
+/**
+ * "群里提问" under a connected group until an @ comes from it: to be confirmed, with the sentence to send;
+ * or nothing came in time, with the way to Feishu's console to check the events and callbacks.
+ */
+function AskLine({ state, appId }: { state: "pending" | "no_message"; appId?: string }) {
+  const t = useT().channels.feishu
+  return (
+    <p role="status" className={cn("flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-lg px-4 py-3 text-sm", state === "no_message" ? "bg-warning-soft text-body" : "bg-sky-soft text-body")}>
+      <span className="font-semibold text-foreground">{t.askLabel}</span>
+      {state === "pending" ? (
+        <span>
+          {t.askPending}
+          <span className="ml-1 rounded bg-raised px-1.5 py-0.5 font-mono text-[13px] text-foreground ring-1 ring-rule">{t.awaitExample}</span>
+        </span>
+      ) : (
+        <>
+          <span>{t.askNoMessage}</span>
+          <ConsoleLink small href={feishuConsoleUrl(appId)}>{t.openPlatform}</ConsoleLink>
+        </>
+      )}
+    </p>
   )
 }
 
@@ -518,11 +539,12 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
   const tc = useT().channels
   const t = tc.feishu
   const b = binding
-  // A group is chosen (connected, or waiting for the @ from it).
+  // A group is chosen: connected (owner 12-17). Whether an @ came from it yet is the "群里提问" line only.
   const chosenGroup = Boolean(b.bound && b.state === "active")
-  const awaiting = awaitingMessage(b)
+  const ask = askState(b)
+  const awaiting = ask !== null
   const eventsStatus = b.events?.status
-  const active = chosenGroup && !awaiting
+  const active = chosenGroup
   const loadGuide = useCallback(() => getFeishuSetupGuide(), [])
   const { owner, signedIn } = useWorkspaceOwner()
   const guide = useCachedQuery<FeishuSetupGuide>({
@@ -638,7 +660,8 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [b.bound, b.app_id, b.stage, chosenGroup, shown])
 
-  // Waiting for the @ from the chosen group: ask the binding again every few seconds while the page is in view.
+  // Waiting for the @ from the chosen group: ask the binding again every few seconds while the page is in view,
+  // so the "群里提问" line goes once it comes.
   useEffect(() => {
     if (!awaiting) return
     // A reply that lands after the reader changed the group or disconnected is about the old state: dropped.
@@ -826,7 +849,7 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
     </div>
   )
 
-  const screen: "prepare" | "steps" | "pick" | "awaiting" | "connected" = !b.bound || (!chosenGroup && credentialsFailed) ? "prepare" : awaiting ? "awaiting" : active ? "connected" : guideState?.stage === "choose_chat" ? "pick" : "steps"
+  const screen: "prepare" | "steps" | "pick" | "connected" = !b.bound || (!chosenGroup && credentialsFailed) ? "prepare" : active ? "connected" : guideState?.stage === "choose_chat" ? "pick" : "steps"
 
   const state = feishuStatus(b, guideState)
   const labels = { connected: tc.connected, unfinished: state.left ? tc.setupLeft(state.left) : tc.setupUnfinished, notConnected: tc.notConnected, problem: tc.problem }
@@ -986,62 +1009,6 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
         {problem}
       </section>
     )
-  } else if (screen === "awaiting") {
-    const group = b.chat_name || b.chat_id || ""
-    const problems = awaitingProblems(b, guideState?.steps)
-    const eventsProblem = problems.some((st) => st.id === "events")
-    body = (
-      <section className="space-y-4">
-        <DoneRow items={[t.doneSaved, t.donePublished, t.doneGroup(group)]} />
-        <h3 className="text-base font-semibold text-foreground">{t.awaitTitle}</h3>
-        <div className="rounded-lg bg-sky-soft px-4 py-3.5">
-          <p className="text-sm text-body">{t.awaitText(group)}</p>
-          <p className="mt-2 w-fit max-w-full rounded-lg bg-raised px-3 py-2 font-mono text-[13px] text-foreground ring-1 ring-rule">{t.awaitExample}</p>
-          <p role="status" className="mt-2.5 flex items-center gap-2 text-xs text-body">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            {eventsProblem ? t.awaitingAgain : t.awaiting}
-          </p>
-        </div>
-        {/* Nothing came from the group (the event is most likely not set up), or something broke meanwhile: said under its step (task #62). */}
-        {problems.length > 0 && (
-          <ol className="space-y-2.5">
-            {problems.map((st) => (
-              <StepCard key={st.id} step={st} index={0} appId={b.app_id} alone />
-            ))}
-          </ol>
-        )}
-        {/* The saved secret stopped working: entered again here, the group stays. */}
-        {reenter && (
-          <div className="space-y-2 rounded-lg bg-coral-soft px-4 py-3.5">
-            <p className="text-sm text-foreground">{health.text}</p>
-            <p className="text-sm font-medium text-foreground">{t.health.fixHere}</p>
-            {form}
-          </div>
-        )}
-        {b.status === "problem" && (
-          <div className="flex flex-wrap items-center gap-3">
-            <Button variant="secondary" size="sm" onClick={() => recheck()} loading={busy === "check"} disabled={busy !== "" && busy !== "check"}>
-              <RefreshCw />
-              {t.check.recheck}
-            </Button>
-            {busy === "check" && <span className="text-xs text-body">{t.check.checking}</span>}
-          </div>
-        )}
-        {!picking && !confirming && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={() => setPicking(true)} disabled={busy !== ""}>
-              {t.changeGroup}
-            </Button>
-            <Button variant="quiet" size="sm" onClick={() => setConfirming(true)} disabled={busy !== ""}>
-              {t.unbind}
-            </Button>
-          </div>
-        )}
-        {unbindControls(t.unbind, t.unbindConfirm)}
-        {changeGroup}
-        {problem}
-      </section>
-    )
   } else {
     body = (
       <>
@@ -1055,6 +1022,8 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
             <span className="font-mono text-[13px]">{b.app_id}</span>
           </Row>
         </dl>
+        {/* No @ from the group yet (feishu-batch62 §4): one line, gone once it comes. It never changes "已连接". */}
+        {ask && <AskLine state={ask} appId={b.app_id} />}
         <HealthBox binding={b} checking={busy === "check"} onRecheck={() => recheck()} disabled={busy !== "" && busy !== "check"} onStep={openStep}>
           {reenter && form}
           {stillWrong.length > 0 && <CheckList checks={stillWrong} chatCount={shown?.chats.length ?? 0} ready={shown?.ready} onStep={openStep} />}
@@ -1096,7 +1065,8 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
             )}
           </div>
         )}
-        {canTryIt(b) && <FeishuTry />}
+        {/* The line above already asks for the first @: "try it now" once one came. */}
+        {canTryIt(b) && !ask && <FeishuTry />}
         <div className="border-t border-border pt-5">
           <button type="button" onClick={() => setShowSteps((v) => !v)} aria-expanded={showSteps} className="cursor-pointer text-sm font-medium text-sky-ink hover:underline">
             {showSteps ? t.hideSteps : t.showSteps}
@@ -1129,46 +1099,25 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
   )
 }
 
-/** Monitor emails as the backend has them: subscribed or not (rule 12), read once per visit to the page. */
-function useEmailSubscription() {
-  const [state, setState] = useState<{ data?: EmailSubscription; error?: unknown; loading: boolean }>({ loading: true })
-  const fetchIt = useCallback(() => {
-    getEmailSubscription().then(
-      (data) => setState({ data, loading: false }),
-      (error: unknown) => setState({ error, loading: false }),
-    )
-  }, [])
-  useEffect(fetchIt, [fetchIt])
-  const load = useCallback(() => {
-    setState((prev) => ({ ...prev, error: undefined, loading: true }))
-    fetchIt()
-  }, [fetchIt])
-  return { ...state, reload: load, set: (data: EmailSubscription) => setState({ data, loading: false }) }
-}
-
 type MailState = ReturnType<typeof useEmailSubscription>
 
 function EmailPanel({ mail }: { mail: MailState }) {
   const tc = useT().channels
   const t = tc.email
   const { user } = useAccount()
-  const client = useQueryClient()
-  const { owner } = useWorkspaceOwner()
+  const updateSubscription = useUpdateEmailSubscriptionCache()
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<unknown>(null)
   const [confirming, setConfirming] = useState(false)
   const unsubscribed = mail.data?.subscribed === false
-  // Subscribing again or unsubscribing (task #55, item 11): monitors say "邮件已退订" or not, so they are read again.
+  // Subscribing or unsubscribing (task #55 item 11, E9): the monitor forms and Ask AI's cards change at once,
+  // and the monitors (their "邮件 · 未订阅" tags) are read again.
   const change = async (on: boolean) => {
     setBusy(true)
     setFailure(null)
     try {
-      mail.set(await setEmailSubscribed(on))
+      updateSubscription(await setEmailSubscribed(on))
       setConfirming(false)
-      if (owner) {
-        void client.invalidateQueries({ queryKey: workspaceKeys.monitorsAll(owner) })
-        void client.invalidateQueries({ queryKey: ["workspace", owner, "monitor"] })
-      }
     } catch (error) {
       setFailure(error)
     } finally {
@@ -1185,7 +1134,7 @@ function EmailPanel({ mail }: { mail: MailState }) {
       {mail.error != null && !mail.data ? (
         <div className="space-y-2">
           <p className="text-sm text-body">{t.readFailed}</p>
-          <Button variant="secondary" onClick={mail.reload}>
+          <Button variant="secondary" onClick={() => void mail.reload()}>
             <RefreshCw className="h-4 w-4" />
             {t.retry}
           </Button>

@@ -493,8 +493,9 @@ export const en = {
       frequency: 'How often',
       channels: 'Send to',
       noChannels: 'Not sent, on the web only',
-      channelMissing: { feishu: 'Feishu isn’t connected', email: 'Your account has no email' },
-      connect: 'Connect',
+      /** Keyed by why the channel cannot deliver (the backend's channel_issues codes), with where to fix it. */
+      channelMissing: { NOT_CONNECTED: 'Feishu not connected', NO_ADDRESS: 'Your account has no email', UNSUBSCRIBED: 'Email not subscribed' } as Record<string, string>,
+      channelFix: { NOT_CONNECTED: 'Connect', NO_ADDRESS: 'See', UNSUBSCRIBED: 'Subscribe' } as Record<string, string>,
       build: 'Create monitor',
       more: 'More settings',
       runCost: (n: number) => `${n} points per run`,

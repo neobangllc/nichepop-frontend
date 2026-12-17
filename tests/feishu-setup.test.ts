@@ -321,14 +321,13 @@ test("the label counts the steps left, and the tab's dot has the same tone witho
   const { checks } = loadLayer();
   const pending = { bound: true, state: "pending" };
   assert.deepEqual(checks.feishuStatus(pending, { stage: "steps", remaining: 3 }), { tone: "half", label: "unfinished", left: 3 });
-  assert.deepEqual(checks.feishuStatus(pending, { stage: "choose_chat", remaining: 1 }), { tone: "half", label: "unfinished", left: 2 });
+  // Picking the group is the last step: once picked it is connected (owner 12-17).
+  assert.deepEqual(checks.feishuStatus(pending, { stage: "choose_chat", remaining: 1 }), { tone: "half", label: "unfinished", left: 1 });
   // Not checked yet on this visit: no number.
   assert.deepEqual(checks.feishuStatus(pending), { tone: "half", label: "unfinished" });
   assert.equal(checks.feishuStatus(pending).tone, checks.feishuStatus(pending, { stage: "steps", remaining: 2 }).tone);
   assert.deepEqual(checks.feishuStatus({ bound: true, state: "active" }), { tone: "on", label: "connected" });
   assert.deepEqual(checks.feishuStatus({ bound: false }), { tone: "off", label: "notConnected" });
-  assert.equal(checks.awaitingMessage({ bound: true, status: "awaiting_message" }), true);
-  assert.equal(checks.awaitingMessage({ bound: true, status: "ok" }), false);
 });
 
 test("GET /feishu/binding carries the last check's screen and steps (task #62): the page and the tab know them before checking again", () => {
@@ -344,24 +343,30 @@ test("GET /feishu/binding carries the last check's screen and steps (task #62): 
   assert.equal(channels.bindingGuide({ bound: true, app_id: "cli_x", state: "pending" }), null);
 });
 
-test("integration 1: waiting for the @ with a problem on top stays on the waiting screen, the problem under its step; the label says problem", () => {
+test("a chosen group is connected; the 群里提问 line says whether an @ came, and a real problem is still one (feishu-batch62 §4)", () => {
   const { checks } = loadLayer();
-  const b = { bound: true, state: "active", status: "problem", stage: "awaiting_message", events: { status: "waiting" }, health: { status: "problem", reason: "bot_not_in_chat" } };
-  assert.equal(checks.awaitingMessage(b), true);
-  assert.deepEqual(checks.feishuStatus(b), { tone: "bad", label: "problem" });
-  // From the health when the backend gives no steps; from its steps when it does.
-  assert.deepEqual(checks.awaitingProblems(b, null), [{ id: "group", status: "problem", reason: "bot_not_in_chat", missing_scopes: undefined }]);
-  const offline = { ...b, health: { status: "problem", reason: "connection_failed" } };
-  assert.deepEqual(checks.awaitingProblems(offline, [{ id: "events", status: "problem", reason: "connection_failed" }]).map((s) => [s.id, s.reason]), [["events", "connection_failed"]]);
-  // Three minutes without an @: still said under the events step, even with another problem.
-  assert.deepEqual(checks.awaitingProblems({ ...b, events: { status: "no_message" } }, null).map((s) => [s.id, s.reason]), [["events", "no_message"], ["group", "bot_not_in_chat"]]);
-  // The secret is not a step (the form comes back), and nothing is red while all is well.
-  assert.deepEqual(checks.awaitingProblems({ ...b, health: { status: "problem", reason: "bad_credentials" } }, null), []);
-  assert.deepEqual(checks.awaitingProblems({ status: "awaiting_message", events: { status: "waiting" } }, null), []);
-  // Connected (stage connected) is not the waiting screen; an older backend without stage goes by status.
-  assert.equal(checks.awaitingMessage({ bound: true, state: "active", status: "problem", stage: "connected" }), false);
-  assert.equal(checks.awaitingMessage({ bound: true, state: "active", status: "awaiting_message" }), true);
+  const connected = { bound: true, state: "active", status: "ok", stage: "connected", remaining: 0 };
+  // Just picked: connected, the line asks for an @.
+  assert.deepEqual(checks.feishuStatus(connected), { tone: "on", label: "connected" });
+  assert.equal(checks.askState({ ...connected, events: { status: "waiting" } }), "pending");
+  // The @ came: the line goes.
+  assert.equal(checks.askState({ ...connected, events: { status: "ok" } }), null);
+  assert.equal(checks.askState(connected), null);
+  // None came in time: the line says so, the state is still connected.
+  assert.equal(checks.askState({ ...connected, events: { status: "no_message" } }), "no_message");
+  
+  // An older backend's awaiting_message: connected, the line pending.
+  const old = { bound: true, state: "active", status: "awaiting_message" };
+  assert.deepEqual(checks.feishuStatus(old), { tone: "on", label: "connected" });
+  assert.equal(checks.askState(old), "pending");
+  // A real problem while waiting for the @ shows as one.
+  assert.deepEqual(checks.feishuStatus({ ...connected, status: "problem" }), { tone: "bad", label: "problem" });
+  // No group yet: no line.
+  assert.equal(checks.askState({ bound: true, state: "pending", events: { status: "waiting" } }), null);
+  assert.equal(checks.askState(null), null);
   for (const lang of [channelsEn.feishu, channelsZh.feishu]) for (const key of ["publish:not_published", "publish:pending_approval"]) assert.ok(lang.stepProblems[key], key);
+  assert.equal(channelsZh.feishu.askLabel + channelsZh.feishu.askPending, "群里提问：待确认。去群里发一句");
+  assert.match(channelsZh.feishu.askNoMessage, /没收到消息，请检查事件和回调/);
 });
 
 test("integration 2: back on screen 1 before a group is picked because the secret was reset, the form says why", () => {
@@ -389,6 +394,9 @@ test("integration 4 and 5: with a problem no try-it or test card; show the steps
   assert.deepEqual(checks.reviewSteps({ status: "ok" }, [{ id: "publish", status: "todo" }]).map((s) => s.status), ["done", "done", "done"]);
   assert.deepEqual(checks.reviewSteps({ status: "problem" }, [{ id: "group", status: "problem", reason: "bot_not_in_chat" }]).map((s) => s.status), ["todo", "todo", "problem"]);
   const page = readFileSync(path.join(process.cwd(), "components", "channels", "channels-page.tsx"), "utf8");
-  assert.match(page, /canTryIt\(b\) && <FeishuTry \/>/);
+  assert.match(page, /canTryIt\(b\) && !ask && <FeishuTry \/>/);
+  // The 群里提问 line sits under a connected group; there is no separate waiting screen any more.
+  assert.match(page, /\{ask && <AskLine state=\{ask\} appId=\{b\.app_id\} \/>\}/);
+  assert.doesNotMatch(page, /screen === "awaiting"/);
   assert.match(page, /stepList\(reviewSteps\(b, guideState\?\.steps\), false, true\)/);
 });

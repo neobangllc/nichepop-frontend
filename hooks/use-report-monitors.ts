@@ -5,9 +5,10 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useLocale } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
 import { useCachedQuery, useWorkspaceOwner, type PersistAdapter } from "@/hooks/use-cached-query"
-import { getFeishuBinding, type FeishuBinding } from "@/lib/api/channels"
+import { getEmailSubscription, getFeishuBinding, type EmailSubscription, type FeishuBinding } from "@/lib/api/channels"
 import { readSession } from "@/lib/auth"
-import { channelStates } from "@/lib/monitor-channels"
+import { channelStates, missingReason, type ChannelReason, type ChannelState } from "@/lib/monitor-channels"
+import type { MonitorChannel } from "@/lib/api/report-monitors"
 import {
   countMisses,
   getMonitor,
@@ -128,15 +129,68 @@ export function useUpdateFeishuBindingCache() {
   )
 }
 
-/** Which push channels can deliver for this account (#57): Feishu with a connected group, email with an address. */
-export function useMonitorChannelStates() {
+/**
+ * Whether monitor emails reach the reader (GET /push/settings, E9), shared by the channels page, the
+ * monitor form and Ask AI's cards: read again when the window comes back, so an unsubscribe from an
+ * email's link shows everywhere without a reload.
+ */
+export function useEmailSubscription() {
+  const { owner, signedIn } = useWorkspaceOwner()
+  const queryFn = useCallback(() => getEmailSubscription(), [])
+  return useCachedQuery<EmailSubscription>({
+    queryKey: workspaceKeys.emailSubscription(owner),
+    queryFn,
+    enabled: signedIn,
+  })
+}
+
+/**
+ * After subscribing or unsubscribing on /channels: the new state everywhere at once (the forms' email
+ * chip), and the monitors read again (their "邮件 · 未订阅" tags).
+ */
+export function useUpdateEmailSubscriptionCache() {
+  const { owner } = useWorkspaceOwner()
+  const client = useQueryClient()
+  return useCallback(
+    (subscription: EmailSubscription) => {
+      if (!owner) return
+      client.setQueryData<EmailSubscription>(workspaceKeys.emailSubscription(owner), subscription)
+      void client.invalidateQueries({ queryKey: workspaceKeys.monitorsAll(owner) })
+      void client.invalidateQueries({ queryKey: ["workspace", owner, "monitor"] })
+    },
+    [client, owner],
+  )
+}
+
+export type MonitorChannelStates = {
+  states: Record<MonitorChannel, ChannelState>
+  /** Why each channel that cannot deliver cannot (the backend's `channel_issues` codes). */
+  reasons: Record<MonitorChannel, ChannelReason>
+}
+
+/**
+ * Which push channels can deliver for this account (#57): Feishu with a connected group, email with an
+ * address and monitor emails subscribed (E9).
+ */
+export function useMonitorChannelStates(): MonitorChannelStates {
   const { ready, user } = useAccount()
   const feishu = useFeishuBinding()
+  const mail = useEmailSubscription()
   // A demo has no account: its email goes to the example address the channels page shows.
   const email = DEMO_MODE && !user ? "you@example.com" : !ready ? undefined : (user?.email ?? null)
+  const subscribed = mail.data ? mail.data.subscribed : undefined
   return useMemo(
-    () => channelStates({ binding: feishu.loading && !feishu.data ? undefined : feishu.data, bindingError: feishu.error, email }),
-    [feishu.loading, feishu.data, feishu.error, email],
+    () => ({
+      states: channelStates({
+        binding: feishu.loading && !feishu.data ? undefined : feishu.data,
+        bindingError: feishu.error,
+        email,
+        subscribed,
+        subscriptionError: mail.error,
+      }),
+      reasons: { email: missingReason("email", email), feishu: missingReason("feishu", email) },
+    }),
+    [feishu.loading, feishu.data, feishu.error, email, subscribed, mail.error],
   )
 }
 
@@ -276,6 +330,11 @@ export function useMonitorCacheActions() {
   const locale = useLocale()
   const { owner, userId } = useWorkspaceOwner()
   const client = useQueryClient()
+  // Monitors and points on /usage change with these too (C7): the account's usage is read again.
+  const { refresh: refreshUsage } = useAccount()
+  const usageChanged = useCallback(() => {
+    if (!DEMO_MODE) void refreshUsage()
+  }, [refreshUsage])
 
   const onMonitorCreated = useCallback(
     (created: ReportMonitor) => {
@@ -296,8 +355,9 @@ export function useMonitorCacheActions() {
           : prev,
       )
       void client.invalidateQueries({ queryKey: workspaceKeys.monitorsAll(owner) })
+      usageChanged()
     },
-    [client, owner, userId, locale],
+    [client, owner, userId, locale, usageChanged],
   )
 
   const onMonitorUpdated = useCallback(
@@ -308,8 +368,9 @@ export function useMonitorCacheActions() {
       }
       void client.invalidateQueries({ queryKey: workspaceKeys.monitorAnyLocale(owner, id) })
       void client.invalidateQueries({ queryKey: workspaceKeys.monitorsAll(owner) })
+      usageChanged()
     },
-    [client, owner, userId],
+    [client, owner, userId, usageChanged],
   )
 
   const onMonitorDeleted = useCallback(
@@ -358,8 +419,9 @@ export function useMonitorCacheActions() {
         }
       }
       void client.invalidateQueries({ queryKey: workspaceKeys.monitorsAll(owner) })
+      usageChanged()
     },
-    [client, owner, userId],
+    [client, owner, userId, usageChanged],
   )
 
   const onMonitorRan = useCallback(
@@ -368,8 +430,9 @@ export function useMonitorCacheActions() {
       void client.invalidateQueries({ queryKey: workspaceKeys.monitorRuns(owner, id) })
       void client.invalidateQueries({ queryKey: workspaceKeys.monitorAnyLocale(owner, id) })
       void client.invalidateQueries({ queryKey: workspaceKeys.monitorsAll(owner) })
+      usageChanged()
     },
-    [client, owner],
+    [client, owner, usageChanged],
   )
 
   return { onMonitorCreated, onMonitorUpdated, onMonitorDeleted, onMonitorRan }

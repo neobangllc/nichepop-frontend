@@ -339,7 +339,11 @@ test("the words the rules ask for, in both languages", () => {
   assert.ok(reportMonitorsZh.removeConfirm("x").includes("历史记录也会一起删掉"));
   assert.ok(reportMonitorsEn.removeConfirm("x").includes("history is deleted"));
   assert.equal(reportMonitorsZh.issue.NOT_CONNECTED("飞书"), "飞书未连接，结果不会推送到飞书。");
-  assert.ok(reportMonitorsZh.issue.UNSUBSCRIBED("邮件").startsWith("邮件已退订"));
+  assert.ok(reportMonitorsZh.issue.UNSUBSCRIBED("邮件").startsWith("邮件未订阅"));
+  // E9: email's state is 已订阅 / 未订阅, never 已退订.
+  assert.equal(reportMonitorsZh.issueState.UNSUBSCRIBED, "未订阅");
+  assert.equal(reportMonitorsEn.issueState.UNSUBSCRIBED, "not subscribed");
+  assert.equal(reportMonitorsZh.noChannelDelivers, "现在没有可用的推送渠道，结果只在网页上看。");
   for (const words of [reportMonitorsEn, reportMonitorsZh]) {
     for (const code of ["NO_CREDITS", "PREVIOUS_RUNNING", "OVER_PLAN"]) assert.ok(words.skip[code], code);
     for (const code of ["TIMEOUT", "INTERRUPTED", "PROVIDER_ERROR"]) assert.ok(words.failure[code], code);
@@ -440,7 +444,7 @@ test("tags say the state only; the reason is a few words for hover and the run's
   // Plain written wording (owner, 2026-12-10).
   assert.equal(reportMonitorsZh.push.noNews, "没有新内容，未推送");
   assert.equal(reportMonitorsZh.push.reasons.NOT_CONNECTED("飞书"), "飞书未连接，未推送");
-  assert.equal(reportMonitorsZh.push.reasons.UNSUBSCRIBED("邮件"), "邮件已退订，未推送");
+  assert.equal(reportMonitorsZh.push.reasons.UNSUBSCRIBED("邮件"), "邮件未订阅，未推送");
   assert.equal(reportMonitorsZh.push.reasons.SEND_FAILED("飞书"), "飞书推送失败");
   // A problem on our side is one sentence; what the reader can fix is named.
   for (const code of ["TIMEOUT", "QUEUE_TIMEOUT", "INTERRUPTED", "PROVIDER_ERROR", "MODEL_UNAVAILABLE", "other"]) {

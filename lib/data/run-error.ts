@@ -44,3 +44,11 @@ export function reportStartError(error: unknown): RunError {
   if (error instanceof ApiError && error.status === 400 && problem.code !== 'TOO_LONG') return { code: 'INVALID' }
   return problem
 }
+
+/**
+ * A conversation's first message refused, and the conversation deleted with it (backend #169: 402 for
+ * want of points): nothing was made, so the page stays as it was, the question back in the box (#64).
+ */
+export function refusedNewChat(error: unknown): boolean {
+  return error instanceof ApiError && Boolean((error.data as { conversation_deleted?: unknown } | null)?.conversation_deleted === true)
+}

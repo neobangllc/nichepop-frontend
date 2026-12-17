@@ -67,8 +67,66 @@ export function pageUrl(value: unknown): string | null {
   }
 }
 
-/** Web addresses, each page once (anchors dropped). */
+/** Query parameters that only say where a click came from: the same page with or without them is one page. */
+const TRACKING_PARAM = /^(utm_[a-z_]+|gclid|fbclid|msclkid|mc_cid|mc_eid|ref_src|spm)$/i
+
+/**
+ * Which page a web address is, to list it once among a reply's sources (#64): http and https, `www.`,
+ * the host's case, a default port, a trailing slash and tracking parameters do not make another page.
+ * Other pages of the same site are other pages.
+ */
+export function pageKey(url: string): string {
+  try {
+    const u = new URL(url)
+    const host = u.hostname.toLowerCase().replace(/^www\./, '')
+    const params = [...u.searchParams.entries()].filter(([name]) => !TRACKING_PARAM.test(name))
+    const query = params.length ? `?${new URLSearchParams(params).toString()}` : ''
+    const path = u.pathname.replace(/\/+$/, '')
+    return `${host}${u.port && u.port !== '80' && u.port !== '443' ? `:${u.port}` : ''}${path}${query}`
+  } catch {
+    return url
+  }
+}
+
+/** Adds a page to a reply's sources unless it is already there (pageKey); the first address of a page is kept. */
+export function withSource(sources: readonly string[], url: string): readonly string[] {
+  const key = pageKey(url)
+  return sources.some((s) => pageKey(s) === key) ? sources : [...sources, url]
+}
+
+/** Web addresses, each once (anchors dropped). */
 export const pageUrls = (values: readonly unknown[]): string[] => [...new Set(values.map(pageUrl).filter((v): v is string => v !== null))]
+
+/**
+ * What each of a reply's sources shows (#64): the site alone, or with the page's path when another
+ * source is on the same site, so two pages of one site never look like the same source twice.
+ */
+export function sourceLabels(urls: readonly string[]): string[] {
+  const parts = urls.map((url) => {
+    try {
+      const u = new URL(url)
+      return { host: u.hostname.toLowerCase().replace(/^www\./, ''), path: `${u.pathname.replace(/\/+$/, '')}${u.search}` }
+    } catch {
+      return { host: url, path: '' }
+    }
+  })
+  return parts.map(({ host, path }) => (path && parts.filter((p) => p.host === host).length > 1 ? `${host}${decodeSafe(path)}` : host))
+}
+
+const decodeSafe = (text: string) => {
+  try {
+    return decodeURI(text)
+  } catch {
+    return text
+  }
+}
+
+/** A reply's sources: each page once (anchors dropped; pageKey, #64). */
+export const sourceUrls = (values: readonly unknown[]): string[] =>
+  values
+    .map(pageUrl)
+    .filter((v): v is string => v !== null)
+    .reduce<string[]>((list, url) => withSource(list, url) as string[], [])
 
 /** A step's result pages: web addresses only, each page once, at most 8. */
 export function stepPages(data: unknown): string[] {
@@ -474,7 +532,7 @@ export function savedReply(value: unknown): (RunState & { sources: string[] }) |
     const queued = code === 'TIMEOUT' && typeof error.message === 'string' && QUEUE_TIMEOUT_MESSAGE.test(error.message)
     run.error = { code: queued ? QUEUE_TIMEOUT : code }
   }
-  return { ...run, sources: pageUrls(Array.isArray(payload.sources) ? payload.sources : []) }
+  return { ...run, sources: sourceUrls(Array.isArray(payload.sources) ? payload.sources : []) }
 }
 
 /**
@@ -717,9 +775,11 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
         return { ...message, text: event.data.content, final: true, ...(quick.length ? { quickReplies: quick } : {}), ...short }
       }
       case 'source.added': {
-        // Each page once: the same page at another `#anchor` is not another source.
+        // Each page once (#64): the same page at another `#anchor`, with a trailing slash, `www.` or tracking parameters is not another source.
         const url = pageUrl(event.data.url)
-        return !url || message.sources.includes(url) ? message : { ...message, sources: [...message.sources, url] }
+        if (!url) return message
+        const sources = withSource(message.sources, url)
+        return sources === message.sources ? message : { ...message, sources: [...sources] }
       }
     }
   }

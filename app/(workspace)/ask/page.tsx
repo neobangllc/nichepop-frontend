@@ -36,7 +36,7 @@ import { GUEST_DRAFT, boxOwnerChanged, keepLapsedDraft, tabStorage, takeLapsedDr
 import { requestedByLabel } from "@/lib/requested-by"
 import { useFeishuBinding, useMonitorCacheActions, useReportMonitors } from "@/hooks/use-report-monitors"
 import { useChatStore } from "@/components/workspace/chat-store"
-import { cancelRun, createConversation, getConversation, resumeRun, saveCardDraft, streamMessage, type StreamOptions } from "@/lib/api/agent"
+import { cancelRun, createConversation, followOpened, getConversation, openMessage, resumeRun, saveCardDraft, streamMessage, type StreamOptions } from "@/lib/api/agent"
 import { forgetRequest, refusedOutright, replyRetry, restartReply, retryStream, type ReplyRetry } from "@/lib/data/reply-retry"
 import { useQueryClient } from "@tanstack/react-query"
 import { useWorkspaceOwner } from "@/hooks/use-cached-query"
@@ -48,9 +48,9 @@ import { useStickToBottom } from "@/hooks/use-stick-to-bottom"
 import { failureCode } from "@/lib/api/report-list"
 import { askBlockedBy, currentRunId, followUpUnder, offerOpen, offerReopened, type CardView } from "@/lib/data/report-card"
 import { shareReport, streamReport } from "@/lib/api/reports"
-import { heldPoints, reportStartError, runError } from "@/lib/data/run-error"
+import { heldPoints, refusedNewChat, reportStartError, runError } from "@/lib/data/run-error"
 import { isMade, offerMonitorView, type OfferMonitor } from "@/lib/data/ask-intents"
-import { SCHEDULE_EXAMPLE, applyRunEvent, editedMonitorUnder, generateAgainCard, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
+import { SCHEDULE_EXAMPLE, applyRunEvent, editedMonitorUnder, generateAgainCard, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, sourceLabels, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import type { RunKind } from "@/lib/data/run-followers"
 import { foundNothing, toApi, type MonitorSettings, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
@@ -379,25 +379,43 @@ function ChatWorkspace() {
       keepLapsedDraft(tabStorage(), "", "")
       let id = conversationId
       const linksBefore = chatLinks.current
+      // Kept on the reply: 「再试一次」 while the backend has not answered sends the same one (task #52, issue 11).
+      const sent = requestId()
+      // A new chat's first message is sent before the chat shows (#64): refused for want of points, the
+      // backend deletes the conversation (#169), and the page stays as it was (no chat in the list, the
+      // address unchanged), the question back in the box and the reason under it.
+      let opened: { response: Promise<Response>; abort: AbortController } | null = null
       try {
-        id ??= (await createConversation(titleFromQuestion(value))).id
+        if (id === null) {
+          id = (await createConversation(titleFromQuestion(value))).id
+          if (!DEMO_MODE) {
+            const abort = new AbortController()
+            const response = openMessage(id, value, sent, asked, locale, abort.signal)
+            opened = { response, abort }
+            await response
+          }
+        }
       } catch (error) {
-        setDraft(value)
-        setComposerError(runError(error))
-        starting.current = false
-        return
+        // The chat could not be made, or its first message was refused with it: nothing shows. Any other
+        // failure to open is the reply's to say (and to try again), as on any other send.
+        if (!opened || refusedNewChat(error)) {
+          setDraft((current) => current || value)
+          setComposerError(runError(error))
+          starting.current = false
+          return
+        }
       }
+      if (id === null) return
       const question: ChatMessage = { id: newMessageId(), role: "user", text: value, ...(asked !== "ask" ? { mode: asked } : {}) }
       // Sent: the page follows the question and its reply down, wherever the reader had scrolled.
       stickToBottom()
       const replyId = newMessageId()
-      // Kept on the reply: 「再试一次」 while the backend has not answered sends the same one (task #52, issue 11).
-      const sent = requestId()
       updateConversation(id, (messages) => [...messages, question, { id: replyId, role: "ai", type: "text", text: "", sources: [], requestId: sent, ...newRun() }])
       starting.current = false
       // The chat goes into the address bar now, before its message is sent: a reload at once stays on it.
       // Not when the reader went elsewhere while the conversation was being made: the page stays there.
-      if (id !== activeId && chatLinks.current === linksBefore) pinChat(id)
+      // Not when the reader left Ask AI meanwhile (the first message is opened before this, #64).
+      if (id !== activeId && chatLinks.current === linksBefore && window.location.pathname === "/ask") pinChat(id)
       const conversation = id
       // Refused for want of points as the first message: the backend deleted the conversation (#169).
       // It has left the sidebar; the page goes back to a new chat, the question back in the box and
@@ -412,15 +430,20 @@ function ChatWorkspace() {
       }
       // Refused as signed out (the session expired; the page has gone to its signed-out state and says
       // so): the question was not sent, so it goes back in the box for after signing in again.
+      const first = opened
       const start = (options: StreamOptions) =>
-        streamMessage(conversation, value, sent, options, asked).catch((error: unknown) => {
+        (first
+          ? // Opened above: read on; closing this reading closes that stream.
+            (options.signal?.addEventListener("abort", () => first.abort.abort(), { once: true }), followOpened(first.response, options))
+          : streamMessage(conversation, value, sent, options, asked)
+        ).catch((error: unknown) => {
           if (isSignedOut(error)) setDraft((current) => current || value)
           if (refusedOutright(error)) forgetRefused(conversation, replyId, { kind: "resend", requestId: sent })
           throw error
         })
       await follow(conversation, replyId, start, deleted)
     },
-    [activeId, follow, forgetRefused, router, stickToBottom, updateConversation],
+    [activeId, follow, forgetRefused, locale, router, stickToBottom, updateConversation],
   )
 
   /**
@@ -1424,10 +1447,11 @@ function ReplyView({
       {message.sources.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           {ta.replySources}
-          {message.sources.map((url, index) => (
-            <a key={`${url}-${index}`} href={url} target="_blank" rel="noreferrer noopener" className="inline-flex max-w-[16rem] items-center gap-1 truncate rounded-md border border-border bg-card px-2 py-0.5 text-body hover:text-foreground">
+          {/* The site, with the page when two are on the same site (#64); the whole address on hover. */}
+          {sourceLabels(message.sources).map((label, index) => (
+            <a key={`${message.sources[index]}-${index}`} href={message.sources[index]} title={message.sources[index]} target="_blank" rel="noreferrer noopener" className="inline-flex max-w-[16rem] items-center gap-1 truncate rounded-md border border-border bg-card px-2 py-0.5 text-body hover:text-foreground">
               <ExternalLink className="h-3 w-3 shrink-0" />
-              <span className="truncate">{hostOf(url)}</span>
+              <span className="truncate">{label}</span>
             </a>
           ))}
         </div>
@@ -1438,14 +1462,6 @@ function ReplyView({
       {message.status === "done" && message.points === 0 && message.cardEdit && <p className="text-xs text-muted-foreground">{ta.notCharged}</p>}
     </AiBubble>
   )
-}
-
-function hostOf(url: string) {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "")
-  } catch {
-    return url
-  }
 }
 
 /**
