@@ -43,7 +43,7 @@ export interface FeishuBinding {
   updated_at?: string
 }
 
-/** `awaiting_message`: a group is chosen, no @ from it yet (task #62). */
+/** `awaiting_message`: no longer sent (owner 12-17: a chosen group is `ok`); an older backend's value reads as connected. */
 export type FeishuConnStatus = 'unbound' | 'choose_chat' | 'awaiting_message' | 'ok' | 'problem' | 'unknown' | (string & {})
 
 /**
@@ -139,7 +139,7 @@ export interface FeishuCheck {
 /**
  * Which screen of the guide the saved app is at (task #62): `prepare` the saved secret no longer works
  * (the form again), `steps` events / publish / group left to do in Feishu, `choose_chat` a group to pick,
- * `awaiting_message` a group is picked and no @ came from it yet, `connected`.
+ * `awaiting_message` (no longer sent; read as `connected`), `connected` a group is picked.
  */
 export type FeishuStage = 'prepare' | 'steps' | 'choose_chat' | 'awaiting_message' | 'connected' | (string & {})
 
@@ -216,7 +216,7 @@ export function stepsFromChecks(checks: FeishuCheck[], binding: FeishuBinding): 
 function stageOf(binding: FeishuBinding, checks: FeishuCheck[], ready: boolean): FeishuStage {
   if (!binding.bound) return 'prepare'
   if (checks.some((c) => c.id === 'credentials' && c.status === 'fail')) return 'prepare'
-  if (binding.status === 'awaiting_message') return 'awaiting_message'
+  // A group picked is connected (an older backend's awaiting_message too).
   if (binding.state === 'active') return 'connected'
   return ready ? 'choose_chat' : 'steps'
 }
@@ -288,9 +288,9 @@ const demoAnswer = (): FeishuSetupResult => {
 const DEMO_AT_AFTER_MS = 8000
 const demoNow = (): FeishuBinding => {
   const since = demoBinding.events?.waiting_since
-  if (demoBinding.status === 'awaiting_message' && since && Date.now() - Date.parse(since) > DEMO_AT_AFTER_MS) {
+  if (demoBinding.events?.status === 'waiting' && since && Date.now() - Date.parse(since) > DEMO_AT_AFTER_MS) {
     const at = new Date().toISOString()
-    demoBinding = { ...demoBinding, status: 'ok', health: { status: 'ok', checked_at: at }, events: { status: 'ok', waiting_since: since, received_at: at } }
+    demoBinding = { ...demoBinding, events: { status: 'ok', waiting_since: since, received_at: at } }
   }
   return demoBinding
 }
@@ -377,16 +377,17 @@ export function listFeishuChats(): Promise<FeishuChat[]> {
 
 /**
  * PUT /feishu/binding/chat: binds the group, sends it a welcome card, and checks the connection at once.
- * The answer's status is `awaiting_message` until an @ comes from that group (`ok` at once when one
- * already came before it was picked).
+ * Picked without a problem it is connected (owner 12-17): `status: ok`, `stage: connected`, `remaining: 0`;
+ * `events` says whether an @ came from the group yet (`waiting` until one does). An older backend answered
+ * `awaiting_message`, read as connected.
  */
 export function chooseFeishuChat(chatId: string): Promise<FeishuBinding> {
   if (DEMO_MODE) {
     return later(() => {
       const chat = FEISHU_DEMO_EXAMPLES.ready.chats.find((c) => c.chat_id === chatId) ?? refuse('CHAT_NOT_FOUND')
-      // Picked: the group gets the welcome card, and the page waits for an @ from it (task #62).
+      // Picked: connected, the group gets the welcome card, and the page waits for an @ from it (the 群里提问 line).
       const now = new Date().toISOString()
-      demoBinding = { ...demoBinding, state: 'active', status: 'awaiting_message', health: { status: 'awaiting_message', checked_at: now }, events: { status: 'waiting', waiting_since: now }, chat_id: chat.chat_id, chat_name: chat.name, updated_at: now }
+      demoBinding = { ...demoBinding, state: 'active', status: 'ok', stage: 'connected', remaining: 0, health: { status: 'ok', checked_at: now }, events: { status: 'waiting', waiting_since: now }, chat_id: chat.chat_id, chat_name: chat.name, updated_at: now }
       return demoBinding
     })
   }

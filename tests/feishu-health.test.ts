@@ -43,12 +43,13 @@ test("the binding's status and health come through as the backend sends them", a
 test("the label is the backend's state: not connected, setup not finished, connected (unknown too), or a problem", () => {
   const { checks } = loadLayer();
   assert.deepEqual(checks.feishuStatus({ bound: false, status: "unbound" }), { tone: "off", label: "notConnected" });
-  assert.deepEqual(checks.feishuStatus({ bound: true, state: "pending", status: "choose_chat" }, { stage: "choose_chat", remaining: 1 }), { tone: "half", label: "unfinished", left: 2 });
+  assert.deepEqual(checks.feishuStatus({ bound: true, state: "pending", status: "choose_chat" }, { stage: "choose_chat", remaining: 1 }), { tone: "half", label: "unfinished", left: 1 });
   assert.deepEqual(checks.feishuStatus({ bound: true, state: "active", status: "ok" }), { tone: "on", label: "connected" });
   assert.deepEqual(checks.feishuStatus({ bound: true, state: "active", status: "unknown" }), { tone: "on", label: "connected" });
   assert.deepEqual(checks.feishuStatus({ bound: true, state: "active", status: "problem" }), { tone: "bad", label: "problem" });
-  // A group picked, no @ from it yet (task #62): not connected yet, one step left.
-  assert.deepEqual(checks.feishuStatus({ bound: true, state: "active", status: "awaiting_message" }), { tone: "half", label: "unfinished", left: 1 });
+  // A group picked is connected (owner 12-17), also as an older backend's awaiting_message.
+  assert.deepEqual(checks.feishuStatus({ bound: true, state: "active", status: "awaiting_message" }), { tone: "on", label: "connected" });
+  assert.deepEqual(checks.feishuStatus({ bound: true, state: "active", status: "ok", stage: "connected", remaining: 0 }), { tone: "on", label: "connected" });
   // A backend from before `status`: read from bound and state, as before.
   assert.deepEqual(checks.feishuStatus({ bound: true, state: "active" }), { tone: "on", label: "connected" });
   assert.equal(checks.feishuBroken({ bound: true, state: "active", status: "problem" }), true);

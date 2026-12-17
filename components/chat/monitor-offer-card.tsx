@@ -123,6 +123,9 @@ export function MadeMonitorCard({ monitor, fallbackName, lit }: { monitor: MadeM
   const glows = (part: MonitorPart) => glow.includes(part)
   const s = monitor.settings
   const paused = monitor.status === "paused"
+  // A chosen channel that cannot deliver says so after its name, as on the monitors list: "邮件 · 未订阅", "飞书 · 未连接" (E9).
+  const { states: channelStates, reasons: channelReasons } = useMonitorChannelStates()
+  const channelLabel = (c: MonitorChannel) => (channelStates[c] === "missing" ? `${tm.channelNames[c]} · ${tm.issueState[channelReasons[c]]}` : tm.channelNames[c])
   // The tag says the state only; why it is paused is on the monitor's page.
   const state = paused ? tm.status.paused : tm.status.active
   const schedule = describeSchedule(s, tm.schedule, browserZone())
@@ -180,7 +183,7 @@ export function MadeMonitorCard({ monitor, fallbackName, lit }: { monitor: MadeM
           <span className="text-foreground">{schedule}</span>
         </Row>
         <Row label={t.channels} lit={glows("channels")} still>
-          <span className={s.channels.length ? "text-foreground" : "text-muted-foreground"}>{s.channels.length ? s.channels.map((c) => tm.channelNames[c]).join(t.join) : t.noChannels}</span>
+          <span className={s.channels.length ? "text-foreground" : "text-muted-foreground"}>{s.channels.length ? s.channels.map(channelLabel).join(t.join) : t.noChannels}</span>
         </Row>
       </div>
       <div className="mt-4">{link}</div>
@@ -265,7 +268,7 @@ function MonitorDraft({
   const minInterval = limits?.min_interval_hours ?? 1
   const { onMonitorCreated } = useMonitorCacheActions()
   // A channel that cannot deliver is not offered (rule 8): dropped once that is known, as on the form; nothing takes its place.
-  const channelStates = useMonitorChannelStates()
+  const { states: channelStates, reasons: channelReasons } = useMonitorChannelStates()
   const [settled, setSettled] = useState(false)
   if (!settled && !Object.values(channelStates).includes("checking")) {
     setSettled(true)
@@ -362,9 +365,9 @@ function MonitorDraft({
             {s.channels.length === 0 && <p className="mt-1 text-xs text-muted-foreground">{t.noChannels}</p>}
             {missing.map((channel: MonitorChannel) => (
               <p key={channel} className="mt-1 text-xs text-muted-foreground">
-                {t.channelMissing[channel]} ·{" "}
+                {t.channelMissing[channelReasons[channel]]} ·{" "}
                 <Link href={`/channels?tab=${channel}`} className="font-medium text-primary hover:text-primary-hover">
-                  {t.connect}
+                  {t.channelFix[channelReasons[channel]]}
                 </Link>
               </p>
             ))}

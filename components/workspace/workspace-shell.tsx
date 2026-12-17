@@ -112,7 +112,8 @@ function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () =
           <div className="rounded-xl bg-raised p-3 ring-1 ring-rule">
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium text-muted-foreground">{t.ask.balanceLabel}</span>
-              <Link href="/usage" onClick={onNavigate} className="font-medium text-primary hover:text-primary-hover">
+              {/* 明细 is the points' ledger (E4); the account menu's 用量 still opens /usage. */}
+              <Link href="/credits" onClick={onNavigate} className="font-medium text-primary hover:text-primary-hover">
                 {t.ask.usageLink}
               </Link>
             </div>

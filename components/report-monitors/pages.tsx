@@ -47,7 +47,7 @@ import { linkMonitorOffer } from "@/lib/data/chat"
 import { FIRST_READ_MS, opensDetails, quietLine, runMoved, runStateLabel, runsAhead, sayingItAll } from "@/lib/data/monitor-history"
 import { targetParts } from "@/lib/data/monitor-targets"
 import { DEMO_MODE } from "@/lib/demo"
-import { feishuDownFor } from "@/lib/monitor-channels"
+import { feishuDownFor, noChannelDelivers } from "@/lib/monitor-channels"
 import { LIMIT_CHECK_MS, limitsJustTimedOut, monitorRoom } from "@/lib/monitor-limit"
 import type { Dictionary } from "@/lib/i18n/en"
 import { cn } from "@/lib/utils"
@@ -385,11 +385,14 @@ function StatusBadge({ monitor, className }: { monitor: ReportMonitor; className
 function MonitorNotes({ monitor, compact = false }: { monitor: ReportMonitor; compact?: boolean }) {
   const hrefOf = useLocalizedHref()
   const t = useT().reportMonitors
+  const feishuDown = feishuDownFor(monitor, useFeishuBinding().data)
   const notes: { key: string; text: string; href?: string; fix?: string }[] = []
   if (monitor.credit_skip) notes.push({ key: "credits", text: t.creditSkip(monitor.credit_skip.count), href: hrefOf("/pricing"), fix: t.topUp })
   // The list's card keeps to the credits (rule 8); the reasons are on the monitor's page. A channel
   // that will not deliver is its tag ("飞书 · 未连接", ChannelList), not a line here.
   if (!compact && monitor.status === "paused" && monitor.paused_reason === "over_plan") notes.push({ key: "over_plan", text: t.overPlanText, href: hrefOf("/pricing"), fix: t.upgrade })
+  // Every channel it sends to cannot deliver (E9): one sentence says it reaches nowhere but the web; each tag says why.
+  if (!compact && noChannelDelivers(monitor, feishuDown)) notes.push({ key: "no_channel", text: t.noChannelDelivers })
   for (const [index, notice] of compact ? [] : monitor.notices.entries()) {
     if (notice.code !== "SCHEDULE_SLOWED" || !notice.from?.frequency) continue
     const from = describeSchedule({ ...notice.from, frequency: notice.from.frequency }, t.schedule)

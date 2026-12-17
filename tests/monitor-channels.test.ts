@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canChoose, channelStates, missingChosen, withoutMissing } from "../lib/monitor-channels";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { canChoose, channelStates, missingChosen, missingReason, noChannelDelivers, withoutMissing } from "../lib/monitor-channels";
+import { en } from "../lib/i18n/en";
+import { zh } from "../lib/i18n/zh";
 import { reportMonitorsEn, reportMonitorsZh } from "../lib/i18n/report-monitors";
 import { channelsEn, channelsZh } from "../lib/i18n/channels";
 
@@ -41,10 +45,64 @@ test("a new monitor drops what cannot deliver; a saved one is told which", () =>
 
 test("both languages say why a channel cannot be picked, and where to connect it", () => {
   for (const words of [reportMonitorsEn, reportMonitorsZh]) {
-    for (const channel of ["email", "feishu"]) {
-      const [before, after] = words.form.channelMissing[channel];
-      assert.ok(before.length > 0 && after.length > 0, channel);
+    for (const reason of ["NOT_CONNECTED", "NO_ADDRESS", "UNSUBSCRIBED"]) {
+      for (const table of [words.form.channelMissing, words.form.channelKept]) {
+        const [before, after] = table[reason];
+        assert.ok(before.length > 0 && after.length > 0, reason);
+      }
     }
     assert.match(words.form.errors.channelMissing("飞书"), /飞书/);
   }
+  // E9, report 5.3: the same words as Feishu's.
+  assert.deepEqual(reportMonitorsZh.form.channelMissing.UNSUBSCRIBED, ["邮件未订阅，暂时不能选。先去", "订阅监控邮件。"]);
+  assert.deepEqual(reportMonitorsZh.form.channelKept.UNSUBSCRIBED, ["邮件未订阅：结果不会发到邮箱，也不会改发飞书。先去", "订阅。"]);
+  assert.match(reportMonitorsZh.form.channelMissing.NOT_CONNECTED[0], /^飞书未连接/);
+});
+
+test("email is not offered while monitor emails are not subscribed, and says why (E9)", () => {
+  const active = { bound: true, state: "active", chat_id: "oc_1" };
+  assert.equal(channelStates({ binding: active, email: "a@b.co", subscribed: true }).email, "ready");
+  assert.equal(channelStates({ binding: active, email: "a@b.co", subscribed: false }).email, "missing");
+  // Not read yet: not known; one that could not be read does not hold the reader back.
+  assert.equal(channelStates({ binding: active, email: "a@b.co", subscribed: undefined }).email, "checking");
+  assert.equal(channelStates({ binding: active, email: "a@b.co", subscribed: undefined, subscriptionError: new Error("offline") }).email, "unknown");
+  // No address beats the subscription.
+  assert.equal(channelStates({ binding: active, email: "", subscribed: true }).email, "missing");
+  assert.equal(missingReason("email", ""), "NO_ADDRESS");
+  assert.equal(missingReason("email", "a@b.co"), "UNSUBSCRIBED");
+  assert.equal(missingReason("feishu", "a@b.co"), "NOT_CONNECTED");
+  // A new monitor does not keep email ticked.
+  const states = channelStates({ binding: active, email: "a@b.co", subscribed: false });
+  assert.deepEqual(withoutMissing(["email", "feishu"], states), ["feishu"]);
+  assert.equal(canChoose(states.email), false);
+  // Ask AI's card: the same short words as Feishu's, and where to fix it.
+  assert.equal(zh.ask.monitorOffer.channelMissing.UNSUBSCRIBED, "邮件未订阅");
+  assert.equal(zh.ask.monitorOffer.channelFix.UNSUBSCRIBED, "去订阅");
+  assert.equal(zh.ask.monitorOffer.channelMissing.NOT_CONNECTED, "飞书未连接");
+  assert.equal(en.ask.monitorOffer.channelMissing.UNSUBSCRIBED, "Email not subscribed");
+  // The channels page: 已订阅 / 未订阅, buttons 退订 / 订阅.
+  assert.deepEqual([channelsZh.email.subscribed, channelsZh.email.unsubscribed, channelsZh.email.unsubscribe, channelsZh.email.resubscribe], ["已订阅", "未订阅", "退订", "订阅"]);
+  assert.deepEqual([channelsEn.email.subscribed, channelsEn.email.unsubscribed, channelsEn.email.unsubscribe, channelsEn.email.resubscribe], ["Subscribed", "Not subscribed", "Unsubscribe", "Subscribe"]);
+});
+
+test("a monitor whose every channel cannot deliver says results stay on the web (E9)", () => {
+  const monitor = (channels: string[], issues: string[]) => ({ settings: { channels }, channel_issues: issues.map((channel) => ({ channel })) });
+  assert.equal(noChannelDelivers(monitor(["email", "feishu"], ["email", "feishu"]), false), true);
+  assert.equal(noChannelDelivers(monitor(["email"], ["email"]), false), true);
+  assert.equal(noChannelDelivers(monitor(["email", "feishu"], ["email"]), true), true);
+  assert.equal(noChannelDelivers(monitor(["email", "feishu"], ["email"]), false), false);
+  // Choosing none is the reader's choice, not a problem.
+  assert.equal(noChannelDelivers(monitor([], []), false), false);
+});
+
+test("subscribing or unsubscribing changes the forms at once, and the page reads it again on return (E9)", () => {
+  const hooks = readFileSync(path.join(process.cwd(), "hooks", "use-report-monitors.ts"), "utf8");
+  assert.match(hooks, /queryKey: workspaceKeys\.emailSubscription\(owner\)/);
+  assert.match(hooks, /client\.setQueryData<EmailSubscription>\(workspaceKeys\.emailSubscription\(owner\), subscription\)/);
+  const page = readFileSync(path.join(process.cwd(), "components", "channels", "channels-page.tsx"), "utf8");
+  assert.match(page, /updateSubscription\(await setEmailSubscribed\(on\)\)/);
+  // One shared read, not the page's own (which only read once per visit).
+  assert.doesNotMatch(page, /function useEmailSubscription/);
+  const card = readFileSync(path.join(process.cwd(), "components", "chat", "monitor-offer-card.tsx"), "utf8");
+  assert.match(card, /tm\.issueState\[channelReasons\[c\]\]/);
 });

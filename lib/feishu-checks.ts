@@ -124,62 +124,39 @@ export interface FeishuStatusView {
 /**
  * The connection's state at a glance, the same in the panel's label and the tab's dot, as the backend
  * keeps it (`status`): not connected, setup not finished (with the steps left when the last check is
- * known), connected, or a problem. A group picked without an @ from it yet is one step short: the @ is
- * what proves the event is set up (task #62). `unknown` (not checked yet) reads as connected. A backend
- * without `status` is read from `bound` and `state`.
+ * known), connected, or a problem. A group picked is connected (owner 12-17, feishu-batch62 §4): whether
+ * an @ came from it is a line of its own (askState), not the state. `awaiting_message` from an older
+ * backend reads as connected too. `unknown` (not checked yet) reads as connected. A backend without
+ * `status` is read from `bound` and `state`.
  *
  * The steps left: on screen 2 the backend's `remaining` (events, publishing, the group); with only the
- * group to pick, picking it and the @ (2, not "one step left: pick a group": the @ is still to come); waiting for the @, 1.
- * Unfinished while no group is picked, even when the backend's status says `problem` (not published yet).
+ * group to pick, 1. Unfinished while no group is picked, even when the backend's status says `problem`
+ * (not published yet).
  */
 export function feishuStatus(binding: Pick<FeishuBinding, 'bound' | 'state' | 'status' | 'stage' | 'remaining'> | null | undefined, setup?: Pick<FeishuSetupResult, 'stage' | 'remaining'> | null): FeishuStatusView {
   if (!binding?.bound || binding.status === 'unbound') return { tone: 'off', label: 'notConnected' }
   // Without a check on this page, the binding's own (its last check, task #62).
   if (!setup && binding.stage && typeof binding.remaining === 'number') setup = { stage: binding.stage, remaining: binding.remaining }
-  // A group is picked: a problem shows as one, also while waiting for the @ (the screen still asks for the @).
   if (binding.state === 'active' && binding.status === 'problem') return { tone: 'bad', label: 'problem' }
-  if (awaitingMessage(binding)) return { tone: 'half', label: 'unfinished', left: 1 }
   if (binding.state === 'active') return { tone: 'on', label: 'connected' }
-  if (setup?.stage === 'choose_chat') return { tone: 'half', label: 'unfinished', left: 2 }
+  if (setup?.stage === 'choose_chat') return { tone: 'half', label: 'unfinished', left: 1 }
   if (setup?.stage === 'steps' && setup.remaining > 0) return { tone: 'half', label: 'unfinished', left: setup.remaining }
   return { tone: 'half', label: 'unfinished' }
 }
 
 /**
- * Waiting for an @ from the chosen group (task #62): the page asks the binding again every few seconds.
- * The screen follows `stage`: a group picked, no @ yet and a problem on top (`status: problem`, `stage:
- * awaiting_message`) is still this screen, with the problem under its step. A backend without `stage`: by status.
+ * The "群里提问" line under a connected group (feishu-batch62 §4): `pending` until an @ comes from the
+ * group (events `waiting`, or `awaiting_message` from an older backend), `no_message` when none came in
+ * time (the events or callbacks are most likely not set up), null once one came. It never changes the
+ * state: the group is connected either way.
  */
-export const awaitingMessage = (binding: Pick<FeishuBinding, 'bound' | 'status' | 'state' | 'stage'> | null | undefined) =>
-  Boolean(binding?.bound && (binding.status === 'awaiting_message' || (binding.state === 'active' && binding.stage === 'awaiting_message')))
-
-/** Which step a health problem belongs to, while waiting for the @ (a backend that gives no `steps`). */
-const HEALTH_STEP_OF: Record<string, 'events' | 'publish' | 'group'> = {
-  connection_failed: 'events',
-  not_published: 'publish',
-  pending_approval: 'publish',
-  app_disabled: 'publish',
-  no_bot: 'publish',
-  missing_scopes: 'publish',
-  bot_not_in_chat: 'group',
-  chat_dissolved: 'group',
-}
-
-/**
- * The steps to show with a red sentence on the waiting-for-@ screen: the events when no @ came in time,
- * and any step the backend found broken meanwhile (its `steps`, or else the health's reason). The secret
- * (bad_credentials, secret_unreadable) is not a step: the form comes back instead.
- */
-export function awaitingProblems(binding: Pick<FeishuBinding, 'status' | 'health' | 'events'>, steps: FeishuStep[] | null | undefined): FeishuStep[] {
-  const out: FeishuStep[] = []
-  const given = (steps ?? []).filter((st) => st.status === 'problem')
-  if (binding.events?.status === 'no_message') out.push({ id: 'events', status: 'problem', reason: 'no_message' })
-  for (const st of given) if (!out.some((o) => o.id === st.id)) out.push(st)
-  const reason = binding.health?.reason ?? ''
-  const at = HEALTH_STEP_OF[reason]
-  if (binding.status === 'problem' && at && !out.some((o) => o.id === at)) out.push({ id: at, status: 'problem', reason, missing_scopes: binding.health?.missing_scopes })
-  const order = ['events', 'publish', 'group']
-  return out.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
+export function askState(binding: Pick<FeishuBinding, 'bound' | 'state' | 'status' | 'events'> | null | undefined): 'pending' | 'no_message' | null {
+  if (!binding?.bound || binding.state !== 'active') return null
+  const events = binding.events?.status
+  if (events === 'no_message') return 'no_message'
+  if (events === 'waiting') return 'pending'
+  if (!events && binding.status === 'awaiting_message') return 'pending'
+  return null
 }
 
 /**

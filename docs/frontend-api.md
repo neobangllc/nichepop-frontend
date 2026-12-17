@@ -129,7 +129,7 @@
 
 **下一批（任务 #46，2026-12-15，叠在未登录改版上）：联网搜索全开 + 监控小改 + 比较直接生成 + 弹窗一个框**（约定见协调者的 batch46-contract）。前端要的接口：
 
-- **A. 网页搜索那一步**：问 AI（含未登录）、报告、监控运行、读监控描述都开模型自带的网页搜索。前端不加新事件：网页搜索照常是一个步骤，`tool.started` / `tool.completed` 的 `tool` 为 `web_search`（显示名「网页搜索」/ "Web search"），`detail` 是搜的词（纯文字，或 `{"query": "…"}`，前端取 `query`）。**搜的词在 `tool.completed` 的 `detail` 里**（`tool.started` 时还不知道搜什么，`detail` 为空），前端以 completed 的为准，进行中只显示「网页搜索」；和其他步骤同一样式、同一个计数（「网页搜索 · nichepop 官网 · 第 1 次」）。**可选** `urls: string[]`：这次搜索找到的页面（`tool.completed` 的 `data` 里，和存下的回答 `payload.steps[].urls`），前端在这一步下面列出这些页面（站点加路径，可点，只认 `http(s)://`，去重，最多 8 个）；拿不到就不给，步骤照常显示。**被挡住的搜索**（联调后，后端定的）：这次运行的搜索次数到上限，或服务商没有搜索 / 出错时，那一步的 `tool.completed` 带 `error: "limit" | "unavailable"`（`detail` 仍是搜的词，没有 `urls`）；存下的 `payload.steps[]` 里这一步 `status: "error"`，另带 `refused: "limit" | "unavailable"`。前端不打勾，右边写「已到上限，没有搜」/「搜索暂不可用」（英文 "limit reached, not searched" / "search unavailable"）；存下的只有 `status: "error"`、没有 `refused` 时写「没有搜」。**同一页面只出现一次**：`urls` 和回答的来源都按去掉 `#锚点` 后的网址去重。回答引用的网页照旧走 `source.added` / `payload.sources`（回答下面「来源」）。报告的「数据来源」里 `web_search` 也已有显示名。
+- **A. 网页搜索那一步**：问 AI（含未登录）、报告、监控运行、读监控描述都开模型自带的网页搜索。前端不加新事件：网页搜索照常是一个步骤，`tool.started` / `tool.completed` 的 `tool` 为 `web_search`（显示名「网页搜索」/ "Web search"），`detail` 是搜的词（纯文字，或 `{"query": "…"}`，前端取 `query`）。**搜的词在 `tool.completed` 的 `detail` 里**（`tool.started` 时还不知道搜什么，`detail` 为空），前端以 completed 的为准，进行中只显示「网页搜索」；和其他步骤同一样式、同一个计数（「网页搜索 · nichepop 官网 · 第 1 次」）。**可选** `urls: string[]`：这次搜索找到的页面（`tool.completed` 的 `data` 里，和存下的回答 `payload.steps[].urls`），前端在这一步下面列出这些页面（站点加路径，可点，只认 `http(s)://`，去重，最多 8 个）；拿不到就不给，步骤照常显示。**被挡住的搜索**（联调后，后端定的）：这次运行的搜索次数到上限，或服务商没有搜索 / 出错时，那一步的 `tool.completed` 带 `error: "limit" | "unavailable"`（`detail` 仍是搜的词，没有 `urls`）；存下的 `payload.steps[]` 里这一步 `status: "error"`，另带 `refused: "limit" | "unavailable"`。前端不打勾，右边写「已到上限，没有搜」/「搜索暂不可用」（英文 "limit reached, not searched" / "search unavailable"）；存下的只有 `status: "error"`、没有 `refused` 时写「没有搜」。**同一页面只出现一次**：`urls` 按去掉 `#锚点` 后的网址去重；回答的来源（12-17 起，#64）再把 http/https、`www.`、主机大小写、末尾的 `/`、`utm_*` 等跟踪参数不同的看成同一页（留第一个），同站不同页面仍都列。回答引用的网页照旧走 `source.added` / `payload.sources`（回答下面「来源」）。报告的「数据来源」里 `web_search` 也已有显示名。
 - **B. 监控卡片和新建监控页的「盯什么」**：`targets[].domain` 有值时，标签写成「名字 · 网址」（`Copilot · github.com`）；网址已经包含名字时只写网址（`nichepop.app`、`vercel.com`，任务 #52，见下面）；没有网址只写名字。没有单独的网址栏。改法：删掉标签重新输入，输入网址（`nichepop.app`、`https://www.nichepop.app/x` 都行）得到「nichepop · nichepop.app」，输入名字就只有名字。前端把 `domain` 整理成主机名（去掉协议、`www.` 和路径），不像网址的丢掉。建监控时 `targets` 照旧带 `{ name, domain? }`。
 - **B. 频率被换**：做不到的频率由后端程序换成最接近的支持频率，卡片数据另带 **`schedule_asked: string`**（用户原话要的频率，如「每 5 小时」「每天早晚各一次」，按用户的话写，最长 60 字；没换时不给）。`schedule`、`hour`、`minute`、`weekdays`、`every` 是换后的值。网页卡片上前端写一句「不支持每 5 小时，已改为每 6 小时。」（任务 #52 起写在卡片标题下面的浅色提示框里，不再是「多久一次」下面的灰色小字；飞书卡片上这句由后端写）（英文 "Every 5 hours isn't supported; changed to every 6 hours."），后半句按卡片现在的频率拼；用户在卡片上手动改了频率后这句话不再显示。`monitor.offer` 事件和存下的 `monitor_offer` 消息 `payload` 都带。**字段名是前端先定的**，后端如果要换名字，前端只改 `lib/data/ask-intents.ts` 的 `SCHEDULE_ASKED` 一处。
 - **C. 比较直接生成**：「Figma 和 Sketch 选哪个」不再先确认，直接 202 / `report.started`；报告和卡片的标题就是后端给的 `subject`（前端原样显示），请写用户说的产品名「Figma 和 Sketch」（英文 "Figma and Sketch"），报告正文的 `query` 同样写它（报告页正文标题用它）。前端不用改。
@@ -317,7 +317,7 @@
 - 删除成功后：关闭这个对话的 SSE 跟踪流（运行本身照常）；**报告列表一行都不动**，照常轮询；侧栏标记随对话一起消失；余额再读一次（停掉的回答可能预留了点数）。
 - **旧后端**仍返回 409 `BUSY`（或不带 code 的 409）：确认框里写"这个对话还在生成，没有删除。先打开它停止生成，再删除"；没等后端的对话放回列表。
 
-**点数不够时第一句话被拒**（后端 #169）：`POST …/messages` 返回 402 `INSUFFICIENT_CREDITS` 且数据里有 `conversation_deleted: true` 时，后端已经删掉了这个空对话。前端把它从侧栏去掉（不再读它），页面回到新对话，问题放回输入框，输入框下面显示点数不够的提示和"获取点数"。没有这个标记（旧后端，或对话里已有消息）时照旧：对话留着，提示显示在回答的位置。旧的月额度模式（429 `QUOTA_EXCEEDED`）后端也会删空对话但不带标记，前端不知道，这个对话会留在侧栏、点开显示"找不到"（只影响旧模式）。
+**点数不够时第一句话被拒**（后端 #169）：`POST …/messages` 返回 402 `INSUFFICIENT_CREDITS` 且数据里有 `conversation_deleted: true` 时，后端已经删掉了这个空对话。**12-17 起（#64）**前端新对话的第一句先等 `POST …/messages` 打开（被拒在任何事件之前就返回），打开成功才把对话显示出来、写进地址栏和侧栏；被拒时不新建对话、地址不变，问题留在输入框，输入框下面显示点数不够的提示和"获取点数"。其他打开失败（断网等）照旧显示在回答的位置并可重试。没有这个标记（旧后端，或对话里已有消息）时照旧：对话留着，提示显示在回答的位置。旧的月额度模式（429 `QUOTA_EXCEEDED`）后端也会删空对话但不带标记，前端不知道，这个对话会留在侧栏、点开显示"找不到"（只影响旧模式）。
 
 **先回答，再建议**（后端 #46，前端 #43）：任何一句话都先回答；问的是产品或赛道时，同一次运行里按 `message.completed` → `report.offer` → `run.completed` 的顺序发，前端保留回答，把卡片插在回答下面（同一个主题只插一张，事件重放不会重复），回答照常显示扣的点数。用户明确要报告时只发 `report.offer`、没有回答文字，前端不显示那条空回答、只显示卡片，不扣点。卡片的按钮按后端给的 `report_id` 收起（见上面"报告建议卡"）。
 
@@ -665,7 +665,7 @@
 - **`schedule`**（后端 2026-12-10 定）：监控对象另给一个 `{ frequency, hour?, minute, weekdays?, every_hours?, timezone }`，和问 AI 卡片 `monitor` 快照里的 `schedule` 同一结构。前端以 `settings` 为准，`settings` 缺的字段（比如老数据没有 `minute`）从它补。
 - **`settings.minute`**（规则 3）：0–59。`daily`、`weekly` 在 `hour:minute` 运行；`hourly` 从零点起每 `every_hours` 小时（1、2、3、4、6、8、12），前端存 `minute: 0`。**`timezone`** 是 IANA 时区，新建时前端填浏览器时区，用户可以改。监控页和监控详情写频率时，`timezone` 和浏览器时区不同就在后面写出 IANA 名（「每周二 08:30（America/New_York）」），相同不写；每隔几小时的不写。原因：飞书群里建的监控用账号时区（后端 #255），可能和当前浏览器不同。「下次运行」仍按浏览器时区显示。
 - **`credit_skip`**（规则 8）：到点点数不够被跳过时给 `{ count, since }`：最近连续跳过的次数和第一次的时间；够了跑成功一次后为 `null`。前端在监控上写"点数不够，最近 N 次没有运行，点数够了会自动接着跑"，给「获取点数」链接。**不改监控状态，不暂停。**
-- **`channel_issues`**（规则 10、12）：选了但发不出去的渠道，`{ channel, code }`。`code`：`NOT_CONNECTED`（飞书没连上）、`UNSUBSCRIBED`（邮件已退订）、`NO_ADDRESS`（账号没有邮箱地址）；不认识的 code 写"现在发不出去"。前端不再单独写一行提示，渠道标签直接写"飞书 · 未连接""邮件 · 已退订""邮件 · 没有邮箱"，悬停显示一句说明；监控详情里这个标签链到连接与推送页（`/channels?tab=feishu` / `?tab=email`）。
+- **`channel_issues`**（规则 10、12）：选了但发不出去的渠道，`{ channel, code }`。`code`：`NOT_CONNECTED`（飞书未连接）、`UNSUBSCRIBED`（邮件未订阅）、`NO_ADDRESS`（账号没有邮箱地址）；不认识的 code 写"现在发不出去"。前端不再单独写一行提示，渠道标签直接写"飞书 · 未连接""邮件 · 未订阅""邮件 · 没有邮箱"，悬停显示一句说明；监控详情里这个标签链到连接与推送页（`/channels?tab=feishu` / `?tab=email`）。
 - **`notices`**（规则 5，前端定的字段）：后端自己改了监控、需要告诉用户的事。目前只有 `{ code: "SCHEDULE_SLOWED", from, at }`：套餐到期或降级后，频率超过新套餐的被自动放慢到允许的最快频率；`from` 是放慢前的时间设置（字段同 `schedule`，含 `timezone`；前端只用来写频率），前端写"套餐变了，已自动放慢到套餐允许的最快频率：每 6 小时（原来是每小时）"。用户下次保存（`PUT`）这个监控后清掉。超出个数的暂停不进 `notices`，只靠 `status` + `paused_reason: "over_plan"`。
 - **`settings.channels`**：只发选了的，都选都发，没选的不发；飞书没连上、邮件退订、发送失败都**不改发**另一个渠道（规则 10）。老配置没有 `channels` 时按 `["email"]`（只发邮件）读和发；`[]` 是只在网页看。
 - `limits`：`{ plan, monitors, used, min_interval_hours, run_credits, balance }`。**`used` 只算 `active` 的监控**（用户暂停的、超出套餐暂停的都不占名额，规则 5）。`monitors` 为 `-1` 表示不限。
@@ -732,7 +732,7 @@
 5. **排队怎么显示**（任务 #52）：`queued` 且 `queue_position` 为空或 1（前面没有别的任务，0–2 秒内就开始）直接显示「运行中」；`queue_position` 大于 1 才显示「排队中：前面大约还有 N 个」（N = `queue_position` − 1）。历史行、运行详情一样。能不能停止仍只看 `actions`。
 6. **历史里的「查看详情」**（任务 #52）：只有运行成功、有新发现的那条（`ready` 且 `counts` 不全为 0）有「查看详情」；没有新情况、已停止、失败、跳过、排队和运行中的那一行都不显示。每行的「停止」「重新运行」和失败原因照旧，顶部统计不变。
 
-示例模式（不连后端）里，「立即运行」先排队 4 秒、再运行到 15 秒后变成做好的结果；示例监控覆盖了各种状态（点数不够跳过 3 次、飞书没连上、邮件已退订、超出套餐暂停、频率被放慢、超时失败、已停止、上一次没跑完跳过、推送失败）。
+示例模式（不连后端）里，「立即运行」先排队 4 秒、再运行到 15 秒后变成做好的结果；示例监控覆盖了各种状态（点数不够跳过 3 次、飞书未连接、邮件未订阅、超出套餐暂停、频率被放慢、超时失败、已停止、上一次没跑完跳过、推送失败）。
 
 ### 3.6 推送和运行的规则（后端行为，前端按这些写文案）
 
@@ -754,7 +754,7 @@
 | PUT | `/feishu/binding` | 保存应用，入参 `{ app_id, app_secret }`；返回 `{ binding, chats, checks, ready, stage, steps, remaining }`（后三个任务 #62 新加）。已选群后重新填同一个 App ID 的 Secret（密钥失效时），群不变 | 返回改了（#193） |
 | POST | `/feishu/binding/check` | 重新检查（不用 Secret），返回同上；**选好群以后也能用**（会多查机器人是否还在群里、群是否还在），`binding` 里带最新 `status` / `health`；Secret 解不开时 400 `SECRET_UNREADABLE`。**每分钟限 5 次**：任务 #62 起页面只在用户点「做完了，检查」「刷新」「重新检查」时调，打开页面不再自动调（旧后端的绑定里没有 `stage` 时才自动调一次） | 新增（#193），**选群后也可用**（2026-12-10） |
 | GET | `/feishu/chats` | 机器人所在的群：「换一个群」时用；任务 #62 起，打开页面时绑定已经是 `stage: choose_chat`（还没在本页检查过）也用它列群 | 已有 |
-| PUT | `/feishu/binding/chat` | 选群，入参 `{ chat_id }`；选完后端立即检查，返回最新 `binding`。任务 #62 起 `status` 一般是 `awaiting_message`（等群里 @机器人），之前在这个群 @ 过则直接 `ok` | 已有，**返回值多一种状态** |
+| PUT | `/feishu/binding/chat` | 选群，入参 `{ chat_id }`；选完后端立即检查，返回最新 `binding`。**owner 12-17 起选好群且没有问题就是已连接**：`status: ok`、`stage: connected`、`remaining: 0`，`events.status` 是 `waiting`（还没收到这个群的 @）或 `ok`；不再返回 `awaiting_message`（旧值前端按已连接处理） | 已有 |
 | POST | `/feishu/binding/test` | 发一张测试卡片 | 已有 |
 | DELETE | `/feishu/binding` | 断开 | 已有 |
 
@@ -769,7 +769,7 @@
               "detail": "feishu_code=99991672", "checked_at": "2026-12-10T08:00:00Z" } }
 ```
 
-- `status`：`unbound` 未连接 / `choose_chat` 待选群 / `awaiting_message` 选了群、还没收到这个群的 @（任务 #62，不算已连接）/ `ok` 正常 / `problem` 有问题 / `unknown` 还没检查出结果（前端按正常显示）。还没选群时 `status` 可能是 `problem`（例如没发布），前端这时不显示「有问题」，按「接入未完成」显示。没绑定时 `{ bound: false, status: "unbound", health: { status: "unbound" } }`。没有 `status` 的旧后端按 `bound` + `state` 显示。
+- `status`：`unbound` 未连接 / `choose_chat` 待选群 / `ok` 正常（**已选群就是 `ok`**，有没有收到群里的 @ 看 `events`）/ `awaiting_message`（任务 #62 的旧值，后端不再返回；前端碰到按已连接显示） / `problem` 有问题 / `unknown` 还没检查出结果（前端按正常显示）。还没选群时 `status` 可能是 `problem`（例如没发布），前端这时不显示「有问题」，按「接入未完成」显示。没绑定时 `{ bound: false, status: "unbound", health: { status: "unbound" } }`。没有 `status` 的旧后端按 `bound` + `state` 显示。
 - `health.reason`（`problem` 时）：`bad_credentials`（密钥失效或应用停用）、`secret_unreadable`（要重新填 Secret）、`app_disabled`、`not_published`、`pending_approval`、`no_bot`（没开机器人能力）、`missing_scopes`（列在 `missing_scopes`）、`connection_failed`（长连接连不上）、`bot_not_in_chat`（机器人被移出绑定的群）、`chat_dissolved`（群已解散）。事件、回调配没配好查不到，不会出现在这里。不认识的 reason 显示通用说明。
 - `health.detail` 是飞书的错误码等，**只放进「复制诊断信息」**，页面上不显示。
 - 后端每 10 分钟自动检查，推送或回复被飞书拒绝时立即检查；页面上随时可以点「重新检查」（`POST /feishu/binding/check`）。
@@ -783,12 +783,12 @@
 | 1 准备应用 | 没绑定，或 `stage: prepare`（凭证不能用了） | 建应用 + 机器人、导入权限（权限表默认收起）、填 App ID / Secret；按钮上方「保存后还要回飞书做 3 件事」，按钮「保存，继续」（保存中「正在核对…」）。填错只在表单下一句红字 |
 | 2 还差 N 步 | `stage: steps` | 只列 ① 配事件和回调 ② 创建版本并发布 ③ 把机器人拉进群；系统查到了才打勾；有问题只在那一步下一句红字；8 行检查收在「检查详情」里（含「复制诊断信息」）；按钮「做完了，检查」 |
 | 3 选一个群 | `stage: choose_chat` | 列群 + 刷新（刷新 = 重新检查） |
-| 3 之后 · 等 @ | `stage: awaiting_message`（或旧后端 `status: awaiting_message`）。等 @ 时又出了问题（`status: problem`）仍是这屏：标签「有问题」，问题写在对应那一步下（`steps` 里的 problem，没有时按 `health.reason`），Secret 失效就在这屏重填 | 「最后一步：去群里 @机器人 说一句」，每 5 秒拉一次 `GET /feishu/binding`（页面在前台时），变成 `ok` 进第 4 屏；`events.status: no_message`（选群后 3 分钟没收到）或 `steps` 里 events 是 `problem/no_message` 时，在「配事件和回调」那一步下写「机器人没收到消息，请检查事件配置」 |
-| 4 已连接 | 已选群，`stage` 不是 `awaiting_message` | 群、应用、连接状态 + 重新检查、换群 / 断开；连接正常时才有测试卡片和「现在试试」（`status: problem` 时不显示）；「再看一遍步骤」展开第 1、2 屏的内容，三步按实际状态打勾（正常时都打勾） |
+| 4 已连接 | 已选群（`state: active`；`stage: connected`，旧后端的 `awaiting_message` 也算）。**owner 12-17 起不再有单独的「等 @」屏** | 群、应用、连接状态 + 重新检查、换群 / 断开；紧接着一行「群里提问」（见下）；连接正常时才有测试卡片，「现在试试」在收到 @ 之后才显示（之前那行已经让用户去 @）；`status: problem` 时都不显示；「再看一遍步骤」展开第 1、2 屏的内容，三步按实际状态打勾（正常时都打勾） |
 
-- `stage`：`prepare` / `steps` / `choose_chat` / `awaiting_message` / `connected`。
+- `stage`：`prepare` / `steps` / `choose_chat` / `connected`（`awaiting_message` 是旧值，按 `connected`）。
+- **「群里提问」那一行**（feishu-batch62 约定第 4 节，前端 `askState`）：已选群时看 `events.status`：`waiting`（或旧后端 `status: awaiting_message` 且没有 `events`）写「群里提问：待确认。去群里发一句 `@NichePop 你好`」；`no_message` 写「群里提问：没收到消息，请检查事件和回调。」+「打开飞书开放平台」链接；`ok` 或没有 `events` 时不显示这一行。这行不改变状态，标签仍是「已连接」；只在连接与推送页显示，监控页不提示。等 @ 期间每 5 秒拉一次 `GET /feishu/binding`（页面在前台时），收到 @ 后这行消失。等 @ 期间出了真问题（`status: problem`）标签显示「有问题」，状态框照常写原因。
 - `steps`：固定 events → publish → group，每项 `{ id, status: done | todo | problem, reason?, missing_scopes? }`。前端只给 `problem` 写红字；`todo` 只有 `publish:pending_approval`（在等管理员审核）写一句灰字，其他 `todo` 不写字。红字的 reason：`events` 的 `no_message`、`connection_failed`（NichePop 还没连上应用：这时才写「先发布一次、再配事件、再发布一次」）；`publish` 的 `app_disabled`、`no_bot`、`missing_scopes`（带去「权限管理」的链接）；`group` 的 `missing_scopes`、`bot_not_in_chat`、`chat_dissolved`。不认识的 reason 写通用一句。
-- `remaining`：`steps` 里不是 `done` 的个数。标签「接入未完成 · 还差 N 步」：第 2 屏用 `remaining`；第 3 屏（选群）写 **还差 2 步**（选群 + 去群里 @，前端定的，不写「还差一步：选一个群」，因为选完还要 @ 一下）；等 @ 时写还差 1 步。
+- `remaining`：`steps` 里不是 `done` 的个数。标签「接入未完成 · 还差 N 步」：第 2 屏用 `remaining`；第 3 屏（选群）写 **还差 1 步**（owner 12-17 起选好群就是已连接，@ 不再算一步）。
 - **屏按 `stage`，标签按 `status`**（联调后，2026-12-17）。还没选群时 `stage: prepare`（Secret 被重置）回第 1 屏，表单下写和填错时同样的那句红字。**已选群时不回第 1 屏**：在「有问题」卡片里就地重填 Secret，群不用重选；旧后端已选群时给的 `prepare` 也按这样处理。
 - 事件只认「收到这个群的 @」，不再用「发布通过」推断。旧绑定（升级前已选好群）后端算已收到 @，仍是已连接。
 - 旧后端（没有 `stage`/`steps`）：前端按 `checks` 推出同样的三步（`stepsFromChecks`），事件这一步永远不会因为发布通过而打勾。
@@ -816,14 +816,15 @@
 
 示例模式（`NEXT_PUBLIC_DEMO_MODE=true`）下由 App ID 决定飞书怎么回答，见 `lib/data/feishu-setup.ts`：含 `unpub` 没发布、`unsure` 看不出是否发布、`scope` 缺权限、`nochat` 没进群、`timeout` 连不上飞书、`many` 在 40 个群里；不以 `cli_` 开头或 Secret 少于 8 位算凭证错。「重新检查」会往下走一步。
 
-**邮件（2026-12-10 规则 12）**：监控邮件发到登录邮箱。连接与推送页的「邮件」能看到退订状态并重新订阅（`/channels?tab=email` 直接打开这一栏，监控上的"邮件已退订"链到这里）：
+**邮件（2026-12-10 规则 12；12-17 E9 和飞书对齐）**：监控邮件发到登录邮箱。连接与推送页的「邮件」能看到订阅状态并订阅 / 退订（`/channels?tab=email` 直接打开这一栏，监控上的"邮件 · 未订阅"链到这里）：
 
 | 方法 | 地址 | 用途 | 状态 |
 |---|---|---|---|
-| GET | `/push/settings` | 前端只读 `email` 和 `subscribed.daily_report`（监控邮件的类别，后端 `CategoryDailyReport`）。`false` = 已退订；没有这个键按已订阅 | 已有，**要改**：`subscribed` 里要带上 `daily_report` |
+| GET | `/push/settings` | 前端只读 `email` 和 `subscribed.daily_report`（监控邮件的类别，后端 `CategoryDailyReport`）。`false` = 未订阅；没有这个键按已订阅。**12-17 起新建 / 编辑监控、问 AI 卡片也读它**（同一个缓存，`useEmailSubscription`，切回窗口自动重读；订阅或退订后各处马上变） | 已有，**要改**：`subscribed` 里要带上 `daily_report` |
 | PUT | `/push/settings` | 重新订阅：入参 `{ "subscribed": { "daily_report": true } }`；退订（任务 #55 第 11 条，邮件页「退订」按钮，先确认「退订后所有监控都不再发邮件给你，登录验证码不受影响。」）：`{ "subscribed": { "daily_report": false } }`。返回同 GET。后端按类别逐个改（现有行为），不影响其他类别；`daily_report` 要在后端的 `Categories` 里，否则会回 400 `unknown category` | 已有 |
 
 - 退订后后端在选了邮件的监控上给 `channel_issues: [{ channel: "email", code: "UNSUBSCRIBED" }]`，重新订阅后去掉。
+- **显示（E9，调查报告 task54-email-channel 5.3）**：状态叫「已订阅 / 未订阅」（Subscribed / Not subscribed），按钮「退订 / 订阅」；后端码 `UNSUBSCRIBED` 不变。未订阅时：新建监控、编辑监控（没勾的）、问 AI 草稿卡片里邮件置灰、不默认勾，下面写「邮件未订阅，暂时不能选。先去 连接与推送 订阅监控邮件。」（卡片上「邮件未订阅 · 去订阅」）；编辑时已勾的保留，写「邮件未订阅：结果不会发到邮箱，也不会改发飞书。先去 连接与推送 订阅。」。问 AI 已建卡片的渠道名后带状态（「邮件 · 未订阅」「飞书 · 未连接」）。监控列表 / 详情标签「邮件 · 未订阅」；选中的渠道都不可用时详情页加一句「现在没有可用的推送渠道，结果只在网页上看。」。推送结果悬停「邮件未订阅，未推送」。接口不拒绝未订阅时选邮件（和飞书一致）。
 - 邮件底部「通知设置」链接改到前端的连接与推送页 `${WebURL}/channels?tab=email`（现在指向不存在的 `/settings`，后端改）。
 - 断开飞书的确认文案（2026-12-10 飞书重整规则 13）："断开飞书？正在生成的报告照常生成、结果在网页上；之后飞书不再推送。"换群时也说明"正在生成的报告照常生成、结果在网页上；之后的推送和回答都到新群"。不再提邮件（没发出的推送本来就不改发邮件）。
 
@@ -861,6 +862,8 @@
 **已有订阅的用户**（`/stripe/subscription` 是试用中、生效中、已设为到期取消、付款逾期等还在进行的订阅）：卡片按钮和点击后的实际流程一致（`lib/plans.ts` 的 `planAction`，规则同 `lib/pricing-checkout.ts`）：当前档写"当前套餐"且不能点，其他档写"更改为此套餐"，同档换计费方式写"改为按年/按月付费"，点了打开更改套餐弹窗（预览里有应付金额和生效时间），不新建付款，也不提试用。已经安排了更改（比如到期降到 Starter）时，那个目标档写"已安排更改到此套餐"，点开看生效时间；当前档写"保留当前套餐"。付款逾期或有待付款时，其他档都写"先处理待付款"，点开引导去订阅与账单付款。终身版用户的说明和按钮都是"在订阅与账单里管理"。
 
 **结账**：入参 `{ product_type: "subscription", plan: <billing_plan>, interval: "monthly" | "yearly", success_url, cancel_url, metadata? }`。付完回 `/billing?checkout=success`，取消回定价页（带 `checkout=cancelled`）。没登录先弹登录，登录后接着买。
+
+**`GET /usage` 什么时候重新取**（12-17 C7）：全站共用一份（`hooks/use-account.tsx`）。除了登录后、切回久离的用量页，还在这些时候重新取：进入用量页、打开账户菜单；建、删、暂停、恢复、编辑监控，立即运行、停止（`useMonitorCacheActions` 里统一取）；运行跑完（监控详情和运行页）；报告生成完或停止；问 AI 每次回答结束。先显示旧数、取到后换新数。左下角点数卡片的「明细」进 `/credits`（E4），账户菜单「用量」仍进 `/usage`。
 
 **`GET /usage` 前端读的字段**（`lib/account.ts`，后端 #205、#210）：
 

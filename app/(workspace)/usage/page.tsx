@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { useCallback, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { AccountGate, ApiErrorNotice, useAccountDate } from "@/components/account/ui"
 import { useLocale, usePick, useT } from "@/components/i18n/locale-provider"
 import { usePlan, usePoints } from "@/components/monitors/use-plan"
@@ -50,6 +50,11 @@ function AccountUsage({ subscription }: { subscription: { data: SubscriptionView
   const { revalidate } = recent
   const { revalidate: revalidateGrants } = grants
   usePageReturn(useCallback(() => void Promise.all([refresh(), revalidate(), revalidateGrants()]), [refresh, revalidate, revalidateGrants]))
+  // The account's usage is shared by every page and read once per sign-in: opening this page reads it
+  // again, so it never stays on what an earlier page saw (C7). What was shown stays until the new one comes.
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
 
   if (!usage && usageError) return <ApiErrorNotice error={usageError} onRetry={() => void refresh()} />
   if (!usage) return <p role="status" className="text-sm text-muted-foreground">{t.account.gate.loading}</p>

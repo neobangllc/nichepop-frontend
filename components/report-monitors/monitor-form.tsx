@@ -189,8 +189,8 @@ export function MonitorForm({
   // Bumped on every failed save, so the page scrolls to the problem even when it is the same one again.
   const [failedSaves, setFailedSaves] = useState(0)
   const zones = useMemo(() => timeZones(s.timezone), [s.timezone])
-  // A channel that cannot deliver is not offered (#57): Feishu without a connected group, email without an address.
-  const channelStates = useMonitorChannelStates()
+  // A channel that cannot deliver is not offered (#57): Feishu without a connected group, email without an address or not subscribed (E9).
+  const { states: channelStates, reasons: channelReasons } = useMonitorChannelStates()
   const missingChannels = MONITOR_CHANNELS.filter((channel) => channelStates[channel] === "missing")
   // A new monitor (or one prefilled by Ask AI) drops the channels that cannot deliver, once that is known;
   // nothing takes their place (rule 10). An existing one keeps what it has and says what will not be pushed.
@@ -520,7 +520,7 @@ export function MonitorForm({
           </div>
           {s.channels.length === 0 && <p className="text-xs text-muted-foreground">{t.channelsNone}</p>}
           {missingChannels.map((channel) => {
-            const [before, after] = (s.channels.includes(channel) ? tf.channelKept : tf.channelMissing)[channel]
+            const [before, after] = (s.channels.includes(channel) ? tf.channelKept : tf.channelMissing)[channelReasons[channel]]
             return (
               <p key={channel} className="text-xs leading-relaxed text-muted-foreground">
                 {before}

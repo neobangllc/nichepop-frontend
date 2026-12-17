@@ -12,20 +12,42 @@ import type { MonitorChannel } from './api/report-monitors'
 /** `ready`: it can deliver. `missing`: it cannot yet. `checking`: not known yet. `unknown`: could not be checked, so it is not held back. */
 export type ChannelState = 'ready' | 'missing' | 'checking' | 'unknown'
 
-export function channelStates({
-  binding,
-  bindingError = null,
-  email,
-}: {
+export function channelStates(input: {
   /** The Feishu binding; undefined while it loads. */
   binding: FeishuBinding | null | undefined
   bindingError?: unknown
   /** The account's address; undefined while the account loads. */
   email: string | null | undefined
+  /**
+   * Whether monitor emails are subscribed (GET /push/settings, E9); undefined while it loads. Left out
+   * (older callers), only the address counts.
+   */
+  subscribed?: boolean | undefined
+  subscriptionError?: unknown
 }): Record<MonitorChannel, ChannelState> {
+  const { binding, bindingError = null, email, subscribed, subscriptionError = null } = input
   const feishu: ChannelState = bindingError ? 'unknown' : binding === undefined ? 'checking' : binding?.bound && binding.state === 'active' && binding.chat_id ? 'ready' : 'missing'
-  const mail: ChannelState = email === undefined ? 'checking' : email && email.trim() ? 'ready' : 'missing'
-  return { email: mail, feishu }
+  return { email: emailState(email, subscribed, subscriptionError, 'subscribed' in input), feishu }
+}
+
+function emailState(email: string | null | undefined, subscribed: boolean | undefined, error: unknown, asked: boolean): ChannelState {
+  if (email === undefined) return 'checking'
+  if (!email || !email.trim()) return 'missing'
+  if (!asked || subscribed === true) return 'ready'
+  if (subscribed === false) return 'missing'
+  // Not read yet; one that could not be read does not hold the reader back.
+  return error ? 'unknown' : 'checking'
+}
+
+/**
+ * Why a channel cannot deliver, as the backend names it on a monitor (`channel_issues`): Feishu is not
+ * connected; email has no address, or monitor emails are not subscribed (E9).
+ */
+export type ChannelReason = 'NOT_CONNECTED' | 'NO_ADDRESS' | 'UNSUBSCRIBED'
+
+export function missingReason(channel: MonitorChannel, email: string | null | undefined): ChannelReason {
+  if (channel === 'feishu') return 'NOT_CONNECTED'
+  return email && email.trim() ? 'UNSUBSCRIBED' : 'NO_ADDRESS'
 }
 
 /** Whether the reader may turn the channel on. One already on can always be turned off. */
@@ -50,4 +72,13 @@ export function withoutMissing(channels: MonitorChannel[], states: Record<Monito
  */
 export function feishuDownFor(monitor: { settings: { channels: string[] }; channel_issues: { channel: string }[] }, binding: FeishuBinding | null | undefined): boolean {
   return feishuBroken(binding) && monitor.settings.channels.includes('feishu') && !monitor.channel_issues.some((issue) => issue.channel === 'feishu')
+}
+
+/**
+ * A monitor that sends somewhere, but where none of its channels can deliver (E9): each is named in
+ * `channel_issues`, or is Feishu found broken by the health check (`feishuDown`, feishuDownFor).
+ */
+export function noChannelDelivers(monitor: { settings: { channels: string[] }; channel_issues: { channel: string }[] }, feishuDown: boolean): boolean {
+  const channels = monitor.settings.channels
+  return channels.length > 0 && channels.every((c) => monitor.channel_issues.some((issue) => issue.channel === c) || (c === 'feishu' && feishuDown))
 }

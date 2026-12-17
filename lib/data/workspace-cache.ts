@@ -52,6 +52,7 @@ export const workspaceKeys = {
   monitorRun: (owner: string, monitorId: string, runId: string) => ['workspace', owner, 'monitor-run', monitorId, runId] as const,
   monitorRunAll: (owner: string, monitorId: string) => ['workspace', owner, 'monitor-run', monitorId] as const,
   feishuBinding: (owner: string) => ['workspace', owner, 'feishu-binding'] as const,
+  emailSubscription: (owner: string) => ['workspace', owner, 'email-subscription'] as const,
   feishuGuide: (owner: string) => ['workspace', owner, 'feishu-guide'] as const,
   pricing: (owner: string) => ['workspace', owner, 'pricing'] as const,
   accountResource: (owner: string, resource: string, ...params: unknown[]) =>
