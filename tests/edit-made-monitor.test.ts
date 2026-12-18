@@ -230,7 +230,7 @@ test("review fixes: a missed monitor.updated still has the monitor read again; a
   assert.deepEqual(cardView(mode as Extract<ChatMessage, { role: "report" }>, { data: null }), { kind: "deleted" });
   assert.equal(generateAgainCard([mode], mode as Extract<ChatMessage, { role: "report" }>), true);
   // The made card shows what it looks out for, lit when changed.
-  assert.match(read("components/chat/monitor-offer-card.tsx"), /<Row label=\{t\.focus\} lit=\{glows\("description"\)\} still>/);
+  assert.match(read("components/chat/monitor-offer-card.tsx"), /<Row label=\{t\.focus\} lit=\{glows\("description"\)\}>/);
   assert.match(read("app/(workspace)/ask/page.tsx"), /onMonitorUpdated\(edit\.id\)/);
 });
 

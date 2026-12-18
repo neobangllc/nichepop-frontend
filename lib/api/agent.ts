@@ -17,6 +17,13 @@ import { apiClient, segment } from './client'
 import type { ReportSnapshot } from './report-list'
 import { followRun } from './run-stream'
 
+/** One of the same-named monitors to pick from (batch 12-18c rule 2): `label` is the button's text, sent as is when clicked. */
+export interface MonitorChoice {
+  label: string
+  monitor_id?: string
+  message_id?: string
+}
+
 export interface Conversation {
   id: string
   title: string
@@ -236,8 +243,13 @@ export interface RunEventData {
   'credits.refunded': { credits: number; balance?: number }
   monitor_draft: unknown
   subscription_draft: unknown
-  /** `program`: the program's own text, not the model's (batch 12-18 rule 1: the reply's `lead_text`). */
-  'message.delta': { delta: string; program?: boolean }
+  /**
+   * `program`: the program's own text, not the model's (batch 12-18 rule 1: the reply's `lead_text`).
+   * `quick_replies` / `monitor_choices` (batch 12-18c rule 2): on the program's delta that asks which of
+   * several same-named monitors is meant, the choices that go under it, sent with the question; the
+   * `message.completed` that follows carries them again and decides.
+   */
+  'message.delta': { delta: string; program?: boolean; quick_replies?: string[]; monitor_choices?: MonitorChoice[] }
   'source.added': { url: string }
   /** `quick_replies`: the choices offered under a follow-up question (2026-12-11), shown as buttons under the reply. */
   /** `refused` (2026-12-12, report / monitor mode): the turn did not start for want of points; the text says so. */

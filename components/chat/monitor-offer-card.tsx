@@ -163,26 +163,26 @@ export function MadeMonitorCard({ monitor, fallbackName, lit }: { monitor: MadeM
   return (
     <Card className="gap-0 py-0 p-4">
       <div className="mb-3">{head}</div>
-      <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-2.5 text-sm">
-        <Row label={t.targets} lit={glows("targets")} still>
+      <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2.5 text-sm leading-6">
+        <Row label={t.targets} lit={glows("targets")}>
           <Chips values={s.targets.map(targetLabel)} />
         </Row>
-        <Row label={t.keywords} lit={glows("keywords")} still>
+        <Row label={t.keywords} lit={glows("keywords")}>
           {s.keywords.length ? <Chips values={s.keywords} /> : <span className="text-muted-foreground">{t.none}</span>}
         </Row>
         {/* What it looks out for (task #54): changed in Ask AI too, so it shows here; none made, no line. */}
         {s.description && (
-          <Row label={t.focus} lit={glows("description")} still>
+          <Row label={t.focus} lit={glows("description")}>
             <span className="block min-w-0 break-words [overflow-wrap:anywhere] text-foreground">{s.description}</span>
           </Row>
         )}
-        <Row label={t.platforms} lit={glows("platforms")} still>
+        <Row label={t.platforms} lit={glows("platforms")}>
           <span className="text-foreground">{s.platforms.map((p) => dict.dailyReports.platforms[p]).join(t.join)}</span>
         </Row>
-        <Row label={t.frequency} lit={glows("schedule")} still>
+        <Row label={t.frequency} lit={glows("schedule")}>
           <span className="text-foreground">{schedule}</span>
         </Row>
-        <Row label={t.channels} lit={glows("channels")} still>
+        <Row label={t.channels} lit={glows("channels")}>
           <span className={s.channels.length ? "text-foreground" : "text-muted-foreground"}>{s.channels.length ? s.channels.map(channelLabel).join(t.join) : t.noChannels}</span>
         </Row>
       </div>
@@ -196,7 +196,7 @@ function Chips({ values }: { values: string[] }) {
   return (
     <div className="flex flex-wrap gap-1.5">
       {values.map((value, i) => (
-        <span key={`${value}-${i}`} className="inline-flex max-w-full items-center truncate rounded-md bg-subtle px-2 py-0.5 text-xs text-foreground ring-1 ring-border">
+        <span key={`${value}-${i}`} className="inline-flex h-6 max-w-full items-center truncate rounded-md bg-subtle px-2 text-xs text-foreground ring-1 ring-border">
           {value}
         </span>
       ))}
@@ -335,7 +335,7 @@ function MonitorDraft({
             {t.scheduleChanged(asked, describeSchedule(s, tm.schedule))}
           </p>
         )}
-        <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-x-3 gap-y-3 text-sm">
+        <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-x-3 gap-y-3 text-sm">
           <Row label={t.targets} invalid={problem?.code === "plan"} lit={glows("targets")}>
             <TargetsInput disabled={readOnly} targets={s.targets} placeholder={t.targetsPlaceholder} onChange={(targets) => update({ targets })} />
           </Row>
@@ -422,11 +422,15 @@ export function DraftNotSaved({ onRetry }: { onRetry: () => void }) {
   )
 }
 
-/** A line of the card; `lit`: just changed by a sentence in Ask AI (rule 13), shown for a moment. */
-function Row({ label, invalid, lit, still, children }: { label: string; invalid?: boolean; lit?: boolean; still?: boolean; children: ReactNode }) {
+/**
+ * A line of the card; `lit`: just changed by a sentence in Ask AI (rule 13), shown for a moment. The card's
+ * grid lines each name up with the first line of its value on one baseline (batch 12-18c rule 1), tags,
+ * plain text and controls alike; no padding guessed per kind of value.
+ */
+function Row({ label, invalid, lit, children }: { label: string; invalid?: boolean; lit?: boolean; children: ReactNode }) {
   return (
     <>
-      <span className={cn(still ? "pt-0.5" : "pt-1.5", "text-muted-foreground transition-colors duration-500", invalid && "text-destructive", lit && "font-medium text-primary")}>{label}</span>
+      <span className={cn("text-muted-foreground transition-colors duration-500", invalid && "text-destructive", lit && "font-medium text-primary")}>{label}</span>
       <div className={cn("-mx-1.5 min-w-0 rounded-md px-1.5 transition-colors duration-500", lit && "bg-primary-soft")} data-lit={lit ? "" : undefined}>
         {children}
       </div>
