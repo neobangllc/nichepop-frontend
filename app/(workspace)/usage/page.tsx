@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { useCallback, useEffect, useState } from "react"
 import { AccountGate, ApiErrorNotice, useAccountDate } from "@/components/account/ui"
+import { EndTrialDialog } from "@/components/account/end-trial-dialog"
 import { useLocale, usePick, useT } from "@/components/i18n/locale-provider"
 import { usePlan, usePoints } from "@/components/monitors/use-plan"
 import { PricingModal } from "@/components/pricing-modal"
@@ -12,6 +13,7 @@ import { useAccount } from "@/hooks/use-account"
 import { useAccountResource } from "@/hooks/use-account-resource"
 import { creditNote, creditSource, getRecentGrants, hasPlanPeriod, isTopPlan, planPointsStatus, usedThisPeriod } from "@/lib/account"
 import { getSubscription, type SubscriptionView } from "@/lib/api"
+import { canEndTrialNow } from "@/lib/end-trial"
 import { signedCredits } from "@/lib/customer-records"
 import { DEMO_MODE } from "@/lib/demo"
 import { DEMO_POINTS_USED, demoPointHistory } from "@/lib/data/plans"
@@ -37,13 +39,20 @@ const loadRecent = (token: string) => listCreditTransactions(token, 1)
  * This period's points (backend #210: the billing period, a trial, or without a plan the calendar
  * month) and monitors from GET /usage, and the latest point transactions.
  */
-function AccountUsage({ subscription }: { subscription: { data: SubscriptionView | null; settled: boolean } }) {
+function AccountUsage({
+  subscription,
+  onRefreshSubscription,
+}: {
+  subscription: { data: SubscriptionView | null; settled: boolean }
+  onRefreshSubscription: () => Promise<void>
+}) {
   const locale = useLocale()
   const t = useT()
   const tu = t.usage
   const pick = usePick()
   const formatDate = useAccountDate()
   const { session, usage, usageError, refresh } = useAccount()
+  const [endTrialOpen, setEndTrialOpen] = useState(false)
   const recent = useAccountResource(session?.token || "", loadRecent, undefined, ["credit-transactions", 1])
   // Plan and trial points still valid, told apart (/usage's granted_this_period adds them together, backend #210).
   const grants = useAccountResource(session?.token || "", getRecentGrants, undefined, ["recent-grants"])
@@ -82,6 +91,11 @@ function AccountUsage({ subscription }: { subscription: { data: SubscriptionView
                 : tu.leftHintFree
   // Without a plan the period is the calendar month, which "this month" already says.
   const range = periodic && usage.period_start && usage.period_end ? tu.periodRange(formatDate(usage.period_start), periodEnd) : undefined
+  const canEndTrial = canEndTrialNow({
+    authenticated: Boolean(session?.token),
+    trialing: usage.trialing,
+    subscription: subscription.data ?? undefined,
+  })
 
   return (
     <>
@@ -89,6 +103,18 @@ function AccountUsage({ subscription }: { subscription: { data: SubscriptionView
         <div role="status" className="mb-4 flex flex-col gap-2 rounded-xl bg-paper-2 px-4 py-3 text-sm ring-1 ring-rule sm:flex-row sm:items-center sm:justify-between">
           <p className="text-body">{tu.paymentDue}</p>
           <Link href="/billing" className={cn(buttonStyles.primary, "h-9 shrink-0")}>{tu.payNow}</Link>
+        </div>
+      )}
+      {canEndTrial && status?.kind !== "payment_due" && (
+        <div role="status" className="mb-4 flex flex-col gap-3 rounded-xl bg-paper-2 px-4 py-3 text-sm ring-1 ring-rule sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-body">{t.billing.endTrial.usageTrialBanner(credits.monthly)}</p>
+          <button
+            type="button"
+            onClick={() => setEndTrialOpen(true)}
+            className={cn(buttonStyles.primary, "h-9 shrink-0")}
+          >
+            {t.billing.endTrial.triggerForCredits}
+          </button>
         </div>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
@@ -128,6 +154,13 @@ function AccountUsage({ subscription }: { subscription: { data: SubscriptionView
           </ul>
         )}
       </section>
+      <EndTrialDialog
+        open={endTrialOpen}
+        onOpenChange={setEndTrialOpen}
+        onRefreshed={async () => {
+          await Promise.all([revalidate(), revalidateGrants(), onRefreshSubscription()])
+        }}
+      />
     </>
   )
 }
@@ -221,7 +254,7 @@ export default function UsagePage() {
         </header>
 
         <div className="mt-6">
-          {ready && !isAuthenticated && DEMO_MODE ? <DemoUsage /> : <AccountGate text={tu.gate}><AccountUsage subscription={subscriptionView} /></AccountGate>}
+          {ready && !isAuthenticated && DEMO_MODE ? <DemoUsage /> : <AccountGate text={tu.gate}><AccountUsage subscription={subscriptionView} onRefreshSubscription={subscription.revalidate} /></AccountGate>}
         </div>
       </main>
 

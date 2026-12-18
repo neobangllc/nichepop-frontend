@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import { Loader2, RotateCcw, Sparkles } from "lucide-react"
+import { EndTrialDialog, useEndTrialAvailability } from "@/components/account/end-trial-dialog"
 import { usePricing } from "@/components/chat/run-steps"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { usePoints } from "@/components/monitors/use-plan"
@@ -62,7 +63,10 @@ export function NewReportDialog({
   /** A request was dropped on its way (cancelled, closed, page left): read the list again, in case it had just started. */
   onAbandoned?: () => void
 }) {
-  const t = useT().dailyReports.create
+  const dict = useT()
+  const t = dict.dailyReports.create
+  const canEndTrial = useEndTrialAvailability()
+  const [endTrialOpen, setEndTrialOpen] = useState(false)
   const locale = useLocale()
   const pricing = usePricing()
   const { balance, freshBalance } = usePoints()
@@ -197,6 +201,7 @@ export function NewReportDialog({
   const short = !enough || failure?.code === "INSUFFICIENT_CREDITS"
 
   return (
+    <>
     <Dialog open onOpenChange={(next) => !next && close()}>
       <DialogContent className="radar-theme max-w-lg bg-paper">
         <DialogHeader>
@@ -283,8 +288,12 @@ export function NewReportDialog({
               {t.cancel}
             </button>
             {asking ? null : short ? (
-              <button type="button" onClick={onGetPoints} className={cn(buttonStyles.primary, "h-9")}>
-                {t.getPoints}
+              <button
+                type="button"
+                onClick={canEndTrial ? () => setEndTrialOpen(true) : onGetPoints}
+                className={cn(buttonStyles.primary, "h-9")}
+              >
+                {canEndTrial ? dict.billing.endTrial.triggerForCredits : t.getPoints}
               </button>
             ) : (
               <button type="submit" disabled={busy || tooLong} className={cn(buttonStyles.primary, "h-9")}>
@@ -296,5 +305,13 @@ export function NewReportDialog({
         </form>
       </DialogContent>
     </Dialog>
+    <EndTrialDialog
+      open={endTrialOpen}
+      onOpenChange={setEndTrialOpen}
+      onSuccess={() => {
+        setFailure((current) => (current?.code === "INSUFFICIENT_CREDITS" ? null : current))
+      }}
+    />
+    </>
   )
 }

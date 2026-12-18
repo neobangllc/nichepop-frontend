@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { ArrowRight, CalendarClock, Clock, SlidersHorizontal, Sparkles } from "lucide-react"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
+import { useEndTrialAvailability } from "@/components/account/end-trial-dialog"
 import { TagInput } from "@/components/radar/tag-input"
 import { cleaned } from "@/components/report-monitors/monitor-form"
 import { TargetsInput } from "@/components/report-monitors/targets-input"
@@ -63,6 +64,7 @@ export function MonitorOfferCard({
   edit,
   onCreated,
   onUpgrade,
+  onGetPoints,
   initialSettings,
   signInFirst,
   drafts,
@@ -81,6 +83,7 @@ export function MonitorOfferCard({
   /** A monitor was made from the card: it shows it from now on. */
   onCreated: (monitor: OfferMonitor) => void
   onUpgrade: () => void
+  onGetPoints?: () => void
   /** What the card shows to start with instead of the analyst's draft (a guest's card as they left it). */
   initialSettings?: MonitorSettings
   /**
@@ -95,7 +98,7 @@ export function MonitorOfferCard({
   // None made, or the one made was deleted: the card as it was before, its saved draft (task #52), or how
   // the monitor was when it was deleted (task #54: the backend writes that back on the card too).
   const last = monitor && "deleted" in monitor ? monitor.last : undefined
-  return <MonitorDraft offer={offer} offerMessageId={offerMessageId} edit={edit} readOnly={readOnly} onCreated={onCreated} onUpgrade={onUpgrade} initialSettings={initialSettings ?? last?.settings} signInFirst={signInFirst} drafts={drafts} />
+  return <MonitorDraft offer={offer} offerMessageId={offerMessageId} edit={edit} readOnly={readOnly} onCreated={onCreated} onUpgrade={onUpgrade} onGetPoints={onGetPoints} initialSettings={initialSettings ?? last?.settings} signInFirst={signInFirst} drafts={drafts} />
 }
 
 /**
@@ -216,6 +219,7 @@ function MonitorDraft({
   readOnly,
   onCreated,
   onUpgrade,
+  onGetPoints,
   initialSettings,
   signInFirst,
   drafts,
@@ -226,6 +230,7 @@ function MonitorDraft({
   readOnly?: boolean
   onCreated: (monitor: OfferMonitor) => void
   onUpgrade: () => void
+  onGetPoints?: () => void
   initialSettings?: MonitorSettings
   signInFirst?: (settings: MonitorSettings) => void
   drafts?: CardDrafts
@@ -235,6 +240,7 @@ function MonitorDraft({
   const t = dict.ask.monitorOffer
   const tm = dict.reportMonitors
   const tf = tm.form
+  const canEndTrial = useEndTrialAvailability()
   const [s, setS] = useState<MonitorSettings>(() => initialSettings ?? offerSettings(offer, locale, browserZone()))
   // New values from the backend. Changed by a sentence in Ask AI (rule 13): only the parts it changed
   // take them, what the reader changed by hand stays, and those parts light up for a moment. Otherwise
@@ -398,8 +404,16 @@ function MonitorDraft({
           <p role="alert" className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-destructive">
             {words}
             {(problem?.code === "MONITOR_LIMIT" || problem?.code === "TOO_FREQUENT" || problem?.code === "INSUFFICIENT_CREDITS") && (
-              <button type="button" onClick={onUpgrade} className="cursor-pointer font-medium text-primary hover:text-primary-hover">
-                {problem.code === "INSUFFICIENT_CREDITS" ? dict.ask.getPoints : t.upgrade}
+              <button
+                type="button"
+                onClick={problem.code === "INSUFFICIENT_CREDITS" ? (onGetPoints ?? onUpgrade) : onUpgrade}
+                className="cursor-pointer font-medium text-primary hover:text-primary-hover"
+              >
+                {problem.code === "INSUFFICIENT_CREDITS"
+                  ? canEndTrial
+                    ? dict.billing.endTrial.triggerForCredits
+                    : dict.ask.getPoints
+                  : t.upgrade}
               </button>
             )}
           </p>

@@ -22,6 +22,7 @@ import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnosti
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { usePoints } from "@/components/monitors/use-plan"
 import { NewMonitorLink } from "@/components/report-monitors/monitor-limit"
+import { EndTrialDialog, useEndTrialAvailability } from "@/components/account/end-trial-dialog"
 import { PricingModal } from "@/components/pricing-modal"
 import { ReportView } from "@/components/radar/report-view"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
@@ -136,6 +137,9 @@ function ChatWorkspace() {
     }
   }
   const [showPricing, setShowPricing] = useState(false)
+  const [showEndTrial, setShowEndTrial] = useState(false)
+  const canEndTrial = useEndTrialAvailability()
+  const openPointsAction = () => (canEndTrial ? setShowEndTrial(true) : setShowPricing(true))
   const mainRef = useRef<HTMLElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
   useAutoGrow(composerRef, draft)
@@ -859,6 +863,7 @@ function ChatWorkspace() {
                 monitorList={monitorList}
                 onStop={stop}
                 onUpgrade={() => setShowPricing(true)}
+                onGetPoints={openPointsAction}
                 readOnly={showingCached}
                 drafts={drafts}
               />
@@ -971,8 +976,8 @@ function ChatWorkspace() {
           <p className="mt-1.5 px-1 text-[11px] text-destructive" role="alert">
             {problemText(ta, composerError, balance)}
             {composerError.code === "INSUFFICIENT_CREDITS" && (
-              <button type="button" onClick={() => setShowPricing(true)} className="ml-2 font-medium text-primary hover:text-primary-hover cursor-pointer">
-                {ta.getPoints}
+              <button type="button" onClick={openPointsAction} className="ml-2 font-medium text-primary hover:text-primary-hover cursor-pointer">
+                {canEndTrial ? t.billing.endTrial.triggerForCredits : ta.getPoints}
               </button>
             )}
           </p>
@@ -994,6 +999,13 @@ function ChatWorkspace() {
       <div aria-hidden className="h-14 shrink-0 lg:hidden" />
 
       <PricingModal open={showPricing} onOpenChange={setShowPricing} feature={ta.balanceLabel} />
+      <EndTrialDialog
+        open={showEndTrial}
+        onOpenChange={setShowEndTrial}
+        onSuccess={() => {
+          setComposerError((current) => (current?.code === "INSUFFICIENT_CREDITS" ? null : current))
+        }}
+      />
       <LoginDialog open={guestLogin !== null && guestMode} reason={guestLogin ?? undefined} returnTo="/ask" onClose={() => setGuestLogin(null)} />
       {dialog}
     </main>
@@ -1159,6 +1171,7 @@ interface MessageViewProps {
   monitorList: { monitors: ReportMonitor[]; fresh: boolean }
   onStop: (runId?: string) => void
   onUpgrade: () => void
+  onGetPoints?: () => void
   /** A guest's cards (2026-12-15): shown as the guest left them; clicking one asks them to sign in first. */
   guestCards?: { settings: (cardId: string) => MonitorSettings | undefined; signIn: (cardId: string, settings: MonitorSettings) => void }
   /** True while displaying a browser-cached snapshot before fresh server messages arrive. */
@@ -1235,7 +1248,7 @@ function MessageView(props: MessageViewProps) {
     const under = followsReply(messages, message)
     // The card keeps what the reader changed on it when new values come: a sentence in Ask AI changes
     // only its parts (rule 13); the chat read again starts it afresh (lib/data/monitor-offer.ts).
-    const card = <MonitorOfferCard key={`${message.id}:${message.offerMessageId ?? ""}`} offer={message.offer} offerMessageId={message.offerMessageId} edit={message.edit} lit={message.lit} monitor={offerMonitorView(message.monitor, props.monitorList)} readOnly={props.readOnly} onCreated={props.onMonitorMade} onUpgrade={props.onUpgrade} initialSettings={props.guestCards?.settings(message.id)} signInFirst={props.guestCards ? (settings) => props.guestCards?.signIn(message.id, settings) : undefined} drafts={props.readOnly ? undefined : props.drafts?.monitor(message)} />
+    const card = <MonitorOfferCard key={`${message.id}:${message.offerMessageId ?? ""}`} offer={message.offer} offerMessageId={message.offerMessageId} edit={message.edit} lit={message.lit} monitor={offerMonitorView(message.monitor, props.monitorList)} readOnly={props.readOnly} onCreated={props.onMonitorMade} onUpgrade={props.onUpgrade} onGetPoints={props.onGetPoints} initialSettings={props.guestCards?.settings(message.id)} signInFirst={props.guestCards ? (settings) => props.guestCards?.signIn(message.id, settings) : undefined} drafts={props.readOnly ? undefined : props.drafts?.monitor(message)} />
     // Under a reply: lined up with its text, as the rest of that reply (as a report offer is).
     return under ? <div className="-mt-2 space-y-3 pl-10">{card}</div> : <AiBubble>{card}</AiBubble>
   }
@@ -1257,7 +1270,7 @@ function MessageView(props: MessageViewProps) {
   const latest = !messages.slice(index + 1).some((m) => m.role === "user")
   const quick = latest && message.status === "done" && message.quickReplies?.length ? message.quickReplies : []
   const choose = (text: string) => !props.readOnly && !props.blocked && props.onAsk(text, asked)
-  const reply = <ReplyView message={message} cap={props.cap} flat={props.flat} onRetry={retry} onStop={props.onStop} onUpgrade={props.onUpgrade} quickReplies={quick} onQuickReply={props.readOnly || props.blocked ? undefined : choose} />
+  const reply = <ReplyView message={message} cap={props.cap} flat={props.flat} onRetry={retry} onStop={props.onStop} onUpgrade={props.onUpgrade} onGetPoints={props.onGetPoints} quickReplies={quick} onQuickReply={props.readOnly || props.blocked ? undefined : choose} />
   // It changed a monitor that has no card in this conversation (task #54): the monitor shows under it, as it is now.
   const edited = offerMonitorView(editedMonitorUnder(messages, message), props.monitorList)
   if (!isMade(edited) || !message.monitorEdit) return reply
@@ -1277,7 +1290,7 @@ function MessageView(props: MessageViewProps) {
  * to generate it again, on the same subject (which can be changed, and is saved on its message). The new
  * report takes this card's place (the backend links it to the same message).
  */
-function GenerateAgainCard({ message, balance, reportPrice, onGenerate, onUpgrade, readOnly, drafts }: MessageViewProps & { message: ReportMessage }) {
+function GenerateAgainCard({ message, balance, reportPrice, onGenerate, onUpgrade, onGetPoints, readOnly, drafts }: MessageViewProps & { message: ReportMessage }) {
   const kind = message.kind === "product" ? "product" : "market"
   const draft = readOnly ? undefined : drafts?.reportAgain?.(message)
   return (
@@ -1290,6 +1303,7 @@ function GenerateAgainCard({ message, balance, reportPrice, onGenerate, onUpgrad
         refusal={null}
         readOnly={readOnly}
         onUpgrade={onUpgrade}
+        onGetPoints={onGetPoints}
         onGenerate={(subject) => (draft?.flush() ?? Promise.resolve()).then(() => onGenerate(kind, subject, { cardId: message.id, offerMessageId: message.id }))}
         onEdit={draft?.onEdit}
         draftFailed={draft?.failed}
@@ -1305,7 +1319,7 @@ function GenerateAgainCard({ message, balance, reportPrice, onGenerate, onUpgrad
  * this card, which keeps waiting. Once taken it shows nothing: the report's own card, a window on the
  * report, stands for it. Under a reply it is lined up with the reply's text; on its own it is the answer.
  */
-function OfferCard({ message, messages, views, balance, reportPrice, onGenerate, onUpgrade, readOnly, drafts }: MessageViewProps & { message: OfferMessage }) {
+function OfferCard({ message, messages, views, balance, reportPrice, onGenerate, onUpgrade, onGetPoints, readOnly, drafts }: MessageViewProps & { message: OfferMessage }) {
   // Taken already (the backend names the report made from it; one on the same subject being written
   // keeps it taken). A reply or another report being written in the conversation does not hold it back.
   if (!offerOpen(message) && !offerReopened(message, messages, views)) return null
@@ -1329,6 +1343,7 @@ function OfferCard({ message, messages, views, balance, reportPrice, onGenerate,
       refusal={refusal}
       readOnly={readOnly}
       onUpgrade={onUpgrade}
+      onGetPoints={onGetPoints}
       onGenerate={(subject) => {
         // A change still waiting to be saved is saved first (task #52): the card's draft is what the report was made from.
         return (draft?.flush() ?? Promise.resolve()).then(() => onGenerate(kind, subject, { offerId: message.id, ...(refused ? { cardId: refused.id } : {}) }))
@@ -1344,8 +1359,10 @@ function OfferCard({ message, messages, views, balance, reportPrice, onGenerate,
 }
 
 /** Why a run ended without delivering, what was given back, and what the reader can do about it. */
-function RunProblem({ message, onRetry, onStop, onUpgrade }: { message: RunMessage; onRetry?: () => void; onStop: (runId?: string) => void; onUpgrade: () => void }) {
-  const ta = useT().ask
+function RunProblem({ message, onRetry, onStop, onUpgrade, onGetPoints }: { message: RunMessage; onRetry?: () => void; onStop: (runId?: string) => void; onUpgrade: () => void; onGetPoints?: () => void }) {
+  const t = useT()
+  const ta = t.ask
+  const canEndTrial = useEndTrialAvailability()
   const { conversations, spent } = useChatStore()
   const { balance } = usePoints(spent)
   const searchParams = useSearchParams()
@@ -1367,8 +1384,8 @@ function RunProblem({ message, onRetry, onStop, onUpgrade }: { message: RunMessa
       </p>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         {error.code === "INSUFFICIENT_CREDITS" && (
-          <button onClick={onUpgrade} className={cn(buttonStyles.primary, "h-8")}>
-            {ta.getPoints}
+          <button onClick={onGetPoints ?? onUpgrade} className={cn(buttonStyles.primary, "h-8")}>
+            {canEndTrial ? t.billing.endTrial.triggerForCredits : ta.getPoints}
           </button>
         )}
         {busyChat && (
@@ -1403,6 +1420,7 @@ function ReplyView({
   onRetry,
   onStop,
   onUpgrade,
+  onGetPoints,
   quickReplies = [],
   onQuickReply,
 }: {
@@ -1412,11 +1430,14 @@ function ReplyView({
   onRetry?: () => void
   onStop: (runId?: string) => void
   onUpgrade: () => void
+  onGetPoints?: () => void
   /** The choices under a follow-up question; `onQuickReply` absent while they cannot be sent (a reply is being written). */
   quickReplies?: string[]
   onQuickReply?: (text: string) => void
 }) {
-  const ta = useT().ask
+  const t = useT()
+  const ta = t.ask
+  const canEndTrial = useEndTrialAvailability()
   const running = message.status === "running"
   // Choices go under the program's text when the reply starts with one; under the whole reply otherwise.
   const { lead, rest } = replySections(message.text, quickReplies.length > 0 ? message.leadText : undefined)
@@ -1448,8 +1469,8 @@ function ReplyView({
       {!lead && choices}
       {/* The mode's turn did not start for want of points (2026-12-12): the text says so; points are a click away. */}
       {message.needsPoints && (
-        <Button type="button" size="sm" className="w-fit" onClick={onUpgrade}>
-          {ta.getPoints}
+        <Button type="button" size="sm" className="w-fit" onClick={onGetPoints ?? onUpgrade}>
+          {canEndTrial ? t.billing.endTrial.triggerForCredits : ta.getPoints}
         </Button>
       )}
       <RunNotices codes={message.notices} cap={cap} />
@@ -1465,7 +1486,7 @@ function ReplyView({
           ))}
         </div>
       )}
-      {(message.status === "failed" || message.status === "canceled") && <RunProblem message={message} onRetry={onRetry} onStop={onStop} onUpgrade={onUpgrade} />}
+      {(message.status === "failed" || message.status === "canceled") && <RunProblem message={message} onRetry={onRetry} onStop={onStop} onUpgrade={onUpgrade} onGetPoints={onGetPoints} />}
       {message.status === "done" && message.points > 0 && <p className="text-xs tabular-nums text-muted-foreground">{ta.spent(message.points)}</p>}
       {/* Only changed a monitor draft (rule 13): nothing was charged, and it says so. */}
       {message.status === "done" && message.points === 0 && message.cardEdit && <p className="text-xs text-muted-foreground">{ta.notCharged}</p>}
@@ -1478,7 +1499,7 @@ function ReplyView({
  * backend has it (`view`), the same as its row on the Reports page, with the same actions: Stop while it
  * is written or queued, Generate again once it failed or was stopped, View report once it is ready.
  */
-function ReportMessageView({ message, messages, view = { kind: "starting" }, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade, readOnly, blocked, acts, onReread, onReloadChat }: MessageViewProps & { message: ReportMessage }) {
+function ReportMessageView({ message, messages, view = { kind: "starting" }, latestReport, cap, flat, reportPrice, onGenerate, onStop, onUpgrade, onGetPoints, readOnly, blocked, acts, onReread, onReloadChat }: MessageViewProps & { message: ReportMessage }) {
   const t = useT()
   // The offer this card came from was used again since (another card made its report): this one is not started again.
   const offer = message.offerId ? messages.find((m) => m.id === message.offerId) : undefined
@@ -1512,7 +1533,7 @@ function ReportMessageView({ message, messages, view = { kind: "starting" }, lat
         </p>
         {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
       </div>
-      {error && <CardActionError error={error} onUpgrade={onUpgrade} />}
+      {error && <CardActionError error={error} onUpgrade={onUpgrade} onGetPoints={onGetPoints} />}
     </div>
   )
 
@@ -1562,6 +1583,7 @@ function ReportMessageView({ message, messages, view = { kind: "starting" }, lat
           onRetry={readOnly || offerUsed ? undefined : () => onGenerate(message.kind, message.subject, { cardId: message.id, offerId: message.offerId })}
           onStop={onStop}
           onUpgrade={onUpgrade}
+          onGetPoints={onGetPoints}
         />
       </div>
     )
@@ -1575,7 +1597,7 @@ function ReportMessageView({ message, messages, view = { kind: "starting" }, lat
     return (
       <div className="space-y-2">
         <RunCard message={shown} title={title} cap={cap} price={flat ? reportPrice : undefined} onStop={canStop ? () => void acts.stop(acted) : demoStop} stopping={busy} />
-        {error && <CardActionError error={error} onUpgrade={onUpgrade} />}
+        {error && <CardActionError error={error} onUpgrade={onUpgrade} onGetPoints={onGetPoints} />}
       </div>
     )
   }
@@ -1620,9 +1642,10 @@ function ReportMessageView({ message, messages, view = { kind: "starting" }, lat
 }
 
 /** Why stopping a report or generating it again did not work, on its card. */
-function CardActionError({ error, onUpgrade }: { error: ReportActionError; onUpgrade: () => void }) {
+function CardActionError({ error, onUpgrade, onGetPoints }: { error: ReportActionError; onUpgrade: () => void; onGetPoints?: () => void }) {
   const t = useT()
   const ta = t.ask
+  const canEndTrial = useEndTrialAvailability()
   const { spent } = useChatStore()
   const { balance } = usePoints(spent)
   if (error.action === "stop") return <p className="px-1 text-xs text-destructive" role="alert">{t.dailyReports.list.stopFailed}</p>
@@ -1640,8 +1663,8 @@ function CardActionError({ error, onUpgrade }: { error: ReportActionError; onUpg
     <p className="flex flex-wrap items-center gap-2 px-1 text-xs text-destructive" role="alert">
       {text}
       {problem.code === "INSUFFICIENT_CREDITS" && (
-        <button type="button" onClick={onUpgrade} className="font-medium text-primary hover:text-primary-hover cursor-pointer">
-          {ta.getPoints}
+        <button type="button" onClick={onGetPoints ?? onUpgrade} className="font-medium text-primary hover:text-primary-hover cursor-pointer">
+          {canEndTrial ? t.billing.endTrial.triggerForCredits : ta.getPoints}
         </button>
       )}
     </p>

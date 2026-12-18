@@ -149,6 +149,44 @@ export const billingEn = {
     checkStatus: 'Check billing status',
     retry: 'Try again',
   },
+  endTrial: {
+    trigger: 'Start paid plan now',
+    triggerForCredits: 'Start paid plan now for full credits',
+    title: 'Start paid plan now',
+    description: 'End your free trial now and activate your paid subscription immediately.',
+    loadingPreview: 'Loading payment preview…',
+    dueNow: 'Amount due now',
+    nextBilling: 'Next billing date',
+    currentTrialEnd: 'Current trial ends',
+    creditsLabel: 'Plan points',
+    creditsNote: (monthly: number) => (monthly > 0
+      ? `${monthly.toLocaleString('en-US')} plan points arrive immediately after payment`
+      : 'Your plan’s points arrive immediately after payment'),
+    chargeNotice: 'Confirming ends your free trial right away and charges your saved payment method via Stripe. Additional verification may be required.',
+    confirm: (amount: string) => `Confirm and pay ${amount}`,
+    confirmGeneric: 'Confirm and pay now',
+    submitting: 'Processing payment…',
+    cancel: 'Cancel',
+    close: 'Close',
+    successToast: 'Payment succeeded. Your paid plan is now active and your plan points have been granted.',
+    requiresActionTitle: 'Verification required to complete payment',
+    requiresActionBody: 'Your bank requires additional verification (such as 3D Secure) to finish this charge. Complete payment on the invoice page—your paid plan and full points will activate right away.',
+    paymentFailedTitle: 'Payment could not be completed',
+    paymentFailedBody: 'We couldn’t charge your saved payment method. Complete payment on the invoice page, or update your card in Plan & billing.',
+    completePayment: 'Complete payment',
+    newTab: '(opens in a new tab)',
+    reviewBilling: 'Go to Plan & billing',
+    retryPreview: 'Try again',
+    usageTrialBanner: (monthly: number) => (monthly > 0
+      ? `You’re on a free trial using your 100 sign-up points. Start your paid plan now to get all ${monthly.toLocaleString('en-US')} plan points immediately.`
+      : 'You’re on a free trial using your 100 sign-up points. Start your paid plan now to receive your full plan points immediately.'),
+    errors: {
+      subscription_not_trialing: 'Your subscription is no longer in a free trial. We’ve refreshed your latest status.',
+      subscription_change_pending: 'There is a pending subscription change or payment. Check Plan & billing before trying again.',
+      network: 'Connection interrupted. Check your network and try again.',
+      unavailable: 'Unable to complete this right now. Please try again later.',
+    },
+  },
 }
 
 export type BillingDictionary = typeof billingEn
@@ -300,5 +338,43 @@ export const billingZh: BillingDictionary = {
     signIn: '登录',
     checkStatus: '查看最新状态',
     retry: '重试',
+  },
+  endTrial: {
+    trigger: '立即开始付费',
+    triggerForCredits: '立即开始付费获取满额点数',
+    title: '立即开始付费',
+    description: '立即结束免费试用并开启正式付费订阅。',
+    loadingPreview: '正在获取扣款预览…',
+    dueNow: '本次将立即扣款',
+    nextBilling: '下次续费日期',
+    currentTrialEnd: '原试用结束日期',
+    creditsLabel: '点数发放',
+    creditsNote: (monthly: number) => (monthly > 0
+      ? `扣款成功后将立即发放当月 ${monthly.toLocaleString('en-US')} 点套餐点数`
+      : '扣款成功后将立即发放当月套餐点数'),
+    chargeNotice: '确认后将立即结束免费试用，Stripe 会从已保存的付款方式扣款；如需银行验证，会引导继续完成付款。',
+    confirm: (amount: string) => `确认并支付 ${amount}`,
+    confirmGeneric: '确认立即付费',
+    submitting: '正在扣款…',
+    cancel: '取消',
+    close: '关闭',
+    successToast: '扣款成功，已开启正式付费套餐，当月套餐点数已发放。',
+    requiresActionTitle: '需要完成付款验证',
+    requiresActionBody: '你的银行要求进一步验证（如 3DS 认证）才能完成本次扣款。请前往付款页完成验证，付款成功后套餐与满额点数将立即生效。',
+    paymentFailedTitle: '扣款未能成功',
+    paymentFailedBody: '无法从已保存的付款方式完成扣款。请前往账单付款页完成支付，或到「订阅与账单」更新付款方式。',
+    completePayment: '去完成付款',
+    newTab: '（在新标签页打开）',
+    reviewBilling: '前往订阅与账单',
+    retryPreview: '重试',
+    usageTrialBanner: (monthly: number) => (monthly > 0
+      ? `当前处于免费试用期，点数使用注册赠送的 100 点。立即开始付费后将马上发放 ${monthly.toLocaleString('en-US')} 点套餐点数。`
+      : '当前处于免费试用期，点数使用注册赠送的 100 点。立即开始付费后将马上发放当月套餐点数。'),
+    errors: {
+      subscription_not_trialing: '当前订阅已不在试用期，无法结束试用，已为你刷新最新状态。',
+      subscription_change_pending: '当前订阅有待处理的变更或未完成付款，已刷新状态，请前往「订阅与账单」查看后再试。',
+      network: '网络连接中断，请检查网络后重试。',
+      unavailable: '暂时无法完成操作，请稍后再试。',
+    },
   },
 }

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "re
 import Link from "next/link"
 import { ArrowRight, Check, Loader2, RefreshCw, Sparkles } from "lucide-react"
 import { ApiErrorNotice } from "@/components/account/ui"
+import { EndTrialDialog, useEndTrialAvailability } from "@/components/account/end-trial-dialog"
 import { useLocalizedHref, useT } from "@/components/i18n/locale-provider"
 import { TagInput } from "@/components/radar/tag-input"
 import { TargetsInput } from "@/components/report-monitors/targets-input"
@@ -184,6 +185,9 @@ export function MonitorForm({
   const [errors, setErrors] = useState<Partial<Record<ErrorKey, string>>>({})
   const [failure, setFailure] = useState<unknown>(null)
   const [limitMessage, setLimitMessage] = useState("")
+  const [limitIsCredits, setLimitIsCredits] = useState(false)
+  const [endTrialOpen, setEndTrialOpen] = useState(false)
+  const canEndTrial = useEndTrialAvailability()
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   // Bumped on every failed save, so the page scrolls to the problem even when it is the same one again.
@@ -255,6 +259,7 @@ export function MonitorForm({
     setErrors(found)
     setFailure(null)
     setLimitMessage("")
+    setLimitIsCredits(false)
     if (Object.keys(found).length > 0) {
       setFailedSaves((n) => n + 1)
       return
@@ -268,7 +273,10 @@ export function MonitorForm({
       const limit = limitCode(error)
       if (limit === "TOO_FREQUENT") setErrors({ time: tf.errors.tooFrequent(minIntervalHours) })
       else if (limit === "MONITOR_LIMIT") setLimitMessage(noMonitors ? tf.errors.noMonitors : tf.errors.monitorLimit)
-      else if (limit === "INSUFFICIENT_CREDITS") setLimitMessage(tf.errors.noCredits)
+      else if (limit === "INSUFFICIENT_CREDITS") {
+        setLimitMessage(tf.errors.noCredits)
+        setLimitIsCredits(true)
+      }
       else setFailure(error)
       setFailedSaves((n) => n + 1)
     } finally {
@@ -553,13 +561,27 @@ export function MonitorForm({
         {limitMessage && (
           <p role="alert" className="text-sm text-destructive">
             {limitMessage}{" "}
-            <Link href={hrefOf("/pricing")} className="font-medium underline">
-              {t.upgrade}
-            </Link>
+            {limitIsCredits && canEndTrial ? (
+              <button type="button" onClick={() => setEndTrialOpen(true)} className="cursor-pointer font-medium text-primary underline hover:text-primary-hover">
+                {dict.billing.endTrial.triggerForCredits}
+              </button>
+            ) : (
+              <Link href={hrefOf("/pricing")} className="font-medium underline">
+                {t.upgrade}
+              </Link>
+            )}
           </p>
         )}
         {failure != null && <ApiErrorNotice error={failure} />}
       </div>
+      <EndTrialDialog
+        open={endTrialOpen}
+        onOpenChange={setEndTrialOpen}
+        onSuccess={() => {
+          setLimitMessage("")
+          setLimitIsCredits(false)
+        }}
+      />
 
       <div className="flex flex-wrap items-center gap-3">
         <button type="submit" disabled={saving || reading} className={cn(buttonStyles.primary, "h-10")}>

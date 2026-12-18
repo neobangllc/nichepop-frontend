@@ -37,6 +37,7 @@
     "lib/account-actions.ts",
     "lib/subscription-management.ts",
     "lib/subscription-change.ts",
+    "lib/end-trial.ts",
     "lib/payment-history.ts",
     "lib/request-state.ts",
     "lib/resource-data.ts",
