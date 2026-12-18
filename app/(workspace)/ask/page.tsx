@@ -1266,9 +1266,13 @@ function MessageView(props: MessageViewProps) {
       ? () => (props.onRetryReply ? props.onRetryReply(message.id, question.text, asked) : props.onAsk(question.text, asked))
       : undefined
   // The choices under a follow-up question (2026-12-11): clicking one sends it in the same mode. Only
-  // under the latest question's reply; once something else is asked they are gone.
+  // under the latest question's reply; once something else is asked they are gone. Choices that came
+  // with the program's question (batch 12-18c rule 2) show while the rest is still written; they can be
+  // clicked once it is done, as anything asked waits for the reply being written. A reply stopped or
+  // failed after its question keeps them, clickable (backend #288 saves them on it): live as they came
+  // with the question, after a reload as saved.
   const latest = !messages.slice(index + 1).some((m) => m.role === "user")
-  const quick = latest && message.status === "done" && message.quickReplies?.length ? message.quickReplies : []
+  const quick = latest && message.quickReplies?.length ? message.quickReplies : []
   const choose = (text: string) => !props.readOnly && !props.blocked && props.onAsk(text, asked)
   const reply = <ReplyView message={message} cap={props.cap} flat={props.flat} onRetry={retry} onStop={props.onStop} onUpgrade={props.onUpgrade} onGetPoints={props.onGetPoints} quickReplies={quick} onQuickReply={props.readOnly || props.blocked ? undefined : choose} />
   // It changed a monitor that has no card in this conversation (task #54): the monitor shows under it, as it is now.
@@ -1461,7 +1465,10 @@ function ReplyView({
           <Markdown text={rest} />
           {running && <span className="mt-1 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-primary" aria-hidden />}
         </div>
-      ) : lead ? null : (
+      ) : lead ? (
+        // Only the program's question so far (batch 12-18c rule 2): the rest is still being written under its choices.
+        running && <span className="inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-primary" aria-hidden />
+      ) : (
         // Waiting for a slot (backend #156) or getting started: where the answer will be written. Once
         // it looks things up, the step line above says what it is doing.
         running && message.steps.length === 0 && <RunWaiting position={message.queuePosition} />

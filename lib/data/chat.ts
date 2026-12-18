@@ -742,7 +742,7 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
     case 'run.completed': {
       // A reply that ends without message.completed saved no text (a round that only confirms, backend
       // #232): what streamed before is dropped, so the reply reads the same before and after a reload.
-      const unsaved = message.role === 'ai' && message.type === 'text' && !message.final && message.text !== '' ? { text: '' } : {}
+      const unsaved = message.role === 'ai' && message.type === 'text' && !message.final && (message.text !== '' || message.quickReplies) ? { text: '', quickReplies: undefined } : {}
       const doneReport = idOf(event.data.report_id)
       const modeDone = message.role === 'ai' && event.data.mode_done === true ? { modeDone: true, ...(doneReport ? { modeReportId: doneReport } : {}) } : {}
       // The turn changed a monitor draft card (rule 13): named on run.completed too, in case its monitor.offer was missed.
@@ -772,21 +772,25 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
     switch (event.type) {
       case 'message.delta': {
         if (event.data.program !== true) return { ...message, text: message.text + event.data.delta }
+        // The question asking which same-named monitor is meant brings its choices along (batch 12-18c
+        // rule 2): they show under it at once, not once the whole answer is written.
+        const choices = streamedChoices(event.data)
         // The program's own text (`program`, batch 12-18 rule 1) goes first while it streams, even when it
         // comes after some of the model's (the text sent once a same-named monitor is picked).
         const before = message.leadText ?? ''
         const model = (message.text.startsWith(before) ? message.text.slice(before.length) : message.text).replace(/^\s+/, '')
         const leadText = before + event.data.delta
         // A blank line between them while it streams, as the saved text has.
-        return { ...message, text: model ? `${leadText.replace(/\s+$/, '')}\n\n${model}` : leadText, leadText }
+        return { ...message, text: model ? `${leadText.replace(/\s+$/, '')}\n\n${model}` : leadText, leadText, ...(choices.length ? { quickReplies: choices } : {}) }
       }
       case 'message.completed': {
         const quick = readQuickReplies(event.data.quick_replies)
         const short = event.data.refused?.code === 'INSUFFICIENT_CREDITS' ? { needsPoints: true } : {}
-        // Once done, `lead_text` decides (none when it is left out), so a reload shows the same.
+        // Once done, `lead_text` and `quick_replies` decide (none when left out), so a reload shows the
+        // same and choices that came with the question are not drawn twice (batch 12-18c rule 2).
         const lead = readLeadText(event.data.lead_text)
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        const { leadText: _streamed, ...rest } = message
+        const { leadText: _streamed, quickReplies: _streamedChoices, ...rest } = message
         return { ...rest, text: event.data.content, final: true, ...(quick.length ? { quickReplies: quick } : {}), ...(lead ? { leadText: lead } : {}), ...short }
       }
       case 'source.added': {
@@ -1154,7 +1158,21 @@ export function readLeadText(value: unknown): string | undefined {
  * when the choices go under it all.
  */
 export function replySections(text: string, leadText: string | undefined): { lead: string; rest: string } {
-  if (!leadText || !text.startsWith(leadText)) return { lead: '', rest: text }
+  // While it streams the text has the question without its trailing blank lines, the model's answer after.
+  const lead = leadText?.replace(/\s+$/, '') ?? ''
+  if (!lead || !text.startsWith(lead)) return { lead: '', rest: text }
   // The blank lines between them are the gap the choices sit in.
-  return { lead: leadText, rest: text.slice(leadText.length).replace(/^\s+/, '') }
+  return { lead, rest: text.slice(lead.length).replace(/^\s+/, '') }
+}
+
+/**
+ * The choices a program's `message.delta` brings with its question (batch 12-18c rule 2): its
+ * `quick_replies`, else the labels of its `monitor_choices`; none on any other delta.
+ */
+export function streamedChoices(data: { program?: boolean; quick_replies?: unknown; monitor_choices?: unknown }): string[] {
+  if (data.program !== true) return []
+  const quick = readQuickReplies(data.quick_replies)
+  if (quick.length) return quick
+  const labels = Array.isArray(data.monitor_choices) ? data.monitor_choices.map((choice) => (choice && typeof choice === 'object' ? (choice as { label?: unknown }).label : undefined)) : []
+  return readQuickReplies(labels)
 }
