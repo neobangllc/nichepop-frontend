@@ -12,6 +12,7 @@ import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { AccountGate, AccountPage, ApiErrorNotice, Notice, useAccountDate, usePlanName } from "@/components/account/ui"
 import { BillingFailure } from "@/components/account/billing-failure"
 import { BillingHistory } from "@/components/account/billing-history"
+import { EndTrialDialog } from "@/components/account/end-trial-dialog"
 import { PaymentPortalButton } from "@/components/account/payment-portal"
 import { SubscriptionChangeDialog } from "@/components/account/subscription-change-dialog"
 import { usePageReturn } from "@/components/use-page-return"
@@ -52,6 +53,7 @@ import {
 } from "@/lib/request-state"
 import { beginRequestGeneration, invalidateRequestGeneration, isCurrentRequestGeneration } from "@/lib/request-generation"
 import { cancelRenewalForSubscription, subscriptionRenewalAction } from "@/lib/subscription-management"
+import { canEndTrialNow } from "@/lib/end-trial"
 import { cn } from "@/lib/utils"
 
 type FeedbackTarget = "current" | "plans"
@@ -79,6 +81,7 @@ export default function BillingPage() {
   const [feedbackTarget, setFeedbackTarget] = useState<FeedbackTarget>("current")
   const [intentRequest, setIntentRequest] = useState<{ intent: BillingIntent | null } | null>(null)
   const [plansOpen, setPlansOpen] = useState(false)
+  const [endTrialOpen, setEndTrialOpen] = useState(false)
   const [historyRevision, setHistoryRevision] = useState(0)
   const [busy, setBusy] = useState<"" | "cancel" | "reactivate">("")
   const [status, setStatus] = useState("")
@@ -244,6 +247,7 @@ export default function BillingPage() {
     setStatus("")
     setActionFailure(null)
     setCancelConfirmOpen(false)
+    setEndTrialOpen(false)
     if (!sessionToken || capabilitiesState.status !== "ready" || !capabilitiesState.data.billing.enabled) {
       invalidateRequestGeneration(subscriptionGenerationRef)
       setSubscriptionState(idleResource())
@@ -418,14 +422,18 @@ export default function BillingPage() {
     if (subscriptionState.status === "error" || billingDisabled) return <button type="button" className={buttonStyles.secondary} disabled>{t.planUnavailable}</button>
     if (upgradeLoading) return <button type="button" className={buttonStyles.primary} disabled>{pick(billingText.loading)}</button>
     const label = pick(billingPrimaryText(upgradeAction))
-    // While a payment is due, paying is the main action, not changing plans.
-    const style = attention ? buttonStyles.secondary : buttonStyles.primary
+    // While a payment is due or a trial can convert now, that action is primary rather than changing plans.
+    const style = attention || canEndTrial ? buttonStyles.secondary : buttonStyles.primary
     if (baseActionDisabled) return <button type="button" className={style} disabled>{label}</button>
     return <Link className={style} href={pricingHref}>{label}</Link>
   }
 
   // /usage's trialing (backend #205) stays true for a trial set to cancel, whose status reads canceling.
   const trialing = Boolean(usage?.trialing) || subscription?.status === "trialing"
+  const canEndTrial = !hasLifetime && canEndTrialNow({
+    authenticated: Boolean(sessionToken) && billingReady && !billingDisabled,
+    subscription: subscriptionState.status === "ready" ? subscription : null,
+  })
   const periodLabel = subscription && (cancellationPending
     ? t.accessUntil
     : trialing ? t.trialEnds
@@ -584,6 +592,21 @@ export default function BillingPage() {
           )}
           {subscription && cancellationPending && <p className="text-sm text-muted-foreground">{t.canceledRenewal}</p>}
           <div className="flex flex-wrap gap-2">
+            {canEndTrial && (
+              <button
+                type="button"
+                className={buttonStyles.primary}
+                disabled={baseActionDisabled}
+                onClick={() => {
+                  setFeedbackTarget("current")
+                  setActionFailure(null)
+                  setStatus("")
+                  setEndTrialOpen(true)
+                }}
+              >
+                {t.endTrial.trigger}
+              </button>
+            )}
             {primaryPlanControl()}
             {!hasLifetime && renewalAction === "renew" && (
               <button type="button" className={buttonStyles.secondary} disabled={baseActionDisabled} onClick={() => void handleReactivate()}>
@@ -644,6 +667,17 @@ export default function BillingPage() {
             onChanged={() => loadBillingState(sessionToken, true)}
           />
         )}
+
+        <EndTrialDialog
+          open={endTrialOpen}
+          onOpenChange={setEndTrialOpen}
+          onRefreshed={() => (sessionToken ? loadBillingState(sessionToken, true) : undefined)}
+          onSuccess={() => {
+            setFeedbackTarget("current")
+            setActionFailure(null)
+            setStatus(t.endTrial.successToast)
+          }}
+        />
 
         {portalAvailable && subscription && (
           <section id="payment-method" className={cn(cardStyles, "space-y-3 p-5")}>

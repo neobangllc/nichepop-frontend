@@ -98,6 +98,42 @@ export type SubscriptionPreview = {
   message: string;
 };
 
+export type EndTrialPreview = {
+  plan: string;
+  billing_cycle: string;
+  /** Minor currency units (integer cents), unlike SubscriptionPreview.amount_due_now. */
+  amount_due: number;
+  currency: string;
+  current_trial_end?: string;
+  next_billing_at?: string;
+  period_end?: string;
+  message?: string;
+};
+
+export type EndTrialStatus = "active" | "requires_action" | "payment_failed";
+export type EndTrialPaymentStatus = "paid" | "requires_action" | "payment_failed";
+
+export type EndTrialResult = {
+  status: EndTrialStatus;
+  subscription_status: string;
+  payment_status: EndTrialPaymentStatus;
+  plan: string;
+  billing_cycle: string;
+  provider_subscription_id: string;
+  invoice_id?: string;
+  invoice_status?: string;
+  hosted_invoice_url?: string;
+  /** Minor currency units (integer cents). */
+  amount_paid: number;
+  /** Minor currency units (integer cents). */
+  amount_due: number;
+  currency: string;
+  current_period_start?: string;
+  current_period_end?: string;
+  next_billing_at?: string;
+  message?: string;
+};
+
 export type InvoiceItem = {
   id: string;
   amount_usd: number;
@@ -380,6 +416,26 @@ export async function previewSubscriptionChange(
     method: "POST",
     authToken: token,
     json: payload
+  });
+}
+
+export async function previewEndTrial(
+  token: string,
+  signal?: AbortSignal
+): Promise<EndTrialPreview> {
+  return apiRequest<EndTrialPreview>("/stripe/subscription/end-trial/preview", {
+    method: "POST",
+    authToken: token,
+    json: {},
+    signal
+  });
+}
+
+export async function endTrialNow(token: string): Promise<EndTrialResult> {
+  return apiRequest<EndTrialResult>("/stripe/subscription/end-trial", {
+    method: "POST",
+    authToken: token,
+    json: {}
   });
 }
 

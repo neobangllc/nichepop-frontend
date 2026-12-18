@@ -841,6 +841,8 @@
 | GET | `/capabilities` | `billing.offers.subscriptions`：哪些套餐、按月按年现在能买 | 已有（模板） |
 | GET | `/stripe/subscription` | 已有订阅的用户点别的套餐时，改走"更改套餐"，不再付一次钱 | 已有（模板） |
 | POST | `/stripe/checkout/session` | 创建付款，跳 Stripe | 已有（模板） |
+| POST | `/stripe/subscription/end-trial/preview` | 试用期内预览「立即结束试用、马上付费」的应付金额（整数分）与下次续费日 | 已有（go-modules #67 / PR #69） |
+| POST | `/stripe/subscription/end-trial` | 试用期内立即结束试用并扣款，返回 `active` / `requires_action` / `payment_failed` | 已有（go-modules #67 / PR #69） |
 | GET | `/usage` | 当前套餐 `plan`（`free` / `starter` / `growth` / `team`）、`trialing`、这一期的起止、`check_every`、点数 | 已有（`trialing` 后端 #205，这一期和新字段 #210） |
 
 **`GET /plans` 前端读的字段**（`lib/plans.ts`）：
@@ -863,6 +865,19 @@
 **已有订阅的用户**（`/stripe/subscription` 是试用中、生效中、已设为到期取消、付款逾期等还在进行的订阅）：卡片按钮和点击后的实际流程一致（`lib/plans.ts` 的 `planAction`，规则同 `lib/pricing-checkout.ts`）：当前档写"当前套餐"且不能点，其他档写"更改为此套餐"，同档换计费方式写"改为按年/按月付费"，点了打开更改套餐弹窗（预览里有应付金额和生效时间），不新建付款，也不提试用。已经安排了更改（比如到期降到 Starter）时，那个目标档写"已安排更改到此套餐"，点开看生效时间；当前档写"保留当前套餐"。付款逾期或有待付款时，其他档都写"先处理待付款"，点开引导去订阅与账单付款。终身版用户的说明和按钮都是"在订阅与账单里管理"。
 
 **结账**：入参 `{ product_type: "subscription", plan: <billing_plan>, interval: "monthly" | "yearly", success_url, cancel_url, metadata? }`。付完回 `/billing?checkout=success`，取消回定价页（带 `checkout=cancelled`）。没登录先弹登录，登录后接着买。
+
+**试用期内立即结束试用、马上付费**（`neobangllc/go-modules#67` / PR #69，`lib/api.ts` 的 `previewEndTrial` / `endTrialNow`，`lib/end-trial.ts`，`components/account/end-trial-dialog.tsx`）：
+
+- **展示条件**：仅在已登录且处于 `trialing` 试用状态时展示（账单页 `/billing` 以 `GET /stripe/subscription` 的 `status === "trialing"` 且未设周期末取消、无待付款为准；用量页 `/usage` 同步校验 `subscription` 与 `usage.trialing`；问 AI / 报告 / 监控等仅持有 `/usage` 的工作台页面以 `usage.trialing` 为准）。非试用状态（`active`、`canceling`、`past_due`、`canceled`、`inactive`、终身版、未登录）不展示。
+- **两个入口**：
+  1. 订阅与账单页（`/billing`）：当前试用中订阅卡片展示主按钮「立即开始付费 / Start paid plan now」，点击打开确认弹窗。
+  2. 点数不足与试用提示处：用量页（`/usage`）试用横幅，以及问 AI（输入框 402、运行失败、模式提示、报告/监控建议卡）、报告（新建弹窗、重试失败横幅）与监控（新建/编辑表单、立即运行、重试、因点数跳过运行提示）的 `INSUFFICIENT_CREDITS` 提示，在试用态下优先展示「立即开始付费获取满额点数 / Start paid plan now for full credits」并直接打开确认弹窗，而非只引导去重新买套餐。
+- **确认弹窗流程**：
+  1. 打开即发 `POST /stripe/subscription/end-trial/preview`（空对象 `{}`），校验 `amount_due`（最小货币单位整数分）与 `currency`，格式化展示「本次将立即扣款（如 `$49.00`）」「下次续费日期（优先 `next_billing_at`，回退 `period_end`）」「扣款成功后将立即发放当月套餐点数」。
+  2. 点击确认发 `POST /stripe/subscription/end-trial`（带防重复提交 loading 态，提交中不可关闭弹窗）：
+     - `status === "active"`：弹出成功提示，刷新 `GET /usage`（侧栏点数与试用态即时更新）、清理账户资源缓存并回调页面刷新订阅/点数/账单记录，关闭弹窗；
+     - `status === "requires_action"` 或 `"payment_failed"`：在弹窗内展示需验证（3DS）或扣款失败说明，并提供新标签页打开 `hosted_invoice_url`（仅放行 `https://invoice.stripe.com`）的「去完成付款 / Complete payment」按钮，后台同步刷新状态；
+     - `400 subscription_not_trialing` / `409 subscription_change_pending`（预览或确认阶段）：展示中英文友好提示并自动刷新最新状态。
 
 **`GET /usage` 什么时候重新取**（12-17 C7）：全站共用一份（`hooks/use-account.tsx`）。除了登录后，还在这些时候重新取：在工作台里切回这个标签页（不论离开多久，联调问题 5；用量页的点数记录仍是离开 60 秒以上才重读）、进入用量页、打开账户菜单；建、删、暂停、恢复、编辑监控，立即运行、停止（`useMonitorCacheActions` 里统一取）；运行跑完（监控详情和运行页）；报告生成完或停止；问 AI 每次回答结束。先显示旧数、取到后换新数。左下角点数卡片的「明细」进 `/credits`（E4），账户菜单「用量」仍进 `/usage`。
 

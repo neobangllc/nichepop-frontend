@@ -3,6 +3,7 @@
 import { useId, useState } from "react"
 import { Sparkles } from "lucide-react"
 import { useT } from "@/components/i18n/locale-provider"
+import { useEndTrialAvailability } from "@/components/account/end-trial-dialog"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -29,6 +30,7 @@ export function ReportOfferCard({
   readOnly,
   onGenerate,
   onUpgrade,
+  onGetPoints,
   onEdit,
   draftFailed,
   onRetryDraft,
@@ -46,6 +48,7 @@ export function ReportOfferCard({
   /** Settles once the report is asked for (after a change still waiting is saved): the card takes no second click meanwhile. */
   onGenerate: (subject: string) => void | Promise<void>
   onUpgrade: () => void
+  onGetPoints?: () => void
   /** The subject changed by hand, to save on the card's message (task #52). */
   onEdit?: (subject: string) => void
   /** The last save of a change did not go through: said on the card, with `onRetryDraft`. */
@@ -54,6 +57,7 @@ export function ReportOfferCard({
 }) {
   const dict = useT()
   const t = dict.ask.reportOffer
+  const canEndTrial = useEndTrialAvailability()
   const inputId = useId()
   const [subject, setSubject] = useState(suggestedSubject)
   // A new subject from outside (the conversation read again after a reload or on another device, task #52):
@@ -128,8 +132,8 @@ export function ReportOfferCard({
         <p role="alert" className={cn("mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs", problem?.code === "canceled" ? "text-muted-foreground" : "text-destructive")}>
           {words}
           {problem?.code === "INSUFFICIENT_CREDITS" && (
-            <button type="button" onClick={onUpgrade} className="cursor-pointer font-medium text-primary hover:text-primary-hover">
-              {dict.ask.getPoints}
+            <button type="button" onClick={onGetPoints ?? onUpgrade} className="cursor-pointer font-medium text-primary hover:text-primary-hover">
+              {canEndTrial ? dict.billing.endTrial.triggerForCredits : dict.ask.getPoints}
             </button>
           )}
         </p>

@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ArrowLeft, ChevronRight, Hourglass, ListChecks, Loader2, MessageSquare, MoreHorizontal, Plus, RotateCcw, Search, Square, Trash2, X } from "lucide-react"
 import { ApiErrorNotice } from "@/components/account/ui"
+import { EndTrialDialog, useEndTrialAvailability } from "@/components/account/end-trial-dialog"
 import { usePricing } from "@/components/chat/run-steps"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { usePoints } from "@/components/monitors/use-plan"
@@ -357,6 +358,8 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
   const [deleting, setDeleting] = useState(false)
   const [notice, setNotice] = useState<{ tone: "good" | "bad"; text: string } | null>(null)
   const [pricingOpen, setPricingOpen] = useState(false)
+  const [endTrialOpen, setEndTrialOpen] = useState(false)
+  const canEndTrial = useEndTrialAvailability()
   const { forgetReports } = useChatStore()
   const asker = useAskAboutReport()
   // Gone meanwhile (deleted in another tab): it leaves the list, and its card in Ask AI says so.
@@ -525,7 +528,7 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
           }}
           price={reportPrice(pricing)}
           balance={balance}
-          onGetPoints={() => setPricingOpen(true)}
+          onGetPoints={() => (canEndTrial ? setEndTrialOpen(true) : setPricingOpen(true))}
           onClose={acts.clearError}
         />
       )}
@@ -581,6 +584,7 @@ export function ReportHistory({ history, onNew }: { history: History; onNew?: ()
       )}
       <DeleteDialog ids={confirm} titles={(confirm ?? []).map(titleOf)} generating={(confirm ?? []).filter(isGenerating).length} busy={deleting} onCancel={() => setConfirm(null)} onConfirm={() => void remove()} />
       <PricingModal open={pricingOpen} onOpenChange={setPricingOpen} feature={t.create.title} />
+      <EndTrialDialog open={endTrialOpen} onOpenChange={setEndTrialOpen} onSuccess={acts.clearError} />
     </div>
   )
 }
@@ -604,7 +608,9 @@ function RetryErrorNotice({
   onGetPoints: () => void
   onClose?: () => void
 }) {
-  const t = useT().dailyReports
+  const dict = useT()
+  const t = dict.dailyReports
+  const canEndTrial = useEndTrialAvailability()
   const text =
     error.code === "INVALID"
       ? (error.message ?? t.create.errors.INVALID)
@@ -618,7 +624,7 @@ function RetryErrorNotice({
       <span className="min-w-0 flex-1">{text}</span>
       {error.code === "INSUFFICIENT_CREDITS" && (
         <button type="button" onClick={onGetPoints} className={cn(buttonStyles.primary, "h-8")}>
-          {t.create.getPoints}
+          {canEndTrial ? dict.billing.endTrial.triggerForCredits : t.create.getPoints}
         </button>
       )}
       {error.code === "BUSY" && onOpenChat && (
@@ -667,6 +673,8 @@ function OneOff({ report }: { report: OneOffReport }) {
   const { forgetReports } = useChatStore()
   const generating = report.status === "generating"
   const [pricingOpen, setPricingOpen] = useState(false)
+  const [endTrialOpen, setEndTrialOpen] = useState(false)
+  const canEndTrial = useEndTrialAvailability()
   // "Ask AI", stopping or generating again found it deleted meanwhile (another tab): forgotten here, and back to the list.
   const mountedRef = useRef(true)
   useEffect(() => {
@@ -787,7 +795,7 @@ function OneOff({ report }: { report: OneOffReport }) {
           onOpenChat={() => void asker.ask(report, forgetGone)}
           price={reportPrice(pricing)}
           balance={balance}
-          onGetPoints={() => setPricingOpen(true)}
+          onGetPoints={() => (canEndTrial ? setEndTrialOpen(true) : setPricingOpen(true))}
           onClose={acts.clearError}
         />
       )}
@@ -807,6 +815,7 @@ function OneOff({ report }: { report: OneOffReport }) {
         <EmptyState title={t.history.failed} text={failureText(t.list, report)} action={retryButton || undefined} />
       )}
       <PricingModal open={pricingOpen} onOpenChange={setPricingOpen} feature={t.create.title} />
+      <EndTrialDialog open={endTrialOpen} onOpenChange={setEndTrialOpen} onSuccess={acts.clearError} />
     </div>
   )
 }

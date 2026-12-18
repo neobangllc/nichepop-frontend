@@ -6,6 +6,7 @@ import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { AlertTriangle, ArrowLeft, Check, ChevronRight, CircleSlash, Clock, Loader2, Mail, MessageSquare, Pause, Pencil, Play, Plus, RotateCcw, Send, Square, Trash2, Zap } from "lucide-react"
 import { AccountGate, ApiErrorNotice } from "@/components/account/ui"
+import { EndTrialDialog, useEndTrialAvailability } from "@/components/account/end-trial-dialog"
 import { ReportFrame, formatMoment } from "@/components/daily-reports/report-frame"
 import { ReportView } from "@/components/daily-reports/report-view"
 import { useLocale, useLocalizedHref, useT } from "@/components/i18n/locale-provider"
@@ -191,7 +192,10 @@ type RunProblem = { message?: string; upgrade?: boolean; error?: unknown }
  */
 function RunButtons({ monitorId, run, onChanged, size = "h-8" }: { monitorId: string; run: MonitorRun; onChanged: (run?: MonitorRun, changed?: boolean) => void; size?: string }) {
   const hrefOf = useLocalizedHref()
-  const t = useT().reportMonitors
+  const dict = useT()
+  const t = dict.reportMonitors
+  const canEndTrial = useEndTrialAvailability()
+  const [endTrialOpen, setEndTrialOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<RunProblem | null>(null)
   const act = async (call: () => Promise<MonitorRun>) => {
@@ -231,13 +235,20 @@ function RunButtons({ monitorId, run, onChanged, size = "h-8" }: { monitorId: st
         <span role="alert" className="text-xs text-destructive">
           {problem.message}
           {problem.upgrade && (
-            <Link href={hrefOf("/pricing")} className="ml-1 font-medium underline">
-              {t.topUp}
-            </Link>
+            canEndTrial ? (
+              <button type="button" onClick={() => setEndTrialOpen(true)} className="ml-1 cursor-pointer font-medium text-primary underline hover:text-primary-hover">
+                {dict.billing.endTrial.triggerForCredits}
+              </button>
+            ) : (
+              <Link href={hrefOf("/pricing")} className="ml-1 font-medium underline">
+                {t.topUp}
+              </Link>
+            )
           )}
         </span>
       )}
       {problem?.error != null && <ApiErrorNotice error={problem.error} />}
+      <EndTrialDialog open={endTrialOpen} onOpenChange={setEndTrialOpen} onSuccess={() => setProblem(null)} />
     </span>
   )
 }
@@ -248,20 +259,23 @@ function RunButtons({ monitorId, run, onChanged, size = "h-8" }: { monitorId: st
  */
 function MonitorActions({ monitor, running, minIntervalHours, onChanged, onDeleted, onRan }: { monitor: ReportMonitor; running: boolean; minIntervalHours?: number; onChanged: () => void; onDeleted: () => void; onRan: (run: MonitorRun) => void }) {
   const hrefOf = useLocalizedHref()
-  const t = useT().reportMonitors
+  const dict = useT()
+  const t = dict.reportMonitors
   const tf = t.form
   const locale = useLocale()
+  const canEndTrial = useEndTrialAvailability()
+  const [endTrialOpen, setEndTrialOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [starting, setStarting] = useState(false)
-  const [problem, setProblem] = useState<{ error?: unknown; message?: string } | null>(null)
+  const [problem, setProblem] = useState<{ error?: unknown; message?: string; insufficientCredits?: boolean } | null>(null)
 
   /** What a refusal says: the plan or the credits, with the way to fix it; anything else as an error. */
   const refused = (error: unknown) => {
     const code = limitCode(error)
     if (code === "INSUFFICIENT_CREDITS") {
       const short = creditsShort(error)
-      return { message: short ? tf.errors.creditsShort(short.need, short.balance) : tf.errors.noCredits }
+      return { message: short ? tf.errors.creditsShort(short.need, short.balance) : tf.errors.noCredits, insufficientCredits: true }
     }
     if (code === "MONITOR_LIMIT") return { message: tf.errors.monitorLimit }
     if (code === "TOO_FREQUENT") return { message: tf.errors.tooFrequent(minIntervalHours ?? 24) }
@@ -347,12 +361,19 @@ function MonitorActions({ monitor, running, minIntervalHours, onChanged, onDelet
       {problem?.message && (
         <p role="alert" className="text-sm text-destructive">
           {problem.message}{" "}
-          <Link href={hrefOf("/pricing")} className="font-medium underline">
-            {t.upgrade}
-          </Link>
+          {problem.insufficientCredits && canEndTrial ? (
+            <button type="button" onClick={() => setEndTrialOpen(true)} className="cursor-pointer font-medium text-primary underline hover:text-primary-hover">
+              {dict.billing.endTrial.triggerForCredits}
+            </button>
+          ) : (
+            <Link href={hrefOf("/pricing")} className="font-medium underline">
+              {t.upgrade}
+            </Link>
+          )}
         </p>
       )}
       {problem?.error != null && <ApiErrorNotice error={problem.error} />}
+      <EndTrialDialog open={endTrialOpen} onOpenChange={setEndTrialOpen} onSuccess={() => setProblem(null)} />
     </div>
   )
 }
@@ -384,10 +405,21 @@ function StatusBadge({ monitor, className }: { monitor: ReportMonitor; className
  */
 function MonitorNotes({ monitor, compact = false }: { monitor: ReportMonitor; compact?: boolean }) {
   const hrefOf = useLocalizedHref()
-  const t = useT().reportMonitors
+  const dict = useT()
+  const t = dict.reportMonitors
+  const canEndTrial = useEndTrialAvailability()
+  const [endTrialOpen, setEndTrialOpen] = useState(false)
   const feishuDown = feishuDownFor(monitor, useFeishuBinding().data)
-  const notes: { key: string; text: string; href?: string; fix?: string }[] = []
-  if (monitor.credit_skip) notes.push({ key: "credits", text: t.creditSkip(monitor.credit_skip.count), href: hrefOf("/pricing"), fix: t.topUp })
+  const notes: { key: string; text: string; href?: string; fix?: string; endTrial?: boolean }[] = []
+  if (monitor.credit_skip) {
+    notes.push({
+      key: "credits",
+      text: t.creditSkip(monitor.credit_skip.count),
+      href: hrefOf("/pricing"),
+      fix: canEndTrial ? dict.billing.endTrial.triggerForCredits : t.topUp,
+      endTrial: canEndTrial,
+    })
+  }
   // The list's card keeps to the credits (rule 8); the reasons are on the monitor's page. A channel
   // that will not deliver is its tag ("飞书 · 未连接", ChannelList), not a line here.
   if (!compact && monitor.status === "paused" && monitor.paused_reason === "over_plan") notes.push({ key: "over_plan", text: t.overPlanText, href: hrefOf("/pricing"), fix: t.upgrade })
@@ -400,13 +432,22 @@ function MonitorNotes({ monitor, compact = false }: { monitor: ReportMonitor; co
   }
   if (notes.length === 0) return null
   return (
+    <>
     <ul className={cn("space-y-1.5", compact ? "mt-3" : "")}>
       {notes.map((note) => (
         <li key={note.key} className={cn("flex items-start gap-2 text-xs leading-relaxed", compact ? "text-warning" : "rounded-lg bg-warning-soft px-3 py-2 text-body")}>
           <AlertTriangle className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", compact ? "" : "text-warning")} />
           <span className="min-w-0">
             {note.text}
-            {!compact && note.href && note.fix && (
+            {!compact && note.endTrial && note.fix ? (
+              <button
+                type="button"
+                onClick={() => setEndTrialOpen(true)}
+                className="ml-1 cursor-pointer font-medium text-sky-ink underline decoration-sky/40 underline-offset-4 hover:decoration-sky"
+              >
+                {note.fix}
+              </button>
+            ) : !compact && note.href && note.fix && (
               <Link href={note.href} className="ml-1 font-medium text-sky-ink underline decoration-sky/40 underline-offset-4 hover:decoration-sky">
                 {note.fix}
               </Link>
@@ -415,6 +456,8 @@ function MonitorNotes({ monitor, compact = false }: { monitor: ReportMonitor; co
         </li>
       ))}
     </ul>
+    {!compact && <EndTrialDialog open={endTrialOpen} onOpenChange={setEndTrialOpen} />}
+    </>
   )
 }
 
