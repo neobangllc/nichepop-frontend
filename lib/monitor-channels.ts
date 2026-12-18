@@ -83,7 +83,8 @@ export function feishuDownFor(monitor: { settings: { channels: string[] }; chann
  */
 export type ChannelsLine = 'unset' | 'none' | 'list'
 
-export function channelsLine(channels: readonly string[], states: Record<MonitorChannel, ChannelState>): ChannelsLine {
-  if (states.email === 'missing' && states.feishu === 'missing') return 'unset'
+export function channelsLine(channels: readonly string[], states: Record<MonitorChannel, ChannelState>, feishuDown = false): ChannelsLine {
+  // A connected group the health check found broken cannot deliver either (feishuBroken).
+  if (states.email === 'missing' && (states.feishu === 'missing' || feishuDown)) return 'unset'
   return channels.length === 0 ? 'none' : 'list'
 }

@@ -48,6 +48,7 @@ import { FIRST_READ_MS, opensDetails, quietLine, runMoved, runStateLabel, runsAh
 import { targetParts } from "@/lib/data/monitor-targets"
 import { DEMO_MODE } from "@/lib/demo"
 import { channelsLine, feishuDownFor } from "@/lib/monitor-channels"
+import { feishuBroken } from "@/lib/feishu-checks"
 import { ChannelsUnset } from "./channels-unset"
 import { LIMIT_CHECK_MS, limitsJustTimedOut, monitorRoom } from "@/lib/monitor-limit"
 import type { Dictionary } from "@/lib/i18n/en"
@@ -419,10 +420,11 @@ function MonitorNotes({ monitor, compact = false }: { monitor: ReportMonitor; co
 function ChannelList({ monitor, chip }: { monitor: ReportMonitor; chip: boolean }) {
   const dict = useT()
   const t = dict.reportMonitors
-  const feishuDown = feishuDownFor(monitor, useFeishuBinding().data)
+  const binding = useFeishuBinding().data
+  const feishuDown = feishuDownFor(monitor, binding)
   const s = monitor.settings
   // Neither channel can deliver (batch 12-18 rule 3): one sentence; on the list's card (itself a link) without the link.
-  const line = channelsLine(s.channels, useMonitorChannelStates().states)
+  const line = channelsLine(s.channels, useMonitorChannelStates().states, feishuBroken(binding))
   if (line === "unset") return chip ? <span className="text-xs text-muted-foreground">{t.channelsUnset.join(dict.channels.nav)}</span> : <ChannelsUnset />
   if (line === "none") return <span className={chip ? "rounded-full border border-border px-2 py-0.5 text-[11px] text-body" : "text-muted-foreground"}>{t.channelsNone}</span>
   return (

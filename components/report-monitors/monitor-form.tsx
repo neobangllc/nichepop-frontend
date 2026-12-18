@@ -9,12 +9,13 @@ import { useLocalizedHref, useT } from "@/components/i18n/locale-provider"
 import { TagInput } from "@/components/radar/tag-input"
 import { TargetsInput } from "@/components/report-monitors/targets-input"
 import { buttonStyles, cardStyles, inputStyles } from "@/components/radar/ui"
-import { useMonitorChannelStates } from "@/hooks/use-report-monitors"
+import { useFeishuBinding, useMonitorChannelStates } from "@/hooks/use-report-monitors"
 import { isNetworkError } from "@/lib/api/client"
 import { REPORT_PLATFORMS } from "@/lib/api/daily-reports"
 import { EVERY_HOURS, intervalHours, limitCode, MONITOR_CHANNELS, MONITOR_LIMITS, planMonitor, type MonitorSettings } from "@/lib/api/report-monitors"
 import type { Locale } from "@/lib/i18n"
 import { canChoose, channelsLine, withoutMissing } from "@/lib/monitor-channels"
+import { feishuBroken } from "@/lib/feishu-checks"
 import { ChannelsUnset } from "@/components/report-monitors/channels-unset"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
@@ -193,7 +194,7 @@ export function MonitorForm({
   // A channel that cannot deliver is not offered (#57): Feishu without a connected group, email without an address or not subscribed (E9).
   const { states: channelStates, reasons: channelReasons } = useMonitorChannelStates()
   const missingChannels = MONITOR_CHANNELS.filter((channel) => channelStates[channel] === "missing")
-  const line = channelsLine(s.channels, channelStates)
+  const line = channelsLine(s.channels, channelStates, feishuBroken(useFeishuBinding().data))
   // A new monitor (or one prefilled by Ask AI) drops the channels that cannot deliver, once that is known;
   // nothing takes their place (rule 10). An existing one keeps what it has and says what will not be pushed.
   const [settled, setSettled] = useState(!isNew)

@@ -100,6 +100,32 @@ test("channels read: none chosen, neither can deliver, or each with its state (b
   assert.equal(channelsLine(["email"], st("unknown", "missing")), "list");
   assert.equal(channelsLine([], st("missing", "checking")), "none");
   assert.equal(channelsLine([], st("missing", "unknown")), "none");
+  // A connected group the health check found broken cannot deliver either.
+  assert.equal(channelsLine(["email", "feishu"], st("missing", "ready"), true), "unset");
+  assert.equal(channelsLine(["feishu"], st("ready", "ready"), true), "list");
+});
+
+test("every place that lists a monitor's channels reads them the same way (batch 12-18 rules 2-3)", () => {
+  const src = (...parts: string[]) => readFileSync(path.join(process.cwd(), ...parts), "utf8");
+  const places = {
+    form: src("components", "report-monitors", "monitor-form.tsx"),
+    list: src("components", "report-monitors", "pages.tsx"),
+    cards: src("components", "chat", "monitor-offer-card.tsx"),
+  };
+  for (const [name, code] of Object.entries(places)) {
+    assert.match(code, /channelsLine\(s\.channels, .*feishuBroken\(/, name);
+    assert.match(code, /line === "unset"/, name);
+  }
+  // The draft card and the made card both (two calls), each a fix link for a chosen channel that cannot deliver.
+  assert.equal(places.cards.match(/channelsLine\(/g)?.length, 2);
+  assert.match(places.cards, /<Link href=\{`\/channels\?tab=\$\{c\}`\}/);
+  // The form and the draft card: no line per channel under the one sentence.
+  assert.match(places.form, /line !== "unset" && missingChannels\.map/);
+  assert.match(places.cards, /line !== "unset" && missing\.map/);
+  // The list's card is a link itself: the sentence without a link inside; the monitor's page with it.
+  assert.match(places.list, /chip \? <span className="text-xs text-muted-foreground">\{t\.channelsUnset\.join\(dict\.channels\.nav\)\}<\/span> : <ChannelsUnset \/>/);
+  // The sentence's link goes to the channels page.
+  assert.match(src("components", "report-monitors", "channels-unset.tsx"), /href="\/channels"/);
 });
 
 test("the words: 暂无推送渠道 replaces the web-only wording (batch 12-18 rule 2)", () => {
