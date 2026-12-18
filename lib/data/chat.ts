@@ -771,15 +771,19 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
   if (message.role === 'ai') {
     switch (event.type) {
       case 'message.delta': {
-        // The program's own text (`program`, batch 12-18 rule 1) is also kept apart: the choices go under it.
-        const lead = event.data.program === true ? { leadText: (message.leadText ?? '') + event.data.delta } : {}
-        return { ...message, text: message.text + event.data.delta, ...lead }
+        if (event.data.program !== true) return { ...message, text: message.text + event.data.delta }
+        // The program's own text (`program`, batch 12-18 rule 1) goes first while it streams, even when it
+        // comes after some of the model's (the text sent once a same-named monitor is picked).
+        const before = message.leadText ?? ''
+        const model = message.text.startsWith(before) ? message.text.slice(before.length) : message.text
+        const leadText = before + event.data.delta
+        return { ...message, text: leadText + model, leadText }
       }
       case 'message.completed': {
         const quick = readQuickReplies(event.data.quick_replies)
         const short = event.data.refused?.code === 'INSUFFICIENT_CREDITS' ? { needsPoints: true } : {}
-        // What is saved (`lead_text`) wins over what streamed, so a reload shows the same.
-        const lead = 'lead_text' in event.data ? readLeadText(event.data.lead_text) : message.leadText
+        // Once done, `lead_text` decides (none when it is left out), so a reload shows the same.
+        const lead = readLeadText(event.data.lead_text)
         // eslint-disable-next-line @typescript-eslint/no-unused-vars
         const { leadText: _streamed, ...rest } = message
         return { ...rest, text: event.data.content, final: true, ...(quick.length ? { quickReplies: quick } : {}), ...(lead ? { leadText: lead } : {}), ...short }
@@ -1150,5 +1154,6 @@ export function readLeadText(value: unknown): string | undefined {
  */
 export function replySections(text: string, leadText: string | undefined): { lead: string; rest: string } {
   if (!leadText || !text.startsWith(leadText)) return { lead: '', rest: text }
-  return { lead: leadText, rest: text.slice(leadText.length) }
+  // The blank lines between them are the gap the choices sit in.
+  return { lead: leadText, rest: text.slice(leadText.length).replace(/^\s+/, '') }
 }

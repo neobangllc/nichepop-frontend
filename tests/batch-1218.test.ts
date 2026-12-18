@@ -37,22 +37,32 @@ test("rule 1: the program's question, then its choices, then the rest; the same 
   const live = streamed([
     { type: "message.delta", data: { delta: lead, program: true } },
     { type: "message.delta", data: { delta: answer } },
-    { type: "message.completed", data: { content, quick_replies: choices, lead_text: lead } },
+    { type: "message.completed", data: { content, quick_replies: choices, lead_text: lead.trimEnd() } },
     { type: "run.completed", data: { credits_charged: 1 } },
   ]);
-  assert.equal(live.leadText, lead);
-  assert.deepEqual(chat.replySections(live.text, live.leadText), { lead, rest: answer });
-  // A backend that streams the mark but leaves lead_text out of message.completed: what streamed counts.
+  // lead_text is the prefix without the blank lines after it.
+  assert.equal(live.leadText, lead.trimEnd());
+  assert.deepEqual(chat.replySections(live.text, live.leadText), { lead: lead.trimEnd(), rest: answer });
+  // While streaming, the program's text goes first even when it comes after some of the model's.
+  const { chat: c2 } = load();
+  let live2: import("../lib/data/chat").ChatMessage[] = [{ id: "m1", role: "ai", type: "text", text: "", sources: [], ...c2.newRun() }];
+  live2 = c2.applyRunEvent(live2, "m1", { id: "1", type: "message.delta", data: { delta: "Linear 最近" } } as never);
+  live2 = c2.applyRunEvent(live2, "m1", { id: "2", type: "message.delta", data: { delta: "已改好。", program: true } } as never);
+  live2 = c2.applyRunEvent(live2, "m1", { id: "3", type: "message.delta", data: { delta: "\n\n", program: true } } as never);
+  live2 = c2.applyRunEvent(live2, "m1", { id: "4", type: "message.delta", data: { delta: "很热闹。" } } as never);
+  const mid = live2[0];
+  assert.ok(mid.role === "ai" && mid.type === "text");
+  assert.equal(mid.text, "已改好。\n\nLinear 最近很热闹。");
+  // Done without lead_text (only a monitor change, or the program wrote it all): no lead, as after a reload.
   const marked = streamed([
     { type: "message.delta", data: { delta: lead, program: true } },
-    { type: "message.delta", data: { delta: answer } },
-    { type: "message.completed", data: { content, quick_replies: choices } },
+    { type: "message.completed", data: { content: lead.trim() } },
   ]);
-  assert.equal(marked.leadText, lead);
+  assert.equal(marked.leadText, undefined);
   // Reloaded: payload.lead_text, the same sections.
   const saved = chat.messagesFromServer([
     { id: "u1", conversation_id: "c1", sequence: 1, role: "user", content: "把 Notion 改成每天，顺便 Linear 最近怎么样", status: "completed", type: "text", created_at: "2026-12-18T09:00:00Z" },
-    { id: "a1", conversation_id: "c1", run_id: "r1", sequence: 2, role: "assistant", content, status: "completed", type: "text", payload: { status: "completed", credits_charged: 1, sources: [], steps: [], notices: [], quick_replies: choices, lead_text: lead }, created_at: "2026-12-18T09:00:05Z" },
+    { id: "a1", conversation_id: "c1", run_id: "r1", sequence: 2, role: "assistant", content, status: "completed", type: "text", payload: { status: "completed", credits_charged: 1, sources: [], steps: [], notices: [], quick_replies: choices, lead_text: lead.trimEnd() }, created_at: "2026-12-18T09:00:05Z" },
   ]);
   const reloaded = saved.find((m) => m.id === "a1");
   assert.ok(reloaded && reloaded.role === "ai" && reloaded.type === "text");
