@@ -94,25 +94,20 @@ function FeishuTry() {
 }
 
 /**
- * "群里提问" under a connected group until an @ comes from it: to be confirmed, with the sentence to send;
- * or nothing came in time, with the way to Feishu's console to check the events and callbacks.
+ * "群里提问" under a connected group until an @ comes from it (batch 12-18 rule 5): always to be
+ * confirmed, with the sentence to send, and the way to Feishu's console in case it got no reply.
  */
-function AskLine({ state, appId }: { state: "pending" | "no_message"; appId?: string }) {
+function AskLine({ appId }: { appId?: string }) {
   const t = useT().channels.feishu
   return (
-    <p role="status" className={cn("flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-lg px-4 py-3 text-sm", state === "no_message" ? "bg-warning-soft text-body" : "bg-sky-soft text-body")}>
+    <p role="status" className="flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-lg bg-sky-soft px-4 py-3 text-sm text-body">
       <span className="font-semibold text-foreground">{t.askLabel}</span>
-      {state === "pending" ? (
-        <span>
-          {t.askPending}
-          <span className="ml-1 rounded bg-raised px-1.5 py-0.5 font-mono text-[13px] text-foreground ring-1 ring-rule">{t.awaitExample}</span>
-        </span>
-      ) : (
-        <>
-          <span>{t.askNoMessage}</span>
-          <ConsoleLink small href={feishuConsoleUrl(appId)}>{t.openPlatform}</ConsoleLink>
-        </>
-      )}
+      <span>
+        {t.askPending}
+        <span className="ml-1 rounded bg-raised px-1.5 py-0.5 font-mono text-[13px] text-foreground ring-1 ring-rule">{t.awaitExample}</span>
+      </span>
+      <span className="text-muted-foreground">{t.askNoReply}</span>
+      <ConsoleLink small href={feishuConsoleUrl(appId)}>{t.openPlatform}</ConsoleLink>
     </p>
   )
 }
@@ -488,6 +483,17 @@ function StepCard({ step, index, appId, plain = false, alone = false, review = f
         {id !== "group" && <ConsoleLink small href={feishuConsoleUrl(appId)}>{t.open}</ConsoleLink>}
       </div>
       {(!done || review) && <p className={cn("mt-1 text-[13px] leading-relaxed text-body", !alone && "pl-7")}>{words.text}</p>}
+      {/* The events step, as Feishu's console has it (batch 12-18 rule 4): its two pages, each what to choose and add. */}
+      {(!done || review) && id === "events" && (
+        <ul className={cn("mt-1.5 space-y-1.5 text-[13px] leading-relaxed text-body", !alone && "pl-7")}>
+          {t.eventsParts.map((part) => (
+            <li key={part.where}>
+              <span className="font-semibold text-foreground">{part.where}</span>
+              {part.text}
+            </li>
+          ))}
+        </ul>
+      )}
       {!done && !alone && !review && id === "events" && <p className="mt-1 pl-7 text-[13px] leading-relaxed text-muted-foreground">{t.eventsConfirm}</p>}
       {note.tone !== "none" && (
         <p role={problem ? "alert" : undefined} className={cn("mt-1.5 text-[13px] leading-relaxed", !alone && "pl-7", problem ? "font-medium text-destructive" : "text-muted-foreground")}>
@@ -1023,7 +1029,7 @@ function FeishuPanel({ binding, lastSetup, onChange }: { binding: FeishuBinding;
           </Row>
         </dl>
         {/* No @ from the group yet (feishu-batch62 §4): one line, gone once it comes. It never changes "已连接". */}
-        {ask && <AskLine state={ask} appId={b.app_id} />}
+        {ask && <AskLine appId={b.app_id} />}
         <HealthBox binding={b} checking={busy === "check"} onRecheck={() => recheck()} disabled={busy !== "" && busy !== "check"} onStep={openStep}>
           {reenter && form}
           {stillWrong.length > 0 && <CheckList checks={stillWrong} chatCount={shown?.chats.length ?? 0} ready={shown?.ready} onStep={openStep} />}

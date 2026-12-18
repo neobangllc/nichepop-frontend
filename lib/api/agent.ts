@@ -72,6 +72,8 @@ export interface Message {
   mode?: string
   /** Assistant replies: the choices offered under a follow-up question (also read from `payload.quick_replies`). */
   quick_replies?: unknown
+  /** Assistant replies (batch 12-18 rule 1): the program's text at the start of `content` (also read from `payload.lead_text`). */
+  lead_text?: unknown
   /** Assistant replies and monitor cards: the report or monitor mode's turn ended with it (2026-12-12, 2026-12-14; also read from `payload.mode_done`). */
   mode_done?: unknown
 }
@@ -234,11 +236,13 @@ export interface RunEventData {
   'credits.refunded': { credits: number; balance?: number }
   monitor_draft: unknown
   subscription_draft: unknown
-  'message.delta': { delta: string }
+  /** `program`: the program's own text, not the model's (batch 12-18 rule 1: the reply's `lead_text`). */
+  'message.delta': { delta: string; program?: boolean }
   'source.added': { url: string }
   /** `quick_replies`: the choices offered under a follow-up question (2026-12-11), shown as buttons under the reply. */
   /** `refused` (2026-12-12, report / monitor mode): the turn did not start for want of points; the text says so. */
-  'message.completed': { message_id?: string; content: string; quick_replies?: string[]; refused?: { code?: string; need?: number; balance?: number } }
+  /** `lead_text` (batch 12-18 rule 1): the program's text at the start of `content`, when there is one. */
+  'message.completed': { message_id?: string; content: string; quick_replies?: string[]; lead_text?: string; refused?: { code?: string; need?: number; balance?: number } }
   'report.offer': ReportOffer
   /**
    * `message_id`: the monitor_offer message it was saved as. In the monitor mode (2026-12-12) a card not

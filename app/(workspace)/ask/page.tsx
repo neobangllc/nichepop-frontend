@@ -50,7 +50,7 @@ import { askBlockedBy, currentRunId, followUpUnder, offerOpen, offerReopened, ty
 import { shareReport, streamReport } from "@/lib/api/reports"
 import { heldPoints, refusedNewChat, reportStartError, runError } from "@/lib/data/run-error"
 import { isMade, offerMonitorView, type OfferMonitor } from "@/lib/data/ask-intents"
-import { SCHEDULE_EXAMPLE, applyRunEvent, editedMonitorUnder, generateAgainCard, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, sourceLabels, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
+import { SCHEDULE_EXAMPLE, applyRunEvent, editedMonitorUnder, generateAgainCard, isHiddenReply, isOffer, isRunMessage, newMessageId, newRun, replySections, sourceLabels, titleFromQuestion, type ChatMessage, type RunError, type RunMessage } from "@/lib/data/chat"
 import type { RunKind } from "@/lib/data/run-followers"
 import { foundNothing, toApi, type MonitorSettings, type ReportMonitor } from "@/lib/api/report-monitors"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
@@ -1415,28 +1415,34 @@ function ReplyView({
 }) {
   const ta = useT().ask
   const running = message.status === "running"
+  // Choices go under the program's text when the reply starts with one; under the whole reply otherwise.
+  const { lead, rest } = replySections(message.text, quickReplies.length > 0 ? message.leadText : undefined)
+  const choices = quickReplies.length > 0 && (
+    <div className="flex flex-wrap gap-2">
+      {quickReplies.map((text, index) => (
+        <Button key={`${text}-${index}`} type="button" variant="secondary" size="sm" disabled={!onQuickReply} onClick={() => onQuickReply?.(text)}>
+          {text}
+        </Button>
+      ))}
+    </div>
+  )
   return (
     <AiBubble>
       <RunSteps steps={message.steps} status={message.status} flat={flat} writing={message.text.length > 0} className="rounded-lg border border-border bg-subtle/60 px-3 py-2.5" />
-      {message.text ? (
+      {/* The program's question at the start (batch 12-18 rule 1): its choices right under it, then the rest of the answer. */}
+      {lead && <Markdown text={lead} />}
+      {lead && choices}
+      {rest ? (
         <div>
-          <Markdown text={message.text} />
+          <Markdown text={rest} />
           {running && <span className="mt-1 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-primary" aria-hidden />}
         </div>
-      ) : (
+      ) : lead ? null : (
         // Waiting for a slot (backend #156) or getting started: where the answer will be written. Once
         // it looks things up, the step line above says what it is doing.
         running && message.steps.length === 0 && <RunWaiting position={message.queuePosition} />
       )}
-      {quickReplies.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {quickReplies.map((text, index) => (
-            <Button key={`${text}-${index}`} type="button" variant="secondary" size="sm" disabled={!onQuickReply} onClick={() => onQuickReply?.(text)}>
-              {text}
-            </Button>
-          ))}
-        </div>
-      )}
+      {!lead && choices}
       {/* The mode's turn did not start for want of points (2026-12-12): the text says so; points are a click away. */}
       {message.needsPoints && (
         <Button type="button" size="sm" className="w-fit" onClick={onUpgrade}>

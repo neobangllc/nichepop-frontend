@@ -145,16 +145,15 @@ export function feishuStatus(binding: Pick<FeishuBinding, 'bound' | 'state' | 's
 }
 
 /**
- * The "群里提问" line under a connected group (feishu-batch62 §4): `pending` until an @ comes from the
- * group (events `waiting`, or `awaiting_message` from an older backend), `no_message` when none came in
- * time (the events or callbacks are most likely not set up), null once one came. It never changes the
- * state: the group is connected either way.
+ * The "群里提问" line under a connected group (feishu-batch62 §4–5): `pending` until an @ comes from the
+ * group (events `waiting`; `no_message` or `awaiting_message` from an older backend), null once one came.
+ * It never changes the state: the group is connected either way.
  */
-export function askState(binding: Pick<FeishuBinding, 'bound' | 'state' | 'status' | 'events'> | null | undefined): 'pending' | 'no_message' | null {
+export function askState(binding: Pick<FeishuBinding, 'bound' | 'state' | 'status' | 'events'> | null | undefined): 'pending' | null {
   if (!binding?.bound || binding.state !== 'active') return null
   const events = binding.events?.status
-  if (events === 'no_message') return 'no_message'
-  if (events === 'waiting') return 'pending'
+  // No time limit (batch 12-18 rule 5): an older backend's `no_message` is still waiting.
+  if (events === 'waiting' || events === 'no_message') return 'pending'
   if (!events && binding.status === 'awaiting_message') return 'pending'
   return null
 }

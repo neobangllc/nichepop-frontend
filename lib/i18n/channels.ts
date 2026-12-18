@@ -63,7 +63,7 @@ export const channelsEn = {
     changeAppConfirm: 'Use another app? This app is disconnected and you enter a new App ID and App Secret.',
     left: (n: number) => `${n} ${n === 1 ? 'step' : 'steps'} left before the group can use it`,
     steps: {
-      events: { title: 'Set up events and callbacks', text: 'In “Events & Callbacks” (事件与回调), set both to persistent connection (长连接), then add “Receive message v2.0” (接收消息 v2.0) and “Card action trigger” (卡片回传交互, not the “old” one).' },
+      events: { title: 'Set up events and callbacks', text: 'On your app’s “Events & Callbacks” (事件与回调) page, two places:' },
       publish: { title: 'Publish a version', text: '“Version Management & Release” (版本管理与发布) → create a version → request release, then your Feishu admin approves it.' },
       group: { title: 'Add the bot to a group', text: 'In the Feishu desktop app, open the group: “··· → Settings → Bots → Add Bot” (群机器人 → 添加机器人), and choose this app.' },
     },
@@ -71,7 +71,6 @@ export const channelsEn = {
       'publish:pending_approval': 'Waiting for your admin to approve it.',
     } as Record<string, string>,
     stepProblems: {
-      'events:no_message': 'The bot hasn’t received a message. Check the event settings.',
       'events:connection_failed': 'NichePop is not connected to your app yet, so Feishu cannot save the persistent-connection settings. Check again in a minute. If no version was ever published, publish one first (②), then do ① and publish again.',
       'publish:app_disabled': 'The app is disabled in your company. Ask your admin to enable it.',
       'publish:no_bot': 'The bot is not on: add “Bot” under “Add Features”, then publish again.',
@@ -94,10 +93,15 @@ export const channelsEn = {
     pickMissing: 'Not there? Add the bot to that group, then refresh.',
     /** Connected, no @ from the group yet (feishu-batch62 §4). */
     askLabel: 'Asking in the group:',
-    askPending: 'to be confirmed. Send this in the group:',
-    askNoMessage: 'no message came. Check the events and callbacks.',
+    askPending: 'to be confirmed: send this in the group',
+    askNoReply: 'Sent it and got no reply? Check the events and callbacks.',
     awaitExample: '@NichePop hello',
-    eventsConfirm: 'Ticked once you pick a group and @ the bot there.',
+    eventsConfirm: 'Feishu offers no check for this. Once a group is picked, @ the bot there with a message; it is ticked when the message arrives.',
+    /** The events step's two places in Feishu's console (batch 12-18 rule 4). */
+    eventsParts: [
+      { where: 'Event Configuration (事件配置)', text: ': for the subscription mode choose “Receive events through persistent connection” (使用长连接接收事件) and save, then click “Add Events” (添加事件) and add “Receive message v2.0” (接收消息 v2.0).' },
+      { where: 'Callback Configuration (回调配置)', text: ': for the subscription mode choose “Receive callbacks through persistent connection” (使用长连接接收回调) and save, then click “Add Callback” (添加回调) and add “Card action trigger” (卡片回传交互). Do not pick the one whose name has “old” (旧).' },
+    ] as { where: string; text: string }[],
     noChatsYet: 'The bot is not in any group yet. Add it to a group in Feishu, then refresh.',
     credentialsLink: 'Credentials & Basic Info',
     permissionsLink: 'Open Permissions & Scopes',
@@ -316,7 +320,7 @@ export const channelsZh: typeof channelsEn = {
     changeAppConfirm: '换一个应用？现在这个应用会断开，要重新填 App ID 和 App Secret。',
     left: (n: number) => `还差 ${n} 步，做完才能在群里用`,
     steps: {
-      events: { title: '配事件和回调', text: '「事件与回调」里，事件和回调都选「长连接」，再加「接收消息 v2.0」和「卡片回传交互」（不是带「旧」的）。' },
+      events: { title: '配事件和回调', text: '在应用的「事件与回调」页，分两处设置：' },
       publish: { title: '创建版本并发布', text: '「版本管理与发布 → 创建版本 → 申请线上发布」，等企业管理员审核通过。' },
       group: { title: '把机器人拉进群', text: '飞书电脑端打开群：「··· → 设置 → 群机器人 → 添加机器人」，选这个应用。' },
     },
@@ -324,7 +328,6 @@ export const channelsZh: typeof channelsEn = {
       'publish:pending_approval': '在等管理员审核。',
     },
     stepProblems: {
-      'events:no_message': '机器人没收到消息，请检查事件配置。',
       'events:connection_failed': 'NichePop 还没连上你的应用，飞书里保存不了长连接设置。过一分钟点检查；如果还没发布过版本，先做 ② 发布一次，再回来做 ①，最后再发布一次。',
       'publish:app_disabled': '应用在企业里被停用了，请管理员启用。',
       'publish:no_bot': '还没开机器人能力：在「添加应用能力」里加「机器人」，再发布一次。',
@@ -345,10 +348,14 @@ export const channelsZh: typeof channelsEn = {
     pickLastText: '推送发到这里，也只在这个群里回答提问。',
     pickMissing: '没看到？先把机器人拉进那个群，再点刷新。',
     askLabel: '群里提问：',
-    askPending: '待确认。去群里发一句',
-    askNoMessage: '没收到消息，请检查事件和回调。',
+    askPending: '待确认：去群里发一句',
+    askNoReply: '发了没回复？检查事件和回调',
     awaitExample: '@NichePop 你好',
-    eventsConfirm: '选好群后在群里 @机器人，收到就打勾。',
+    eventsConfirm: '飞书不提供此项检查，选好群后在群里 @机器人 发一句，收到后自动打勾。',
+    eventsParts: [
+      { where: '「事件配置」', text: '：订阅方式选「使用长连接接收事件」并保存，再点「添加事件」，添加「接收消息 v2.0」。' },
+      { where: '「回调配置」', text: '：订阅方式选「使用长连接接收回调」并保存，再点「添加回调」，添加「卡片回传交互」（不要选名称带「旧」的）。' },
+    ],
     noChatsYet: '机器人还不在任何群里。在飞书里把它拉进群，再点刷新。',
     credentialsLink: '凭证与基础信息',
     permissionsLink: '打开「权限管理」',

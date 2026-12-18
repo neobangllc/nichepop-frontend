@@ -19,7 +19,8 @@ import { createMonitor, EVERY_HOURS, limitCode, MONITOR_CHANNELS, MONITOR_LIMITS
 import { isMade, monitorPrefillHref, offerMonitorOf, offerSettings, settingsPrefill, type MadeMonitor, type OfferMonitor } from "@/lib/data/ask-intents"
 import { applyCardEdit, monitorCardProblem, offerFromSettings, scheduleAsked, type CardPart, type MonitorCardProblem, type MonitorPart } from "@/lib/data/monitor-offer"
 import { targetLabel } from "@/lib/data/monitor-targets"
-import { canChoose, withoutMissing } from "@/lib/monitor-channels"
+import { canChoose, channelsLine, withoutMissing } from "@/lib/monitor-channels"
+import { ChannelsUnset } from "@/components/report-monitors/channels-unset"
 import { cn } from "@/lib/utils"
 import { browserZone } from "@/lib/utils/timezones"
 
@@ -125,6 +126,7 @@ export function MadeMonitorCard({ monitor, fallbackName, lit }: { monitor: MadeM
   const paused = monitor.status === "paused"
   // A chosen channel that cannot deliver says so after its name, as on the monitors list: "邮件 · 未订阅", "飞书 · 未连接" (E9).
   const { states: channelStates, reasons: channelReasons } = useMonitorChannelStates()
+  const line = channelsLine(s.channels, channelStates)
   const channelLabel = (c: MonitorChannel) => (channelStates[c] === "missing" ? `${tm.channelNames[c]} · ${tm.issueState[channelReasons[c]]}` : tm.channelNames[c])
   // The tag says the state only; why it is paused is on the monitor's page.
   const state = paused ? tm.status.paused : tm.status.active
@@ -183,7 +185,8 @@ export function MadeMonitorCard({ monitor, fallbackName, lit }: { monitor: MadeM
           <span className="text-foreground">{schedule}</span>
         </Row>
         <Row label={t.channels} lit={glows("channels")} still>
-          <span className={s.channels.length ? "text-foreground" : "text-muted-foreground"}>{s.channels.length ? s.channels.map(channelLabel).join(t.join) : t.noChannels}</span>
+          {/* Neither can deliver: one sentence (batch 12-18 rule 3); none chosen: 「暂无推送渠道」. */}
+          {line === "unset" ? <ChannelsUnset /> : <span className={s.channels.length ? "text-foreground" : "text-muted-foreground"}>{s.channels.length ? s.channels.map(channelLabel).join(t.join) : t.noChannels}</span>}
         </Row>
       </div>
       <div className="mt-4">{link}</div>
@@ -320,6 +323,7 @@ function MonitorDraft({
             ? t.failed
             : tf.errors[problem.code])
   const missing = MONITOR_CHANNELS.filter((channel) => channelStates[channel] === "missing")
+  const line = channelsLine(s.channels, channelStates)
   // Asked for a frequency monitors cannot run at: the card says what it runs at instead, until changed by hand.
   const asked = scheduleAsked(offer.schedule_asked, s, offerSettings(offer, locale, s.timezone))
 
@@ -362,8 +366,9 @@ function MonitorDraft({
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
-            {s.channels.length === 0 && <p className="mt-1 text-xs text-muted-foreground">{t.noChannels}</p>}
-            {missing.map((channel: MonitorChannel) => (
+            {line === "unset" && <ChannelsUnset className="mt-1 block text-xs" />}
+            {line === "none" && <p className="mt-1 text-xs text-muted-foreground">{t.noChannels}</p>}
+            {line !== "unset" && missing.map((channel: MonitorChannel) => (
               <p key={channel} className="mt-1 text-xs text-muted-foreground">
                 {t.channelMissing[channelReasons[channel]]} ·{" "}
                 <Link href={`/channels?tab=${channel}`} className="font-medium text-primary hover:text-primary-hover">

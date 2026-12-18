@@ -14,7 +14,8 @@ import { isNetworkError } from "@/lib/api/client"
 import { REPORT_PLATFORMS } from "@/lib/api/daily-reports"
 import { EVERY_HOURS, intervalHours, limitCode, MONITOR_CHANNELS, MONITOR_LIMITS, planMonitor, type MonitorSettings } from "@/lib/api/report-monitors"
 import type { Locale } from "@/lib/i18n"
-import { canChoose, withoutMissing } from "@/lib/monitor-channels"
+import { canChoose, channelsLine, withoutMissing } from "@/lib/monitor-channels"
+import { ChannelsUnset } from "@/components/report-monitors/channels-unset"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 import { browserZone, timeZones } from "@/lib/utils/timezones"
@@ -192,6 +193,7 @@ export function MonitorForm({
   // A channel that cannot deliver is not offered (#57): Feishu without a connected group, email without an address or not subscribed (E9).
   const { states: channelStates, reasons: channelReasons } = useMonitorChannelStates()
   const missingChannels = MONITOR_CHANNELS.filter((channel) => channelStates[channel] === "missing")
+  const line = channelsLine(s.channels, channelStates)
   // A new monitor (or one prefilled by Ask AI) drops the channels that cannot deliver, once that is known;
   // nothing takes their place (rule 10). An existing one keeps what it has and says what will not be pushed.
   const [settled, setSettled] = useState(!isNew)
@@ -518,8 +520,10 @@ export function MonitorForm({
               )
             })}
           </div>
-          {s.channels.length === 0 && <p className="text-xs text-muted-foreground">{t.channelsNone}</p>}
-          {missingChannels.map((channel) => {
+          {/* Neither can deliver: one sentence (batch 12-18 rule 3); none picked: 「暂无推送渠道」; a picked one that cannot deliver says so with the way to fix it. */}
+          {line === "unset" && <ChannelsUnset className="block text-xs leading-relaxed" />}
+          {line === "none" && <p className="text-xs text-muted-foreground">{t.channelsNone}</p>}
+          {line !== "unset" && missingChannels.map((channel) => {
             const [before, after] = (s.channels.includes(channel) ? tf.channelKept : tf.channelMissing)[channelReasons[channel]]
             return (
               <p key={channel} className="text-xs leading-relaxed text-muted-foreground">
