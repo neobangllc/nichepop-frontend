@@ -107,7 +107,7 @@ function AskLine({ appId }: { appId?: string }) {
         <span className="ml-1 rounded bg-raised px-1.5 py-0.5 font-mono text-[13px] text-foreground ring-1 ring-rule">{t.awaitExample}</span>
       </span>
       <span className="text-muted-foreground">{t.askNoReply}</span>
-      <ConsoleLink small href={feishuConsoleUrl(appId)}>{t.openPlatform}</ConsoleLink>
+      <ConsoleLink small href={feishuConsoleUrl(appId)}>{t.check.goConsole}</ConsoleLink>
     </p>
   )
 }
