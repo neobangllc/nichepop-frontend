@@ -1255,9 +1255,11 @@ function MessageView(props: MessageViewProps) {
   // The choices under a follow-up question (2026-12-11): clicking one sends it in the same mode. Only
   // under the latest question's reply; once something else is asked they are gone. Choices that came
   // with the program's question (batch 12-18c rule 2) show while the rest is still written; they can be
-  // clicked once it is done, as anything asked waits for the reply being written.
+  // clicked once it is done, as anything asked waits for the reply being written. A reply stopped or
+  // failed after its question keeps them, clickable (backend #288 saves them on it): live as they came
+  // with the question, after a reload as saved.
   const latest = !messages.slice(index + 1).some((m) => m.role === "user")
-  const quick = latest && (message.status === "done" || message.status === "running") && message.quickReplies?.length ? message.quickReplies : []
+  const quick = latest && message.quickReplies?.length ? message.quickReplies : []
   const choose = (text: string) => !props.readOnly && !props.blocked && props.onAsk(text, asked)
   const reply = <ReplyView message={message} cap={props.cap} flat={props.flat} onRetry={retry} onStop={props.onStop} onUpgrade={props.onUpgrade} quickReplies={quick} onQuickReply={props.readOnly || props.blocked ? undefined : choose} />
   // It changed a monitor that has no card in this conversation (task #54): the monitor shows under it, as it is now.

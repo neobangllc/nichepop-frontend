@@ -108,11 +108,40 @@ test("rule 2: monitor_choices alone give the buttons' labels; other deltas bring
   assert.deepEqual(text(states[1]).quickReplies, labels);
 });
 
-test("rule 2: the page shows choices while the reply runs, clickable once it is done", () => {
+test("rule 2: the page shows choices whatever the reply's state, clickable once it is not being written", () => {
   const page = read("app", "(workspace)", "ask", "page.tsx");
-  assert.match(page, /\(message\.status === "done" \|\| message\.status === "running"\) && message\.quickReplies\?\.length/);
+  // Running, done, stopped or failed: shown when the reply has them (only under the latest question's reply).
+  assert.match(page, /const quick = latest && message\.quickReplies\?\.length \? message\.quickReplies : \[\]/);
   // A reply being written blocks asking (askBlockedBy): the buttons are there, not yet sent on a click.
   assert.match(page, /onQuickReply=\{props\.readOnly \|\| props\.blocked \? undefined : choose\}/);
+});
+
+test("rule 2 (#288): stopped or failed after the question, the question and its choices stay, and can be clicked", () => {
+  for (const ending of ["run.canceled", "run.failed"] as const) {
+    const { states } = run([
+      { type: "message.delta", data: { delta: question, program: true, quick_replies: labels, monitor_choices: monitorChoices, monitor_choice_sentence: "把 Notion 改成每天" } },
+      { type: "message.delta", data: { delta: "Linear 最近" } },
+      { type: ending, data: { code: ending === "run.failed" ? "PROVIDER_ERROR" : "CANCELLED" } },
+    ]);
+    const ended = text(states[2]);
+    assert.equal(ended.status, ending === "run.failed" ? "failed" : "canceled");
+    assert.deepEqual(ended.quickReplies, labels);
+    assert.ok(ended.text.startsWith(question.trimEnd()));
+    // Nothing is being written any more: asking (and so a click on a choice) is open again.
+    const { askBlockedBy } = require("../lib/data/report-card") as typeof import("../lib/data/report-card");
+    assert.equal(askBlockedBy([ended]), null);
+  }
+  // Reloaded: the stopped / failed reply as saved (backend #288), its choices with it.
+  const chat = load();
+  for (const status of ["canceled", "failed"] as const) {
+    const saved = chat.messagesFromServer([
+      { id: "u1", conversation_id: "c1", sequence: 1, role: "user", content: "把 Linear 和 Notion 都改成每天，另外 Linear 最近有什么更新", status: "completed", type: "text", created_at: "2026-12-18T09:00:00Z" },
+      { id: "a1", conversation_id: "c1", run_id: "r1", sequence: 2, role: "assistant", content: question.trimEnd(), status: "completed", type: "text", payload: { status, credits_charged: 0, sources: [], steps: [], notices: [], quick_replies: labels, monitor_choices: monitorChoices, monitor_choice_sentence: "把 Notion 改成每天" }, created_at: "2026-12-18T09:00:05Z" },
+    ]);
+    const reply = text(saved.find((m) => m.id === "a1")!);
+    assert.equal(reply.status, status);
+    assert.deepEqual(reply.quickReplies, labels);
+  }
 });
 
 test("rule 1: the cards' lines name and value on one baseline, tag lines as tall as text lines", () => {
