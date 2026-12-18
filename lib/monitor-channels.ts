@@ -75,16 +75,10 @@ export function feishuDownFor(monitor: { settings: { channels: string[] }; chann
 }
 
 /**
- * How a monitor's channels read (batch 12-18, rules 2–3): `unset` when neither channel can deliver for
- * the account (email not subscribed or no address, and Feishu not connected): one sentence with the way
- * to the channels page, whatever is chosen; `none` when nothing is chosen (「暂无推送渠道」); otherwise
- * `list`: each chosen channel, one that cannot deliver with its state and the way to fix it. A state
- * still loading or that could not be read is never taken for "cannot deliver".
+ * A monitor that sends somewhere, but where none of its channels can deliver (E9): each is named in
+ * `channel_issues`, or is Feishu found broken by the health check (`feishuDown`, feishuDownFor).
  */
-export type ChannelsLine = 'unset' | 'none' | 'list'
-
-export function channelsLine(channels: readonly string[], states: Record<MonitorChannel, ChannelState>, feishuDown = false): ChannelsLine {
-  // A connected group the health check found broken cannot deliver either (feishuBroken).
-  if (states.email === 'missing' && (states.feishu === 'missing' || feishuDown)) return 'unset'
-  return channels.length === 0 ? 'none' : 'list'
+export function noChannelDelivers(monitor: { settings: { channels: string[] }; channel_issues: { channel: string }[] }, feishuDown: boolean): boolean {
+  const channels = monitor.settings.channels
+  return channels.length > 0 && channels.every((c) => monitor.channel_issues.some((issue) => issue.channel === c) || (c === 'feishu' && feishuDown))
 }

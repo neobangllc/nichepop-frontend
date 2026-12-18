@@ -343,6 +343,7 @@ test("the words the rules ask for, in both languages", () => {
   // E9: email's state is 已订阅 / 未订阅, never 已退订.
   assert.equal(reportMonitorsZh.issueState.UNSUBSCRIBED, "未订阅");
   assert.equal(reportMonitorsEn.issueState.UNSUBSCRIBED, "not subscribed");
+  assert.equal(reportMonitorsZh.noChannelDelivers, "现在没有可用的推送渠道，结果只在网页上看。");
   for (const words of [reportMonitorsEn, reportMonitorsZh]) {
     for (const code of ["NO_CREDITS", "PREVIOUS_RUNNING", "OVER_PLAN"]) assert.ok(words.skip[code], code);
     for (const code of ["TIMEOUT", "INTERRUPTED", "PROVIDER_ERROR"]) assert.ok(words.failure[code], code);
