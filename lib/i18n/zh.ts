@@ -93,7 +93,7 @@ export const zh: Dictionary = {
       { title: '要持续就设成监控', text: '说一句“每天帮我盯着”，它就建好监控，按你定的时间去查，把新的客户线索、舆情和竞品动态推到邮箱或飞书。' },
     ],
     ctaTitle: '先问一句，看看谁在找你这样的产品。',
-    ctaText: '注册送 100 点，问一次 1 点。要定时监控和更多点数时再选套餐：首次订阅可免费试用（需绑卡），试用结束前取消不扣费。',
+    ctaText: '注册送 100 点，问一次 5 点。要定时监控和更多点数时再选套餐：首次订阅可免费试用（需绑卡），试用结束前取消不扣费。',
     ctaPricing: '查看价格',
   },
   plans: {
@@ -427,7 +427,7 @@ export const zh: Dictionary = {
       market: '这是现在的情况。把这个赛道加入监控，有新产品和新的讨论时会按你定的时间发给你。',
     },
     followUps: '接着问',
-    followUpCost: '每次约 1 点',
+    followUpCost: (n = 5) => `每次约 ${n} 点`,
     addMonitor: '加入监控',
     monitorAdded: '已加入监控',
     viewMonitor: '打开监控',
@@ -446,7 +446,7 @@ export const zh: Dictionary = {
     balanceLabel: 'AI 点数',
     balance: (n: number) => `剩余 ${n.toLocaleString('en-US')} 点`,
     usageLink: '明细',
-    trialPoints: (monthly: number) => (monthly > 0 ? `试用点数 · 付款后发 ${monthly.toLocaleString('en-US')} 点` : '试用点数'),
+    trialPoints: (monthly: number) => (monthly > 0 ? `试用含全部功能，使用注册赠送的 100 点 · 付款后发 ${monthly.toLocaleString('en-US')} 点` : '试用含全部功能，点数使用注册赠送的 100 点'),
     notEnough: '剩余点数不够生成这份报告。',
     getPoints: '获取更多点数',
     showChats: '对话列表',
@@ -674,21 +674,23 @@ export const zh: Dictionary = {
     metaDescription: 'NichePop 的 AI 营销智能体有 Starter、Growth、Team 三档套餐，按每月点数、监控个数和检查频率区分，按年付更省。首次订阅可以先免费试用，试用结束前取消不扣费。',
     eyebrow: '价格',
     title: '按阶段选套餐，首次订阅可先免费试用。',
-    subtitle: '所有套餐的报告内容、数据平台和推送方式都一样，区别在每月点数、能建几个监控和监控多久跑一次。',
+    subtitle: '所有套餐的报告内容、数据平台和推送方式都一样；更高档位提供更多点数与监控额度，并陆续开放 AI 增长计划、MCP / API 与团队协作。',
     billingPeriod: '付费周期',
     monthly: '按月',
     yearly: '按年',
     yearlySave: (pct: number) => `省 ${pct}%`,
     mostPopular: '最受欢迎',
+    comingSoon: '即将开放',
+    comingSoonNotice: '该套餐即将开放，当前可先订阅 Starter。',
     perMonth: '/月',
     billedYearly: (total: string) => `按年付费，每年 ${total}`,
     billedMonthlyNote: '按月付费',
     processing: '处理中...',
-    trialCta: (days: number) => (days > 0 ? `免费试用 ${days} 天` : '订阅'),
-    trialNote: (days: number, points: number) =>
+    trialCta: (days: number) => (days > 0 ? `开启 ${days} 天免费试用` : '订阅'),
+    trialNote: (days: number) =>
       days <= 0
         ? ''
-        : `首次订阅可免费试用 ${days} 天${points > 0 ? `，试用期送 ${points.toLocaleString('en-US')} 点` : ''} · 第一笔扣款成功后发这一档的点数 · 试用结束前取消不扣费 · 需要绑卡`,
+        : `首次订阅可免费试用 ${days} 天 · 试用含全部功能，点数使用注册赠送的 100 点 · 第一笔扣款成功后发这一档的点数 · 试用结束前取消不扣费 · 需要绑卡`,
     noTrialNote: '你之前订阅过，这次订阅没有免费试用，付款后立即生效。',
     subscriberNote: {
       change: '你已有订阅：选别的套餐会更改当前订阅，不会新开一份。确认前会显示应付金额和生效时间。',
@@ -723,6 +725,10 @@ export const zh: Dictionary = {
     points: (n: number) => `每月 ${n.toLocaleString('en-US')} 点`,
     monitorsUpTo: (n: number) => `最多 ${n} 个监控`,
     fastest: (every: string) => `监控最快${every}跑一次`,
+    tierFeatures: {
+      growth: ['AI 增长计划（单产品）', 'MCP / API 接入'],
+      team: ['多成员共享工作区', '多产品并发增长计划', '更高 MCP / API 配额'],
+    } as Record<string, string[]>,
     pointCosts: (c: { report: number; monitor_run: number; ask: number }) =>
       `一份报告 ${c.report} 点，监控每运行一次 ${c.monitor_run} 点，AI 提问每次 ${c.ask} 点。套餐点数每次扣款后发放，到下次扣款日到期（按年付每月发一次）；升级时按本期剩余时间补发差额。`,
     enterprise: {
@@ -746,8 +752,14 @@ export const zh: Dictionary = {
       points: '每月点数',
       monitors: '监控个数',
       frequency: '监控最快频率',
+      growthPlan: 'AI 增长计划',
+      growthPlanValues: { starter: '—', growth: '单产品', team: '多产品并发' } as Record<string, string>,
+      mcpApi: 'MCP / API 接入',
+      mcpApiValues: { starter: '—', growth: '支持', team: '更高配额' } as Record<string, string>,
+      sharedWorkspace: '多成员共享工作区',
+      sharedWorkspaceValues: { starter: '—', growth: '—', team: '支持' } as Record<string, string>,
       trial: '首次订阅免费试用',
-      trialDays: (days: number, points: number) => (points > 0 ? `${days} 天 · 试用期 ${points.toLocaleString('en-US')} 点` : `${days} 天`),
+      trialDays: (days: number) => `${days} 天 · 试用含全部功能，点数使用注册赠送的 100 点`,
       included: [
         '问 AI：找客户、盯舆情、查竞品、给增长建议',
         '报告：产品、竞品和赛道',
@@ -773,7 +785,7 @@ export const zh: Dictionary = {
       {
         question: '试用怎么扣款、怎么取消？',
         answer:
-          '第一次订阅时，选好套餐、绑卡后开始试用。试用期间的监控和功能和所选套餐一样，点数只有一小份试用点数，不是这一档的整期点数；试用结束、第一笔扣款成功后才发这一档的点数。每个账号只能试用一次，之前订阅过的再订阅会直接扣款。试用结束前取消不扣费；不取消的话，试用结束时自动按所选套餐扣款。随时可以在订阅与账单里取消。',
+          '第一次订阅时，选好套餐、绑卡后开始试用。试用含全部功能，点数使用注册赠送的 100 点，不额外赠送试用点数；试用结束、第一笔扣款成功后才发这一档的点数。每个账号只能试用一次，之前订阅过的再订阅会直接扣款。试用结束前取消不扣费；不取消的话，试用结束时自动按所选套餐扣款。随时可以在订阅与账单里取消。',
       },
       {
         question: '点数用完会怎样？',
@@ -957,7 +969,7 @@ export const zh: Dictionary = {
     leftHintPaymentDue: '订阅的扣款没成功：付款成功后发这一期的套餐点数',
     paymentDue: '订阅的扣款没成功，套餐暂停了。请到订阅与账单付款，付款成功后发这一期的套餐点数。',
     payNow: '去付款',
-    leftHintTrial: (monthly: number) => (monthly > 0 ? `试用中：只有试用点数，第一笔扣款成功后发 ${monthly.toLocaleString('en-US')} 点` : '试用中：只有试用点数'),
+    leftHintTrial: (monthly: number) => (monthly > 0 ? `试用中：试用含全部功能，点数使用注册赠送的 100 点，第一笔扣款成功后发 ${monthly.toLocaleString('en-US')} 点` : '试用中：试用含全部功能，点数使用注册赠送的 100 点'),
     leftHintFree: '现在没有套餐点数，注册和邀请送的点数用完为止',
     usedThisPeriod: '本周期已用点数',
     usedThisMonth: '本月已用点数',
@@ -1007,7 +1019,7 @@ export const zh: Dictionary = {
     accountMenu: '用户菜单',
     points: 'AI 点数',
     invite: '复制邀请链接',
-    inviteReward: '双方各得 200 点',
+    inviteReward: '双方各得 100 点',
     copying: '正在复制…',
     copied: '链接已复制！',
     copyFailed: '链接复制失败，请允许剪贴板访问后重试。',

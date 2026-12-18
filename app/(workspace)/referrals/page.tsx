@@ -270,11 +270,6 @@ export default function ReferralsPage() {
                       <td className="py-2 text-right font-semibold text-foreground">+{REFERRAL_REWARD.signup.you}</td>
                       <td className="py-2 text-right font-semibold text-foreground">+{REFERRAL_REWARD.signup.friend}</td>
                     </tr>
-                    <tr>
-                      <th scope="row" className="py-2 text-left font-normal text-body">{t.payment}</th>
-                      <td className="py-2 text-right font-semibold text-foreground">+{REFERRAL_REWARD.payment.you}</td>
-                      <td className="py-2 text-right font-semibold text-foreground">+{REFERRAL_REWARD.payment.friend}</td>
-                    </tr>
                   </tbody>
                 </table>
                 <p className="mt-2 text-xs text-muted-foreground">{t.rewardNote}</p>

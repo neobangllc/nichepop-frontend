@@ -20,8 +20,8 @@ export const billingEn = {
   trialBadge: 'Trial',
   points: {
     trial: (monthly: number) => (monthly > 0
-      ? `Free trial: you have trial points only. Once the first payment goes through when the trial ends, the plan’s ${monthly.toLocaleString('en-US')} points arrive (yearly plans: each month on the billing day).`
-      : 'Free trial: you have trial points only. The plan’s points arrive once the first payment goes through when the trial ends.'),
+      ? `Free trial: full plan features during trial; uses your 100 sign-up points. Once the first payment goes through when the trial ends, the plan’s ${monthly.toLocaleString('en-US')} points arrive (yearly plans: each month on the billing day).`
+      : 'Free trial: full plan features during trial; uses your 100 sign-up points. The plan’s points arrive once the first payment goes through when the trial ends.'),
     trialCanceling: 'Free trial, renewal canceled: you won’t be charged, and no plan points come after the trial.',
     paymentDue: 'This period’s payment hasn’t gone through. Its plan points arrive once it is paid; points you already have keep their expiry dates.',
     monthly: (monthly: number, end: string) => `This period’s plan points expire ${end}. The next payment brings ${monthly.toLocaleString('en-US')} points.`,
@@ -172,8 +172,8 @@ export const billingZh: BillingDictionary = {
   trialBadge: '试用中',
   points: {
     trial: (monthly: number) => (monthly > 0
-      ? `试用中：现在只有试用点数。试用结束、第一笔扣款成功后发这一档的 ${monthly.toLocaleString('en-US')} 点（按年付则每月扣款日发一次）。`
-      : '试用中：现在只有试用点数。试用结束、第一笔扣款成功后发这一档的点数。'),
+      ? `试用中：试用含全部功能，点数使用注册赠送的 100 点。试用结束、第一笔扣款成功后发这一档的 ${monthly.toLocaleString('en-US')} 点（按年付则每月扣款日发一次）。`
+      : '试用中：试用含全部功能，点数使用注册赠送的 100 点。试用结束、第一笔扣款成功后发这一档的点数。'),
     trialCanceling: '试用中，已取消续费：不会扣款，试用结束后也不会发套餐点数。',
     paymentDue: '这一期的扣款还没成功：付款完成后发这一期的套餐点数。已有的点数保留，到期时间不变。',
     monthly: (monthly: number, end: string) => `本周期的套餐点数 ${end} 到期；下次扣款成功后发 ${monthly.toLocaleString('en-US')} 点。`,

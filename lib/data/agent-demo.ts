@@ -15,6 +15,7 @@ import { OFFERED_KINDS, REPORT_KINDS, REPORT_PLANS, REPORT_PRICE, getFollowUps, 
 // sample labeled with the subject.
 
 const STEP_MS = 650
+const REPLY_PRICE = 5
 
 /** Products the demo knows by name, so "PagePulse 这个产品怎么样" is about pagepulse.dev. */
 const KNOWN_PRODUCTS: Record<string, string> = {
@@ -274,7 +275,7 @@ export function demoSendMessage(conversationId: string, content: string, options
         storeOffers(conversationId, seen)
         run.emit('monitor.offer', { subject: watching, prompt: locale === 'zh' ? `${watching} 有什么新讨论和新动态` : `New discussions and updates about ${watching}` })
       }
-      run.emit('run.completed', { credits_charged: 1 })
+      run.emit('run.completed', { credits_charged: REPLY_PRICE })
       return
     }
 
@@ -298,7 +299,7 @@ export function demoSendMessage(conversationId: string, content: string, options
       await run.wait(500)
       offer(subject)
     }
-    run.emit('run.completed', { credits_charged: 1 })
+    run.emit('run.completed', { credits_charged: REPLY_PRICE })
   }, true)
 }
 
@@ -594,7 +595,7 @@ export function demoPricing(): Pricing {
   return {
     billing: 'credits',
     flat: true,
-    reply: 1,
+    reply: REPLY_PRICE,
     report_analysis: REPORT_PRICE,
     task_cap: TASK_POINT_CAP,
     estimates: Object.fromEntries(REPORT_KINDS.map((kind) => [kind, REPORT_PLANS[kind].estimate])),

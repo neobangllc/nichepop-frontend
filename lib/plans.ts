@@ -30,9 +30,9 @@ export type SoldPlan = {
 export type PlanCosts = { ask: number; monitor_run: number; report: number };
 
 /**
- * GET /plans: the plans on sale, cheapest first, what things cost, the free trial in days and the
- * points a trial gets (`trial_credits`, backend #205: whatever the plan; the plan's own points come
- * with the first payment). A backend without `trial_credits` reads as 0, and the pages then name no number.
+ * GET /plans: the plans on sale, cheapest first, what things cost, the free trial in days and
+ * `trial_credits` (backend #201/#210: 0 — the trial includes full plan features and uses the
+ * user's 100 sign-up points; the plan's own points come with the first payment).
  */
 export type PlansView = { plans: SoldPlan[]; costs: PlanCosts; trial_days: number; trial_credits: number };
 
@@ -82,6 +82,16 @@ export async function fetchPlans(signal?: AbortSignal): Promise<PlansView> {
 /** The plan the pages mark as the one most people pick. */
 export const POPULAR_PLAN = "growth";
 
+/** M1 stage: only Starter is open for subscription purchase; Growth (pro) and Team (premium) are coming soon. */
+const COMING_SOON_PLANS = new Set(["growth", "team", "pro", "premium"]);
+
+/** Whether a plan (or billing plan code) is in Coming soon state during M1 and must not trigger checkout. */
+export function isComingSoonPlan(plan: string | Pick<SoldPlan, "plan" | "billing_plan"> | null | undefined): boolean {
+  if (!plan) return false;
+  if (typeof plan === "string") return COMING_SOON_PLANS.has(plan.trim().toLowerCase());
+  return COMING_SOON_PLANS.has(plan.plan.trim().toLowerCase()) || COMING_SOON_PLANS.has(plan.billing_plan.trim().toLowerCase());
+}
+
 /** The plan's display name: its own name, capitalised (Starter, Growth, Team; a new plan shows as the backend names it). */
 export function soldPlanName(plan: Pick<SoldPlan, "plan">): string {
   return plan.plan.charAt(0).toUpperCase() + plan.plan.slice(1);
@@ -108,7 +118,8 @@ export function monthlyRuns(plan: Pick<SoldPlan, "monitor_every_seconds">): numb
 
 /**
  * "About what a month gets you" on each card, from the plan's points and the costs: one monitor
- * at the fastest check, then reports with half of what is left, and AI questions with the rest.
+ * at the fastest check, then reports with roughly half of what is left (rounded to a clean step of 5
+ * when room remains for questions), and AI questions with the rest.
  * It never adds up to more than the plan's monthly points (tests/plans.test.ts).
  */
 export function monthlyExample(plan: Pick<SoldPlan, "monthly_credits" | "monitor_every_seconds" | "monitors">, costs: PlanCosts): { monitors: number; reports: number; questions: number } {
@@ -116,7 +127,13 @@ export function monthlyExample(plan: Pick<SoldPlan, "monthly_credits" | "monitor
   const monitorCost = monthlyRuns(plan) * costs.monitor_run;
   const monitors = plan.monitors > 0 && monitorCost > 0 && monitorCost <= left ? 1 : 0;
   left -= monitors * monitorCost;
-  const reports = costs.report > 0 ? Math.floor(left / 2 / costs.report) : 0;
+  let reports = 0;
+  if (costs.report > 0) {
+    const half = left / 2 / costs.report;
+    const rounded = Math.round(half / 5) * 5;
+    const maxForQuestions = costs.ask > 0 ? Math.floor((left - costs.ask) / costs.report) : Math.floor(left / costs.report);
+    reports = rounded > 0 && rounded <= maxForQuestions ? rounded : Math.floor(half);
+  }
   left -= reports * costs.report;
   const questions = costs.ask > 0 ? Math.floor(left / costs.ask) : 0;
   return { monitors, reports, questions };
@@ -128,11 +145,12 @@ export function examplePoints(example: { monitors: number; reports: number; ques
 }
 
 /**
- * Why a plan cannot be bought with this billing, or null when it can: no price for it, or not on
- * sale at checkout (GET /capabilities). Capabilities not loaded (null) do not block: the purchase
- * checks them again before any payment.
+ * Why a plan cannot be bought with this billing, or null when it can: coming soon in M1, no price
+ * for it, or not on sale at checkout (GET /capabilities). Capabilities not loaded (null) do not
+ * block open plans: the purchase checks them again before any payment.
  */
-export function unavailableReason(plan: Pick<SoldPlan, "billing_plan" | "monthly_usd" | "yearly_usd">, interval: Interval, capabilities: CapabilitiesView | null): "no_price" | "not_on_sale" | null {
+export function unavailableReason(plan: Pick<SoldPlan, "billing_plan" | "monthly_usd" | "yearly_usd"> & { plan?: string }, interval: Interval, capabilities: CapabilitiesView | null): "coming_soon" | "no_price" | "not_on_sale" | null {
+  if (isComingSoonPlan(plan.plan) || isComingSoonPlan(plan.billing_plan)) return "coming_soon";
   if (planPrice(plan, interval) === null) return "no_price";
   if (capabilities && !isBillingIntentAvailable({ product: "subscription", plan: plan.billing_plan, interval }, capabilities.billing)) return "not_on_sale";
   return null;

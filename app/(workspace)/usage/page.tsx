@@ -64,8 +64,8 @@ function AccountUsage({ subscription }: { subscription: { data: SubscriptionView
   const trialing = Boolean(usage.trialing)
   const periodic = hasPlanPeriod(usage)
   const used = usedThisPeriod(credits)
-  // A trial's bar is the trial's points (granted_this_period then holds the trial grant); a plan's is a whole period's.
-  const scale = trialing ? Math.max(credits.balance, credits.granted_this_period ?? 0) : Math.max(credits.balance, credits.monthly)
+  // During a trial, users spend their existing/sign-up balance (trial_credits is 0); a plan's bar is a whole period's.
+  const scale = trialing ? Math.max(credits.balance + used, credits.granted_this_period ?? 0) : Math.max(credits.balance, credits.monthly)
   const periodEnd = usage.period_end ? formatDate(usage.period_end) : ""
   // Said once the subscription and the grants are read (a failure reads as unknown, never as "none").
   const settled = subscription.settled && Boolean(grants.data || grants.error)

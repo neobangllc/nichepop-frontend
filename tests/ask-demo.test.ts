@@ -44,7 +44,7 @@ test("demo: a question about what is new is answered, then a monitor suggested o
   const card = recent.added[1];
   assert.ok(card.role === "ai" && card.type === "monitor_offer");
   assert.deepEqual(card.offer, { subject: "Raycast", prompt: "Raycast 有什么新讨论和新动态" });
-  assert.equal(recent.charged, 1);
+  assert.equal(recent.charged, 5);
 
   // The same subject again: only answered. Never a report and a monitor in one reply.
   const again = await ask("t-m1", "Raycast 最近有什么新动态？", recent.messages);
@@ -79,7 +79,7 @@ test("demo: answer then suggest, follow-ups and repeats only answered, an explic
   const reply = product.added[0];
   assert.ok(reply.role === "ai" && reply.type === "text");
   assert.equal(reply.status, "done");
-  assert.equal(reply.points, 1);
+  assert.equal(reply.points, 5);
   // Its lookups show as steps, as a real reply's do (and as the saved reply keeps them, backend #169).
   assert.deepEqual(reply.steps.map((step) => [step.detail, step.status]), [["PagePulse", "done"], ["PagePulse", "done"]]);
   assert.match(reply.text, /pagepulse\.dev/);
@@ -90,7 +90,7 @@ test("demo: answer then suggest, follow-ups and repeats only answered, an explic
   assert.deepEqual(shape(followUp.added), ["text"]);
   // A follow-up goes on from what was found: no new lookups.
   assert.ok(!followUp.events.includes("tool.started"));
-  assert.equal(followUp.charged, 1);
+  assert.equal(followUp.charged, 5);
 
   const again = await ask("t-1", "PagePulse 的定价贵不贵？", followUp.messages);
   assert.deepEqual(shape(again.added), ["text"]);
@@ -116,6 +116,7 @@ test("demo prices are the backend's flat ones, and a flat estimate reads as one 
   const { en } = await import("../lib/i18n/en");
   const pricing = demoPricing();
   assert.equal(pricing.flat, true);
+  assert.equal(pricing.reply, 5);
   assert.equal(pricing.report_analysis, 20);
   assert.deepEqual([pricing.estimates.product, pricing.estimates.market], [[20, 20], [20, 20]]);
   assert.equal(zh.ask.estimate(20, 20), "20 点");

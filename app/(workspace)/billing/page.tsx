@@ -35,6 +35,7 @@ import { PORTAL_RETURN_PARAM, cardExpired, hasBillingCustomer, isPortalReturn, o
 import { readBillingIntent, type BillingIntent } from "@/lib/billing-intent"
 import { isBillingIntentAvailable } from "@/lib/billing-selection"
 import { appEnv } from "@/lib/env"
+import { isComingSoonPlan } from "@/lib/plans"
 import { localizedHref } from "@/lib/i18n"
 import { getRecentGrants, planPointsStatus } from "@/lib/account"
 import { getCreditBalance } from "@/lib/operations-api"
@@ -55,7 +56,7 @@ import { cn } from "@/lib/utils"
 
 type FeedbackTarget = "current" | "plans"
 
-const defaultPlan = ["starter", "pro", "premium", "lifetime"].includes(appEnv.defaultPlan) ? appEnv.defaultPlan : "pro"
+const defaultPlan = ["starter", "lifetime"].includes(appEnv.defaultPlan) ? appEnv.defaultPlan : "starter"
 const defaultInterval = appEnv.defaultInterval === "yearly" ? "yearly" : "monthly"
 
 // NICHEPOP: copy says points (点数), not credits; billingText.canceledRenewal is
@@ -101,8 +102,11 @@ export default function BillingPage() {
   const cancelTriggerRef = useRef<HTMLButtonElement | null>(null)
   const subscription = subscriptionState.data
   const billingCapability = capabilitiesState.data?.billing
-  const subscriptionOffers = billingCapability?.offers.subscriptions || []
-  const availablePlans = useMemo(() => (billingCapability?.offers.subscriptions || []).map((offer) => offer.plan), [billingCapability])
+  const subscriptionOffers = useMemo(
+    () => (billingCapability?.offers.subscriptions || []).filter((offer) => !isComingSoonPlan(offer.plan)),
+    [billingCapability],
+  )
+  const availablePlans = useMemo(() => subscriptionOffers.map((offer) => offer.plan), [subscriptionOffers])
   const selectedOffer = subscriptionOffers.find((offer) => offer.plan === plan)
   const availableIntervals = useMemo(() => selectedOffer?.intervals || [], [selectedOffer])
   const ongoingRecurringSubscription = hasOngoingRecurringSubscription(subscription)
@@ -185,7 +189,8 @@ export default function BillingPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     if (["product", "plan", "interval"].some((key) => params.has(key))) {
-      const intent = readBillingIntent(window.location.search)
+      const parsed = readBillingIntent(window.location.search)
+      const intent = parsed?.product === "subscription" && isComingSoonPlan(parsed.plan) ? null : parsed
       setIntentRequest({ intent })
       setPlansOpen(intent?.product === "subscription")
       if (intent?.product === "subscription") {

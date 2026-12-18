@@ -123,7 +123,7 @@ function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () =
             <div className="mt-1.5 h-1.5 rounded-full bg-paper-3">
               <div className="h-1.5 rounded-full bg-sky" style={{ width: `${balance === null || scale <= 0 ? 0 : Math.min(100, Math.max(0, (balance / scale) * 100))}%` }} />
             </div>
-            {/* During a trial the bar is the trial's points: the plan's come with the first payment (backend #205). */}
+            {/* During a trial users use their sign-up points; the plan's points come with the first payment (backend #201/#210). */}
             {trialing && <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">{t.ask.trialPoints(monthly)}</p>}
             {!isTopPlan(plan) && (
               <button onClick={onUpgrade} className="mt-2.5 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:text-primary-hover cursor-pointer">

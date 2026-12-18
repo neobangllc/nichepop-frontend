@@ -4,6 +4,7 @@ import { creditNote, creditSource, hasPlanPeriod, heldGrants, ongoingSubscriptio
 import { en } from "../lib/i18n/en";
 import { zh } from "../lib/i18n/zh";
 import { billingEn, billingZh } from "../lib/i18n/billing";
+import { referralsEn, referralsZh } from "../lib/i18n/referrals";
 
 // Backend #210 (PR #212): plan points come with each paid invoice and last until the period it paid for ends.
 
@@ -159,9 +160,9 @@ test("the plan points status follows the subscription and the grants", () => {
 test("point copy speaks of billing periods, not the 1st of the month; X posts stay by calendar month", () => {
   const points = [
     en.usage.intro, en.usage.leftHint(2000, "Jan 15"), en.usage.leftHintTrial(2000), en.usage.leftHintFree, en.usage.usedThisPeriod,
-    en.pricing.pointCosts({ report: 20, monitor_run: 5, ask: 1 }), en.pricing.trialNote(3, 100), en.account.credits.historyNote,
+    en.pricing.pointCosts({ report: 20, monitor_run: 5, ask: 5 }), en.pricing.trialNote(3), en.account.credits.historyNote,
     zh.usage.intro, zh.usage.leftHint(2000, "1月15日"), zh.usage.leftHintTrial(2000), zh.usage.leftHintFree, zh.usage.usedThisPeriod,
-    zh.pricing.pointCosts({ report: 20, monitor_run: 5, ask: 1 }), zh.pricing.trialNote(3, 100), zh.account.credits.historyNote,
+    zh.pricing.pointCosts({ report: 20, monitor_run: 5, ask: 5 }), zh.pricing.trialNote(3), zh.account.credits.historyNote,
     ...Object.values(billingEn.points).map((f) => (typeof f === "function" ? (f as (a: number, b: string) => string)(2000, "Jan 15") : f)),
     ...Object.values(billingZh.points).map((f) => (typeof f === "function" ? (f as (a: number, b: string) => string)(2000, "1月15日") : f)),
   ];
@@ -195,15 +196,84 @@ test("points still held without a plan are named by source, with no amount", () 
   }
 });
 
-test("the trial is said to have its trial points, not the plan's", () => {
-  assert.match(zh.pricing.trialNote(3, 100), /试用期送 100 点/);
-  assert.match(en.pricing.trialNote(3, 100), /100 trial points/);
-  // No trial_credits from the backend: no number, and still no promise of the plan's points during the trial.
-  assert.doesNotMatch(zh.pricing.trialNote(3, 0), /\d+ 点/);
-  assert.match(zh.pricing.trialNote(3, 0), /第一笔扣款成功后/);
-  assert.equal(zh.pricing.trialNote(0, 100), "");
-  assert.equal(zh.pricing.table.trialDays(3, 100), "3 天 · 试用期 100 点");
+test("the trial offers full plan features using the 100 sign-up points, with no extra trial points", () => {
+  assert.match(zh.pricing.trialNote(3), /试用含全部功能，点数使用注册赠送的 100 点/);
+  assert.match(zh.pricing.trialNote(3), /第一笔扣款成功后/);
+  assert.doesNotMatch(zh.pricing.trialNote(3), /试用期送|含 0 点|试用点数/);
+  assert.equal(zh.pricing.trialNote(0), "");
+
+  assert.match(en.pricing.trialNote(3), /full plan features during trial; uses your 100 sign-up points/i);
+  assert.doesNotMatch(en.pricing.trialNote(3), /trial points|0 points/i);
+  assert.equal(en.pricing.trialNote(0), "");
+
+  assert.equal(zh.pricing.table.trialDays(3), "3 天 · 试用含全部功能，点数使用注册赠送的 100 点");
+  assert.equal(en.pricing.table.trialDays(3), "3 days · full plan features; uses your 100 sign-up points");
+
+  for (const text of [
+    zh.usage.leftHintTrial(2000), zh.usage.leftHintTrial(0),
+    billingZh.points.trial(2000), billingZh.points.trial(0),
+    zh.ask.trialPoints(2000), zh.ask.trialPoints(0),
+  ]) {
+    assert.match(text, /注册赠送的 100 点/, text);
+    assert.doesNotMatch(text, /试用点数|含 0 点/, text);
+  }
+  for (const text of [
+    en.usage.leftHintTrial(2000), en.usage.leftHintTrial(0),
+    billingEn.points.trial(2000), billingEn.points.trial(0),
+    en.ask.trialPoints(2000), en.ask.trialPoints(0),
+  ]) {
+    assert.match(text, /full plan features/i, text);
+    assert.match(text, /100 sign-up points/i, text);
+    assert.doesNotMatch(text, /trial points/i, text);
+  }
+
   const faq = (t: typeof en) => t.pricing.faqs.map((f) => f.answer).join(" ");
-  assert.doesNotMatch(faq(en), /same points/);
-  assert.doesNotMatch(faq(zh), /点数和监控和所选套餐一样/);
+  assert.doesNotMatch(faq(en), /same points|small number of trial points/);
+  assert.match(faq(en), /full plan features during the trial/i);
+  assert.doesNotMatch(faq(zh), /点数和监控和所选套餐一样|一小份试用点数/);
+  assert.match(faq(zh), /试用含全部功能，点数使用注册赠送的 100 点/);
+});
+
+test("referral copy states 100 points each on sign-up and no first-payment reward", () => {
+  assert.equal(zh.userMenu.inviteReward, "双方各得 100 点");
+  assert.equal(en.userMenu.inviteReward, "+100 points each");
+  const zhTexts = [referralsZh.intro, referralsZh.rewardNote, ...referralsZh.invite.steps.map((s) => s.text)];
+  const enTexts = [referralsEn.intro, referralsEn.rewardNote, ...referralsEn.invite.steps.map((s) => s.text)];
+  for (const text of [...zhTexts, ...enTexts]) {
+    assert.doesNotMatch(text, /200/, text);
+  }
+  assert.match(referralsZh.rewardNote, /100 点/);
+  assert.match(referralsZh.rewardNote, /无首次付费奖励/);
+  assert.match(referralsEn.rewardNote, /no first-payment reward/i);
+  assert.equal(referralsZh.invite.steps.length, 2);
+  assert.equal(referralsEn.invite.steps.length, 2);
+  assert.match(referralsZh.invite.steps[1].text, /100 点/);
+  assert.match(referralsZh.invite.steps[1].text, /无首次付费奖励/);
+  assert.match(referralsEn.invite.steps[1].text, /100 more points/i);
+});
+
+test("Ask AI copy reflects 5 points per question", () => {
+  assert.match(zh.home.ctaText, /问一次 5 点/);
+  assert.match(en.home.ctaText, /a question costs 5\b/);
+  assert.equal(zh.ask.followUpCost(), "每次约 5 点");
+  assert.equal(en.ask.followUpCost(), "~5 points each");
+  assert.match(zh.pricing.pointCosts({ report: 20, monitor_run: 5, ask: 5 }), /AI 提问每次 5 点/);
+  assert.match(en.pricing.pointCosts({ report: 20, monitor_run: 5, ask: 5 }), /each AI question 5 points\./);
+});
+
+test("M1 pricing copy marks Growth and Team as coming soon with their roadmap features", () => {
+  assert.equal(zh.pricing.comingSoon, "即将开放");
+  assert.equal(en.pricing.comingSoon, "Coming soon");
+  assert.equal(zh.pricing.trialCta(3), "开启 3 天免费试用");
+  assert.equal(en.pricing.trialCta(3), "Start 3-day free trial");
+  assert.match(zh.pricing.tierFeatures.growth.join(" "), /AI 增长计划（单产品）/);
+  assert.match(zh.pricing.tierFeatures.growth.join(" "), /MCP \/ API/);
+  assert.match(zh.pricing.tierFeatures.team.join(" "), /多成员共享工作区/);
+  assert.match(zh.pricing.tierFeatures.team.join(" "), /多产品并发增长计划/);
+  assert.match(zh.pricing.tierFeatures.team.join(" "), /更高 MCP \/ API 配额/);
+  assert.match(en.pricing.tierFeatures.growth.join(" "), /AI growth plan/i);
+  assert.match(en.pricing.tierFeatures.growth.join(" "), /MCP \/ API/i);
+  assert.match(en.pricing.tierFeatures.team.join(" "), /multi-member workspace/i);
+  assert.match(en.pricing.tierFeatures.team.join(" "), /multi-product growth plans/i);
+  assert.match(en.pricing.tierFeatures.team.join(" "), /Higher MCP \/ API quota/i);
 });

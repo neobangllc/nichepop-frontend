@@ -13,7 +13,7 @@ import { usePlans } from "@/components/payment/use-plans"
 import { useAccount } from "@/hooks/use-account"
 import { getCapabilities, getSubscription, type CapabilitiesView, type SubscriptionView } from "@/lib/api"
 import { DEMO_MODE } from "@/lib/demo"
-import { everyLabel, formatUSD, hadSubscription, monthlyExample, planAction, planPrice, POPULAR_PLAN, soldPlanName, subscriberNote, unavailableReason, yearlySavingPercent, type PlansView } from "@/lib/plans"
+import { everyLabel, formatUSD, hadSubscription, isComingSoonPlan, monthlyExample, planAction, planPrice, POPULAR_PLAN, soldPlanName, subscriberNote, unavailableReason, yearlySavingPercent, type PlansView } from "@/lib/plans"
 import { cn } from "@/lib/utils"
 
 export const SALES_EMAIL = "support@nichepop.app"
@@ -134,7 +134,7 @@ function PlanCards({ view }: { view: PlansView }) {
   const interval = isYearly ? "yearly" : "monthly"
   // With an ongoing subscription the buttons change it (no new checkout, no trial): say that instead.
   const subscriber = subscriberNote(subscription)
-  const trialNote = subscriber ? t.subscriberNote[subscriber] : noTrial && view.trial_days > 0 ? t.noTrialNote : t.trialNote(view.trial_days, view.trial_credits)
+  const trialNote = subscriber ? t.subscriberNote[subscriber] : noTrial && view.trial_days > 0 ? t.noTrialNote : t.trialNote(view.trial_days)
 
   return (
     <>
@@ -146,12 +146,15 @@ function PlanCards({ view }: { view: PlansView }) {
 
       <div className={cn("grid gap-6", view.plans.length >= 3 ? "md:grid-cols-3" : "md:grid-cols-2")}>
         {view.plans.map((plan) => {
-          const popular = plan.plan === POPULAR_PLAN
+          const comingSoon = isComingSoonPlan(plan)
+          const popular = !comingSoon && plan.plan === POPULAR_PLAN
           const price = planPrice(plan, interval)
           const action = planAction(plan.billing_plan, interval, subscription)
-          // The current plan is not bought again; a price or an offer missing still blocks the rest.
+          // The current plan is not bought again; coming-soon plans and missing prices/offers stay disabled.
           const blocked = action === "current" ? null : unavailableReason(plan, interval, capabilities)
-          const label = action === "subscribe" ? t.trialCta(trialDays) : action === "interval" ? t.actions.interval(isYearly) : t.actions[action]
+          const label = comingSoon
+            ? (action === "current" ? t.actions.current : t.comingSoon)
+            : action === "subscribe" ? t.trialCta(trialDays) : action === "interval" ? t.actions.interval(isYearly) : t.actions[action]
           const every = t.every(everyLabel(plan.monitor_every_seconds))
           const example = monthlyExample(plan, view.costs)
           const exampleLines = [
@@ -160,12 +163,13 @@ function PlanCards({ view }: { view: PlansView }) {
             ...(example.questions > 0 ? [t.example.questions(example.questions)] : []),
           ]
           const description = t.descriptions[plan.plan]
+          const features = [t.points(plan.monthly_credits), t.monitorsUpTo(plan.monitors), t.fastest(every), ...(t.tierFeatures[plan.plan] ?? [])]
 
           return (
-            <Card key={plan.plan} data-plan={plan.plan} data-action={action} className={cn("relative gap-0 p-7 text-left", popular && "shadow-lift ring-2 ring-pear-deep")}>
+            <Card key={plan.plan} data-plan={plan.plan} data-action={comingSoon ? "coming_soon" : action} className={cn("relative gap-0 p-7 text-left", (popular || !comingSoon) && "shadow-lift ring-2 ring-pear-deep")}>
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-base font-semibold text-foreground">{soldPlanName(plan)}</h3>
-                {popular && <Badge>{t.mostPopular}</Badge>}
+                {comingSoon ? <Badge variant="secondary">{t.comingSoon}</Badge> : popular ? <Badge>{t.mostPopular}</Badge> : null}
               </div>
               {description && <p className="mt-1 min-h-10 text-sm text-muted-foreground">{description}</p>}
 
@@ -194,12 +198,14 @@ function PlanCards({ view }: { view: PlansView }) {
 
               <Button
                 type="button"
-                variant={popular ? "default" : "secondary"}
+                variant={comingSoon ? "secondary" : "default"}
                 className="mt-6 w-full"
-                onClick={() => handleUpgrade(plan.billing_plan)}
-                disabled={loading || blocked !== null || action === "current"}
+                onClick={() => {
+                  if (!comingSoon) handleUpgrade(plan.billing_plan)
+                }}
+                disabled={loading || comingSoon || blocked !== null || action === "current"}
                 loading={loading && processingTier === plan.billing_plan}
-                aria-describedby={blocked === "no_price" ? `plan-${plan.plan}-price-note` : blocked ? `plan-${plan.plan}-unavailable` : undefined}
+                aria-describedby={blocked === "no_price" ? `plan-${plan.plan}-price-note` : blocked === "not_on_sale" ? `plan-${plan.plan}-unavailable` : undefined}
               >
                 {loading && processingTier === plan.billing_plan ? t.processing : label}
               </Button>
@@ -219,7 +225,7 @@ function PlanCards({ view }: { view: PlansView }) {
               )}
 
               <ul className="mt-5 flex-1 space-y-3 text-sm text-body tabular-nums">
-                {[t.points(plan.monthly_credits), t.monitorsUpTo(plan.monitors), t.fastest(every)].map((feature) => (
+                {features.map((feature) => (
                   <li key={feature} className="flex items-start gap-3">
                     <Check className="mt-0.5 size-4 shrink-0 text-sky-ink" />
                     {feature}
@@ -266,7 +272,10 @@ export function PricingTable() {
     { label: tt.points, values: plans.map((p) => p.monthly_credits.toLocaleString("en-US")) },
     { label: tt.monitors, values: plans.map((p) => String(p.monitors)) },
     { label: tt.frequency, values: plans.map((p) => t.every(everyLabel(p.monitor_every_seconds))) },
-    ...(view.trial_days > 0 ? [{ label: tt.trial, values: plans.map(() => tt.trialDays(view.trial_days, view.trial_credits)) }] : []),
+    { label: tt.growthPlan, values: plans.map((p) => tt.growthPlanValues[p.plan] ?? "—") },
+    { label: tt.mcpApi, values: plans.map((p) => tt.mcpApiValues[p.plan] ?? "—") },
+    { label: tt.sharedWorkspace, values: plans.map((p) => tt.sharedWorkspaceValues[p.plan] ?? "—") },
+    ...(view.trial_days > 0 ? [{ label: tt.trial, values: plans.map((p) => (isComingSoonPlan(p) ? t.comingSoon : tt.trialDays(view.trial_days))) }] : []),
   ]
 
   return (
@@ -279,8 +288,11 @@ export function PricingTable() {
             <tr>
               <th scope="col" className="w-[34%] p-5" />
               {plans.map((plan) => (
-                <th key={plan.plan} scope="col" className={cn("p-5 text-base font-semibold text-foreground", plan.plan === POPULAR_PLAN && "bg-pear-soft")}>
-                  {soldPlanName(plan)}
+                <th key={plan.plan} scope="col" className={cn("p-5 text-base font-semibold text-foreground", !isComingSoonPlan(plan) && "bg-pear-soft")}>
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    {soldPlanName(plan)}
+                    {isComingSoonPlan(plan) && <Badge variant="secondary" className="text-[11px] font-medium">{t.comingSoon}</Badge>}
+                  </span>
                 </th>
               ))}
             </tr>
@@ -290,7 +302,7 @@ export function PricingTable() {
               <tr key={row.label} className="border-t border-rule">
                 <th scope="row" className="px-5 py-3.5 font-medium text-body">{row.label}</th>
                 {row.values.map((value, i) => (
-                  <td key={plans[i].plan} className={cn("px-5 py-3.5 text-body", plans[i].plan === POPULAR_PLAN && "bg-pear-soft font-medium text-foreground")}>
+                  <td key={plans[i].plan} className={cn("px-5 py-3.5 text-body", !isComingSoonPlan(plans[i]) && "bg-pear-soft font-medium text-foreground")}>
                     {value}
                   </td>
                 ))}
@@ -300,7 +312,7 @@ export function PricingTable() {
               <tr key={label} className="border-t border-rule">
                 <th scope="row" className="px-5 py-3.5 font-medium text-body">{label}</th>
                 {plans.map((plan) => (
-                  <td key={plan.plan} className={cn("px-5 py-3.5", plan.plan === POPULAR_PLAN && "bg-pear-soft")}>
+                  <td key={plan.plan} className={cn("px-5 py-3.5", !isComingSoonPlan(plan) && "bg-pear-soft")}>
                     <Check className="size-4 text-success" aria-label={included} />
                   </td>
                 ))}
