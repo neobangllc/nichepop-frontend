@@ -53,6 +53,11 @@ test("rule 1: the program's question, then its choices, then the rest; the same 
   const mid = live2[0];
   assert.ok(mid.role === "ai" && mid.type === "text");
   assert.equal(mid.text, "已改好。\n\nLinear 最近很热闹。");
+  // Without the blank line sent as program text, one is put between them all the same.
+  let live3: import("../lib/data/chat").ChatMessage[] = [{ id: "m1", role: "ai", type: "text", text: "", sources: [], ...c2.newRun() }];
+  live3 = c2.applyRunEvent(live3, "m1", { id: "1", type: "message.delta", data: { delta: "Linear 最近" } } as never);
+  live3 = c2.applyRunEvent(live3, "m1", { id: "2", type: "message.delta", data: { delta: "已改好。", program: true } } as never);
+  assert.ok(live3[0].role === "ai" && live3[0].type === "text" && live3[0].text === "已改好。\n\nLinear 最近");
   // Done without lead_text (only a monitor change, or the program wrote it all): no lead, as after a reload.
   const marked = streamed([
     { type: "message.delta", data: { delta: lead, program: true } },

@@ -775,9 +775,10 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
         // The program's own text (`program`, batch 12-18 rule 1) goes first while it streams, even when it
         // comes after some of the model's (the text sent once a same-named monitor is picked).
         const before = message.leadText ?? ''
-        const model = message.text.startsWith(before) ? message.text.slice(before.length) : message.text
+        const model = (message.text.startsWith(before) ? message.text.slice(before.length) : message.text).replace(/^\s+/, '')
         const leadText = before + event.data.delta
-        return { ...message, text: leadText + model, leadText }
+        // A blank line between them while it streams, as the saved text has.
+        return { ...message, text: model ? `${leadText.replace(/\s+$/, '')}\n\n${model}` : leadText, leadText }
       }
       case 'message.completed': {
         const quick = readQuickReplies(event.data.quick_replies)
