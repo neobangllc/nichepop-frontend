@@ -212,11 +212,13 @@ export type ChatMessage =
    * `modeReportId`: the report that turn started or pointed to (run.completed `report_id`): one already
    * here (the same subject still being written) needs no reading of the conversation again.
    * `needsPoints`: the mode's turn did not start for want of points (message.completed `refused`).
+   * `leadText`: the text the program wrote at the start of the reply (batch 12-18 rule 1, `lead_text`; live,
+   * the `message.delta`s marked `program`): the choices go right under it, before the rest (replySections).
    * `requestId`: the `request_id` its question was sent with in this visit, sent again by 「再试一次」 while
    * the backend has not answered (lib/data/reply-retry.ts). `retryOf`: a retry of run `runId` sent with
    * `requestId` and not answered clearly yet, so clicking again sends the same one.
    */
-  | ({ id: string; role: 'ai'; type: 'text'; text: string; sources: string[]; quickReplies?: string[]; final?: boolean; modeDone?: boolean; modeReportId?: string; needsPoints?: boolean; /** Its turn changed a monitor draft card (rule 13): a reply charged nothing says so. */ cardEdit?: boolean; /** Its turn changed a monitor already made (task #54). */ monitorEdit?: MonitorEdit; requestId?: string; retryOf?: { runId: string; requestId: string } } & RunState)
+  | ({ id: string; role: 'ai'; type: 'text'; text: string; sources: string[]; quickReplies?: string[]; leadText?: string; final?: boolean; modeDone?: boolean; modeReportId?: string; needsPoints?: boolean; /** Its turn changed a monitor draft card (rule 13): a reply charged nothing says so. */ cardEdit?: boolean; /** Its turn changed a monitor already made (task #54). */ monitorEdit?: MonitorEdit; requestId?: string; retryOf?: { runId: string; requestId: string } } & RunState)
   /**
    * The analyst suggests a report and what it costs; `kind` is the one picked. It follows the reply when
    * the question was about a product or a market, or stands alone when the reader asked for the report.
@@ -387,7 +389,8 @@ export function messagesFromServer(messages: Message[]): ChatMessage[] {
       // A reply saved since backend #169 brings its run; one saved before it only its text.
       const saved = savedReply(payload)
       const quick = readQuickReplies(message.quick_replies ?? payload.quick_replies)
-      const quickReplies = quick.length ? { quickReplies: quick } : {}
+      const lead = readLeadText(message.lead_text ?? payload.lead_text)
+      const quickReplies = { ...(quick.length ? { quickReplies: quick } : {}), ...(lead ? { leadText: lead } : {}) }
       // The report mode's turn ended with this reply (`mode_done`, e.g. "that report is still being
       // written"): the box stays off after a reload, as it went off live.
       const doneReport = idOf(payload.report_id)
@@ -767,12 +770,24 @@ function foldRun(message: RunMessage, event: RunEvent): RunMessage {
   }
   if (message.role === 'ai') {
     switch (event.type) {
-      case 'message.delta':
-        return { ...message, text: message.text + event.data.delta }
+      case 'message.delta': {
+        if (event.data.program !== true) return { ...message, text: message.text + event.data.delta }
+        // The program's own text (`program`, batch 12-18 rule 1) goes first while it streams, even when it
+        // comes after some of the model's (the text sent once a same-named monitor is picked).
+        const before = message.leadText ?? ''
+        const model = (message.text.startsWith(before) ? message.text.slice(before.length) : message.text).replace(/^\s+/, '')
+        const leadText = before + event.data.delta
+        // A blank line between them while it streams, as the saved text has.
+        return { ...message, text: model ? `${leadText.replace(/\s+$/, '')}\n\n${model}` : leadText, leadText }
+      }
       case 'message.completed': {
         const quick = readQuickReplies(event.data.quick_replies)
         const short = event.data.refused?.code === 'INSUFFICIENT_CREDITS' ? { needsPoints: true } : {}
-        return { ...message, text: event.data.content, final: true, ...(quick.length ? { quickReplies: quick } : {}), ...short }
+        // Once done, `lead_text` decides (none when it is left out), so a reload shows the same.
+        const lead = readLeadText(event.data.lead_text)
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        const { leadText: _streamed, ...rest } = message
+        return { ...rest, text: event.data.content, final: true, ...(quick.length ? { quickReplies: quick } : {}), ...(lead ? { leadText: lead } : {}), ...short }
       }
       case 'source.added': {
         // Each page once (#64): the same page at another `#anchor`, with a trailing slash, `www.` or tracking parameters is not another source.
@@ -1126,4 +1141,20 @@ export function markReportsDeleted(messages: ChatMessage[], reports: readonly { 
 export function listedAt(before: ChatMessage[], after: ChatMessage[], at: number, now: number): number {
   const asked = (list: ChatMessage[]) => list.filter((m) => m.role === 'user').length
   return asked(after) > asked(before) ? now : at
+}
+
+/** A reply's `lead_text` (batch 12-18 rule 1): the program's text at its start; none when blank. */
+export function readLeadText(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value : undefined
+}
+
+/**
+ * Where a reply's choices go (batch 12-18 rule 1): right under the program's text at its start, before
+ * the rest of the answer, when there is such a text; under the whole answer otherwise. `lead` is empty
+ * when the choices go under it all.
+ */
+export function replySections(text: string, leadText: string | undefined): { lead: string; rest: string } {
+  if (!leadText || !text.startsWith(leadText)) return { lead: '', rest: text }
+  // The blank lines between them are the gap the choices sit in.
+  return { lead: leadText, rest: text.slice(leadText.length).replace(/^\s+/, '') }
 }

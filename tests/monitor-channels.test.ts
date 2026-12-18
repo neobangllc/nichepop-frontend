@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { canChoose, channelStates, missingChosen, missingReason, noChannelDelivers, withoutMissing } from "../lib/monitor-channels";
+import { canChoose, channelStates, missingChosen, channelsLine, missingReason, withoutMissing, type ChannelState } from "../lib/monitor-channels";
 import { en } from "../lib/i18n/en";
 import { zh } from "../lib/i18n/zh";
 import { reportMonitorsEn, reportMonitorsZh } from "../lib/i18n/report-monitors";
@@ -85,14 +85,56 @@ test("email is not offered while monitor emails are not subscribed, and says why
   assert.deepEqual([channelsEn.email.subscribed, channelsEn.email.unsubscribed, channelsEn.email.unsubscribe, channelsEn.email.resubscribe], ["Subscribed", "Not subscribed", "Unsubscribe", "Subscribe"]);
 });
 
-test("a monitor whose every channel cannot deliver says results stay on the web (E9)", () => {
-  const monitor = (channels: string[], issues: string[]) => ({ settings: { channels }, channel_issues: issues.map((channel) => ({ channel })) });
-  assert.equal(noChannelDelivers(monitor(["email", "feishu"], ["email", "feishu"]), false), true);
-  assert.equal(noChannelDelivers(monitor(["email"], ["email"]), false), true);
-  assert.equal(noChannelDelivers(monitor(["email", "feishu"], ["email"]), true), true);
-  assert.equal(noChannelDelivers(monitor(["email", "feishu"], ["email"]), false), false);
-  // Choosing none is the reader's choice, not a problem.
-  assert.equal(noChannelDelivers(monitor([], []), false), false);
+test("channels read: none chosen, neither can deliver, or each with its state (batch 12-18 rules 2-3)", () => {
+  const st = (email: ChannelState, feishu: ChannelState) => ({ email, feishu });
+  // Nothing chosen: 「暂无推送渠道」.
+  assert.equal(channelsLine([], st("ready", "ready")), "none");
+  assert.equal(channelsLine([], st("ready", "missing")), "none");
+  // Neither channel can deliver: one sentence, whatever is chosen.
+  assert.equal(channelsLine([], st("missing", "missing")), "unset");
+  assert.equal(channelsLine(["email", "feishu"], st("missing", "missing")), "unset");
+  // One chosen that cannot deliver while the other can: its own state stays.
+  assert.equal(channelsLine(["feishu"], st("ready", "missing")), "list");
+  // Still loading or not readable is never "not set up".
+  assert.equal(channelsLine([], st("checking", "missing")), "none");
+  assert.equal(channelsLine(["email"], st("unknown", "missing")), "list");
+  assert.equal(channelsLine([], st("missing", "checking")), "none");
+  assert.equal(channelsLine([], st("missing", "unknown")), "none");
+  // A connected group the health check found broken cannot deliver either.
+  assert.equal(channelsLine(["email", "feishu"], st("missing", "ready"), true), "unset");
+  assert.equal(channelsLine(["feishu"], st("ready", "ready"), true), "list");
+});
+
+test("every place that lists a monitor's channels reads them the same way (batch 12-18 rules 2-3)", () => {
+  const src = (...parts: string[]) => readFileSync(path.join(process.cwd(), ...parts), "utf8");
+  const places = {
+    form: src("components", "report-monitors", "monitor-form.tsx"),
+    list: src("components", "report-monitors", "pages.tsx"),
+    cards: src("components", "chat", "monitor-offer-card.tsx"),
+  };
+  for (const [name, code] of Object.entries(places)) {
+    assert.match(code, /channelsLine\(s\.channels, .*feishuBroken\(/, name);
+    assert.match(code, /line === "unset"/, name);
+  }
+  // The draft card and the made card both (two calls), each a fix link for a chosen channel that cannot deliver.
+  assert.equal(places.cards.match(/channelsLine\(/g)?.length, 2);
+  assert.match(places.cards, /<Link href=\{`\/channels\?tab=\$\{c\}`\}/);
+  // The form and the draft card: no line per channel under the one sentence.
+  assert.match(places.form, /line !== "unset" && missingChannels\.map/);
+  assert.match(places.cards, /line !== "unset" && missing\.map/);
+  // The list's card is a link itself: the sentence without a link inside; the monitor's page with it.
+  assert.match(places.list, /chip \? <span className="text-xs text-muted-foreground">\{t\.channelsUnset\.join\(dict\.channels\.nav\)\}<\/span> : <ChannelsUnset \/>/);
+  // The sentence's link goes to the channels page.
+  assert.match(src("components", "report-monitors", "channels-unset.tsx"), /href="\/channels"/);
+});
+
+test("the words: 暂无推送渠道 replaces the web-only wording (batch 12-18 rule 2)", () => {
+  assert.equal(reportMonitorsZh.channelsNone, "暂无推送渠道");
+  assert.equal(zh.ask.monitorOffer.noChannels, "暂无推送渠道");
+  assert.equal(reportMonitorsZh.channelsUnset.join(channelsZh.nav), "未设置任何推送渠道，去连接与推送页设置");
+  assert.equal(reportMonitorsEn.channelsNone, "No push channel");
+  assert.equal(reportMonitorsEn.channelsUnset.join(channelsEn.nav), "No push channel is set up. Set one up on the Connections & push page.");
+  for (const words of [JSON.stringify(reportMonitorsZh), JSON.stringify(zh.ask.monitorOffer)]) assert.ok(!/只在网页|不推送，/.test(words));
 });
 
 test("subscribing or unsubscribing changes the forms at once, and the page reads it again on return (E9)", () => {

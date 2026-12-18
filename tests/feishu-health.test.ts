@@ -122,7 +122,7 @@ test("one publish, said once: the app is prepared and saved before the events, t
   }
   assert.equal(channelsZh.feishu.save, "保存，继续");
   assert.equal(channelsZh.feishu.saving, "正在核对…");
-  assert.equal(channelsZh.feishu.stepProblems["events:no_message"], "机器人没收到消息，请检查事件配置。");
+  assert.equal(channelsZh.feishu.stepProblems["events:no_message"], undefined);
   assert.equal(channelsZh.setupLeft(2), "接入未完成 · 还差 2 步");
   assert.equal(channelsEn.setupLeft(1), "Setup not finished · 1 step left");
 });

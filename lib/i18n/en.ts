@@ -492,7 +492,7 @@ export const en = {
       platforms: 'Where',
       frequency: 'How often',
       channels: 'Send to',
-      noChannels: 'Not sent, on the web only',
+      noChannels: 'No push channel',
       /** Keyed by why the channel cannot deliver (the backend's channel_issues codes), with where to fix it. */
       channelMissing: { NOT_CONNECTED: 'Feishu not connected', NO_ADDRESS: 'Your account has no email', UNSUBSCRIBED: 'Email not subscribed' } as Record<string, string>,
       channelFix: { NOT_CONNECTED: 'Connect', NO_ADDRESS: 'See', UNSUBSCRIBED: 'Subscribe' } as Record<string, string>,

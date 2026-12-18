@@ -227,7 +227,10 @@ test("screen 2's steps from an older backend's checks: the events are never done
   // The @ came from the group, or a group was chosen before task #62: done.
   assert.equal(channels.stepsFromChecks([], { ...saved, state: "active", status: "ok", events: { status: "ok" } })[0].status, "done");
   assert.equal(channels.stepsFromChecks([], { ...saved, state: "active", status: "ok" })[0].status, "done");
-  assert.deepEqual(channels.stepsFromChecks([], { ...saved, state: "active", status: "awaiting_message", events: { status: "no_message" } })[0], { id: "events", status: "problem", reason: "no_message" });
+  // No message yet is never a problem (batch 12-18 rule 5): an older backend's no_message is still to do.
+  assert.deepEqual(channels.stepsFromChecks([], { ...saved, state: "active", status: "awaiting_message", events: { status: "no_message" } })[0], { id: "events", status: "todo", reason: "not_received" });
+  const given = channels.toSetupResult({ binding: saved, checks: [], ready: false, stage: "steps", steps: [{ id: "events", status: "problem", reason: "no_message" }] });
+  assert.deepEqual(given.steps[0], { id: "events", status: "todo", reason: "not_received" });
 });
 
 test("the backend's stage, steps and remaining come through; an older backend's are told from its checks", () => {
@@ -249,14 +252,13 @@ test("the backend's stage, steps and remaining come through; an older backend's 
 test("one sentence under a step: red for a problem, muted only when it tells something, none for the normal to-do", () => {
   const { checks } = loadLayer();
   const words = { problems: channelsZh.feishu.stepProblems, notes: channelsZh.feishu.stepNotes, problemOther: channelsZh.feishu.stepProblemOther };
-  assert.deepEqual(checks.stepNote({ id: "events", status: "problem", reason: "no_message" }, words), { tone: "problem", text: "机器人没收到消息，请检查事件配置。", permissions: false });
   assert.deepEqual(checks.stepNote({ id: "publish", status: "problem", reason: "missing_scopes", missing_scopes: ["im:chat:readonly"] }, words), { tone: "problem", text: "缺权限 im:chat:readonly：重新导入权限后再发布一次。", permissions: true });
   assert.equal(checks.stepNote({ id: "publish", status: "todo", reason: "pending_approval" }, words).tone, "muted");
   assert.equal(checks.stepNote({ id: "publish", status: "todo", reason: "not_published" }, words).tone, "none");
   assert.equal(checks.stepNote({ id: "events", status: "todo", reason: "not_received" }, words).tone, "none");
   assert.equal(checks.stepNote({ id: "group", status: "problem", reason: "brand_new" }, words).text, channelsZh.feishu.stepProblemOther);
   for (const lang of [channelsEn.feishu, channelsZh.feishu]) {
-    for (const key of ["events:no_message", "events:connection_failed", "publish:app_disabled", "publish:no_bot", "publish:missing_scopes", "group:missing_scopes"]) assert.ok(lang.stepProblems[key], key);
+    for (const key of ["events:connection_failed", "publish:app_disabled", "publish:no_bot", "publish:missing_scopes", "group:missing_scopes"]) assert.ok(lang.stepProblems[key], key);
   }
 });
 
@@ -352,8 +354,8 @@ test("a chosen group is connected; the 群里提问 line says whether an @ came,
   // The @ came: the line goes.
   assert.equal(checks.askState({ ...connected, events: { status: "ok" } }), null);
   assert.equal(checks.askState(connected), null);
-  // None came in time: the line says so, the state is still connected.
-  assert.equal(checks.askState({ ...connected, events: { status: "no_message" } }), "no_message");
+  // No time limit (batch 12-18 rule 5): an older backend's no_message is still waiting.
+  assert.equal(checks.askState({ ...connected, events: { status: "no_message" } }), "pending");
   
   // An older backend's awaiting_message: connected, the line pending.
   const old = { bound: true, state: "active", status: "awaiting_message" };
@@ -365,8 +367,13 @@ test("a chosen group is connected; the 群里提问 line says whether an @ came,
   assert.equal(checks.askState({ bound: true, state: "pending", events: { status: "waiting" } }), null);
   assert.equal(checks.askState(null), null);
   for (const lang of [channelsEn.feishu, channelsZh.feishu]) for (const key of ["publish:not_published", "publish:pending_approval"]) assert.ok(lang.stepProblems[key], key);
-  assert.equal(channelsZh.feishu.askLabel + channelsZh.feishu.askPending, "群里提问：待确认。去群里发一句");
-  assert.match(channelsZh.feishu.askNoMessage, /没收到消息，请检查事件和回调/);
+  assert.equal(channelsZh.feishu.askLabel + channelsZh.feishu.askPending + " " + channelsZh.feishu.awaitExample, "群里提问：待确认：去群里发一句 @NichePop 你好");
+  assert.equal(channelsZh.feishu.askNoReply, "发了没回复？检查事件和回调");
+  assert.equal((channelsZh.feishu as Record<string, unknown>).askNoMessage, undefined);
+  // The line is the same whatever the time: one form, the console link always there.
+  const page = readFileSync(path.join(process.cwd(), "components", "channels", "channels-page.tsx"), "utf8");
+  assert.match(page, /function AskLine\(\{ appId \}/);
+  assert.doesNotMatch(page, /no_message/);
 });
 
 test("integration 2: back on screen 1 before a group is picked because the secret was reset, the form says why", () => {
@@ -396,7 +403,19 @@ test("integration 4 and 5: with a problem no try-it or test card; show the steps
   const page = readFileSync(path.join(process.cwd(), "components", "channels", "channels-page.tsx"), "utf8");
   assert.match(page, /canTryIt\(b\) && !ask && <FeishuTry \/>/);
   // The 群里提问 line sits under a connected group; there is no separate waiting screen any more.
-  assert.match(page, /\{ask && <AskLine state=\{ask\} appId=\{b\.app_id\} \/>\}/);
+  assert.match(page, /\{ask && <AskLine appId=\{b\.app_id\} \/>\}/);
   assert.doesNotMatch(page, /screen === "awaiting"/);
   assert.match(page, /stepList\(reviewSteps\(b, guideState\?\.steps\), false, true\)/);
+});
+
+test("screen 2's events step: Feishu's two pages, each what to choose and add (batch 12-18 rule 4)", () => {
+  const f = channelsZh.feishu;
+  assert.equal(f.steps.events.text, "在应用的「事件与回调」页，分两处设置：");
+  assert.deepEqual(f.eventsParts.map((p) => p.where + p.text), [
+    "「事件配置」：订阅方式选「使用长连接接收事件」并保存，再点「添加事件」，添加「接收消息 v2.0」。",
+    "「回调配置」：订阅方式选「使用长连接接收回调」并保存，再点「添加回调」，添加「卡片回传交互」（不要选名称带「旧」的）。",
+  ]);
+  assert.equal(f.eventsConfirm, "飞书不提供此项检查，选好群后在群里 @机器人 发一句，收到后自动打勾。");
+  assert.equal(channelsEn.feishu.eventsParts.length, 2);
+  assert.match(channelsEn.feishu.eventsParts[1].text, /old/);
 });

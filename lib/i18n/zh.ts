@@ -481,7 +481,7 @@ export const zh: Dictionary = {
       platforms: '在哪看',
       frequency: '多久一次',
       channels: '推送到',
-      noChannels: '不推送，只在网页看',
+      noChannels: '暂无推送渠道',
       channelMissing: { NOT_CONNECTED: '飞书未连接', NO_ADDRESS: '账号没有邮箱', UNSUBSCRIBED: '邮件未订阅' } as Record<string, string>,
       channelFix: { NOT_CONNECTED: '去连接', NO_ADDRESS: '查看', UNSUBSCRIBED: '去订阅' } as Record<string, string>,
       build: '建监控',

@@ -47,8 +47,8 @@ export interface FeishuBinding {
 export type FeishuConnStatus = 'unbound' | 'choose_chat' | 'awaiting_message' | 'ok' | 'problem' | 'unknown' | (string & {})
 
 /**
- * `ok`: an @ came from the chosen group. `waiting`: not yet. `no_message`: nothing three minutes after
- * the group was chosen, so the event is most likely not set up.
+ * `ok`: an @ came from the chosen group. `waiting`: not yet. `no_message`: no longer sent (batch 12-18
+ * rule 5: no time limit); an older backend's reads as `waiting`.
  */
 export interface FeishuEvents {
   status: 'ok' | 'waiting' | 'no_message' | (string & {})
@@ -173,6 +173,11 @@ export interface FeishuSetupResult {
   remaining: number
 }
 
+/** The events step an older backend called a problem for want of a message (`no_message`): still to do, not wrong (batch 12-18 rule 5). */
+function waitingNotProblem(step: FeishuStep): FeishuStep {
+  return step.id === 'events' && step.reason === 'no_message' ? { id: 'events', status: 'todo', reason: 'not_received' } : step
+}
+
 type SetupAnswer = { binding: FeishuBinding; chats?: FeishuChat[] | null; checks?: FeishuCheck[] | null; ready?: boolean; stage?: string | null; steps?: FeishuStep[] | null; remaining?: number | null }
 
 const STEP_IDS: FeishuStepId[] = ['events', 'publish', 'group']
@@ -187,9 +192,7 @@ export function stepsFromChecks(checks: FeishuCheck[], binding: FeishuBinding): 
   const received = binding.events?.status === 'ok' || (binding.state === 'active' && binding.status !== 'awaiting_message' && !binding.events)
   const events: FeishuStep = received
     ? { id: 'events', status: 'done' }
-    : binding.events?.status === 'no_message'
-      ? { id: 'events', status: 'problem', reason: 'no_message' }
-      : get('connection')?.status === 'fail' && passed(get('published'))
+    : get('connection')?.status === 'fail' && passed(get('published'))
         ? { id: 'events', status: 'problem', reason: 'connection_failed' }
         : { id: 'events', status: 'todo', reason: 'not_received' }
   const published = get('published')
@@ -235,7 +238,8 @@ export function toSetupResult(data: SetupAnswer): FeishuSetupResult {
   const given = Array.isArray(data.steps) ? data.steps.filter((s) => s && typeof s.id === 'string' && typeof s.status === 'string') : []
   // Always the three steps in their order; one the answer leaves out is told from the checks.
   const fallback = stepsFromChecks(checks, data.binding)
-  const steps = STEP_IDS.map((id, i) => given.find((s) => s.id === id) ?? fallback[i])
+  // No message from the group is never a problem (batch 12-18 rule 5): an older backend's `no_message` reads as waiting.
+  const steps = STEP_IDS.map((id, i) => given.find((s) => s.id === id) ?? fallback[i]).map(waitingNotProblem)
   return {
     binding: data.binding,
     chats: Array.isArray(data.chats) ? data.chats : [],
