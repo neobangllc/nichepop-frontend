@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { CHAT_DRAFTS_KEY, GUEST_OWNER, MAX_DRAFTS, chatDraft, forgetChatDraft, forgetChatDrafts, keepChatDraft, moveBox, putBackChatDraft, type DraftBox } from "../lib/data/chat-drafts";
 import { boxOwnerChanged } from "../lib/data/lapsed-draft";
+import { problemAfterSend, problemIn } from "../lib/data/composer-problem";
 
 function memory() {
   const data = new Map<string, string>();
@@ -216,4 +217,30 @@ test("no storage, blocked storage or bad data is harmless; at most MAX_DRAFTS te
   // A guest's texts live under their own key.
   keepChatDraft(storage, "", null, "g");
   assert.ok(storage.data.has(`${CHAT_DRAFTS_KEY}:${GUEST_OWNER}`));
+});
+
+test("the reason a send failed shows only under the box of the conversation it failed in", () => {
+  const failedInC1 = { chat: "c1", error: "INSUFFICIENT_CREDITS" };
+  assert.equal(problemIn(failedInC1, "c1"), "INSUFFICIENT_CREDITS");
+  assert.equal(problemIn(failedInC1, "c2"), null);
+  assert.equal(problemIn(failedInC1, null), null);
+  // Coming back to c1: still there.
+  assert.equal(problemIn(failedInC1, "c1"), "INSUFFICIENT_CREDITS");
+  // The new chat's own reason, not shown in a conversation.
+  assert.equal(problemIn({ chat: null, error: "FAILED" }, null), "FAILED");
+  assert.equal(problemIn({ chat: null, error: "FAILED" }, "c1"), null);
+  assert.equal(problemIn(null, "c1"), null);
+  // A send from c2 leaves c1's reason in c1; a send from c1 clears it.
+  assert.deepEqual(problemAfterSend(failedInC1, "c2"), failedInC1);
+  assert.equal(problemAfterSend(failedInC1, "c1"), null);
+  assert.equal(problemAfterSend(null, "c1"), null);
+});
+
+test("the page says each reason in the conversation it belongs to", () => {
+  const page = readFileSync(path.join(process.cwd(), "app/(workspace)/ask/page.tsx"), "utf8");
+  assert.match(page, /const composerError = problemIn\(composerProblem, activeId\)/);
+  assert.match(page, /setComposerProblem\(\(current\) => problemAfterSend\(current, conversationId\)\)/);
+  assert.match(page, /setComposerError\(runError\(error\), conversationId\)/);
+  // Refused as the conversation's first question: said in the new chat the page goes back to.
+  assert.equal((page.match(/setComposerError\(problem, null\)/g) ?? []).length, 2);
 });

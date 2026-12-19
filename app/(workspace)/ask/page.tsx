@@ -34,6 +34,7 @@ import { isSignedOut } from "@/lib/api/client"
 import { DEMO_MODE } from "@/lib/demo"
 import { useAuthGate } from "@/hooks/use-auth-gate"
 import { GUEST_DRAFT, boxOwnerChanged, keepLapsedDraft, tabStorage, takeLapsedDraft } from "@/lib/data/lapsed-draft"
+import { problemAfterSend, problemIn, type ComposerProblem } from "@/lib/data/composer-problem"
 import { chatDraftStorage, keepChatDraft, moveBox, putBackChatDraft, type DraftBox } from "@/lib/data/chat-drafts"
 import { requestedByLabel } from "@/lib/requested-by"
 import { useFeishuBinding, useMonitorCacheActions, useReportMonitors } from "@/hooks/use-report-monitors"
@@ -113,13 +114,16 @@ function ChatWorkspace() {
   // The box's mode (2026-12-12): neither button on is Ask AI; a new chat starts there. It goes off by
   // itself once the report starts or the monitor is built.
   const [mode, setMode] = useState<AskMode>("ask")
-  const [composerError, setComposerError] = useState<RunError | null>(null)
+  // Why the last send failed, and the conversation it failed in (null: the new chat). Shown under the box
+  // only in that conversation (task #90): going to another chat hides it, coming back shows it again until
+  // the next send there.
+  const [composerProblem, setComposerProblem] = useState<ComposerProblem<RunError> | null>(null)
   // Why the last send failed belongs to the account it was sent for: signing out (or the session
   // expiring) and in again starts the box clean, not on a stale "登录已过期" or "出错了".
   const [errorAccount, setErrorAccount] = useState(isAuthenticated)
   if (errorAccount !== isAuthenticated) {
     setErrorAccount(isAuthenticated)
-    setComposerError(null)
+    setComposerProblem(null)
   }
   // The account the box's text belongs to: the signed-in one, or the one whose session expired ("" for a
   // guest). Another account signing in starts with an empty box: an unsent question of the previous one
@@ -131,7 +135,7 @@ function ChatWorkspace() {
   if (boxOwner !== boxAccount) {
     setBoxOwner(boxAccount)
     if (boxOwnerChanged(boxOwner, boxAccount, lapsed)) {
-      setComposerError(null)
+      setComposerProblem(null)
       keepLapsedDraft(tabStorage(), "", "")
     }
   }
@@ -196,6 +200,11 @@ function ChatWorkspace() {
   useEffect(() => {
     activeRef.current = activeId
   }, [activeId])
+  const composerError = problemIn(composerProblem, activeId)
+  /** Says why a send failed under the box of `chat` (by default the conversation shown now); null clears it. */
+  const setComposerError = useCallback((error: RunError | null, chat?: string | null) => {
+    setComposerProblem(error ? { chat: chat === undefined ? activeRef.current : chat, error } : null)
+  }, [])
   // Counts the chat links the reader followed (「新对话」, a chat in the sidebar): a send that was waiting
   // for its new conversation when one was followed leaves the page where the reader went.
   const chatLinks = useRef(0)
@@ -416,7 +425,8 @@ function ChatWorkspace() {
       const value = text.trim()
       if (!value || starting.current) return
       starting.current = true
-      setComposerError(null)
+      // Sent again from the conversation that failed: its reason goes; one said in another conversation stays there.
+      setComposerProblem((current) => problemAfterSend(current, conversationId))
       setDraft("")
       // Being sent: the copy kept for a Google sign-in (below) must not come back into the box. A send
       // held behind the sign-in dialog runs from the gate's effect, before the restore effect reads it.
@@ -444,7 +454,7 @@ function ChatWorkspace() {
         // failure to open is the reply's to say (and to try again), as on any other send.
         if (!opened || refusedNewChat(error)) {
           putBack(conversationId, value)
-          setComposerError(runError(error))
+          setComposerError(runError(error), conversationId)
           starting.current = false
           return
         }
@@ -473,7 +483,8 @@ function ChatWorkspace() {
         // may not show it yet); one who went to another chat is not pulled back.
         if (activeRef.current !== conversation && activeRef.current !== conversationId) return
         setDraft((current) => current || value)
-        setComposerError(problem)
+        // Said in the new chat the page goes back to.
+        setComposerError(problem, null)
         // The question goes back to the new chat's box, not left in the deleted conversation's (task #90).
         setCarry({ from: activeRef.current, to: null })
         router.replace("/ask", { scroll: false })
@@ -493,7 +504,7 @@ function ChatWorkspace() {
         })
       await follow(conversation, replyId, start, deleted)
     },
-    [activeId, follow, forgetRefused, locale, putBack, router, setDraft, stickToBottom, updateConversation],
+    [activeId, follow, forgetRefused, locale, putBack, router, setComposerError, setDraft, stickToBottom, updateConversation],
   )
 
   /**
@@ -520,7 +531,7 @@ function ChatWorkspace() {
       const deleted = (problem: RunError) => {
         if (activeRef.current !== conversationId) return
         setDraft((current) => current || text)
-        setComposerError(problem)
+        setComposerError(problem, null)
         setCarry({ from: conversationId, to: null })
         router.replace("/ask", { scroll: false })
       }
@@ -1054,7 +1065,7 @@ function ChatWorkspace() {
         open={showEndTrial}
         onOpenChange={setShowEndTrial}
         onSuccess={() => {
-          setComposerError((current) => (current?.code === "INSUFFICIENT_CREDITS" ? null : current))
+          setComposerProblem((current) => (current?.error.code === "INSUFFICIENT_CREDITS" ? null : current))
         }}
       />
       <LoginDialog open={guestLogin !== null && guestMode} reason={guestLogin ?? undefined} returnTo="/ask" onClose={() => setGuestLogin(null)} />

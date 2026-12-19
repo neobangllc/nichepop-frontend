@@ -112,7 +112,7 @@ test("#64: the page sends a new chat's first message before showing it, and a re
   const pinnedAt = send.indexOf("pinChat(id)");
   assert.ok(openAt > 0 && openAt < shownAt && shownAt < pinnedAt, "opened before it is shown and put in the address");
   // Refused with the conversation deleted: the question back in the box, the reason under it, nothing else.
-  assert.match(send, /if \(!opened \|\| refusedNewChat\(error\)\) \{\n\s+putBack\(conversationId, value\)\n\s+setComposerError\(runError\(error\)\)\n\s+starting\.current = false\n\s+return/);
+  assert.match(send, /if \(!opened \|\| refusedNewChat\(error\)\) \{\n\s+putBack\(conversationId, value\)\n\s+setComposerError\(runError\(error\), conversationId\)\n\s+starting\.current = false\n\s+return/);
   // The stream opened is the one read on: the message is not sent twice.
   assert.match(send, /followOpened\(first\.response, options\)/);
   // The reader left Ask AI while it opened: the address is not changed under the page they went to.
