@@ -699,7 +699,7 @@ test("「新对话」 or another chat while on Ask AI is followed at once throug
   }
   const page = read("app/(workspace)/ask/page.tsx");
   assert.match(page, /const linksBefore = chatLinks\.current/);
-  assert.match(page, /if \(id !== activeId && chatLinks\.current === linksBefore && window\.location\.pathname === "\/ask"\) pinChat\(id\)/);
+  assert.match(page, /if \(id !== activeId && chatLinks\.current === linksBefore && window\.location\.pathname === "\/ask"\) \{\n\s+setCarry\(\{ from: activeId, to: id \}\)\n\s+pinChat\(id\)/);
 });
 
 test("after a reload the 「报告」 button is as it was: a turn that ended the mode with words only (saved mode_done) leaves it off (report-rare B-4)", () => {

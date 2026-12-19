@@ -34,6 +34,7 @@ import { isSignedOut } from "@/lib/api/client"
 import { DEMO_MODE } from "@/lib/demo"
 import { useAuthGate } from "@/hooks/use-auth-gate"
 import { GUEST_DRAFT, boxOwnerChanged, keepLapsedDraft, tabStorage, takeLapsedDraft } from "@/lib/data/lapsed-draft"
+import { chatDraftStorage, keepChatDraft, moveBox, putBackChatDraft, type DraftBox } from "@/lib/data/chat-drafts"
 import { requestedByLabel } from "@/lib/requested-by"
 import { useFeishuBinding, useMonitorCacheActions, useReportMonitors } from "@/hooks/use-report-monitors"
 import { useChatStore } from "@/components/workspace/chat-store"
@@ -109,7 +110,6 @@ function ChatWorkspace() {
   const [guestLogin, setGuestLogin] = useState<string | null>(null)
   const [guestError, setGuestError] = useState<GuestAskError>()
 
-  const [draft, setDraft] = useState("")
   // The box's mode (2026-12-12): neither button on is Ask AI; a new chat starts there. It goes off by
   // itself once the report starts or the monitor is built.
   const [mode, setMode] = useState<AskMode>("ask")
@@ -131,7 +131,6 @@ function ChatWorkspace() {
   if (boxOwner !== boxAccount) {
     setBoxOwner(boxAccount)
     if (boxOwnerChanged(boxOwner, boxAccount, lapsed)) {
-      setDraft("")
       setComposerError(null)
       keepLapsedDraft(tabStorage(), "", "")
     }
@@ -142,16 +141,57 @@ function ChatWorkspace() {
   const openPointsAction = () => (canEndTrial ? setShowEndTrial(true) : setShowPricing(true))
   const mainRef = useRef<HTMLElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
-  useAutoGrow(composerRef, draft)
-  // The longest question the backend takes (a guest's is shorter); counted as it counts.
-  const draftLimit = guestMode && mode === "ask" ? GUEST_MAX_QUESTION : MAX_QUESTION
-  const draftLength = charCount(draft)
-  const draftTooLong = draftLength > draftLimit
   const handledQuery = useRef<string | null>(null)
   const starting = useRef(false)
 
   // The open chat lives in the URL (?c=), so the sidebar and links can point at it.
   const activeId = searchParams.get("c")
+  // The unsent text in the box belongs to the account and the conversation it was typed in (task #90): each
+  // conversation keeps its own (the new chat too), in this browser, so going back to one, or reloading,
+  // finds it there. Signing out or another account signing in empties the box and forgets the previous
+  // account's texts (boxOwnerChanged); a guest signing in keeps it (lib/data/chat-drafts.ts moveBox).
+  const draftOwner = boxAccount || ""
+  const [box, setBox] = useState<DraftBox>(() => ({ owner: "", chat: activeId, text: "", loaded: false }))
+  // The conversation the page itself is moving the box's text to (the new chat got its conversation, or
+  // went back to a new chat when its first question was refused): the text goes along instead of staying.
+  const [carry, setCarry] = useState<{ from: string | null; to: string | null } | null>(null)
+  if (ready && (!box.loaded || box.owner !== draftOwner || box.chat !== activeId)) {
+    const carried = carry !== null && carry.from === box.chat && carry.to === activeId
+    if (carry) setCarry(null)
+    setBox(moveBox(chatDraftStorage(), box, { owner: draftOwner, chat: activeId }, { cleared: box.loaded && boxOwnerChanged(box.owner, draftOwner, lapsed), carry: carried }))
+  }
+  useEffect(() => {
+    if (box.loaded) keepChatDraft(chatDraftStorage(), box.owner, box.chat, box.text)
+  }, [box])
+  const draft = box.text
+  // Writes the box of the conversation shown now (an answer coming back after the reader moved on lands in
+  // the box they are looking at).
+  const setDraft = useCallback((next: string | ((current: string) => string)) => {
+    setBox((current) => {
+      const text = typeof next === "function" ? next(current.text) : next
+      return text === current.text ? current : { ...current, text }
+    })
+  }, [])
+  useAutoGrow(composerRef, draft)
+  // The longest question the backend takes (a guest's is shorter); counted as it counts.
+  // A question that did not go (refused, or the session expired) goes back to the box of the conversation it
+  // was sent from (task #90): the reader who went on to another chat meanwhile finds it there on going back,
+  // not in the chat they are looking at.
+  const boxRef = useRef(box)
+  useEffect(() => {
+    boxRef.current = box
+  }, [box])
+  const putBack = useCallback(
+    (chat: string | null, text: string) => {
+      const shown = boxRef.current
+      if (shown.loaded && shown.chat !== chat) putBackChatDraft(chatDraftStorage(), shown.owner, chat, text)
+      else setDraft((current) => current || text)
+    },
+    [setDraft],
+  )
+  const draftLimit = guestMode && mode === "ask" ? GUEST_MAX_QUESTION : MAX_QUESTION
+  const draftLength = charCount(draft)
+  const draftTooLong = draftLength > draftLimit
   const activeRef = useRef(activeId)
   useEffect(() => {
     activeRef.current = activeId
@@ -403,7 +443,7 @@ function ChatWorkspace() {
         // The chat could not be made, or its first message was refused with it: nothing shows. Any other
         // failure to open is the reply's to say (and to try again), as on any other send.
         if (!opened || refusedNewChat(error)) {
-          setDraft((current) => current || value)
+          putBack(conversationId, value)
           setComposerError(runError(error))
           starting.current = false
           return
@@ -419,7 +459,11 @@ function ChatWorkspace() {
       // The chat goes into the address bar now, before its message is sent: a reload at once stays on it.
       // Not when the reader went elsewhere while the conversation was being made: the page stays there.
       // Not when the reader left Ask AI meanwhile (the first message is opened before this, #64).
-      if (id !== activeId && chatLinks.current === linksBefore && window.location.pathname === "/ask") pinChat(id)
+      // Anything typed meanwhile goes along to the conversation (its box); the new chat's box stays empty (task #90).
+      if (id !== activeId && chatLinks.current === linksBefore && window.location.pathname === "/ask") {
+        setCarry({ from: activeId, to: id })
+        pinChat(id)
+      }
       const conversation = id
       // Refused for want of points as the first message: the backend deleted the conversation (#169).
       // It has left the sidebar; the page goes back to a new chat, the question back in the box and
@@ -430,6 +474,8 @@ function ChatWorkspace() {
         if (activeRef.current !== conversation && activeRef.current !== conversationId) return
         setDraft((current) => current || value)
         setComposerError(problem)
+        // The question goes back to the new chat's box, not left in the deleted conversation's (task #90).
+        setCarry({ from: activeRef.current, to: null })
         router.replace("/ask", { scroll: false })
       }
       // Refused as signed out (the session expired; the page has gone to its signed-out state and says
@@ -441,13 +487,13 @@ function ChatWorkspace() {
             (options.signal?.addEventListener("abort", () => first.abort.abort(), { once: true }), followOpened(first.response, options))
           : streamMessage(conversation, value, sent, options, asked)
         ).catch((error: unknown) => {
-          if (isSignedOut(error)) setDraft((current) => current || value)
+          if (isSignedOut(error)) putBack(conversation, value)
           if (refusedOutright(error)) forgetRefused(conversation, replyId, { kind: "resend", requestId: sent })
           throw error
         })
       await follow(conversation, replyId, start, deleted)
     },
-    [activeId, follow, forgetRefused, locale, router, stickToBottom, updateConversation],
+    [activeId, follow, forgetRefused, locale, putBack, router, setDraft, stickToBottom, updateConversation],
   )
 
   /**
@@ -475,6 +521,7 @@ function ChatWorkspace() {
         if (activeRef.current !== conversationId) return
         setDraft((current) => current || text)
         setComposerError(problem)
+        setCarry({ from: conversationId, to: null })
         router.replace("/ask", { scroll: false })
       }
       void follow(conversationId, replyId, start, deleted, "reply")
@@ -493,7 +540,7 @@ function ChatWorkspace() {
     const kept = takeLapsedDraft(tabStorage(), `${window.location.pathname}${window.location.search}`, signedInAs)
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (kept) setDraft((current) => current || kept)
-  }, [ready, signedInAs])
+  }, [ready, setDraft, signedInAs])
 
   /**
    * Asks as a guest, or asks again (`retry`): a question left pending, or one whose answer was cut off
@@ -732,7 +779,11 @@ function ChatWorkspace() {
   useEffect(() => {
     const imported = (event: Event) => {
       const id = (event as CustomEvent<string>).detail
-      if (id && !activeRef.current && window.location.pathname === "/ask") pinChat(id)
+      if (id && !activeRef.current && window.location.pathname === "/ask") {
+        // What the reader typed as a guest stays in the box of the conversation it became (task #90).
+        setCarry({ from: null, to: id })
+        pinChat(id)
+      }
     }
     window.addEventListener(GUEST_IMPORTED_EVENT, imported)
     return () => window.removeEventListener(GUEST_IMPORTED_EVENT, imported)

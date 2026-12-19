@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useLocale } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
 import { readSession } from "@/lib/auth"
+import { chatDraftStorage, forgetChatDraft } from "@/lib/data/chat-drafts"
 import { deleteConversation, getConversation, listConversations, listMessages, renameConversation as renameOnAccount, resumeRun, type StreamOptions } from "@/lib/api/agent"
 import type { AnyReport } from "@/lib/api/report-list"
 import { activeRunMessage, failRun, isRunMessage, runEventUpdate, fromStored, getSeedConversations, isReplyRunMessage, listedAt, markReportsDeleted, type ChatMessage, type Conversation, type RunError } from "@/lib/data/chat"
@@ -284,6 +285,8 @@ export function ChatStoreProvider({ children }: { children: ReactNode }) {
       if (!DEMO_MODE) void refresh()
       if (!DEMO_MODE) setGone((prev) => (prev.includes(id) ? prev : [...prev, id]))
       if (!DEMO_MODE && owner) deleteConversationCache(browserStorage(), owner, id)
+      // Its unsent text in the Ask AI box goes with it (task #90).
+      forgetChatDraft(chatDraftStorage(), owner, id)
       setCustom((prev) => {
         const list = prev.filter((c) => c.id !== id)
         persist(list)
