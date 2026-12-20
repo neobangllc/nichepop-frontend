@@ -18,6 +18,9 @@ export const reportMonitorsEn = {
     noneTitle: 'Monitors are not in your plan',
     noneText: (plan: string) => `Your ${plan} plan doesn’t include monitors. Upgrade to start one.`,
     upgrade: 'Upgrade plan',
+    // Overdue (#94): the account is on Free until the payment goes through; paying brings the plan back.
+    overdueText: (plan: string, max: number, used: number) => `The payment for ${plan} did not go through, so your account is on the Free plan: ${max} ${max === 1 ? 'monitor' : 'monitors'}, ${used} set up. Once it is paid, ${plan} and your paused monitors come back.`,
+    payNow: 'Complete payment',
     manage: 'Manage monitors',
     close: 'Close',
   },
@@ -253,6 +256,8 @@ export const reportMonitorsZh: typeof reportMonitorsEn = {
     noneTitle: '当前套餐不包含监控',
     noneText: (plan: string) => `当前套餐（${plan}）不包含监控，升级后才能新建。`,
     upgrade: '升级套餐',
+    overdueText: (plan: string, max: number, used: number) => `${plan} 的付款没有成功，现在按免费版使用：可以建 ${max} 个监控，已经用了 ${used} 个。付清后恢复 ${plan}，因此暂停的监控也会自动恢复。`,
+    payNow: '去付款',
     manage: '管理现有监控',
     close: '关闭',
   },

@@ -2,8 +2,7 @@
 // for payment, and what to say when Stripe's customer portal will not open.
 
 import { ApiError, type InvoiceItem, type SubscriptionView } from "./api";
-
-const OVERDUE_STATUSES = new Set(["past_due", "unpaid", "payment_failed"]);
+import { stripeInvoiceURL, type AccountSubscription, type PaymentAttention } from "./billing-state";
 
 /** Where Stripe's portal sends people back: /billing, marked so the page knows they were just there. */
 export const PORTAL_RETURN_PARAM = "portal";
@@ -65,21 +64,14 @@ export function cardExpired(card: { exp_month: number; exp_year: number } | null
   return card.exp_year * 12 + card.exp_month < now.getFullYear() * 12 + now.getMonth() + 1;
 }
 
-/** "overdue": a renewal charge failed. "pending": a payment was started but not finished. */
-export type PaymentAttention = "overdue" | "pending" | null;
-
-export function paymentAttention(subscription: SubscriptionView | null | undefined): PaymentAttention {
-  if (!subscription) return null;
-  const status = subscription.status.trim().toLowerCase();
-  if (OVERDUE_STATUSES.has(status)) return "overdue";
-  if (status === "incomplete" || subscription.pending_payment) return "pending";
-  return null;
-}
-
-/** The plan to name while a payment is due: the subscribed plan, since membership reads free until it is paid. */
-export function paymentDuePlan(subscription: SubscriptionView | null | undefined): string {
-  const plan = subscription?.plan.trim().toLowerCase() || "";
-  return plan && plan !== "free" ? plan : "";
+/**
+ * Stripe's page for paying the unpaid invoice: the backend's `pay_url` when it gives
+ * one, else the invoice GET /stripe/subscription names (a detail only, never a state).
+ */
+export function payInvoiceURL(subscription: Pick<AccountSubscription, "pay_url"> | null | undefined, stripe: SubscriptionView | null | undefined): string | null {
+  return stripeInvoiceURL(subscription?.pay_url || undefined)
+    || stripeInvoiceURL(stripe?.pending_payment?.invoice_url)
+    || stripeInvoiceURL(stripe?.open_invoice?.hosted_invoice_url);
 }
 
 /** Why the portal did not open; the page words it (lib/i18n/billing.ts portal.failures). */

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { creditNote, creditSource, hasPlanPeriod, heldGrants, ongoingSubscription, planPointsStatus, usedThisPeriod, type Usage } from "../lib/account";
+import { creditNote, creditSource, hasPlanPeriod, heldGrants, planPointsStatus, usedThisPeriod, type Usage } from "../lib/account";
+import { accountSubscription } from "./fixtures/subscription";
 import { en } from "../lib/i18n/en";
 import { zh } from "../lib/i18n/zh";
 import { billingEn, billingZh } from "../lib/i18n/billing";
@@ -46,7 +47,7 @@ test("points used this period: the new field, else the old name, else 0", () => 
 });
 
 const usage = (over: Partial<Omit<Usage, "credits">> & { credits?: Partial<Usage["credits"]> } = {}) => ({
-  trialing: false,
+  subscription: null,
   period_end: "2027-01-15T08:00:00Z",
   ...over,
   credits: { balance: 1980, monthly: 2000, granted_this_period: 2000, used_this_period: 20, expiring: 1880, ...over.credits },
@@ -54,7 +55,8 @@ const usage = (over: Partial<Omit<Usage, "credits">> & { credits?: Partial<Usage
 
 test("a plan or a trial counts by billing period; without one, by calendar month", () => {
   assert.equal(hasPlanPeriod(usage()), true);
-  assert.equal(hasPlanPeriod(usage({ trialing: true })), true);
+  assert.equal(hasPlanPeriod(usage({ subscription: accountSubscription("trialing"), credits: { monthly: 0 } })), true);
+  assert.equal(hasPlanPeriod(usage({ subscription: accountSubscription("trial_canceled"), credits: { monthly: 0 } })), true);
   assert.equal(hasPlanPeriod(usage({ credits: { monthly: 0 } })), false);
 });
 
@@ -79,82 +81,70 @@ test("grants still valid are told apart: plan points, trial points, and whether 
   assert.equal(heldGrants([...busy, row("ask", -1, "2026-09-01T00:00:00Z", null, "consume")], 400, NOW).known, true);
 });
 
-test("an inactive subscription is no subscription (the template's answer for administrators' and lifetime plans)", () => {
-  assert.equal(ongoingSubscription({ plan: "free", status: "inactive" }), null);
-  assert.equal(ongoingSubscription({ plan: "pro", status: "canceled" }), null);
-  assert.equal(ongoingSubscription({ plan: "", status: "" }), null);
-  assert.equal(ongoingSubscription({ plan: "pro", status: "incomplete_expired" }), null);
-  assert.equal(ongoingSubscription({ plan: "lifetime", status: "active" }), null);
-  assert.deepEqual(ongoingSubscription({ plan: "pro", status: "active" }), { plan: "pro", status: "active" });
-});
-
-test("the plan points status follows the subscription and the grants", () => {
-  const active = { status: "active", plan: "pro", billing_cycle: "monthly" };
-  assert.deepEqual(planPointsStatus(usage(), active, planHeld), { kind: "period", monthly: 2000, end: "2027-01-15T08:00:00Z", renewal: "monthly" });
-  assert.equal(renewal(planPointsStatus(usage(), { ...active, billing_cycle: "yearly" }, planHeld)), "yearly");
-  assert.equal(renewal(planPointsStatus(usage(), { ...active, status: "canceling" }, planHeld)), "canceling");
-  assert.equal(renewal(planPointsStatus(usage(), { ...active, cancel_at_period_end: true }, planHeld)), "canceling");
+test("the plan points status follows the subscription state and the grants", () => {
+  const active = accountSubscription("active", { plan: "pro", period_end: "2027-01-15T08:00:00Z" });
+  const on = (subscription: Usage["subscription"], over: Parameters<typeof usage>[0] = {}) => usage({ ...over, subscription });
+  assert.deepEqual(planPointsStatus(on(active), planHeld), { kind: "period", monthly: 2000, end: "2027-01-15T08:00:00Z", renewal: "monthly" });
+  assert.equal(renewal(planPointsStatus(on({ ...active, interval: "yearly", period_end: "2027-12-15T08:00:00Z" }), planHeld)), "yearly");
+  assert.equal(renewal(planPointsStatus(on({ ...active, state: "active_canceled" }), planHeld)), "canceling");
   // Yearly months keep coming after a cancel at period end (the year was paid), except in its last month.
-  const yearlyCanceling = (end: string) => renewal(planPointsStatus(usage(), { status: "canceling", billing_cycle: "yearly", effective_cancel_at: end }, planHeld));
+  const yearlyCanceling = (end: string) => renewal(planPointsStatus(on({ ...active, state: "active_canceled", interval: "yearly", period_end: end }), planHeld));
   assert.equal(yearlyCanceling("2027-08-15T08:00:00Z"), "yearly");
   assert.equal(yearlyCanceling("2027-01-15T08:00:00Z"), "canceling");
-  // A change scheduled for the period end: the next payment brings the new plan's points.
-  assert.equal(renewal(planPointsStatus(usage(), { ...active, scheduled_change: { plan: "starter", billing_cycle: "monthly" } }, planHeld)), "changing");
+  // A change scheduled for the period end (Stripe's detail): the next payment brings the new plan's points.
+  assert.equal(renewal(planPointsStatus(on(active), planHeld, true)), "changing");
 
-  // An administrator's (or a partner's) plan: /stripe/subscription answers inactive, not null. No charge is ever promised.
+  // An administrator's (or a partner's) plan: no subscription behind it. No charge is ever promised.
   const granted = { kind: "granted", monthly: 2000, end: "2027-01-15T08:00:00Z" };
-  assert.deepEqual(planPointsStatus(usage(), { plan: "free", status: "inactive" }, planHeld), granted);
-  assert.deepEqual(planPointsStatus(usage(), null, planHeld), granted);
-  // Lifetime (paid once, not set up by us): the template's subscription reads active, on the lifetime plan; or the membership says so.
+  assert.deepEqual(planPointsStatus(on(accountSubscription("free", { entitled_plan: "starter" })), planHeld), granted);
+  assert.deepEqual(planPointsStatus(on(null), planHeld), granted);
+  // Lifetime (paid once, not set up by us).
   const lifetime = { kind: "lifetime", monthly: 2000, end: "2027-01-15T08:00:00Z" };
-  assert.deepEqual(planPointsStatus(usage(), { plan: "lifetime", status: "active" }, planHeld), lifetime);
-  assert.deepEqual(planPointsStatus(usage(), { plan: "lifetime", status: "inactive" }, planHeld), lifetime);
-  assert.deepEqual(planPointsStatus(usage(), active, planHeld, true), lifetime);
+  assert.deepEqual(planPointsStatus(on(accountSubscription("free", { entitled_plan: "lifetime" })), planHeld), lifetime);
 
   // The hour after a trial ends: active, the trial's 100 points counted in granted_this_period, no plan points yet.
-  const gap = usage({ credits: { granted_this_period: 100, balance: 200 } });
-  assert.deepEqual(planPointsStatus(gap, active, onlyTrial), { kind: "awaiting", monthly: 2000, sure: true });
+  const gap = { credits: { granted_this_period: 100, balance: 200 } };
+  assert.deepEqual(planPointsStatus(on(active, gap), onlyTrial), { kind: "awaiting", monthly: 2000, sure: true });
   // A renewal not charged yet: last period's points have expired.
-  assert.deepEqual(planPointsStatus(usage({ credits: { granted_this_period: 0 } }), active, renewalPending), { kind: "awaiting", monthly: 2000, sure: true });
+  assert.deepEqual(planPointsStatus(on(active, { credits: { granted_this_period: 0 } }), renewalPending), { kind: "awaiting", monthly: 2000, sure: true });
   // Grants not readable: nothing is concluded from granted_this_period, which counts trial points too…
-  assert.equal(planPointsStatus(gap, active, null)?.kind, "period");
-  assert.equal(planPointsStatus(gap, active, { plan: 0, trial: 0, known: false })?.kind, "period");
+  assert.equal(planPointsStatus(on(active, gap), null)?.kind, "period");
+  assert.equal(planPointsStatus(on(active, gap), { plan: 0, trial: 0, known: false })?.kind, "period");
   // …unless it is 0, which can only mean the plan's points have not come.
-  assert.deepEqual(planPointsStatus(usage({ credits: { granted_this_period: 0 } }), active, null), { kind: "awaiting", monthly: 2000, sure: false });
+  assert.deepEqual(planPointsStatus(on(active, { credits: { granted_this_period: 0 } }), null), { kind: "awaiting", monthly: 2000, sure: false });
 
-  // A trial (also one set to cancel, which /usage still calls trialing) has only its trial points.
-  assert.deepEqual(planPointsStatus(usage({ trialing: true }), { status: "trialing" }, onlyTrial), { kind: "trial", monthly: 2000, canceling: false });
-  assert.deepEqual(planPointsStatus(usage({ trialing: true }), { status: "canceling" }, onlyTrial), { kind: "trial", monthly: 2000, canceling: true });
+  // A trial (also one set to cancel) has only its trial points; a failed "start paid now" leaves it a trial.
+  assert.deepEqual(planPointsStatus(on(accountSubscription("trialing")), onlyTrial), { kind: "trial", monthly: 2000, canceling: false });
+  assert.deepEqual(planPointsStatus(on(accountSubscription("trial_canceled")), onlyTrial), { kind: "trial", monthly: 2000, canceling: true });
+  assert.deepEqual(planPointsStatus(on(accountSubscription("trialing", { pending_payment: { reason: "end_trial", expires_at: null, amount: 4900, currency: "usd" } })), onlyTrial), { kind: "trial", monthly: 2000, canceling: false });
 
-  // A payment that has not gone through: /usage says free, the subscription says why.
+  // Overdue: /usage says free, the state says why.
   const free = usage({ plan: "free", credits: { monthly: 0, granted_this_period: 0, next_expiry_at: undefined } });
-  for (const status of ["past_due", "unpaid", "incomplete", "payment_failed"]) {
-    assert.deepEqual(planPointsStatus(usage({ plan: "free", credits: { monthly: 0, granted_this_period: 100 } }), { status }, onlyTrial), { kind: "payment_due" }, status);
-  }
+  assert.deepEqual(planPointsStatus(on(accountSubscription("past_due"), { plan: "free", credits: { monthly: 0, granted_this_period: 100 } }), onlyTrial), { kind: "payment_due" });
 
-  // A paid yearly plan whose subscription was canceled: /usage says free, but plan points are still valid and keep coming.
+  // A paid yearly plan whose subscription was canceled: free now, but plan points are still valid and keep coming.
   const canceledYearly = usage({ plan: "free", credits: { monthly: 0, granted_this_period: 500, next_expiry_at: "2027-01-08T08:00:00Z" } });
   const yearlyHeld = heldGrants([row("plan_credits", 500, "2026-12-08T08:00:00Z", "2027-01-08T08:00:00Z")], 1, NOW);
   // No amount: grants are not netted against what was used, so only the expiry is said.
-  assert.deepEqual(planPointsStatus(canceledYearly, { plan: "starter", status: "canceled" }, yearlyHeld), { kind: "kept", source: "plan", expiry: "2027-01-08T08:00:00Z" });
+  assert.deepEqual(planPointsStatus({ ...canceledYearly, subscription: accountSubscription("free", { has_subscribed: true }) }, yearlyHeld), { kind: "kept", source: "plan", expiry: "2027-01-08T08:00:00Z" });
   // 450 of the 500 used: still no amount; the balance (with sign-up points) is not plan points.
   const mostlyUsed = usage({ plan: "free", credits: { monthly: 0, balance: 150, granted_this_period: 500, next_expiry_at: "2027-01-08T08:00:00Z" } });
-  assert.deepEqual(planPointsStatus(mostlyUsed, null, yearlyHeld), { kind: "kept", source: "plan", expiry: "2027-01-08T08:00:00Z" });
+  assert.deepEqual(planPointsStatus(mostlyUsed, yearlyHeld), { kind: "kept", source: "plan", expiry: "2027-01-08T08:00:00Z" });
   // Everything used: nothing is still held, whatever was granted.
   const spent = usage({ plan: "free", credits: { monthly: 0, balance: 0, granted_this_period: 500, next_expiry_at: undefined } });
-  assert.deepEqual(planPointsStatus(spent, null, yearlyHeld), { kind: "free" });
-  assert.deepEqual(planPointsStatus(spent, null, null), { kind: "free" });
+  assert.deepEqual(planPointsStatus(spent, yearlyHeld), { kind: "free" });
+  assert.deepEqual(planPointsStatus(spent, null), { kind: "free" });
   // A trial canceled before its first charge, every grant read: only trial points, said as such.
   const trialCanceled = usage({ plan: "free", credits: { monthly: 0, balance: 60, granted_this_period: 100, next_expiry_at: "2026-12-31T23:59:59Z" } });
-  assert.deepEqual(planPointsStatus(trialCanceled, { plan: "free", status: "inactive" }, onlyTrial), { kind: "kept", source: "trial", expiry: "2026-12-31T23:59:59Z" });
+  assert.deepEqual(planPointsStatus(trialCanceled, onlyTrial), { kind: "kept", source: "trial", expiry: "2026-12-31T23:59:59Z" });
   // Grants not readable: granted_this_period, without saying whether they are plan or trial points.
-  assert.deepEqual(planPointsStatus(canceledYearly, null, null), { kind: "kept", source: "unknown", expiry: "2027-01-08T08:00:00Z" });
-  assert.deepEqual(planPointsStatus(trialCanceled, null, { plan: 0, trial: 100, known: false }), { kind: "kept", source: "unknown", expiry: "2026-12-31T23:59:59Z" });
+  assert.deepEqual(planPointsStatus(canceledYearly, null), { kind: "kept", source: "unknown", expiry: "2027-01-08T08:00:00Z" });
+  assert.deepEqual(planPointsStatus(trialCanceled, { plan: 0, trial: 100, known: false }), { kind: "kept", source: "unknown", expiry: "2026-12-31T23:59:59Z" });
 
   // Free with nothing held, or not loaded: nothing about plan points.
-  assert.deepEqual(planPointsStatus(free, null, heldGrants([], 0, NOW)), { kind: "free" });
-  assert.deepEqual(planPointsStatus(free, { plan: "free", status: "inactive" }, null), { kind: "free" });
-  assert.equal(planPointsStatus(null, active, planHeld), null);
+  assert.deepEqual(planPointsStatus(free, heldGrants([], 0, NOW)), { kind: "free" });
+  assert.deepEqual(planPointsStatus(free, null), { kind: "free" });
+  assert.equal(planPointsStatus(null, planHeld), null);
 });
 
 test("point copy speaks of billing periods, not the 1st of the month; X posts stay by calendar month", () => {

@@ -1,11 +1,6 @@
-import { ApiError, type EndTrialPreview, type EndTrialResult, type SubscriptionView } from "./api";
+import { ApiError, type EndTrialPreview, type EndTrialResult } from "./api";
 import { formatBillingAmount } from "./billing-money";
-import { stripeInvoiceURL } from "./billing-state";
-
-type TrialSubscriptionCandidate = Pick<
-  SubscriptionView,
-  "plan" | "status" | "cancel_at_period_end" | "effective_cancel_at" | "pending_payment"
->;
+import { canSubscription, stripeInvoiceURL, type AccountSubscription } from "./billing-state";
 
 export type EndTrialErrorReason =
   | "subscription_not_trialing"
@@ -23,30 +18,15 @@ export type EndTrialExecutionResult =
   | EndTrialOutcome
   | { kind: "error"; reason: EndTrialErrorReason; error: unknown };
 
-/** True only for an active, non-canceling recurring subscription currently in `trialing` status. */
-export function isTrialingSubscription(subscription: TrialSubscriptionCandidate | null | undefined): boolean {
-  if (!subscription) return false;
-  const plan = subscription.plan.trim().toLowerCase();
-  if (!plan || plan === "free" || plan === "lifetime") return false;
-  if (subscription.status.trim().toLowerCase() !== "trialing") return false;
-  if (subscription.cancel_at_period_end || subscription.effective_cancel_at) return false;
-  if (subscription.pending_payment) return false;
-  return true;
-}
-
 /**
- * Whether to show the "Start paid plan now" entry point.
- * When `subscription` is provided (billing/usage pages), its status is authoritative;
- * when omitted (workspace pages that only hold `/usage`), falls back to `usage.trialing`.
+ * Whether to show "Start paid plan now": the account's subscription offers it (a trial, canceled
+ * or not, with no payment pending). Signed out, or the state unknown: no.
  */
 export function canEndTrialNow(input: {
   authenticated: boolean;
-  trialing?: boolean | null;
-  subscription?: TrialSubscriptionCandidate | null;
+  subscription?: AccountSubscription | null;
 }): boolean {
-  if (!input.authenticated) return false;
-  if (input.subscription !== undefined) return isTrialingSubscription(input.subscription);
-  return Boolean(input.trialing);
+  return input.authenticated && canSubscription(input.subscription, "start_paid_now");
 }
 
 /** Preview must report a valid non-negative integer minor-unit amount and 3-letter ISO currency. */

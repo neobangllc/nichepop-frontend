@@ -834,17 +834,58 @@
 
 ## 5. 套餐、价格和结账（前端 #25）
 
+### 5.0 订阅状态（任务 #94，所有页面只读它）
+
+owner 定：状态只存一处、以后端为准，前端各页面只照着后端给的状态显示，不再自己拼。`GET /usage` 和 `GET /account/membership` 都带同一个 `subscription` 对象（前端类型 `lib/billing-state.ts` 的 `AccountSubscription`）：
+
+```
+subscription: {
+  state: "free" | "trialing" | "trial_canceled" | "active" | "active_canceled" | "past_due",
+  plan: "starter" | "pro" | "premium" | null,   // 订阅的套餐（past_due 时仍是订阅的套餐）
+  entitled_plan: "free" | "starter" | ...,        // 现在实际享有的（管理员开通、终身版也在这里）
+  interval: "monthly" | "yearly" | null,
+  trial_end: ISO | null,
+  period_end: ISO | null,          // 本期结束（active_canceled 时即用到哪天）
+  overdue_since: ISO | null,       // past_due 开始时间
+  auto_cancel_at: ISO | null,      // past_due 时 Stripe 最后一次重试的大致时间（拿不到为 null）
+  has_subscribed: bool,            // 订阅过（结账不再给试用；按钮写「重新订阅」）
+  first_payment_failed: bool,      // past_due 是试用到期后的第一笔（文案不写「续费」）
+  pending_payment: null | { reason: "end_trial" | "change_plan", expires_at: ISO | null, amount, currency },
+  pay_url: string | null,          // past_due 时是未付账单的 Stripe 支付页，有 pending_payment 时是待付账单的支付页，其他为 null
+  actions: ["start_paid_now","change_plan","cancel","resume","manage_payment_method","update_payment_and_pay","cancel_now","complete_payment","subscribe"]
+}
+```
+
+- **页面按钮只看 `actions`**（`lib/billing-state.ts` 的 `subscriptionActions` / `canSubscription`）。有 `pending_payment` 时只认 `complete_payment`、`manage_payment_method`，其他变更先不显示。
+- **套餐名读 `entitled_plan`**：账户页、订阅与账单页「当前套餐」、左下角、`usePlan()`。past_due 时都是「免费版」。
+- **`GET /stripe/subscription` 只取 `subscription` 里没有的明细**：银行卡（尾号、有效期）、已预约的下期变更 `scheduled_change`、「更改套餐」弹窗里的费用预览与提交前复核；「付这笔账单 / 完成付款」的链接先用 `subscription.pay_url`，为空时退回 `pending_payment.invoice_url`、`open_invoice.hosted_invoice_url`（只放行 `https://invoice.stripe.com`）。任何「状态、套餐、能点什么」都不从它推。
+- 没给 `subscription` 的旧后端按没有订阅处理（前后端一起上线）。
+
+| state | 订阅与账单页 | 账户页 | 左下角卡片 | 定价弹窗 / 价格页 |
+|---|---|---|---|---|
+| free | 套餐名（`entitled_plan`，一般是免费版）；按钮「升级套餐」，`has_subscribed` 时「重新订阅」 | 套餐名 | 「免费版 · 升级」 | 「开启 N 天免费试用」；`has_subscribed` 时按钮「订阅」，说明「这次没有免费试用」 |
+| trialing | 标签「试用中」，下一行「按月 · 试用到 X，届时开始扣款」；按钮「立即开始付费」「更改套餐」「取消订阅」（确认：试用可以用到 X，不会扣款，到期后订阅结束） | 「试用中」+ 同一句 | 「Starter · 升级」，点数条下写试用说明 | 本档「当前套餐」，其他档「更改为此套餐」 |
+| trial_canceled | 标签「已取消试用」，下一行「试用到 X 结束，不会扣款」；按钮「立即开始付费」「恢复订阅」 | 同左 | 同 trialing | 本档「当前套餐」，其他档「在订阅与账单里管理」 |
+| active | 标签「生效中」，「按月 · 下次续费 X」；按钮「更改套餐」「取消订阅」（确认：可以用到 X，之后不再续费）；「付款方式」卡片 | 同左 | 「Starter · 升级」 | 本档「当前套餐」 |
+| active_canceled | 标签「已取消续费」，「按月 · 可用到 X」；按钮「恢复续费」；「付款方式」卡片 | 同左 | 同 active | 本档「当前套餐」，其他档「在订阅与账单里管理」 |
+| past_due | 「当前套餐：免费版」+ 红色标签「付款未成功」+ 红字「付清前按免费版使用，付清后恢复 Starter」；顶部红框：标题「上次扣款没有成功」（`first_payment_failed` 时「第一笔扣款没有成功」，说明里不写「续费」），`auto_cancel_at` 有值时加「一直不付的话，订阅约在 X 自动结束」，两步说明；按钮只有「更新付款方式并付款」（及「付这笔账单 ↗」）和「取消订阅」。取消确认：「订阅会马上结束，账号变为免费版。这期没付的账单作废，以后不再扣款。」**不出现「权益保留至」「更改套餐」** | 「免费版」+「付款未成功」+ 红字同左 | 红字「付款未成功 · 去处理」→ `/billing`（不打开定价弹窗） | 顶部红色提示「Starter 的付款没有成功，付清前按免费版使用……」+「打开订阅与账单」；**没有一档标「当前套餐」**，按钮都是「先完成付款」，点了提示去订阅与账单 |
+| + pending_payment | 原状态照常显示，顶部中性提示「这次付款没完成」：`end_trial` 写「「立即开始付费」的扣款没有成功，Starter 试用照常进行。可以换一张卡再试。」；`change_plan` 写「套餐变更的付款还没完成，变更还没生效，当前套餐不变。」`expires_at` 有值时加「X 前可以完成」；按钮「完成付款」（有付款链接时直接打开 Stripe 账单页）「更新付款方式」 | 原状态 | 「付款未完成 · 去处理」→ `/billing` | 顶部提示「这次付款还没完成，当前套餐不变……」；本档仍「当前套餐」，其他档「先完成付款」 |
+
+- **拦截**：监控个数已满的弹窗和面板在 past_due 时说明「Starter 的付款没有成功，现在按免费版使用……付清后恢复 Starter，因此暂停的监控也会自动恢复」，按钮「去付款」→ `/billing`（不是「升级套餐」）。点数不够处的「立即开始付费获取满额点数」只在 `actions` 有 `start_paid_now` 时出现；其余「获取点数 / 升级」打开定价弹窗，弹窗按上表显示。用量页 past_due 或有待付款时顶部提示、标题旁按钮都是「去付款」。
+- **写接口**：`POST /stripe/subscription/cancel` 由后端按状态决定：past_due 时立即取消并作废未付账单（返回框架格式 `status: "canceled"`、`cancel_type: "immediately"`），其他状态到期取消（`status: "cancelling"`、`cancel_type: "end_of_period"`）；返回里不带 `subscription`，前端取消后重读 `/account/membership` 和 `/usage` 拿新状态。past_due 时提示「订阅已结束，以后不再扣款」。「立即开始付费」「换套餐」扣款失败时接口返回成功但带 `pending_payment`，订阅不变成 past_due。「立即开始付费」确认弹窗写明「扣款失败不影响试用」。
+
 定价页（`/pricing`、`/zh/pricing`）和工作台里的套餐弹窗用同一套卡片（`components/pricing-cards.tsx`）。套餐名、价格、点数、监控个数、最快频率、试用天数都读后端，前端不写死任何数值；以后改价格只改后端（`internal/plans`）和 Stripe 的价格。
 
 | 方法 | 地址 | 用途 | 状态 |
 |---|---|---|---|
 | GET | `/plans` | 在卖的套餐、每样东西扣多少点、试用天数。不用登录 | 已有 |
 | GET | `/capabilities` | `billing.offers.subscriptions`：哪些套餐、按月按年现在能买 | 已有（模板） |
-| GET | `/stripe/subscription` | 已有订阅的用户点别的套餐时，改走"更改套餐"，不再付一次钱 | 已有（模板） |
+| GET | `/usage`、`/account/membership` | `subscription`（5.0）：决定按钮是订阅、更改、当前还是先付款 | 后端 #94 |
+| GET | `/stripe/subscription` | 只取已预约的下期变更 `scheduled_change`、「更改套餐」弹窗的复核 | 已有（模板） |
 | POST | `/stripe/checkout/session` | 创建付款，跳 Stripe | 已有（模板） |
 | POST | `/stripe/subscription/end-trial/preview` | 试用期内预览「立即结束试用、马上付费」的应付金额（整数分）与下次续费日 | 已有（go-modules #67 / PR #69） |
 | POST | `/stripe/subscription/end-trial` | 试用期内立即结束试用并扣款，返回 `active` / `requires_action` / `payment_failed` | 已有（go-modules #67 / PR #69） |
-| GET | `/usage` | 当前套餐 `plan`（`free` / `starter` / `growth` / `team`）、`trialing`、这一期的起止、`check_every`、点数 | 已有（`trialing` 后端 #205，这一期和新字段 #210） |
+| GET | `/usage` | 当前套餐 `plan`（`free` / `starter` / `growth` / `team`）、`subscription`（5.0）、这一期的起止、`check_every`、点数 | 已有（这一期和新字段 #210；`subscription` #94，替代 `trialing`） |
 
 **`GET /plans` 前端读的字段**（`lib/plans.ts`）：
 
@@ -859,17 +900,18 @@
 - 卡片上的"每月 N 点"保留（年付也是每月发一次）。说明写"套餐点数每次扣款后发放，到下次扣款日到期（按年付每月发一次）；升级时按本期剩余时间补发差额"（后端 #210）。
 - 按年"省 N%"按两种价格都有的套餐 `yearly_usd / monthly_usd` 算，取最小的那个。
 - **能不能买**再看 M1 阶段开放状态（`lib/plans.ts` 的 `isComingSoonPlan`）：M1 阶段仅开放 Starter 订阅购买，Growth（`pro`）和 Team（`premium`）在定价页、套餐弹窗与账单页均展示为「即将开放 / Coming soon」并禁用购买入口，不会跳转 Checkout。开放档位再看 `GET /capabilities` 的 `billing.offers.subscriptions`：某档的某种计费方式不在里面（或 `billing.enabled` 为 false），按钮不能点，写"暂时不能购买"。读不到 `/capabilities` 时不拦，点击时结账流程会再查一次。
-- **试用**：后端对订阅过的用户不再给试用（go-modules `HasUsedTrial`，看用户有没有过 trialing / active / canceling / canceled / past_due 的订阅）。前端只能从 `GET /stripe/subscription` 的 `status` 看到当前这一份订阅：是上面这几种时，按钮写"订阅"、说明写"你之前订阅过，这次订阅没有免费试用"；其他情况看不出来，所以文案一律写"首次订阅可免费试用"。**需要后端加一个字段**（比如 `/stripe/subscription` 或 `/usage` 里的 `trial_available`），前端才能对每个人说准。
+- **试用**：后端对订阅过的用户不再给试用（go-modules `HasUsedTrial`）。前端看 `subscription.has_subscribed`（#94）：true 时按钮写"订阅"、说明写"你之前订阅过，这次订阅没有免费试用"；否则写"首次订阅可免费试用"。
 - 缺 `billing_plan` 或价格的套餐不显示；一个都没有、或接口读不到时，页面显示"暂时读不到套餐和价格"和重试按钮，**不显示任何价格**。
 - 示例模式（`NEXT_PUBLIC_DEMO_MODE=true`）不请求接口，用 `lib/data/plans.ts` 里的 `DEMO_PLANS`（和 2026-12-05 的真实返回一致，有测试对照）。
 
-**已有订阅的用户**（`/stripe/subscription` 是试用中、生效中、已设为到期取消、付款逾期等还在进行的订阅）：卡片按钮和点击后的实际流程一致（`lib/plans.ts` 的 `planAction`，规则同 `lib/pricing-checkout.ts`）：当前档写"当前套餐"且不能点，其他档写"更改为此套餐"，同档换计费方式写"改为按年/按月付费"，点了打开更改套餐弹窗（预览里有应付金额和生效时间），不新建付款，也不提试用。已经安排了更改（比如到期降到 Starter）时，那个目标档写"已安排更改到此套餐"，点开看生效时间；当前档写"保留当前套餐"。付款逾期或有待付款时，其他档都写"先处理待付款"，点开引导去订阅与账单付款。终身版用户的说明和按钮都是"在订阅与账单里管理"。
+**已有订阅的用户**（`subscription.state` 是 trialing / trial_canceled / active / active_canceled）：卡片按钮和点击后的实际流程一致（`lib/plans.ts` 的 `planAction`，规则同 `lib/pricing-checkout.ts`，都读 `subscription`）：当前档写"当前套餐"且不能点，其他档写"更改为此套餐"，同档换计费方式写"改为按年/按月付费"，点了打开更改套餐弹窗（预览里有应付金额和生效时间），不新建付款，也不提试用。已经安排了更改（比如到期降到 Starter）时，那个目标档写"已安排更改到此套餐"，点开看生效时间；当前档写"保留当前套餐"。已取消续费时其他档写"在订阅与账单里管理"（先恢复）。有待付款时其他档都写"先完成付款"；付款逾期（past_due）时**所有档**都写"先完成付款"、没有"当前套餐"（见 5.0），点开引导去订阅与账单付款。终身版用户的说明和按钮都是"在订阅与账单里管理"。
 
 **结账**：入参 `{ product_type: "subscription", plan: <billing_plan>, interval: "monthly" | "yearly", success_url, cancel_url, metadata? }`。付完回 `/billing?checkout=success`，取消回定价页（带 `checkout=cancelled`）。没登录先弹登录，登录后接着买。
 
 **试用期内立即结束试用、马上付费**（`neobangllc/go-modules#67` / PR #69，`lib/api.ts` 的 `previewEndTrial` / `endTrialNow`，`lib/end-trial.ts`，`components/account/end-trial-dialog.tsx`）：
 
-- **展示条件**：仅在已登录且处于 `trialing` 试用状态时展示（账单页 `/billing` 以 `GET /stripe/subscription` 的 `status === "trialing"` 且未设周期末取消、无待付款为准；用量页 `/usage` 同步校验 `subscription` 与 `usage.trialing`；问 AI / 报告 / 监控等仅持有 `/usage` 的工作台页面以 `usage.trialing` 为准）。非试用状态（`active`、`canceling`、`past_due`、`canceled`、`inactive`、终身版、未登录）不展示。
+- **展示条件**：已登录且 `subscription.actions` 含 `start_paid_now`（试用中、已取消的试用，且没有待付款；#94）。所有页面同一个判断（`lib/end-trial.ts` 的 `canEndTrialNow`、`useEndTrialAvailability`）。
+- **扣款失败不影响试用**（#94）：确认弹窗写明；失败时接口带 `pending_payment`，仍是试用，订阅与账单页显示「这次付款没完成」提示条，可换卡重试。
 - **两个入口**：
   1. 订阅与账单页（`/billing`）：当前试用中订阅卡片展示主按钮「立即开始付费 / Start paid plan now」，点击打开确认弹窗。
   2. 点数不足与试用提示处：用量页（`/usage`）试用横幅，以及问 AI（输入框 402、运行失败、模式提示、报告/监控建议卡）、报告（新建弹窗、重试失败横幅）与监控（新建/编辑表单、立即运行、重试、因点数跳过运行提示）的 `INSUFFICIENT_CREDITS` 提示，在试用态下优先展示「立即开始付费获取满额点数 / Start paid plan now for full credits」并直接打开确认弹窗，而非只引导去重新买套餐。
@@ -884,21 +926,21 @@
 
 **`GET /usage` 前端读的字段**（`lib/account.ts`，后端 #205、#210）：
 
-- `trialing`：试用中（试用中选了"周期末取消"也是 true）。试用期不额外发试用点数，`credits.monthly` 是付款后才发的数：用量页写"试用中：试用含全部功能，点数使用注册赠送的 100 点，第一笔扣款成功后发 M 点"，侧栏点数条下写"试用含全部功能，使用注册赠送的 100 点 · 付款后发 M 点"，进度条按试用期池子（`max(balance + used, granted_this_period)`）画，不按 `monthly`；订阅与账单页的状态写"试用中"、日期写"试用结束"。
+- `subscription`（#94，见 5.0）：试用中 = `state` 是 `trialing` 或 `trial_canceled`（旧字段 `trialing` 前端不再读）。试用期不额外发试用点数，`credits.monthly` 是付款后才发的数：用量页写"试用中：试用含全部功能，点数使用注册赠送的 100 点，第一笔扣款成功后发 M 点"，侧栏点数条下写"试用含全部功能，使用注册赠送的 100 点 · 付款后发 M 点"，进度条按试用期池子（`max(balance + used, granted_this_period)`）画，不按 `monthly`；订阅与账单页的状态写"试用中"、日期写"试用结束"。
 - `period_start` / `period_end`：**这一期**（订阅的计费周期；年付是其中这一个月；试用是试用期；没有套餐时是本自然月）。套餐点数在 `period_end` 到期。用量页"本周期已用点数"下写这一期的起止，"剩余点数"下写"每个付费周期发 M 点 · 本周期的 {period_end} 到期"；没有套餐（`monthly` 为 0 且不在试用）时标题写"本月已用点数"。
 - `credits.balance`、`credits.monthly`（这一档整期给多少）；`credits.used_this_period`（这一期已用），没有时退回旧名 `used_this_month`（同一个数）；`credits.granted_this_period` 只在试用中拿来当试用点数条的上限，**不拿它画套餐的进度条**（升级补差、晚付、重订时会比 `monthly` 大）。
 - `monitors.used` / `monitors.limit`（任务 #55 第 3 条，后端改）：和监控页 `GET /reports/monitors` 的 `limits.used` / `limits.monitors` 同一个来源：`used` = 没暂停的监控个数，`limit` = 套餐上限，没套餐 = `host.reports.free_monitors`（默认 1）；没有上限时 `-1`。用量页标题写「监控」，数写「已用 1 / 1 个监控」，和监控页同一句（`reportMonitors.usage`）。
 - `x_posts`：后端保留，**前端不显示**（任务 #55 第 9 条，定套餐时再说）。
 - 未登录打开用量页：不显示「套餐」和「升级」，提示「登录后查看点数和监控用量。」
-- 用量页和订阅与账单页按同一套判断（`lib/account.ts` 的 `planPointsStatus`）写点数的那句话。它要读三样东西：`/usage`；`GET /stripe/subscription`；最近 100 条 `GET /credits/transactions`（接口不能按来源筛，一页最多 100 条）。
-  - **没有订阅**：`/stripe/subscription` 对没有订阅的人返回 `status: "inactive"` 的对象，不是 null。`inactive`、空、`canceled`、`incomplete_expired`、`expired`，以及终身版（`plan: "lifetime"`，或会员是终身版），都按没有订阅处理。
+- 用量页和订阅与账单页按同一套判断（`lib/account.ts` 的 `planPointsStatus`）写点数的那句话。它要读：`/usage`（含 `subscription`）；`GET /stripe/subscription` 只看有没有已预约的下期变更；最近 100 条 `GET /credits/transactions`（接口不能按来源筛，一页最多 100 条）。
+  - **没有订阅**：`subscription.state` 不是 active / active_canceled（试用和逾期另算）；`entitled_plan` 是 `lifetime` 时按终身版。
   - **试用点数和套餐点数分开算**：`granted_this_period` 把还没过期的试用点数和套餐点数加在一起，分不出这一期的套餐点数发了没有，所以从点数明细里分别加：还没过期的 `plan_credits` / `manual_plan_credits` / `monthly_credits` 发放算套餐点数，`trial_credits` 算试用点数。这 100 条可能没覆盖到最近 62 天（套餐点数最长约一个月有效，试用点数到试用结束那个月的月底）时，算「不确定」，不下结论。
   - 分这几种情况：
     - 试用中：「试用中：试用含全部功能，点数使用注册赠送的 100 点，第一笔扣款成功后发 M 点」。已取消续费的试用写「不会扣款，试用结束后也不会发套餐点数」。
-    - 扣款没成功（`past_due` / `unpaid` / `incomplete` / `payment_failed`；这时 `/usage` 说是 `free`）：用量页顶上提示「订阅的扣款没成功……请到订阅与账单付款」，按钮「去付款」到 `/billing`，标题旁的「升级」也换成「去付款」。订阅与账单页写「付款完成后发这一期的套餐点数」。
+    - 扣款没成功（`subscription.state` 是 `past_due`；这时 `/usage` 说是 `free`）：用量页顶上提示「订阅的扣款没成功……请到订阅与账单付款」，按钮「去付款」到 `/billing`，标题旁的「升级」也换成「去付款」。订阅与账单页写「付款完成后发这一期的套餐点数」。
     - 有套餐、但现在没有有效的套餐点数（试用结束后第一笔还在扣，约 1 小时；或者续费还没扣）：「这一期的扣款还没完成，扣款成功后发 M 点」。读不到明细时，只有 `granted_this_period` 为 0 才这么说，而且不写数字。
     - 没有订阅的套餐（管理员手动开通、合作方）：「套餐由我们开通，不扣款：每月发 M 点 · 当前这批 {period_end} 到期」。按后端 `docs/plans.md`：从第一次发放起一个月一期，发「这一档的点数 − 还有效的套餐点数」。订阅与账单页同样意思，写得长一些。
-    - 终身版（`plan: "lifetime"`，或会员是终身版；用户自己一次性付过钱，不说「由我们开通」）：「终身版：每月发 M 点 · 当前这批 {period_end} 到期」，发放规则同上。
+    - 终身版（`subscription.entitled_plan` 是 `lifetime`；用户自己一次性付过钱，不说「由我们开通」）：「终身版：每月发 M 点 · 当前这批 {period_end} 到期」，发放规则同上。
     - 有订阅、这一期的套餐点数已经发了：
       - 月付：「本周期的套餐点数 {period_end} 到期；下次扣款成功后发 M 点」。
       - 已安排下期变更：「下次扣款成功后按变更后的套餐发点数」，不写数字。
@@ -925,16 +967,16 @@
 | 方法 | 地址 | 用途 | 状态 |
 |---|---|---|---|
 | POST | `/stripe/portal/session` | 入参 `{ return_url }`（固定 `${NEXT_PUBLIC_APP_URL}/billing?portal=return`，后端只校验域名，带参数没问题），返回 `{ url }`，跳 Stripe 客户门户：换卡、改账单信息、看和下载发票 | 已有（模板） |
-| GET | `/stripe/subscription` | 读 `status`、`plan`、`pending_payment`、`payment_method`（`Brand` / `Last4` / `ExpMonth` / `ExpYear`） | 已有（模板） |
+| GET | `/stripe/subscription` | 只读明细：`payment_method`（`Brand` / `Last4` / `ExpMonth` / `ExpYear`）、`pending_payment.invoice_url`、`scheduled_change`；状态一律读 `subscription`（5.0） | 已有（模板） |
 
-- **谁能看到「管理付款方式」**：后端没有直接说有没有 Stripe 客户。前端按 `/stripe/subscription` 判断：`payment_method` 不为空，或 `status` 不是 `inactive`（有订阅、有过订阅、买过终身版）就显示「付款方式」卡片和按钮。免费用户、管理员手动开通的用户返回 `{ plan: "free", status: "inactive" }`、没有卡，**不显示**。订阅读不到、或账单功能没开时也不显示。
+- **谁能看到「付款方式」卡片**（#94）：`subscription.actions` 含 `manage_payment_method` 或 `update_payment_and_pay` 时显示；账单功能没开时不显示。
 - 卡片上写「Visa 尾号 4242　有效期至 04/28」，卡已过期时后面加红色「已过期」；没有卡的信息时写「银行卡和账单信息由付款服务商 Stripe 保管」。
-- **付款逾期**（`past_due` / `unpaid` / `payment_failed`）：页面顶部红色提示「上次扣款没有成功」，说明「{套餐} 的续费没能从你的卡里扣款。付清没付的那一期后恢复 {套餐}；在那之前账号按免费版使用」，下面列两步：① 先更新付款方式（在门户左侧「钱包」里加卡并设为默认）；② 再在同一个页面付清没付的那一期（「概览」→「未结账单」→「立即支付」，在打开的账单页上完成支付），并写明只换卡不会自动付清。主按钮「更新付款方式并付款」打开门户。「当前套餐」写订阅的套餐（比如 Growth，不写这时 `/account/membership` 说的免费版），旁边是「付款逾期」，下面一行红字「扣款没有成功 · 付款前按免费版使用」。
+- **付款逾期**（`subscription.state` 是 `past_due`，按钮和文案见 5.0）：页面顶部红色提示「上次扣款没有成功」（首次失败「第一笔扣款没有成功」），说明「{套餐} 的续费没能从你的卡里扣款。付清前账号按免费版使用，付清后马上恢复 {套餐}」，下面列两步：① 先更新付款方式（在门户左侧「钱包」里加卡并设为默认）；② 再在同一个页面付清没付的那一期（「概览」→「未结账单」→「立即支付」，在打开的账单页上完成支付），并写明只换卡不会自动付清。主按钮「更新付款方式并付款」打开门户。「当前套餐」写免费版（`entitled_plan`），旁边红色标签「付款未成功」，下面一行红字「付清前按免费版使用，付清后恢复 {套餐}」。
   - **为什么要写两步**（2026-12-08 连真实 Stripe 测试门户实测）：在门户里只换卡，Stripe 不会马上重扣那张没付的账单，账单仍是 `open`、订阅仍是 `past_due`，要等 Stripe 几天后的自动重试；点「立即支付」付掉后才变回 `active`、发点数。付款逾期时后端也不返回账单的付款链接（`pending_payment` 只在升级还没付时有，go-modules#46），所以没有「付这笔账单」直达按钮，只能在门户里付。
   - **从门户回来后仍然逾期**（回跳地址带 `?portal=return`，或用浏览器的返回键回来；后者靠打开门户前在 `sessionStorage` 记一笔）：标题改成「还差一步：付清没付的那一期」，说明「卡已更新的话，还需要付清没付的那一期：再进入 Stripe 页面，在「概览」的「未结账单」里点「立即支付」。刚付完的话，状态可能要过一两分钟才更新」，主按钮「去付清这一期」，旁边「刷新状态」重新读订阅。
   - 英文版门户的按钮名没有实测过，英文文案写「the Pay button next to the unpaid invoice」，不写死按钮全名。
-- **有待付款**（`status: incomplete`，或有 `pending_payment`，比如升级要补的钱还没付）：顶部用中性底色提示「有一笔付款还没完成」，主按钮同样是「更新付款方式」。
-- `pending_payment.invoice_url` 是 `https://invoice.stripe.com/…` 时（实际只在有待付款时才有）旁边再加「付这笔账单 ↗」（新标签页打开 Stripe 的账单页直接付）；付款逾期或有待付款时「更改套餐」降为次要按钮。
+- **有待付款**（`subscription.pending_payment` 不为空，比如「立即开始付费」或升级要补的钱没扣成功）：顶部用中性底色提示「这次付款没完成」，文案和按钮见 5.0。
+- `pending_payment.invoice_url` 是 `https://invoice.stripe.com/…` 时（实际只在有待付款时才有）旁边再加「付这笔账单 ↗」（新标签页打开 Stripe 的账单页直接付）；付款逾期和有待付款时不显示「更改套餐」（`actions` 里没有）。
 - **打不开门户**：不显示后端原话。登录失效 → 「登录已失效」+ 登录按钮；400 `billing: no billing customer` → 「这个账号还没有绑过卡或付过款」，不给重试；请求没有任何回应（断网，或者后端停了，前端分不出来）和其他情况 → 「出错了，请稍后再试。」+ 重试，不说成用户的网络问题（任务 #55 第 15 条：系统错误统一这一句，登录、账户、账单、邀请这些页面不再有「复制诊断信息」；飞书检查里的「复制诊断信息」是排查飞书设置用的，保留）。
 - **付款记录里未付的账单**：`GET /stripe/invoices` 的 `AmountUSD` 现在是**已付金额**（go-modules `amount_paid`，neobangllc/go-modules#46 还没修），未付的账单会是 0。所以只有 `paid` / `no_payment_required` 显示金额；`void` / `canceled` / `draft` 等不会再收钱或还没开出的显示「—」；其他状态（`open`、`uncollectible` 等）金额栏写「未付」，表格上方提示「有账单还没付。未付账单的金额请看发票（下载），或在 Stripe 页面查看」，能打开门户时带「管理付款方式」链接。go-modules#46 修好、返回应付金额以后，可以改回显示金额。
 

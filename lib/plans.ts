@@ -5,10 +5,9 @@
 // "starter", Growth as "pro", Team as "premium"); the page never builds it.
 
 import { apiRequest, type CapabilitiesView, type SubscriptionView } from "./api";
+import { accountPlanIntent, accountPlanRestriction } from "./billing-presentation";
 import { isBillingIntentAvailable } from "./billing-selection";
-import { hasOngoingRecurringSubscription } from "./billing-state";
-import { subscriptionChangeBlocker, subscriptionPlanIntent } from "./subscription-change";
-import { isScheduledSelection } from "./subscription-management";
+import { isOngoingSubscription, type AccountSubscription } from "./billing-state";
 
 /** One plan on sale (GET /plans `plans[]`). Fields the pages do not use are left out. */
 export type SoldPlan = {
@@ -157,32 +156,33 @@ export function unavailableReason(plan: Pick<SoldPlan, "billing_plan" | "monthly
 }
 
 /**
- * Whether GET /stripe/subscription shows the user has had a subscription: then checkout gives no
- * free trial (go-modules billing HasUsedTrial counts trialing, active, canceling, canceled and
- * past_due subscriptions). Only the current subscription is shown there, so false means "not
- * known", not "never": the pages then word the trial as for a first subscription only.
+ * Whether the account has subscribed before (the backend's `has_subscribed`): then checkout gives
+ * no free trial. Unknown (signed out, not loaded) reads false: the pages then word the trial as for a
+ * first subscription only.
  */
-export function hadSubscription(subscription: { status?: string } | null | undefined): boolean {
-  return ["trialing", "active", "canceling", "canceled", "past_due"].includes((subscription?.status || "").trim().toLowerCase());
+export function hadSubscription(subscription: Pick<AccountSubscription, "has_subscribed"> | null | undefined): boolean {
+  return Boolean(subscription?.has_subscribed);
 }
 
 /**
- * What a plan's button does for this reader, the same rules the purchase follows
- * (lib/pricing-checkout.ts): without an ongoing subscription it starts a new one; with one it
- * changes that subscription (reviewed in the change dialog with what is due and when), is the
- * current plan, keeps it against a scheduled change, or needs Plan & billing. While a payment is
- * due, every other plan says to settle it first (the change dialog only offers Plan & billing then);
- * the plan a change is already scheduled to says so (the dialog shows when it takes effect).
+ * What a plan's button does for this reader, from the account's subscription (lib/billing-state.ts):
+ * without an ongoing subscription it starts a new one; with one it changes that subscription
+ * (reviewed in the change dialog with what is due and when), is the current plan, keeps it against
+ * a scheduled change, or needs Plan & billing. While overdue no plan is current (the account is on
+ * the free plan) and every plan says to pay first; while a payment is pending, every other plan does.
+ * `scheduled` is the change GET /stripe/subscription shows booked for the next period.
  */
 export type PlanAction = "subscribe" | "current" | "keep" | "change" | "interval" | "manage" | "payment" | "scheduled";
 
-export function planAction(billingPlan: string, interval: Interval, subscription: SubscriptionView | null): PlanAction {
+export function planAction(billingPlan: string, interval: Interval, subscription: AccountSubscription | null, scheduled?: SubscriptionView["scheduled_change"]): PlanAction {
   const selection = { plan: billingPlan, interval };
-  const intent = subscriptionPlanIntent(selection, subscription);
+  if (subscription?.state === "past_due") return "payment";
+  const intent = accountPlanIntent(selection, subscription, scheduled);
   if (subscription && ["keep", "upgrade", "downgrade", "interval"].includes(intent)) {
-    if (subscriptionChangeBlocker(subscription) === "payment") return "payment";
-    if (isScheduledSelection(selection, subscription)) return "scheduled";
+    if (subscription.pending_payment) return "payment";
+    if (scheduled && scheduled.plan === billingPlan && scheduled.billing_cycle === interval) return "scheduled";
   }
+  if (intent === "manage" && subscription?.pending_payment) return "payment";
   switch (intent) {
     case "subscribe": return "subscribe";
     case "current": return "current";
@@ -195,14 +195,15 @@ export function planAction(billingPlan: string, interval: Interval, subscription
 }
 
 /**
- * The note above the cards for a lifetime member ("manage", as their buttons say) or a reader with an
- * ongoing subscription; null for anyone else. Lifetime is checked first: it is not a recurring
- * subscription, so it would otherwise get no note and the "no trial this time" line.
+ * The note above the cards: a lifetime member ("manage", as their buttons say), an overdue payment,
+ * a pending one, or an ongoing subscription; null for anyone else.
  */
-export function subscriberNote(subscription: SubscriptionView | null): "change" | "payment" | "manage" | null {
-  if (subscription?.plan === "lifetime") return "manage";
-  if (!hasOngoingRecurringSubscription(subscription) || !subscription) return null;
-  return subscriptionChangeBlocker(subscription) === "payment" ? "payment" : "change";
+export function subscriberNote(subscription: AccountSubscription | null): "change" | "payment" | "overdue" | "manage" | null {
+  if (!subscription) return null;
+  if ((subscription.entitled_plan || "").trim().toLowerCase() === "lifetime") return "manage";
+  const restriction = accountPlanRestriction(subscription);
+  if (restriction === "overdue" || restriction === "payment") return restriction;
+  return isOngoingSubscription(subscription) ? "change" : null;
 }
 
 export const formatUSD = (amount: number) => `$${amount.toLocaleString("en-US")}`;

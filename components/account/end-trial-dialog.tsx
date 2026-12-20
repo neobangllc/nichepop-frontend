@@ -16,7 +16,6 @@ import {
   previewEndTrial,
   type EndTrialPreview,
   type EndTrialResult,
-  type SubscriptionView,
 } from "@/lib/api"
 import { readSession } from "@/lib/auth"
 import { ACCOUNT_RESOURCE_ROOT } from "@/lib/data/workspace-cache"
@@ -97,17 +96,12 @@ function ErrorNotice({
   )
 }
 
-/**
- * Whether the signed-in reader is eligible for the "Start paid plan now" action.
- * When `subscription` is supplied (billing/usage pages), its status is authoritative;
- * otherwise falls back to `GET /usage`'s `trialing` flag.
- */
-export function useEndTrialAvailability(subscription?: SubscriptionView | null): boolean {
+/** Whether the signed-in reader is offered "Start paid plan now": the account's subscription (GET /usage) says so. */
+export function useEndTrialAvailability(): boolean {
   const { session, usage } = useAccount()
   return canEndTrialNow({
     authenticated: Boolean(session?.token),
-    trialing: usage?.trialing,
-    subscription,
+    subscription: usage?.subscription,
   })
 }
 

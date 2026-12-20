@@ -16,14 +16,13 @@ import { Notice } from "@/components/account/ui"
 import { SubscriptionChangeDialog } from "@/components/account/subscription-change-dialog"
 import { useLocale, usePick, useT } from "@/components/i18n/locale-provider"
 import { useAccount } from "@/hooks/use-account"
-import { createCheckoutSession, getCapabilities, getSubscription } from "@/lib/api"
+import { createCheckoutSession, getCapabilities, getMembership, getSubscription } from "@/lib/api"
 import { readReferralCode, readSession, type AuthSession } from "@/lib/auth"
 import { subscriptionRestrictionText } from "@/lib/billing-presentation"
 import type { BillingIntent } from "@/lib/billing-intent"
 import { appUrl } from "@/lib/env"
 import { isComingSoonPlan } from "@/lib/plans"
 import { preparePricingCheckout, pricingCheckoutFailure, pricingCheckoutURLs, pricingPurchaseHref, readPricingPurchase, type PricingCheckoutResult } from "@/lib/pricing-checkout"
-import { subscriptionChangeBlocker } from "@/lib/subscription-change"
 
 /** The purchase a signed-out reader started in this tab, resumed after Google sign-in (as in the template). */
 const RESUME_KEY = "go-modules.pricing-purchase"
@@ -60,6 +59,7 @@ export function usePlanCheckout() {
       const urls = pricingCheckoutURLs(intent, locale)
       const result = await preparePricingCheckout(intent, 1, { success: appUrl(urls.success), cancel: appUrl(urls.cancel) }, readReferralCode(), {
         capabilities: getCapabilities,
+        account: async () => (await getMembership(signedIn.token)).subscription ?? null,
         subscription: () => getSubscription(signedIn.token),
         create: (payload) => createCheckoutSession(signedIn.token, payload),
         current,
@@ -69,7 +69,7 @@ export function usePlanCheckout() {
       else if (result.kind === "change") setChange(result)
       else if (result.kind === "current") setFeedback({ tone: "info", message: t.currentPlan })
       else if (result.kind === "manage") {
-        const restriction = result.subscription.plan === "lifetime" ? null : subscriptionRestrictionText(subscriptionChangeBlocker(result.subscription))
+        const restriction = subscriptionRestrictionText(result.restriction)
         setFeedback({ tone: "info", message: restriction ? pick(restriction) : t.reviewBilling, manage: true })
       } else if (result.kind === "unavailable") setFeedback({ tone: "error", message: t.unavailable })
     } catch (error) {

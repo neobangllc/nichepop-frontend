@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CapabilitiesView, CheckoutPayload, SubscriptionView } from "../lib/api";
 import { DEMO_PLANS } from "../lib/data/plans";
+import { accountSubscription } from "./fixtures/subscription";
 import { everyLabel, examplePoints, hadSubscription, isComingSoonPlan, monthlyExample, planAction, planPrice, readPlans, soldPlanName, subscriberNote, unavailableReason, yearlySavingPercent } from "../lib/plans";
 import { en } from "../lib/i18n/en";
 import { zh } from "../lib/i18n/zh";
@@ -74,6 +75,7 @@ test("checkout sends each plan's billing_plan and the chosen interval", async ()
   const payloads: CheckoutPayload[] = [];
   const deps = {
     capabilities: async () => capabilities,
+    account: async () => accountSubscription("free"),
     subscription: async (): Promise<SubscriptionView> => ({ plan: "free", status: "inactive" }),
     create: async (payload: CheckoutPayload) => { payloads.push(payload); return { checkout_url: "https://checkout.stripe.com/c/pay/cs_test_example" }; },
     current: () => true,
@@ -122,44 +124,57 @@ test("M1 opens Starter only; Growth and Team are coming soon, and unknown capabi
   assert.equal(unavailableReason(starter, "monthly", null), null);
 });
 
-test("a reader who has had a subscription gets no trial; anything else is not known", () => {
-  for (const status of ["trialing", "active", "canceling", "canceled", "past_due", "Active "]) assert.equal(hadSubscription({ status }), true, status);
-  for (const status of ["inactive", "incomplete", "incomplete_expired", "", undefined]) assert.equal(hadSubscription({ status }), false, String(status));
+test("a reader who has subscribed before gets no trial (the backend's has_subscribed)", () => {
+  assert.equal(hadSubscription(accountSubscription("free", { has_subscribed: true })), true);
+  assert.equal(hadSubscription(accountSubscription("past_due")), true);
+  assert.equal(hadSubscription(accountSubscription("free")), false);
   assert.equal(hadSubscription(null), false);
 });
 
 test("a reader with an ongoing subscription changes it: the buttons say so, never a new trial", () => {
-  const sub = (status: string, extra: Partial<SubscriptionView> = {}): SubscriptionView => ({ plan: "pro", status, billing_cycle: "monthly", ...extra });
-  for (const status of ["trialing", "active", "canceling"]) {
-    assert.equal(planAction("pro", "monthly", sub(status)), "current", status);
-    assert.equal(planAction("premium", "monthly", sub(status)), "change", status);
-    assert.equal(planAction("starter", "yearly", sub(status)), "change", status);
-    assert.equal(planAction("pro", "yearly", sub(status)), "interval", status);
-    assert.equal(subscriberNote(sub(status)), "change", status);
+  const sub = (state: Parameters<typeof accountSubscription>[0], extra: Parameters<typeof accountSubscription>[1] = {}) => accountSubscription(state, { plan: "pro", ...extra });
+  for (const state of ["trialing", "active"] as const) {
+    assert.equal(planAction("pro", "monthly", sub(state)), "current", state);
+    assert.equal(planAction("premium", "monthly", sub(state)), "change", state);
+    assert.equal(planAction("starter", "yearly", sub(state)), "change", state);
+    assert.equal(planAction("pro", "yearly", sub(state)), "interval", state);
+    assert.equal(subscriberNote(sub(state)), "change", state);
   }
-  assert.equal(subscriberNote(sub("past_due")), "payment");
-  // A payment due: every other plan says to settle it first; the current plan stays the current plan.
-  for (const pastDue of [sub("past_due"), sub("active", { pending_payment: { amount_due: 900, currency: "usd" } })]) {
-    assert.equal(planAction("premium", "monthly", pastDue), "payment");
-    assert.equal(planAction("starter", "monthly", pastDue), "payment");
-    assert.equal(planAction("pro", "yearly", pastDue), "payment");
-    assert.equal(planAction("pro", "monthly", pastDue), "current");
+  // Renewal canceled: the current plan stays current, the others go through Plan & billing (resume first).
+  for (const state of ["trial_canceled", "active_canceled"] as const) {
+    assert.equal(planAction("pro", "monthly", sub(state)), "current", state);
+    assert.equal(planAction("premium", "monthly", sub(state)), "manage", state);
   }
-  // A scheduled change away from the current plan: choosing the current plan keeps it, the plan
-  // it changes to says the change is already scheduled, the others still change.
-  const scheduled = sub("active", { scheduled_change: { plan: "starter", billing_cycle: "monthly" } });
-  assert.equal(planAction("pro", "monthly", scheduled), "keep");
-  assert.equal(planAction("starter", "monthly", scheduled), "scheduled");
-  assert.equal(planAction("starter", "yearly", scheduled), "change");
-  assert.equal(planAction("premium", "monthly", scheduled), "change");
+  // Overdue (#94): on the free plan until paid, so no plan is current and every plan says to pay first.
+  const overdue = sub("past_due");
+  for (const [plan, interval] of [["pro", "monthly"], ["pro", "yearly"], ["premium", "monthly"], ["starter", "monthly"]] as const) {
+    assert.equal(planAction(plan, interval, overdue), "payment", `${plan}/${interval}`);
+  }
+  assert.equal(subscriberNote(overdue), "overdue");
+  // A pending payment: every other plan says to finish it first; the current plan stays the current plan.
+  const pending = sub("active", { pending_payment: { reason: "change_plan", expires_at: null, amount: 900, currency: "usd" }, actions: ["complete_payment", "manage_payment_method"] });
+  assert.equal(planAction("premium", "monthly", pending), "payment");
+  assert.equal(planAction("starter", "monthly", pending), "payment");
+  assert.equal(planAction("pro", "yearly", pending), "payment");
+  assert.equal(planAction("pro", "monthly", pending), "current");
+  assert.equal(subscriberNote(pending), "payment");
+  // A scheduled change away from the current plan (Stripe's detail): choosing the current plan keeps it,
+  // the plan it changes to says the change is already scheduled, the others still change.
+  const active = sub("active");
+  const schedule = { plan: "starter", billing_cycle: "monthly" };
+  assert.equal(planAction("pro", "monthly", active, schedule), "keep");
+  assert.equal(planAction("starter", "monthly", active, schedule), "scheduled");
+  assert.equal(planAction("starter", "yearly", active, schedule), "change");
+  assert.equal(planAction("premium", "monthly", active, schedule), "change");
   // Ended or no subscription: a new checkout (the trial wording decides itself).
-  for (const subscription of [null, sub("canceled"), { plan: "free", status: "inactive" }]) {
+  for (const subscription of [null, accountSubscription("free"), accountSubscription("free", { has_subscribed: true })]) {
     assert.equal(planAction("pro", "monthly", subscription), "subscribe");
     assert.equal(subscriberNote(subscription), null);
   }
   // Lifetime: the buttons and the note both point to Plan & billing (never "no trial this time").
-  assert.equal(planAction("pro", "monthly", { plan: "lifetime", status: "active" }), "manage");
-  assert.equal(subscriberNote({ plan: "lifetime", status: "active" }), "manage");
+  const lifetime = accountSubscription("free", { entitled_plan: "lifetime" });
+  assert.equal(planAction("pro", "monthly", lifetime), "manage");
+  assert.equal(subscriberNote(lifetime), "manage");
 });
 
 test("no entry promises a trial it does not start", () => {

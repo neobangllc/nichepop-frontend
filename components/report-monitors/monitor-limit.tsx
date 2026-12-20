@@ -13,6 +13,7 @@ import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFoo
 import { useAccount } from "@/hooks/use-account"
 import { listMonitors, type MonitorLimits } from "@/lib/api/report-monitors"
 import { DEMO_MODE } from "@/lib/demo"
+import { subscribedPlan } from "@/lib/billing-state"
 import { limitPlanName, limitsInTime, monitorRoom } from "@/lib/monitor-limit"
 import { cn } from "@/lib/utils"
 
@@ -21,13 +22,20 @@ function useLimitWords(limits: MonitorLimits) {
   const dict = useT()
   const t = dict.reportMonitors.limit
   const { name } = usePlan()
+  const { usage } = useAccount()
   const plan = limitPlanName(limits, name, dict.usage.planNames)
-  return monitorRoom(limits) === "none" ? { t, title: t.noneTitle, text: t.noneText(plan) } : { t, title: t.title, text: t.text(plan, limits.monitors, limits.used) }
+  // Overdue (#94): on Free only until the payment goes through, so the way out is paying, not upgrading.
+  const subscription = usage?.subscription
+  if (subscription?.state === "past_due") {
+    const subscribed = limitPlanName({ plan: subscribedPlan(subscription) }, name, dict.usage.planNames)
+    return { t, overdue: true, title: t.title, text: t.overdueText(subscribed, Math.max(0, limits.monitors), limits.used) }
+  }
+  return monitorRoom(limits) === "none" ? { t, overdue: false, title: t.noneTitle, text: t.noneText(plan) } : { t, overdue: false, title: t.title, text: t.text(plan, limits.monitors, limits.used) }
 }
 
 /** No room for another monitor, said in place of the form on /monitors/new: upgrade, or manage the ones there are. */
 export function MonitorLimitPanel({ limits }: { limits: MonitorLimits }) {
-  const { t, title, text } = useLimitWords(limits)
+  const { t, overdue, title, text } = useLimitWords(limits)
   const [pricing, setPricing] = useState(false)
   return (
     <div role="alert" className={cn(cardStyles, "space-y-4 p-6")}>
@@ -36,10 +44,14 @@ export function MonitorLimitPanel({ limits }: { limits: MonitorLimits }) {
         <p className="mt-1.5 text-sm leading-relaxed text-body">{text}</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={() => setPricing(true)} className={cn(buttonStyles.primary, "h-10")}>
-          <Sparkles className="h-4 w-4" />
-          {t.upgrade}
-        </button>
+        {overdue ? (
+          <Link href="/billing" className={cn(buttonStyles.primary, "h-10")}>{t.payNow}</Link>
+        ) : (
+          <button type="button" onClick={() => setPricing(true)} className={cn(buttonStyles.primary, "h-10")}>
+            <Sparkles className="h-4 w-4" />
+            {t.upgrade}
+          </button>
+        )}
         <Link href="/monitors" className={cn(buttonStyles.secondary, "h-10")}>
           {t.manage}
         </Link>
@@ -61,7 +73,7 @@ export function MonitorLimitDialog({ limits, onClose }: { limits: MonitorLimits 
 }
 
 function LimitDialogBody({ limits, onClose, onUpgrade }: { limits: MonitorLimits; onClose: () => void; onUpgrade: () => void }) {
-  const { t, title, text } = useLimitWords(limits)
+  const { t, overdue, title, text } = useLimitWords(limits)
   return (
     <AlertDialog open onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent className="radar-theme max-w-md bg-paper">
@@ -76,10 +88,14 @@ function LimitDialogBody({ limits, onClose, onUpgrade }: { limits: MonitorLimits
           <Link href="/monitors" onClick={onClose} className={cn(buttonStyles.secondary, "h-9")}>
             {t.manage}
           </Link>
-          <button type="button" onClick={onUpgrade} className={cn(buttonStyles.primary, "h-9")}>
-            <Sparkles className="h-4 w-4" />
-            {t.upgrade}
-          </button>
+          {overdue ? (
+            <Link href="/billing" onClick={onClose} className={cn(buttonStyles.primary, "h-9")}>{t.payNow}</Link>
+          ) : (
+            <button type="button" onClick={onUpgrade} className={cn(buttonStyles.primary, "h-9")}>
+              <Sparkles className="h-4 w-4" />
+              {t.upgrade}
+            </button>
+          )}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
