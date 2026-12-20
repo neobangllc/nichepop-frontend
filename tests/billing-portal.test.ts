@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError, type SubscriptionView } from "../lib/api";
-import { cardExpired, hasBillingCustomer, isPortalReturn, markPortalOpened, overdueStep, portalReturnURL, takePortalOpened, invoiceAmountState, paymentAttention, paymentDuePlan, portalFailureKind } from "../lib/billing-portal";
+import { cardExpired, hasBillingCustomer, isPortalReturn, markPortalOpened, overdueStep, portalReturnURL, takePortalOpened, invoiceAmountState, payInvoiceURL, portalFailureKind } from "../lib/billing-portal";
 import { billingEn, billingZh } from "../lib/i18n/billing";
 
 const card = { brand: "visa", last4: "4242", exp_month: 4, exp_year: 2028 };
@@ -20,19 +20,12 @@ test("the portal entry is for accounts Stripe knows, not free or administrator-g
   assert.equal(hasBillingCustomer({ plan: "free", status: "inactive", payment_method: card }), true);
 });
 
-test("overdue renewals and unfinished payments ask for payment; others do not", () => {
-  for (const status of ["past_due", "unpaid", "payment_failed", " PAST_DUE "]) assert.equal(paymentAttention({ ...pro, status }), "overdue", status);
-  assert.equal(paymentAttention({ ...pro, status: "incomplete" }), "pending");
-  assert.equal(paymentAttention({ ...pro, pending_payment: { amount_due: 1200, currency: "usd" } }), "pending");
-  assert.equal(paymentAttention({ ...pro, status: "past_due", pending_payment: { amount_due: 1200, currency: "usd" } }), "overdue");
-  for (const status of ["active", "trialing", "canceling", "canceled", "inactive", "incomplete_expired"]) assert.equal(paymentAttention({ ...pro, status }), null, status);
-  assert.equal(paymentAttention(null), null);
-});
-
-test("an overdue subscription is named by its plan, not the free membership", () => {
-  assert.equal(paymentDuePlan({ plan: "pro", status: "past_due" }), "pro");
-  assert.equal(paymentDuePlan({ plan: "free", status: "past_due" }), "");
-  assert.equal(paymentDuePlan(null), "");
+test("the pay link is the backend's when given, else the invoice Stripe names, Stripe hosts only", () => {
+  const stripe: SubscriptionView = { ...pro, pending_payment: { amount_due: 1200, currency: "usd", invoice_url: "https://invoice.stripe.com/i/a" } };
+  assert.equal(payInvoiceURL({ pay_url: "https://invoice.stripe.com/i/b" }, stripe), "https://invoice.stripe.com/i/b");
+  assert.equal(payInvoiceURL({ pay_url: null }, stripe), "https://invoice.stripe.com/i/a");
+  assert.equal(payInvoiceURL({ pay_url: "https://evil.test/x" }, pro), null);
+  assert.equal(payInvoiceURL(null, null), null);
 });
 
 test("portal failures are classified without passing the backend's words on", () => {
@@ -72,7 +65,30 @@ test("a card is expired only after its expiry month", () => {
 test("card copy in both languages", () => {
   assert.equal(billingEn.portal.expires(4, 2028), "Expires 04/28");
   assert.equal(billingZh.portal.card("Visa", "4242"), "Visa 尾号 4242");
-  assert.match(billingZh.portal.overdueText("Growth"), /付清没付的那一期后恢复 Growth/);
+  assert.match(billingZh.portal.overdueText("Growth"), /付清后马上恢复 Growth/);
+});
+
+test("a first payment that failed is not called a renewal (#94)", () => {
+  assert.doesNotMatch(billingZh.portal.firstFailedTitle + billingZh.portal.firstFailedText("Starter"), /续费/);
+  assert.doesNotMatch(billingEn.portal.firstFailedTitle + billingEn.portal.firstFailedText("Starter"), /renew/i);
+  assert.match(billingZh.portal.overdueText("Starter"), /续费/);
+});
+
+test("overdue copy never says access is kept until a date (#94)", () => {
+  for (const words of [billingEn, billingZh]) {
+    const overdue = [words.portal.overdueText("Starter"), words.portal.firstFailedText("Starter"), words.portal.overdueStatus("Starter"), words.cancelNowText, words.cancelNowTitle]
+    for (const text of overdue) assert.doesNotMatch(text, /权益保留至|access continues|stays available/i, text);
+  }
+  assert.match(billingZh.cancelNowText, /马上结束/);
+  assert.match(billingZh.cancelNowText, /不再扣款/);
+  assert.match(billingEn.cancelNowText, /right away/);
+  assert.match(billingEn.cancelNowText, /nothing more will be charged/);
+});
+
+test("the start-paid-plan dialog says a failed charge leaves the trial as it is (#94)", () => {
+  assert.match(billingZh.endTrial.chargeNotice, /扣款失败不影响试用/);
+  assert.match(billingEn.endTrial.chargeNotice, /your trial is not affected/);
+  assert.match(billingZh.endTrial.paymentFailedBody, /试用照常进行/);
 });
 
 test("the portal comes back to /billing marked as a return", () => {
@@ -116,7 +132,7 @@ test("overdue copy names both steps with the portal's own buttons, and the retur
   assert.match(enPay, /Changing the card alone doesn’t pay it/);
   for (const words of [billingEn, billingZh]) {
     assert.equal(words.portal.overdueSteps.length, 2);
-    assert.notEqual(words.portal.remainingText, words.portal.overdueTextNoPlan);
+    assert.notEqual(words.portal.remainingText, words.portal.overdueText("Growth"));
     assert.notEqual(words.portal.payRemaining, words.portal.updateAndPay);
     assert.doesNotMatch(words.portal.overdueText("Growth"), /update your payment method\.|请更新付款方式。/);
   }

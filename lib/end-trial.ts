@@ -1,11 +1,6 @@
-import { ApiError, type EndTrialPreview, type EndTrialResult, type SubscriptionView } from "./api";
+import { ApiError, type EndTrialPreview, type EndTrialResult } from "./api";
 import { formatBillingAmount } from "./billing-money";
-import { stripeInvoiceURL } from "./billing-state";
-
-type TrialSubscriptionCandidate = Pick<
-  SubscriptionView,
-  "plan" | "status" | "cancel_at_period_end" | "effective_cancel_at" | "pending_payment"
->;
+import { canSubscription, stripeInvoiceURL, type AccountSubscription } from "./billing-state";
 
 export type EndTrialErrorReason =
   | "subscription_not_trialing"
@@ -23,30 +18,15 @@ export type EndTrialExecutionResult =
   | EndTrialOutcome
   | { kind: "error"; reason: EndTrialErrorReason; error: unknown };
 
-/** True only for an active, non-canceling recurring subscription currently in `trialing` status. */
-export function isTrialingSubscription(subscription: TrialSubscriptionCandidate | null | undefined): boolean {
-  if (!subscription) return false;
-  const plan = subscription.plan.trim().toLowerCase();
-  if (!plan || plan === "free" || plan === "lifetime") return false;
-  if (subscription.status.trim().toLowerCase() !== "trialing") return false;
-  if (subscription.cancel_at_period_end || subscription.effective_cancel_at) return false;
-  if (subscription.pending_payment) return false;
-  return true;
-}
-
 /**
- * Whether to show the "Start paid plan now" entry point.
- * When `subscription` is provided (billing/usage pages), its status is authoritative;
- * when omitted (workspace pages that only hold `/usage`), falls back to `usage.trialing`.
+ * Whether to show "Start paid plan now": the account's subscription offers it (a trial, canceled
+ * or not, with no payment pending). Signed out, or the state unknown: no.
  */
 export function canEndTrialNow(input: {
   authenticated: boolean;
-  trialing?: boolean | null;
-  subscription?: TrialSubscriptionCandidate | null;
+  subscription?: AccountSubscription | null;
 }): boolean {
-  if (!input.authenticated) return false;
-  if (input.subscription !== undefined) return isTrialingSubscription(input.subscription);
-  return Boolean(input.trialing);
+  return input.authenticated && canSubscription(input.subscription, "start_paid_now");
 }
 
 /** Preview must report a valid non-negative integer minor-unit amount and 3-letter ISO currency. */
@@ -136,4 +116,39 @@ export async function executeEndTrial(deps: {
     }
     return { kind: "error", reason, error };
   }
+}
+
+type PointsSnapshot = { credits: { balance: number; granted_this_period?: number } };
+
+/** Whether the plan's points have come since `before` (GET /usage): the balance or the points granted went up. */
+export function planPointsArrived(before: PointsSnapshot | null | undefined, after: PointsSnapshot): boolean {
+  const granted = after.credits.granted_this_period ?? 0;
+  if (!before) return granted > 0;
+  return after.credits.balance > before.credits.balance || granted > (before.credits.granted_this_period ?? 0);
+}
+
+/**
+ * After a successful "start paid plan now": the points come with Stripe's invoice.paid event, seconds
+ * after the charge. Read GET /usage at each delay (CHECKOUT_REFRESH_DELAYS_MS) until they have come;
+ * true when they did, false when the delays ran out or the session changed.
+ */
+export async function waitForPlanPoints(deps: {
+  load: () => Promise<PointsSnapshot>;
+  before: PointsSnapshot | null | undefined;
+  delays: readonly number[];
+  current: () => boolean;
+  sleep?: (ms: number) => Promise<void>;
+}): Promise<boolean> {
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  for (const delay of deps.delays) {
+    await sleep(delay);
+    if (!deps.current()) return false;
+    try {
+      if (planPointsArrived(deps.before, await deps.load())) return true;
+    } catch {
+      // A failed read is tried again at the next delay.
+    }
+    if (!deps.current()) return false;
+  }
+  return false;
 }

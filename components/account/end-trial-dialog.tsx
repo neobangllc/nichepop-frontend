@@ -16,15 +16,17 @@ import {
   previewEndTrial,
   type EndTrialPreview,
   type EndTrialResult,
-  type SubscriptionView,
 } from "@/lib/api"
 import { readSession } from "@/lib/auth"
+import { getUsage } from "@/lib/account"
+import { CHECKOUT_REFRESH_DELAYS_MS } from "@/lib/billing-state"
 import { ACCOUNT_RESOURCE_ROOT } from "@/lib/data/workspace-cache"
 import {
   canEndTrialNow,
   endTrialErrorReason,
   endTrialNextBillingDate,
   executeEndTrial,
+  waitForPlanPoints,
   formatEndTrialAmount,
   isValidEndTrialPreview,
   shouldRefreshOnEndTrialError,
@@ -97,17 +99,12 @@ function ErrorNotice({
   )
 }
 
-/**
- * Whether the signed-in reader is eligible for the "Start paid plan now" action.
- * When `subscription` is supplied (billing/usage pages), its status is authoritative;
- * otherwise falls back to `GET /usage`'s `trialing` flag.
- */
-export function useEndTrialAvailability(subscription?: SubscriptionView | null): boolean {
+/** Whether the signed-in reader is offered "Start paid plan now": the account's subscription (GET /usage) says so. */
+export function useEndTrialAvailability(): boolean {
   const { session, usage } = useAccount()
   return canEndTrialNow({
     authenticated: Boolean(session?.token),
-    trialing: usage?.trialing,
-    subscription,
+    subscription: usage?.subscription,
   })
 }
 
@@ -226,6 +223,15 @@ function EndTrialDialogBody({
       })
       if (!executed) return
       if (executed.kind === "active") {
+        // The plan's points arrive with Stripe's invoice.paid, seconds later: keep reading /usage until they
+        // have come, then refresh the page's figures (this runs on after the dialog closes).
+        const before = usage
+        void waitForPlanPoints({
+          load: () => getUsage(token),
+          before,
+          delays: CHECKOUT_REFRESH_DELAYS_MS,
+          current: () => readSession()?.token === token,
+        }).then(() => (readSession()?.token === token ? refreshAll() : undefined)).catch(() => undefined)
         toast.success(t.successToast)
         onSuccessRef.current?.(executed.result)
         onOpenChangeRef.current(false)

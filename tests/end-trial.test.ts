@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, test } from "node:test";
-import { ApiError, type EndTrialPreview, type EndTrialResult, type SubscriptionView } from "../lib/api";
+import { ApiError, type EndTrialPreview, type EndTrialResult } from "../lib/api";
 import {
   canEndTrialNow,
   classifyEndTrialResult,
@@ -10,11 +10,13 @@ import {
   endTrialNextBillingDate,
   executeEndTrial,
   formatEndTrialAmount,
-  isTrialingSubscription,
   isValidEndTrialPreview,
+  planPointsArrived,
   shouldRefreshOnEndTrialError,
+  waitForPlanPoints,
 } from "../lib/end-trial";
 import { billingEn, billingZh } from "../lib/i18n/billing";
+import { accountSubscription } from "./fixtures/subscription";
 
 const originalFetch = globalThis.fetch;
 
@@ -150,42 +152,22 @@ test("preview validation and formatting convert minor currency units accurately"
   assert.equal(endTrialNextBillingDate({}), undefined);
 });
 
-test("end-trial entry is shown ONLY when authenticated and actively trialing", () => {
-  const trialingSub: SubscriptionView = { plan: "starter", status: "trialing", billing_cycle: "monthly" };
-
-  assert.equal(isTrialingSubscription(trialingSub), true);
-  assert.equal(canEndTrialNow({ authenticated: true, subscription: trialingSub }), true);
-  assert.equal(canEndTrialNow({ authenticated: false, subscription: trialingSub }), false);
-
-  // Non-trialing, canceled, overdue, canceling, pending payment, lifetime, or free subscriptions never show it.
-  const disallowed: Array<SubscriptionView | null> = [
+test("end-trial entry is shown ONLY when signed in and the state offers start_paid_now", () => {
+  assert.equal(canEndTrialNow({ authenticated: true, subscription: accountSubscription("trialing") }), true);
+  // A canceled trial can still start paying now (billing-states contract).
+  assert.equal(canEndTrialNow({ authenticated: true, subscription: accountSubscription("trial_canceled") }), true);
+  assert.equal(canEndTrialNow({ authenticated: false, subscription: accountSubscription("trialing") }), false);
+  for (const subscription of [
     null,
-    { plan: "starter", status: "active", billing_cycle: "monthly" },
-    { plan: "starter", status: "canceling", billing_cycle: "monthly", cancel_at_period_end: true },
-    { plan: "starter", status: "trialing", billing_cycle: "monthly", cancel_at_period_end: true },
-    { plan: "starter", status: "trialing", billing_cycle: "monthly", effective_cancel_at: "2026-12-21T08:00:00Z" },
-    {
-      plan: "starter",
-      status: "trialing",
-      billing_cycle: "monthly",
-      pending_payment: { amount_due: 4900, currency: "usd" },
-    },
-    { plan: "starter", status: "past_due", billing_cycle: "monthly" },
-    { plan: "starter", status: "canceled", billing_cycle: "monthly" },
-    { plan: "free", status: "inactive" },
-    { plan: "free", status: "trialing" },
-    { plan: "lifetime", status: "trialing" },
-  ];
-  for (const sub of disallowed) {
-    assert.equal(isTrialingSubscription(sub), false, JSON.stringify(sub));
-    assert.equal(canEndTrialNow({ authenticated: true, trialing: true, subscription: sub }), false, JSON.stringify(sub));
+    undefined,
+    accountSubscription("free"),
+    accountSubscription("active"),
+    accountSubscription("active_canceled"),
+    accountSubscription("past_due"),
+    accountSubscription("trialing", { pending_payment: { reason: "end_trial", expires_at: null, amount: 4900, currency: "usd" }, actions: ["start_paid_now", "complete_payment", "manage_payment_method"] }),
+  ]) {
+    assert.equal(canEndTrialNow({ authenticated: true, subscription }), false, JSON.stringify(subscription));
   }
-
-  // Workspace pages without `/stripe/subscription` fall back to `usage.trialing`.
-  assert.equal(canEndTrialNow({ authenticated: true, trialing: true }), true);
-  assert.equal(canEndTrialNow({ authenticated: true, trialing: false }), false);
-  assert.equal(canEndTrialNow({ authenticated: true, trialing: undefined }), false);
-  assert.equal(canEndTrialNow({ authenticated: false, trialing: true }), false);
 });
 
 test("executeEndTrial refreshes subscription and points on active conversion and respects stale guards", async () => {
@@ -384,4 +366,42 @@ test("both core entry points wire EndTrialDialog gated by trialing eligibility",
     assert.match(src, /useEndTrialAvailability/, `${card} should check trialing availability`);
     assert.match(src, /triggerForCredits/, `${card} should show trialing CTA on insufficient credits`);
   }
+});
+
+test("after starting the paid plan, /usage is read again until the plan's points have come (#94 D)", async () => {
+  const before = { credits: { balance: 100, granted_this_period: 0 } };
+  assert.equal(planPointsArrived(before, before), false);
+  assert.equal(planPointsArrived(before, { credits: { balance: 600, granted_this_period: 500 } }), true);
+  assert.equal(planPointsArrived(before, { credits: { balance: 100, granted_this_period: 500 } }), true);
+  assert.equal(planPointsArrived(null, { credits: { balance: 100 } }), false);
+
+  const reads = [before, before, { credits: { balance: 600, granted_this_period: 500 } }];
+  const waited: number[] = [];
+  let loads = 0;
+  const arrived = await waitForPlanPoints({
+    load: async () => reads[Math.min(loads++, reads.length - 1)],
+    before,
+    delays: [0, 1000, 2000, 4000, 8000],
+    current: () => true,
+    sleep: async (ms) => { waited.push(ms); },
+  });
+  assert.equal(arrived, true);
+  assert.equal(loads, 3, "stops reading once the points are there");
+  assert.deepEqual(waited, [0, 1000, 2000]);
+
+  // Never arriving: gives up after the last delay; a failed read is retried.
+  let tries = 0;
+  assert.equal(await waitForPlanPoints({ load: async () => { tries++; if (tries === 1) throw new Error("x"); return before; }, before, delays: [0, 1, 2], current: () => true, sleep: async () => undefined }), false);
+  assert.equal(tries, 3);
+  // Signed out meanwhile: stops without reading.
+  let read = false;
+  assert.equal(await waitForPlanPoints({ load: async () => { read = true; return before; }, before, delays: [0], current: () => false, sleep: async () => undefined }), false);
+  assert.equal(read, false);
+});
+
+test("the pending-payment bar does not claim the charge failed: it may need bank verification (#94 E)", () => {
+  assert.match(billingZh.portal.pendingEndTrial("Starter"), /这次付款还没完成：可能是扣款失败，或需要银行验证/);
+  assert.doesNotMatch(billingZh.portal.pendingEndTrial("Starter"), /换一张卡/);
+  assert.match(billingEn.portal.pendingEndTrial("Starter"), /verify/);
+  assert.equal(billingZh.portal.completePayment, "完成付款");
 });

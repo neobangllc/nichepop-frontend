@@ -2,6 +2,7 @@
 // have. Requests go through the template's apiRequest, so a 401 signs the
 // browser out like every other call.
 import { apiRequest } from "./api";
+import { isTrialSubscription, type AccountSubscription } from "./billing-state";
 import { creditDescription, creditSourceName } from "./customer-records";
 import type { CreditTransaction } from "./operations-api";
 
@@ -53,8 +54,10 @@ export type UsageCredits = {
 /** GET /usage: the signed-in user's plan, its rules and this period's use. */
 export type Usage = {
   plan: UsagePlan;
-  /** The subscription is in its free trial: only the trial's points until the first payment (backend #205). */
+  /** Older field for a trial; the pages read `subscription` instead. */
   trialing?: boolean;
+  /** The account's subscription state (backend, #94): the only source for plan state and billing actions. */
+  subscription?: AccountSubscription | null;
   /**
    * This period (backend #210): the subscription's billing period (a yearly plan: this month of it; a
    * trial: the trial), an administrator's plan's month, or without a plan the calendar month.
@@ -78,25 +81,8 @@ export function usedThisPeriod(credits: Pick<UsageCredits, "used_this_period" | 
 }
 
 /** Whether the reader has a plan whose points come by billing period (trial included); without one, /usage's period is the calendar month. */
-export function hasPlanPeriod(usage: Pick<Usage, "trialing" | "credits">): boolean {
-  return Boolean(usage.trialing) || usage.credits.monthly > 0
-}
-
-/** Subscription states whose payment has not gone through: no plan points until it does (backend #205, #210). */
-const PAYMENT_DUE = ["past_due", "unpaid", "incomplete", "payment_failed"]
-
-/**
- * States in which GET /stripe/subscription describes no subscription. The template answers a user
- * without one (an administrator's plan, a partner on a granted plan) with `status: "inactive"`, not null.
- */
-const NO_SUBSCRIPTION = ["", "inactive", "canceled", "cancelled", "incomplete_expired", "expired", "ended", "none"]
-
-/** The subscription as /stripe/subscription gives it, or null when that is none at all (inactive, ended, lifetime). */
-export function ongoingSubscription<T extends { status?: string; plan?: string }>(subscription: T | null | undefined): T | null {
-  if (!subscription) return null
-  if (NO_SUBSCRIPTION.includes((subscription.status || "").trim().toLowerCase())) return null
-  if ((subscription.plan || "").trim().toLowerCase() === "lifetime") return null
-  return subscription
+export function hasPlanPeriod(usage: Pick<Usage, "subscription" | "credits">): boolean {
+  return isTrialSubscription(usage.subscription) || usage.credits.monthly > 0
 }
 
 /** Sources of plan points: by paid invoice (#210), an administrator's or lifetime plan, and the monthly grants before #210. */
@@ -154,29 +140,24 @@ export type PlanPointsStatus =
   /** No plan and no plan points. */
   | { kind: "free" }
 
-type SubscriptionLike = { status: string; plan?: string; billing_cycle?: string; current_period_end?: string; cancel_at_period_end?: boolean; effective_cancel_at?: string; scheduled_change?: unknown }
-
 /**
- * The plan points status from GET /usage, the subscription (as /stripe/subscription gives it: an inactive
- * one counts as none) and, when read, the grants still valid. `lifetime` marks a lifetime membership.
+ * The plan points status from GET /usage (its `subscription` says the state) and, when read, the grants
+ * still valid. `scheduledChange`: GET /stripe/subscription shows a change booked for the next period.
  */
 export function planPointsStatus(
-  usage: Pick<Usage, "trialing" | "period_end" | "credits"> | null | undefined,
-  rawSubscription: SubscriptionLike | null | undefined,
+  usage: Pick<Usage, "subscription" | "period_end" | "credits"> | null | undefined,
   held?: HeldGrants | null,
-  lifetime = false,
+  scheduledChange = false,
 ): PlanPointsStatus | null {
   if (!usage) return null
-  const isLifetime = lifetime || (rawSubscription?.plan || "").trim().toLowerCase() === "lifetime"
-  const subscription = isLifetime ? null : ongoingSubscription(rawSubscription)
-  const status = (subscription?.status || "").trim().toLowerCase()
-  const canceling = Boolean(subscription && (subscription.cancel_at_period_end || subscription.effective_cancel_at || status === "canceling"))
+  const subscription = usage.subscription ?? null
+  const state = subscription?.state ?? "free"
+  const isLifetime = (subscription?.entitled_plan || "").trim().toLowerCase() === "lifetime"
   const { monthly } = usage.credits
-  if (usage.trialing) return { kind: "trial", monthly, canceling }
-  if (PAYMENT_DUE.includes(status)) return { kind: "payment_due" }
+  if (isTrialSubscription(subscription)) return { kind: "trial", monthly, canceling: state === "trial_canceled" }
+  if (state === "past_due") return { kind: "payment_due" }
   if (monthly <= 0) {
-    // No plan (or its payment failed and /usage calls it free): say what is still held, not "none".
-    // Nothing left to use: whatever was granted is spent.
+    // No plan: say what is still held, not "none". Nothing left to use: whatever was granted is spent.
     if (!(usage.credits.balance > 0)) return { kind: "free" }
     if (held?.known) {
       if (held.plan > 0) return { kind: "kept", source: "plan", expiry: usage.credits.next_expiry_at }
@@ -192,15 +173,17 @@ export function planPointsStatus(
   if (held?.known && held.plan <= 0) return { kind: "awaiting", monthly, sure: true }
   if (!held?.known && (usage.credits.granted_this_period ?? monthly) <= 0) return { kind: "awaiting", monthly, sure: false }
   if (isLifetime) return { kind: "lifetime", monthly, end: usage.period_end }
-  if (!subscription) return { kind: "granted", monthly, end: usage.period_end }
-  const yearly = subscription.billing_cycle === "yearly"
+  // A plan with no subscription behind it: an administrator's.
+  if (!subscription || (state !== "active" && state !== "active_canceled")) return { kind: "granted", monthly, end: usage.period_end }
+  const canceling = state === "active_canceled"
+  const yearly = subscription.interval === "yearly"
   // A yearly plan set to cancel keeps getting its months until the year ends; in its last month nothing follows.
-  const endsAt = Date.parse(subscription.effective_cancel_at || subscription.current_period_end || "")
+  const endsAt = Date.parse(subscription.period_end || "")
   const lastMonth = !Number.isNaN(endsAt) && Date.parse(usage.period_end) >= endsAt - 86_400_000
   const renewal = canceling && (!yearly || lastMonth) ? "canceling"
     : yearly ? "yearly"
       // A scheduled change (e.g. a downgrade at period end): the next payment brings the new plan's points, not these.
-      : subscription.scheduled_change ? "changing" : "monthly"
+      : scheduledChange ? "changing" : "monthly"
   return { kind: "period", monthly, end: usage.period_end, renewal }
 }
 

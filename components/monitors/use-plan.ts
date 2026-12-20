@@ -4,6 +4,7 @@ import { useAccount } from "@/hooks/use-account"
 import { planTier, usedThisPeriod, type UsagePlan } from "@/lib/account"
 import { DEMO_POINTS_USED, DEMO_SIGNUP_POINTS, DEMO_X_POSTS_USED, PLAN_LIMITS, type PlanLimits } from "@/lib/data/plans"
 import { DEMO_MODE } from "@/lib/demo"
+import { isTrialSubscription } from "@/lib/billing-state"
 
 /**
  * The reader's plan and what it gives: from GET /usage when signed in, else the
@@ -12,8 +13,10 @@ import { DEMO_MODE } from "@/lib/demo"
 export function usePlan() {
   const { usage } = useAccount()
   // Tiers decide what the page offers; `name` is the plan as the backend calls it (Growth, Team…), for labels.
-  const plan = planTier(usage?.plan)
-  const name: UsagePlan = usage?.plan ?? plan
+  // The plan the account has now: the subscription state's entitled plan (#94), else /usage's plan (the same thing).
+  const current = (usage?.subscription?.entitled_plan || usage?.plan) as UsagePlan | undefined
+  const plan = planTier(current)
+  const name: UsagePlan = current ?? plan
   const limits: PlanLimits = usage
     ? { points: usage.limits.monthly_credits, monitors: usage.limits.monitors, xPosts: usage.limits.x_posts, checkEvery: usage.check_every }
     : PLAN_LIMITS[plan]
@@ -35,7 +38,7 @@ export function usePoints(spent = 0) {
   const { isAuthenticated, usage, usageFresh } = useAccount()
   const { plan, limits } = usePlan()
   if (usage) {
-    const trialing = Boolean(usage.trialing)
+    const trialing = isTrialSubscription(usage.subscription)
     const balance = usage.credits.balance
     // During a trial no extra trial credits are granted (trial_credits is 0): measure against the trial pool (balance + used).
     const scale = Math.max(balance, trialing ? Math.max(usage.credits.granted_this_period ?? 0, balance + usedThisPeriod(usage.credits)) : usage.credits.monthly)

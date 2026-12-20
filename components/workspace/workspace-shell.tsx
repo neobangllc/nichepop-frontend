@@ -4,7 +4,7 @@
 import { Suspense, useCallback, useEffect, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { ArrowUpRight, Bell, Bot, Eye, LogIn, Menu, Newspaper, Plus, Sparkles, X } from "lucide-react"
+import { AlertCircle, ArrowUpRight, Bell, Bot, Eye, LogIn, Menu, Newspaper, Plus, Sparkles, X } from "lucide-react"
 import { BrandMark } from "@/components/brand-logo"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import LoginDialog from "@/components/LoginDialog"
@@ -15,6 +15,7 @@ import { isTopPlan } from "@/lib/account"
 import { PricingModal } from "@/components/pricing-modal"
 import { buttonStyles } from "@/components/radar/ui"
 import { DEMO_MODE } from "@/lib/demo"
+import { paymentAttention } from "@/lib/billing-state"
 import { localizedHref } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import { USAGE_RETURN_STALE_MS } from "@/lib/page-return"
@@ -40,8 +41,10 @@ function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () =
   const locale = useLocale()
   const pathname = usePathname()
   const navItems = useNavItems()
-  const { user, isAuthenticated, ready } = useAccount()
+  const { user, isAuthenticated, ready, usage } = useAccount()
   const { name: plan } = usePlan()
+  // A payment to make (overdue, or a change not yet paid) replaces "Upgrade": it is settled in Plan & billing.
+  const attention = isAuthenticated ? paymentAttention(usage?.subscription) : null
   const { spent } = useChatStore()
   const { balance, monthly, scale, trialing } = usePoints(spent)
   // Signed out, a reader has one conversation (2026-12-15, rule 5): with it started, 「新对话」 asks them to sign in.
@@ -125,7 +128,12 @@ function SidebarContent({ onNavigate, onUpgrade, onSignIn }: { onNavigate?: () =
             </div>
             {/* During a trial users use their sign-up points; the plan's points come with the first payment (backend #201/#210). */}
             {trialing && <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">{t.ask.trialPoints(monthly)}</p>}
-            {!isTopPlan(plan) && (
+            {attention ? (
+              <Link href="/billing" onClick={onNavigate} data-attention={attention} className="mt-2.5 inline-flex items-center gap-1 text-xs font-semibold text-destructive hover:underline">
+                <AlertCircle className="h-3.5 w-3.5" />
+                {attention === "overdue" ? t.ask.paymentFailed : t.ask.paymentPending} · {t.ask.settlePayment}
+              </Link>
+            ) : !isTopPlan(plan) && (
               <button onClick={onUpgrade} className="mt-2.5 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:text-primary-hover cursor-pointer">
                 <Sparkles className="h-3.5 w-3.5" />
                 {t.usage.planNames[plan]} · {t.common.upgrade}

@@ -6,14 +6,16 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Notice } from "@/components/account/ui"
+import Link from "next/link"
+import { Notice, usePlanName } from "@/components/account/ui"
 import { useT } from "@/components/i18n/locale-provider"
 import { usePlanCheckout } from "@/components/payment/use-plan-checkout"
 import { usePlans } from "@/components/payment/use-plans"
 import { useAccount } from "@/hooks/use-account"
 import { getCapabilities, getSubscription, type CapabilitiesView, type SubscriptionView } from "@/lib/api"
+import { isOngoingSubscription } from "@/lib/billing-state"
 import { DEMO_MODE } from "@/lib/demo"
-import { everyLabel, formatUSD, hadSubscription, isComingSoonPlan, monthlyExample, planAction, planPrice, POPULAR_PLAN, soldPlanName, subscriberNote, unavailableReason, yearlySavingPercent, type PlansView } from "@/lib/plans"
+import { everyLabel, formatUSD, hadSubscription, isComingSoonPlan, monthlyExample, planAction, planPrice, POPULAR_PLAN, soldPlanName, subscribeWording, subscriberNote, unavailableReason, yearlySavingPercent, type PlansView } from "@/lib/plans"
 import { cn } from "@/lib/utils"
 
 export const SALES_EMAIL = "support@nichepop.app"
@@ -97,14 +99,18 @@ export function PricingCards() {
 
 /**
  * What the buttons need besides the plans: which plans checkout sells (GET /capabilities; null
- * until known or in a demo) and the signed-in reader's subscription (GET /stripe/subscription):
- * an ongoing one turns the buttons into plan changes, an ended one means checkout gives no trial.
+ * until known or in a demo), the signed-in reader's subscription state (GET /usage `subscription`):
+ * an ongoing one turns the buttons into plan changes, an overdue one into "pay first", an ended one
+ * means checkout gives no trial; and, for an ongoing one, the change Stripe has booked for the next
+ * period (GET /stripe/subscription `scheduled_change`, a detail only).
  */
 function usePurchaseContext() {
-  const { session } = useAccount()
+  const { session, usage } = useAccount()
   const token = session?.token || ""
+  const subscription = token ? usage?.subscription ?? null : null
+  const ongoing = isOngoingSubscription(subscription)
   const [capabilities, setCapabilities] = useState<CapabilitiesView | null>(null)
-  const [subscribed, setSubscribed] = useState<{ token: string; subscription: SubscriptionView } | null>(null)
+  const [details, setDetails] = useState<{ token: string; scheduled: SubscriptionView["scheduled_change"] } | null>(null)
 
   useEffect(() => {
     if (DEMO_MODE) return
@@ -114,27 +120,30 @@ function usePurchaseContext() {
   }, [])
 
   useEffect(() => {
-    if (DEMO_MODE || !token) return
+    if (DEMO_MODE || !token || !ongoing) return
     let live = true
-    getSubscription(token).then((subscription) => { if (live) setSubscribed({ token, subscription }) }, () => undefined)
+    getSubscription(token).then((stripe) => { if (live) setDetails({ token, scheduled: stripe.scheduled_change ?? null }) }, () => undefined)
     return () => {
       live = false
     }
-  }, [token])
+  }, [token, ongoing])
 
-  const subscription = token && subscribed?.token === token ? subscribed.subscription : null
-  return { capabilities, subscription, hadSubscription: hadSubscription(subscription) }
+  const scheduled = ongoing && details?.token === token ? details.scheduled : null
+  return { capabilities, subscription, scheduled, hadSubscription: hadSubscription(subscription) }
 }
 
 function PlanCards({ view }: { view: PlansView }) {
   const t = useT().pricing
   const { isYearly, setIsYearly, loading, processingTier, handleUpgrade, dialogs, notice } = usePlanCheckout()
-  const { capabilities, subscription, hadSubscription: noTrial } = usePurchaseContext()
+  const { capabilities, subscription, scheduled, hadSubscription: noTrial } = usePurchaseContext()
   const trialDays = noTrial ? 0 : view.trial_days
   const interval = isYearly ? "yearly" : "monthly"
   // With an ongoing subscription the buttons change it (no new checkout, no trial): say that instead.
   const subscriber = subscriberNote(subscription)
-  const trialNote = subscriber ? t.subscriberNote[subscriber] : noTrial && view.trial_days > 0 ? t.noTrialNote : t.trialNote(view.trial_days)
+  const planName = usePlanName()
+  // A payment to make comes first, where it is seen: overdue (the account is on Free until paid) or pending.
+  const paymentNote = subscriber === "overdue" ? t.overdueNote(planName(subscription?.plan)) : subscriber === "payment" ? t.subscriberNote.payment : ""
+  const trialNote = paymentNote ? "" : subscriber ? t.subscriberNote[subscriber] : noTrial && view.trial_days > 0 ? t.noTrialNote : t.trialNote(view.trial_days)
 
   return (
     <>
@@ -142,6 +151,14 @@ function PlanCards({ view }: { view: PlansView }) {
         <BillingToggle isYearly={isYearly} onChange={setIsYearly} savePercent={yearlySavingPercent(view.plans)} />
         {trialNote && <p className="text-center text-sm text-muted-foreground">{trialNote}</p>}
       </div>
+      {paymentNote && (
+        <div className="mb-6" data-payment-note={subscriber}>
+          <Notice tone={subscriber === "overdue" ? "error" : "info"}>
+            {paymentNote}
+            <Link href="/billing" className="mt-1 block font-medium text-primary hover:text-primary-hover">{t.openBilling} →</Link>
+          </Notice>
+        </div>
+      )}
       {notice && <div className="mb-6">{notice}</div>}
 
       <div className={cn("grid gap-6", view.plans.length >= 3 ? "md:grid-cols-3" : "md:grid-cols-2")}>
@@ -149,12 +166,12 @@ function PlanCards({ view }: { view: PlansView }) {
           const comingSoon = isComingSoonPlan(plan)
           const popular = !comingSoon && plan.plan === POPULAR_PLAN
           const price = planPrice(plan, interval)
-          const action = planAction(plan.billing_plan, interval, subscription)
+          const action = planAction(plan.billing_plan, interval, subscription, scheduled)
           // The current plan is not bought again; coming-soon plans and missing prices/offers stay disabled.
           const blocked = action === "current" ? null : unavailableReason(plan, interval, capabilities)
           const label = comingSoon
             ? (action === "current" ? t.actions.current : t.comingSoon)
-            : action === "subscribe" ? t.trialCta(trialDays) : action === "interval" ? t.actions.interval(isYearly) : t.actions[action]
+            : action === "subscribe" ? (subscribeWording(subscription, trialDays) === "resubscribe" ? t.resubscribe : t.trialCta(trialDays)) : action === "interval" ? t.actions.interval(isYearly) : t.actions[action]
           const every = t.every(everyLabel(plan.monitor_every_seconds))
           const example = monthlyExample(plan, view.costs)
           const exampleLines = [

@@ -31,8 +31,8 @@ import {
 } from "@/lib/api"
 import { readSession } from "@/lib/auth"
 import { billingPrimaryAction, billingPrimaryText, billingText, subscriptionStatusText, type BillingRequestFailure } from "@/lib/billing-presentation"
-import { CHECKOUT_REFRESH_DELAYS_MS, checkoutReturnStatus, hasOngoingRecurringSubscription, stripeInvoiceURL } from "@/lib/billing-state"
-import { PORTAL_RETURN_PARAM, cardExpired, hasBillingCustomer, isPortalReturn, overdueStep, paymentAttention, paymentDuePlan, takePortalOpened } from "@/lib/billing-portal"
+import { CHECKOUT_REFRESH_DELAYS_MS, asksForUnpaidInvoices, canSubscription, checkoutReturnStatus, isOngoingSubscription, paymentAttention, subscribedPlan, subscriptionDate } from "@/lib/billing-state"
+import { PORTAL_RETURN_PARAM, cardExpired, isPortalReturn, overdueStep, payInvoiceURL, takePortalOpened } from "@/lib/billing-portal"
 import { readBillingIntent, type BillingIntent } from "@/lib/billing-intent"
 import { isBillingIntentAvailable } from "@/lib/billing-selection"
 import { appEnv } from "@/lib/env"
@@ -52,7 +52,7 @@ import {
   type ResourceState,
 } from "@/lib/request-state"
 import { beginRequestGeneration, invalidateRequestGeneration, isCurrentRequestGeneration } from "@/lib/request-generation"
-import { cancelRenewalForSubscription, subscriptionRenewalAction } from "@/lib/subscription-management"
+import { cancelRenewalForSubscription } from "@/lib/subscription-management"
 import { canEndTrialNow } from "@/lib/end-trial"
 import { cn } from "@/lib/utils"
 
@@ -61,13 +61,14 @@ type FeedbackTarget = "current" | "plans"
 const defaultPlan = ["starter", "lifetime"].includes(appEnv.defaultPlan) ? appEnv.defaultPlan : "starter"
 const defaultInterval = appEnv.defaultInterval === "yearly" ? "yearly" : "monthly"
 
-// NICHEPOP: copy says points (点数), not credits; billingText.canceledRenewal is
-// replaced by t.canceledRenewal for that reason.
+// NICHEPOP: copy says points (点数), not credits.
+// #94: what the page says about the plan and which buttons it offers come only from the
+// account's subscription (GET /account/membership `subscription`, lib/billing-state.ts).
+// GET /stripe/subscription is read only for details that state does not carry: the card,
+// a change booked for the next period, the unpaid invoice's link and the plan-change dialog.
 // BillingFailure shows billingFailureText's wording for the kind, never these.
 const signedOutFailure: RequestFailure = { kind: "auth", title: "", message: "", retryable: false }
 const disabledFailure: RequestFailure = { kind: "configuration", title: "", message: "", retryable: false }
-
-const PAYMENT_DUE_STATUSES = ["past_due", "incomplete", "unpaid", "payment_failed", "trialing"]
 
 export default function BillingPage() {
   const t = useT().billing
@@ -83,7 +84,7 @@ export default function BillingPage() {
   const [plansOpen, setPlansOpen] = useState(false)
   const [endTrialOpen, setEndTrialOpen] = useState(false)
   const [historyRevision, setHistoryRevision] = useState(0)
-  const [busy, setBusy] = useState<"" | "cancel" | "reactivate">("")
+  const [busy, setBusy] = useState<"" | "cancel" | "cancel_now" | "reactivate">("")
   const [status, setStatus] = useState("")
   const [actionFailure, setActionFailure] = useState<BillingRequestFailure | null>(null)
   const [capabilitiesState, setCapabilitiesState] = useState<ResourceState<CapabilitiesView>>(idleResource())
@@ -112,9 +113,6 @@ export default function BillingPage() {
   const availablePlans = useMemo(() => subscriptionOffers.map((offer) => offer.plan), [subscriptionOffers])
   const selectedOffer = subscriptionOffers.find((offer) => offer.plan === plan)
   const availableIntervals = useMemo(() => selectedOffer?.intervals || [], [selectedOffer])
-  const ongoingRecurringSubscription = hasOngoingRecurringSubscription(subscription)
-  const renewalAction = subscriptionRenewalAction(subscription)
-  const cancellationPending = renewalAction === "renew"
   const selectedLifetime = plan === "lifetime"
   const billingReady = capabilitiesState.status === "ready" && capabilitiesState.data.billing.enabled
   const intentUnavailable = intentRequest !== null && (
@@ -136,10 +134,16 @@ export default function BillingPage() {
   const revalidateMembership = membership.revalidate
   const revalidateCredits = credits.revalidate
   const revalidateGrants = grants.revalidate
-  // Payment/plan action buttons must wait for live membership & subscription responses, never cached values.
-  const upgradeAction = billingPrimaryAction(membership.fresh ? membership.data?.plan : undefined, subscription)
-  const hasLifetime = upgradeAction === "lifetime"
-  const upgradeLoading = !membership.fresh || membership.loading || upgradeAction === "loading" || (!subscription && subscriptionState.status !== "error")
+  // The account's subscription state. Shown as soon as it is known; buttons wait for a live response, never cached values.
+  // A backend that does not give it yet reads as no subscription.
+  const account = membership.data ? membership.data.subscription ?? null : null
+  const state = account?.state ?? "free"
+  const liveAccount = membership.fresh ? account : null
+  const can = (action: Parameters<typeof canSubscription>[1]) => membership.fresh && canSubscription(liveAccount, action)
+  const ongoingRecurringSubscription = isOngoingSubscription(liveAccount)
+  const upgradeAction = membership.fresh && membership.data ? (account ? billingPrimaryAction(account) : null) : "loading"
+  const hasLifetime = (account?.entitled_plan || "").trim().toLowerCase() === "lifetime" || upgradeAction === "lifetime"
+  const upgradeLoading = !membership.fresh || membership.loading || upgradeAction === "loading"
   const pricingHref = localizedHref("/pricing", locale)
   const numberFormat = new Intl.NumberFormat(locale === "zh" ? "zh-CN" : "en-US")
   const intervalName = (value?: string) => (value ? t.intervals[value] ?? value : "—")
@@ -262,11 +266,11 @@ export default function BillingPage() {
 
   useEffect(() => {
     const intent = intentRequest?.intent
-    if (!intent || (intent.product === "subscription" && subscriptionState.status !== "ready")) return
+    if (!intent || (intent.product === "subscription" && !membership.fresh)) return
     if (intent.product !== "subscription" || !ongoingRecurringSubscription) {
       window.location.replace(pricingPurchaseHref(intent, locale))
     }
-  }, [intentRequest, subscriptionState.status, ongoingRecurringSubscription, locale])
+  }, [intentRequest, membership.fresh, ongoingRecurringSubscription, locale])
 
   useEffect(() => {
     invalidateRequestGeneration(checkoutRefreshGenerationRef)
@@ -364,13 +368,43 @@ export default function BillingPage() {
         await loadBillingState(requestToken, true)
         return
       }
+      // The date comes from the state as it was confirmed (trial end or period end).
+      const until = subscriptionDate(liveAccount)
       setStatus(result.state === "unconfirmed"
         ? t.cancelUnconfirmed
         : result.state === "ended"
           ? t.ended
-          : result.subscription.current_period_end
-            ? t.canceledUntil(formatDate(result.subscription.current_period_end))
-            : t.canceledNoDate)
+          : state === "trialing"
+            ? (until ? t.trialCanceledUntil(formatDate(until)) : t.trialCanceledNoDate)
+            : until ? t.canceledUntil(formatDate(until)) : t.canceledNoDate)
+      setCancelConfirmOpen(false)
+      await loadBillingState(requestToken, true)
+    } catch (err) {
+      if (canCommitAction(requestToken, actionGeneration)) {
+        handleActionError(err, "Subscription cancellation")
+        await loadBillingState(requestToken, true)
+      }
+    } finally {
+      if (canCommitAction(requestToken, actionGeneration)) setBusy("")
+    }
+  }
+
+  /** Overdue: "Cancel subscription" ends it now (the backend decides by state), voids what was unpaid, and nothing more is charged. */
+  async function handleCancelNow() {
+    setFeedbackTarget("current")
+    if (!session) {
+      setActionFailure(signedOutFailure)
+      return
+    }
+    const requestToken = session.token
+    const actionGeneration = beginRequestGeneration(actionGenerationRef)
+    setBusy("cancel_now")
+    setActionFailure(null)
+    setStatus("")
+    try {
+      await cancelSubscription(requestToken, "end_of_period")
+      if (!canCommitAction(requestToken, actionGeneration)) return
+      setStatus(t.endedNow)
       setCancelConfirmOpen(false)
       await loadBillingState(requestToken, true)
     } catch (err) {
@@ -397,7 +431,7 @@ export default function BillingPage() {
     try {
       await reactivateSubscription(requestToken)
       if (!canCommitAction(requestToken, actionGeneration)) return
-      setStatus(t.renewed)
+      setStatus(state === "trial_canceled" ? t.trialResumed : t.renewed)
       await loadBillingState(requestToken, true)
     } catch (err) {
       if (canCommitAction(requestToken, actionGeneration)) handleActionError(err, "Subscription reactivation")
@@ -418,33 +452,27 @@ export default function BillingPage() {
 
   function primaryPlanControl() {
     if (hasLifetime) return <button type="button" className={buttonStyles.secondary} disabled>{pick(billingText.lifetime)}</button>
-    // NICHEPOP: with billing off the subscription never loads, so say so instead of loading forever.
-    if (subscriptionState.status === "error" || billingDisabled) return <button type="button" className={buttonStyles.secondary} disabled>{t.planUnavailable}</button>
+    // NICHEPOP: with billing off the plans cannot be bought or changed, so say so instead of loading forever.
+    if (billingDisabled) return <button type="button" className={buttonStyles.secondary} disabled>{t.planUnavailable}</button>
     if (upgradeLoading) return <button type="button" className={buttonStyles.primary} disabled>{pick(billingText.loading)}</button>
+    // Nothing to buy or change in this state (e.g. overdue: pay or cancel first).
+    if (upgradeAction !== "change" && upgradeAction !== "upgrade" && upgradeAction !== "resubscribe") return null
     const label = pick(billingPrimaryText(upgradeAction))
-    // While a payment is due or a trial can convert now, that action is primary rather than changing plans.
-    const style = attention || canEndTrial ? buttonStyles.secondary : buttonStyles.primary
+    // While a trial can convert now, that action is primary rather than changing plans.
+    const style = canEndTrial ? buttonStyles.secondary : buttonStyles.primary
     if (baseActionDisabled) return <button type="button" className={style} disabled>{label}</button>
     return <Link className={style} href={pricingHref}>{label}</Link>
   }
 
-  // /usage's trialing (backend #205) stays true for a trial set to cancel, whose status reads canceling.
-  const trialing = Boolean(usage?.trialing) || subscription?.status === "trialing"
-  const canEndTrial = !hasLifetime && canEndTrialNow({
+  const canEndTrial = !hasLifetime && membership.fresh && canEndTrialNow({
     authenticated: Boolean(sessionToken) && billingReady && !billingDisabled,
-    subscription: subscriptionState.status === "ready" ? subscription : null,
+    subscription: liveAccount,
   })
-  const periodLabel = subscription && (cancellationPending
-    ? t.accessUntil
-    : trialing ? t.trialEnds
-      : subscription.pending_payment || PAYMENT_DUE_STATUSES.includes(subscription.status) ? t.periodEnds : t.nextRenewal)
   // When plan points come and go (backend #210): by paid invoice, until the end of the period it paid for.
-  // Not while the subscription is still loading: without it the line would read as a plan with no subscription.
-  // Nor when it failed to load: a null subscription must mean "none" (an administrator's or lifetime plan), not "unknown".
-  const subscriptionSettled = subscriptionState.status === "ready" || billingDisabled
-  // Nor while the grants are loading; when they fail, the line says only what is certain.
+  // Not while the subscription state or the booked change is still loading, nor while the grants are; when they fail, the line says only what is certain.
+  const detailsSettled = subscriptionState.status === "ready" || subscriptionState.status === "error" || billingDisabled
   const grantsSettled = Boolean((grants.fresh && grants.data) || grants.error)
-  const points = subscriptionSettled && grantsSettled && membership.fresh && usageFresh ? planPointsStatus(usage, subscription, grants.data, hasLifetime) : null
+  const points = detailsSettled && grantsSettled && membership.fresh && usageFresh ? planPointsStatus(usage, grants.data, Boolean(subscription?.scheduled_change)) : null
   const pointsText = !points ? ""
     : points.kind === "trial" ? (points.canceling ? t.points.trialCanceling : t.points.trial(points.monthly))
       : points.kind === "payment_due" ? t.points.paymentDue
@@ -458,16 +486,12 @@ export default function BillingPage() {
                     : points.renewal === "changing" ? t.points.changing(formatDate(points.end))
                       : t.points.monthly(points.monthly, formatDate(points.end))
 
-  // Stripe's customer portal: only for accounts Stripe knows (not free or administrator-granted plans).
-  const portalAvailable = billingReady && !billingDisabled && subscriptionState.status === "ready" && hasBillingCustomer(subscription)
-  const attention = subscriptionState.status === "ready" ? paymentAttention(subscription) : null
-  // While a renewal is overdue, membership reads free: name the plan subscribed to, not "Free".
-  // An administrator-granted plan still applies while the subscription is overdue: then the account is not on the free plan.
-  const membershipPlan = membership.data?.active ? membership.data.plan.trim().toLowerCase() : "free"
-  const overdueOnFree = attention === "overdue" && (!membershipPlan || membershipPlan === "free")
-  const duePlan = overdueOnFree ? paymentDuePlan(subscription) : ""
-  const shownPlan = duePlan || membership.data?.plan || subscription?.plan
-  // Stripe's hosted invoice page, when the API gives one: the open invoice can be paid there directly.
+  // Stripe's customer portal: where the state offers changing the card or paying.
+  const portalReady = billingReady && !billingDisabled && Boolean(sessionToken)
+  const canManageCard = portalReady && (can("manage_payment_method") || can("update_payment_and_pay"))
+  const attention = membership.fresh ? paymentAttention(liveAccount) : null
+  const pending = liveAccount?.pending_payment ?? null
+  const duePlan = planName(subscribedPlan(account) || account?.entitled_plan)
   const step = overdueStep(attention, portalReturned)
   async function recheck() {
     if (!sessionToken || rechecking) return
@@ -478,8 +502,21 @@ export default function BillingPage() {
       setRechecking(false)
     }
   }
-  const dueInvoiceURL = attention ? stripeInvoiceURL(subscription?.pending_payment?.invoice_url) : null
+  // Stripe's hosted invoice page: the unpaid invoice can be paid there directly.
+  const dueInvoiceURL = attention ? payInvoiceURL(liveAccount, subscription) : null
   const card = subscription?.payment_method?.last4 ? subscription.payment_method : null
+  const statusTag = account ? subscriptionStatusText(account.state) : null
+  const accountDate = subscriptionDate(account)
+  const shownPlan = account?.entitled_plan || membership.data?.plan
+  const intervalPrefix = account?.interval ? `${intervalName(account.interval)} · ` : ""
+  const stateLine = !account || !accountDate && state !== "past_due" ? ""
+    : state === "trialing" ? `${intervalPrefix}${t.state.trialing(formatDate(accountDate))}`
+      : state === "trial_canceled" ? t.state.trialCanceled(formatDate(accountDate))
+        : state === "active" ? `${intervalPrefix}${t.state.active(formatDate(accountDate))}`
+          : state === "active_canceled" ? `${intervalPrefix}${t.state.activeCanceled(formatDate(accountDate))}`
+            : ""
+  const pendingDate = pending?.expires_at ? formatDate(pending.expires_at) : ""
+  const cancelKind = can("cancel_now") ? "now" : can("cancel") ? "end" : null
 
   return (
     <AccountPage title={t.title} intro={t.intro}>
@@ -506,42 +543,32 @@ export default function BillingPage() {
       ) : null}
 
       <AccountGate page="billing">
-        {attention && (
-          <section
-            id="payment-attention"
-            aria-labelledby="payment-attention-title"
-            className={cn("rounded-xl border px-4 py-4 text-sm", attention === "overdue" ? "border-destructive/30 bg-danger-soft" : "border-rule bg-paper-2")}
-          >
+        {attention === "overdue" && (
+          <section id="payment-attention" aria-labelledby="payment-attention-title" data-attention="overdue" className="rounded-xl border border-destructive/30 bg-danger-soft px-4 py-4 text-sm">
             <h2 id="payment-attention-title" className="text-base font-semibold text-foreground">
-              {step === "pay_remaining" ? tp.remainingTitle : attention === "overdue" ? tp.overdueTitle : tp.pendingTitle}
+              {step === "pay_remaining" ? tp.remainingTitle : liveAccount?.first_payment_failed ? tp.firstFailedTitle : tp.overdueTitle}
             </h2>
             {step === "pay_remaining" ? (
               <p className="mt-1 text-body">{tp.remainingText}</p>
             ) : (
-              <p className="mt-1 text-body">
-                {attention === "pending" ? tp.pendingText : !overdueOnFree ? tp.overdueTextKept : duePlan ? tp.overdueText(planName(duePlan)) : tp.overdueTextNoPlan}
-              </p>
+              <p className="mt-1 text-body">{liveAccount?.first_payment_failed ? tp.firstFailedText(duePlan) : tp.overdueText(duePlan)}</p>
             )}
+            {liveAccount?.auto_cancel_at && <p className="mt-1 text-body">{tp.autoCancel(formatDate(liveAccount.auto_cancel_at))}</p>}
             {step === "steps" && (
               <ol className="mt-2 list-decimal space-y-1 pl-5 text-body">
                 {tp.overdueSteps.map((text) => <li key={text}>{text}</li>)}
               </ol>
             )}
             <div className="mt-3 flex flex-wrap items-start gap-2">
-              {portalAvailable && (
-                <PaymentPortalButton
-                  key={sessionToken}
-                  token={sessionToken}
-                  label={step === "pay_remaining" ? tp.payRemaining : step === "steps" ? tp.updateAndPay : tp.update}
-                  tone="primary"
-                />
+              {portalReady && can("update_payment_and_pay") && (
+                <PaymentPortalButton key={sessionToken} token={sessionToken} label={step === "pay_remaining" ? tp.payRemaining : tp.updateAndPay} tone="primary" />
               )}
               {step === "pay_remaining" && (
                 <button type="button" className={buttonStyles.ghost} disabled={rechecking} aria-busy={rechecking} onClick={() => void recheck()}>
                   {rechecking ? tp.rechecking : tp.recheck}
                 </button>
               )}
-              {dueInvoiceURL && (
+              {dueInvoiceURL && can("update_payment_and_pay") && (
                 <a className={buttonStyles.secondary} href={dueInvoiceURL} target="_blank" rel="noopener noreferrer">
                   {tp.payInvoice} <span aria-hidden="true">↗</span><span className="sr-only"> {tp.newTab}</span>
                 </a>
@@ -549,28 +576,42 @@ export default function BillingPage() {
             </div>
           </section>
         )}
-        <section id="subscription-state" className={cn(cardStyles, "space-y-4 p-5")}>
+        {attention === "pending" && pending && (
+          <section id="payment-attention" aria-labelledby="payment-attention-title" data-attention="pending" className="rounded-xl border border-warning/40 bg-paper-2 px-4 py-4 text-sm">
+            <h2 id="payment-attention-title" className="text-base font-semibold text-foreground">{tp.pendingTitle}</h2>
+            <p className="mt-1 text-body">
+              {pending.reason === "end_trial" ? tp.pendingEndTrial(duePlan) : tp.pendingChange}
+              {pendingDate && ` ${tp.pendingUntil(pendingDate)}`}
+            </p>
+            <div className="mt-3 flex flex-wrap items-start gap-2">
+              {portalReady && can("complete_payment") && (dueInvoiceURL ? (
+                <a className={buttonStyles.primary} href={dueInvoiceURL} target="_blank" rel="noopener noreferrer">
+                  {tp.completePayment} <span aria-hidden="true">↗</span><span className="sr-only"> {tp.newTab}</span>
+                </a>
+              ) : (
+                <PaymentPortalButton key={sessionToken} token={sessionToken} label={tp.completePayment} tone="primary" />
+              ))}
+              {portalReady && can("manage_payment_method") && (
+                <PaymentPortalButton key={`${sessionToken}-card`} token={sessionToken} label={tp.update} />
+              )}
+            </div>
+          </section>
+        )}
+        <section id="subscription-state" data-state={account ? state : undefined} className={cn(cardStyles, "space-y-4 p-5")}>
           <h2 className="text-sm font-semibold text-foreground">{t.planAndPoints}</h2>
           <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t.currentPlan}</p>
               <div className="mt-1.5 flex flex-wrap items-center gap-2">
                 <strong className="text-2xl font-semibold tracking-tight text-foreground">
-                  {membership.data || subscription ? planName(shownPlan) : "—"}
+                  {membership.data ? planName(shownPlan) : "—"}
                 </strong>
-                {subscription && ongoingRecurringSubscription && (
-                  <span className="rounded-full bg-paper-3 px-2 py-0.5 text-xs font-medium text-body">{pick(subscriptionStatusText(subscription.status))}</span>
-                )}
-                {subscription && ongoingRecurringSubscription && trialing && subscription.status !== "trialing" && (
-                  <span className="rounded-full bg-paper-3 px-2 py-0.5 text-xs font-medium text-body">{t.trialBadge}</span>
+                {statusTag && (
+                  <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", state === "past_due" ? "bg-danger-soft text-destructive" : "bg-paper-3 text-body")}>{pick(statusTag)}</span>
                 )}
               </div>
-              {overdueOnFree && <p className="mt-1 text-sm font-medium text-destructive">{tp.overdueStatus}</p>}
-              {subscription && ongoingRecurringSubscription && (
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {intervalName(subscription.billing_cycle)} · {periodLabel} {formatDate(subscription.effective_cancel_at || subscription.current_period_end)}
-                </p>
-              )}
+              {state === "past_due" && <p className="mt-1 text-sm font-medium text-destructive">{tp.overdueStatus(duePlan)}</p>}
+              {stateLine && <p className="mt-1 text-sm text-muted-foreground">{stateLine}</p>}
               {hasLifetime && <p className="mt-1 text-sm text-muted-foreground">{t.lifetimeAccess}</p>}
             </div>
             <div className="sm:text-right">
@@ -582,7 +623,7 @@ export default function BillingPage() {
           {pointsText && <p className="text-sm text-body" data-points-note={points?.kind}>{pointsText}</p>}
           <ApiErrorNotice error={membership.error} />
           <ApiErrorNotice error={credits.error} />
-          {subscription?.scheduled_change && (
+          {ongoingRecurringSubscription && subscription?.scheduled_change && (
             <div className="rounded-xl bg-paper-2 px-4 py-3 text-sm ring-1 ring-rule">
               <strong className="font-semibold text-foreground">{t.scheduledTitle}</strong>
               <p className="mt-1 text-body">
@@ -590,7 +631,6 @@ export default function BillingPage() {
               </p>
             </div>
           )}
-          {subscription && cancellationPending && <p className="text-sm text-muted-foreground">{t.canceledRenewal}</p>}
           <div className="flex flex-wrap gap-2">
             {canEndTrial && (
               <button
@@ -608,12 +648,12 @@ export default function BillingPage() {
               </button>
             )}
             {primaryPlanControl()}
-            {!hasLifetime && renewalAction === "renew" && (
+            {!hasLifetime && can("resume") && (
               <button type="button" className={buttonStyles.secondary} disabled={baseActionDisabled} onClick={() => void handleReactivate()}>
-                {busy === "reactivate" ? t.renewing : t.renew}
+                {busy === "reactivate" ? t.renewing : state === "trial_canceled" ? t.resumeTrial : t.renew}
               </button>
             )}
-            {!hasLifetime && renewalAction === "cancel" && (
+            {!hasLifetime && cancelKind && (
               <button
                 ref={cancelTriggerRef}
                 type="button"
@@ -627,12 +667,25 @@ export default function BillingPage() {
               </button>
             )}
           </div>
-          {subscription && !hasLifetime && cancelConfirmOpen && ongoingRecurringSubscription && !cancellationPending && (
+          {!hasLifetime && cancelConfirmOpen && cancelKind && (
             <div id="cancel-renewal-confirmation" role="group" aria-labelledby="cancel-renewal-title" className="space-y-2 rounded-xl border border-destructive/30 bg-danger-soft/40 px-4 py-3 text-sm">
-              <h3 id="cancel-renewal-title" className="font-semibold text-foreground">{t.cancelConfirmTitle}</h3>
-              <p className="text-body">{subscription.current_period_end ? t.cancelConfirmUntil(formatDate(subscription.current_period_end)) : t.cancelConfirmNoDate}</p>
-              {subscription.scheduled_change && <p className="text-body">{t.cancelConfirmScheduled}</p>}
-              <p className="text-body">{t.cancelConfirmPoints}</p>
+              {cancelKind === "now" ? (
+                <>
+                  <h3 id="cancel-renewal-title" className="font-semibold text-foreground">{t.cancelNowTitle}</h3>
+                  <p className="text-body">{t.cancelNowText}</p>
+                </>
+              ) : (
+                <>
+                  <h3 id="cancel-renewal-title" className="font-semibold text-foreground">{state === "trialing" ? t.cancelTrialTitle : t.cancelConfirmTitle}</h3>
+                  <p className="text-body">
+                    {state === "trialing"
+                      ? (accountDate ? t.cancelTrialUntil(formatDate(accountDate)) : t.cancelTrialNoDate)
+                      : accountDate ? t.cancelConfirmUntil(formatDate(accountDate)) : t.cancelConfirmNoDate}
+                  </p>
+                  {subscription?.scheduled_change && <p className="text-body">{t.cancelConfirmScheduled}</p>}
+                  <p className="text-body">{t.cancelConfirmPoints}</p>
+                </>
+              )}
               <div className="flex flex-wrap gap-2 pt-1">
                 <button
                   type="button"
@@ -643,21 +696,26 @@ export default function BillingPage() {
                     cancelTriggerRef.current?.focus()
                   }}
                 >
-                  {t.keepRenewal}
+                  {cancelKind === "now" ? t.keepSubscription : state === "trialing" ? t.keepTrial : t.keepRenewal}
                 </button>
-                <button type="button" className={cn(buttonStyles.secondary, "text-destructive")} disabled={baseActionDisabled} onClick={() => void handleCancel()}>
-                  {busy === "cancel" ? t.canceling : t.confirmCancel}
+                <button
+                  type="button"
+                  className={cn(buttonStyles.secondary, "text-destructive")}
+                  disabled={baseActionDisabled}
+                  onClick={() => void (cancelKind === "now" ? handleCancelNow() : handleCancel())}
+                >
+                  {busy === "cancel" || busy === "cancel_now" ? t.canceling : cancelKind === "now" ? t.confirmCancelNow : state === "trialing" ? t.confirmCancelTrial : t.confirmCancel}
                 </button>
               </div>
             </div>
           )}
-          {subscriptionState.status === "error" && (
+          {subscriptionState.status === "error" && canManageCard && (
             <BillingFailure failure={subscriptionState.failure} onRetry={() => (session ? void loadSubscriptionState(session.token) : undefined)} />
           )}
           {actionFeedback("current")}
         </section>
 
-        {plansOpen && ongoingRecurringSubscription && !hasLifetime && subscription && (
+        {plansOpen && ongoingRecurringSubscription && can("change_plan") && !hasLifetime && subscription && (
           <SubscriptionChangeDialog
             token={sessionToken}
             subscription={subscription}
@@ -679,7 +737,7 @@ export default function BillingPage() {
           }}
         />
 
-        {portalAvailable && subscription && (
+        {canManageCard && (
           <section id="payment-method" className={cn(cardStyles, "space-y-3 p-5")}>
             <h2 className="text-sm font-semibold text-foreground">{tp.title}</h2>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -706,7 +764,8 @@ export default function BillingPage() {
             token={session.token}
             revision={historyRevision}
             invoicesEnabled={billingReady}
-            unpaidAction={portalAvailable ? <PaymentPortalButton key={session.token} token={session.token} tone="link" /> : null}
+            unpaidAction={canManageCard ? <PaymentPortalButton key={session.token} token={session.token} tone="link" /> : null}
+            unpaidNotice={membership.fresh && asksForUnpaidInvoices(liveAccount)}
           />
         )}
       </AccountGate>

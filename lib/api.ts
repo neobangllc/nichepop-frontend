@@ -2,6 +2,7 @@ import { apiUrl } from "./env";
 import { clearSessionIfToken, type AuthSession, type SessionUser } from "./auth";
 import { prepareOAuthBrowserFlow } from "./oauth-flow";
 import type { ContentLocale } from "./locale";
+import type { AccountSubscription } from "./billing-state";
 
 export type ApiEnvelope<T> = {
   code: number;
@@ -69,6 +70,8 @@ export type SubscriptionView = {
   effective_cancel_at?: string;
   scheduled_change?: { plan: string; billing_cycle: string; effective_at?: string } | null;
   pending_payment?: { expires_at?: string; invoice_url?: string; amount_due: number; currency: string } | null;
+  /** The subscription's unpaid invoice, when Stripe has one (#94). */
+  open_invoice?: { hosted_invoice_url?: string } | null;
   payment_method?: {
     brand: string;
     last4: string;
@@ -460,6 +463,7 @@ export async function getSubscription(token: string): Promise<SubscriptionView> 
   effective_cancel_at?: string;
   scheduled_change?: { plan: string; billing_cycle: string; effective_at?: string } | null;
   pending_payment?: { expires_at?: string; invoice_url?: string; amount_due: number; currency: string } | null;
+  open_invoice?: { hosted_invoice_url?: string } | null;
     payment_method?: {
       Brand?: string;
       Last4?: string;
@@ -479,6 +483,7 @@ export async function getSubscription(token: string): Promise<SubscriptionView> 
     effective_cancel_at: data.effective_cancel_at,
     scheduled_change: data.scheduled_change,
     pending_payment: data.pending_payment,
+    ...(data.open_invoice ? { open_invoice: data.open_invoice } : {}),
     payment_method: data.payment_method
       ? {
           brand: data.payment_method.Brand || "",
@@ -523,8 +528,14 @@ export async function listInvoices(token: string, page = 1, limit = 10): Promise
   };
 }
 
-export async function cancelSubscription(token: string, cancelType: "end_of_period" | "3days"): Promise<{ message: string }> {
-  return apiRequest<{ message: string }>("/stripe/subscription/cancel", {
+/**
+ * The backend decides by state: past_due ends the subscription now (unpaid invoices voided:
+ * `status: "canceled"`, `cancel_type: "immediately"`); otherwise it ends with the trial or period
+ * (`status: "cancelling"`, `cancel_type: "end_of_period"`). The new state is read from GET /usage or
+ * /account/membership afterwards.
+ */
+export async function cancelSubscription(token: string, cancelType: "end_of_period" | "3days"): Promise<{ message?: string; status?: string; cancel_type?: string }> {
+  return apiRequest<{ message?: string; status?: string; cancel_type?: string }>("/stripe/subscription/cancel", {
     method: "POST",
     authToken: token,
     json: { cancel_type: cancelType }
@@ -617,7 +628,8 @@ export type PurchaseItem = { product_type?:string; id:string; status:string; amo
 export function listPurchases(token:string,page=1,limit=10):Promise<{items:PurchaseItem[];total:number;page:number;limit:number}> {
  return apiRequest(`/billing/purchases?page=${page}&limit=${limit}`,{authToken:token});
 }
-export type MembershipView = {plan:string;active:boolean;valid_until?:string;reason:string;source?:string};
+/** GET /account/membership. `subscription` is the backend's account subscription state (lib/billing-state.ts). */
+export type MembershipView = {plan:string;active:boolean;valid_until?:string;reason:string;source?:string;subscription?:AccountSubscription|null};
 export function getMembership(token:string):Promise<MembershipView> {
  return apiRequest("/account/membership",{authToken:token});
 }

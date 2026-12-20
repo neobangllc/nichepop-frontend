@@ -43,8 +43,11 @@ const STATUS_TONES = {
   warning: "bg-pear-soft text-ink",
 }
 
-/** unpaidAction: shown under the note about unpaid invoices, to pay or change the card (the customer portal). */
-export function BillingHistory({ token, revision = 0, invoicesEnabled = true, unpaidAction }: { token: string; revision?: number; invoicesEnabled?: boolean; unpaidAction?: ReactNode }) {
+/**
+ * unpaidAction: shown under the note about unpaid invoices, to pay or change the card (the customer portal).
+ * unpaidNotice: false hides that note altogether (e.g. the subscription has ended: nothing is left to pay).
+ */
+export function BillingHistory({ token, revision = 0, invoicesEnabled = true, unpaidAction, unpaidNotice = true }: { token: string; revision?: number; invoicesEnabled?: boolean; unpaidAction?: ReactNode; unpaidNotice?: boolean }) {
   const t = useT().billing.history
   const locale = useLocale()
   const formatDate = useAccountDate()
@@ -136,7 +139,7 @@ export function BillingHistory({ token, revision = 0, invoicesEnabled = true, un
   const moneyLocale = locale === "zh" ? "zh-CN" : "en-US"
   // The invoice API reports what was paid (go-modules#46): an unpaid invoice would read $0.00.
   // Never surface the unpaid-invoice notice or payment-portal CTA from cached invoice state.
-  const hasUnpaid = freshInvoices && rows.some((row) => row.invoice && invoiceAmountState(row.invoice) === "unpaid")
+  const hasUnpaid = unpaidNotice && freshInvoices && rows.some((row) => row.invoice && invoiceAmountState(row.invoice) === "unpaid")
 
   function amount(row: (typeof rows)[number]) {
     if (row.purchase) return formatBillingAmount(row.purchase.amount, row.purchase.currency, moneyLocale)

@@ -455,6 +455,9 @@ export const en = {
     balanceLabel: 'AI points',
     balance: (n: number) => `${n.toLocaleString('en-US')} points left`,
     usageLink: 'Details',
+    paymentFailed: 'Payment failed',
+    paymentPending: 'Payment not finished',
+    settlePayment: 'Resolve',
     trialPoints: (monthly: number) => (monthly > 0 ? `Full plan features during trial; uses your 100 sign-up points · ${monthly.toLocaleString('en-US')} come with your first payment` : 'Full plan features during trial; uses your 100 sign-up points'),
     notEnough: 'Not enough points left for this report.',
     getPoints: 'Get more points',
@@ -699,6 +702,7 @@ export const en = {
     billedMonthlyNote: 'Billed monthly',
     processing: 'Processing...',
     trialCta: (days: number) => (days > 0 ? `Start ${days}-day free trial` : 'Subscribe'),
+    resubscribe: 'Subscribe again',
     trialNote: (days: number) =>
       days <= 0
         ? ''
@@ -706,15 +710,16 @@ export const en = {
     noTrialNote: 'You have subscribed before, so this subscription has no free trial and is charged right away.',
     subscriberNote: {
       change: 'You already have a subscription: choosing another plan changes it rather than starting a new one. You’ll see what is due and when it takes effect before you confirm.',
-      payment: 'Your subscription has a payment due. Settle it in Plan & billing before changing plans.',
+      payment: 'A payment for your subscription has not gone through yet; your plan is unchanged. Complete it in Plan & billing before changing plans.',
       manage: 'Manage your plan in Plan & billing.',
     } as Record<string, string>,
+    overdueNote: (plan: string) => `The payment for ${plan} did not go through, so your account is on the Free plan until it is paid. Complete the payment in Plan & billing.`,
     actions: {
       current: 'Current plan',
       keep: 'Keep current plan',
       change: 'Switch to this plan',
       manage: 'Manage in Plan & billing',
-      payment: 'Settle payment first',
+      payment: 'Complete payment first',
       scheduled: 'Change already scheduled',
       interval: (yearly: boolean): string => (yearly ? 'Switch to yearly' : 'Switch to monthly'),
     },

@@ -446,6 +446,9 @@ export const zh: Dictionary = {
     balanceLabel: 'AI 点数',
     balance: (n: number) => `剩余 ${n.toLocaleString('en-US')} 点`,
     usageLink: '明细',
+    paymentFailed: '付款未成功',
+    paymentPending: '付款未完成',
+    settlePayment: '去处理',
     trialPoints: (monthly: number) => (monthly > 0 ? `试用含全部功能，使用注册赠送的 100 点 · 付款后发 ${monthly.toLocaleString('en-US')} 点` : '试用含全部功能，点数使用注册赠送的 100 点'),
     notEnough: '剩余点数不够生成这份报告。',
     getPoints: '获取更多点数',
@@ -687,6 +690,7 @@ export const zh: Dictionary = {
     billedMonthlyNote: '按月付费',
     processing: '处理中...',
     trialCta: (days: number) => (days > 0 ? `开启 ${days} 天免费试用` : '订阅'),
+    resubscribe: '重新订阅',
     trialNote: (days: number) =>
       days <= 0
         ? ''
@@ -694,15 +698,16 @@ export const zh: Dictionary = {
     noTrialNote: '你之前订阅过，这次订阅没有免费试用，付款后立即生效。',
     subscriberNote: {
       change: '你已有订阅：选别的套餐会更改当前订阅，不会新开一份。确认前会显示应付金额和生效时间。',
-      payment: '你的订阅有一笔待付款。更改套餐前，请先在订阅与账单里处理付款。',
+      payment: '这次付款还没完成，当前套餐不变。更改套餐前，请先在订阅与账单里完成付款。',
       manage: '你的套餐请在订阅与账单里管理。',
     } as Record<string, string>,
+    overdueNote: (plan: string) => `${plan} 的付款没有成功，付清前按免费版使用。请先在订阅与账单里完成付款。`,
     actions: {
       current: '当前套餐',
       keep: '保留当前套餐',
       change: '更改为此套餐',
       manage: '在订阅与账单里管理',
-      payment: '先处理待付款',
+      payment: '先完成付款',
       scheduled: '已安排更改到此套餐',
       interval: (yearly: boolean) => (yearly ? '改为按年付费' : '改为按月付费'),
     },

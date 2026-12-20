@@ -12,8 +12,8 @@ import { usePageReturn } from "@/components/use-page-return"
 import { useAccount } from "@/hooks/use-account"
 import { useAccountResource } from "@/hooks/use-account-resource"
 import { creditNote, creditSource, getRecentGrants, hasPlanPeriod, isTopPlan, planPointsStatus, usedThisPeriod } from "@/lib/account"
-import { getSubscription, type SubscriptionView } from "@/lib/api"
 import { canEndTrialNow } from "@/lib/end-trial"
+import { isTrialSubscription, paymentAttention } from "@/lib/billing-state"
 import { signedCredits } from "@/lib/customer-records"
 import { DEMO_MODE } from "@/lib/demo"
 import { DEMO_POINTS_USED, demoPointHistory } from "@/lib/data/plans"
@@ -39,13 +39,7 @@ const loadRecent = (token: string) => listCreditTransactions(token, 1)
  * This period's points (backend #210: the billing period, a trial, or without a plan the calendar
  * month) and monitors from GET /usage, and the latest point transactions.
  */
-function AccountUsage({
-  subscription,
-  onRefreshSubscription,
-}: {
-  subscription: { data: SubscriptionView | null; settled: boolean }
-  onRefreshSubscription: () => Promise<void>
-}) {
+function AccountUsage() {
   const locale = useLocale()
   const t = useT()
   const tu = t.usage
@@ -70,22 +64,22 @@ function AccountUsage({
   if (!usage) return <p role="status" className="text-sm text-muted-foreground">{t.account.gate.loading}</p>
   const rows = (recent.data?.items ?? []).slice(0, 10)
   const { credits } = usage
-  const trialing = Boolean(usage.trialing)
+  const trialing = isTrialSubscription(usage.subscription)
   const periodic = hasPlanPeriod(usage)
   const used = usedThisPeriod(credits)
   // During a trial, users spend their existing/sign-up balance (trial_credits is 0); a plan's bar is a whole period's.
   const scale = trialing ? Math.max(credits.balance + used, credits.granted_this_period ?? 0) : Math.max(credits.balance, credits.monthly)
   const periodEnd = usage.period_end ? formatDate(usage.period_end) : ""
-  // Said once the subscription and the grants are read (a failure reads as unknown, never as "none").
-  const settled = subscription.settled && Boolean(grants.data || grants.error)
-  const status = settled ? planPointsStatus(usage, subscription.data, grants.data) : null
+  // Said once the grants are read (a failure reads as unknown, never as "none").
+  const settled = Boolean(grants.data || grants.error)
+  const status = settled ? planPointsStatus(usage, grants.data) : null
   const leftHint = !status ? undefined
     : status.kind === "trial" ? tu.leftHintTrial(status.monthly)
       : status.kind === "payment_due" ? tu.leftHintPaymentDue
         : status.kind === "awaiting" ? (status.sure ? tu.leftHintUnpaid(status.monthly) : tu.leftHintUnpaidUnsure)
           : status.kind === "lifetime" ? tu.leftHintLifetime(status.monthly, formatDate(status.end))
-          // No subscription read: an administrator's plan, unless reading it failed.
-          : status.kind === "granted" ? (subscription.data ? tu.leftHintGranted(status.monthly, formatDate(status.end)) : tu.leftHint(status.monthly, formatDate(status.end)))
+          // A plan with no subscription behind it: an administrator's.
+          : status.kind === "granted" ? tu.leftHintGranted(status.monthly, formatDate(status.end))
             : status.kind === "period" ? tu.leftHint(status.monthly, formatDate(status.end))
               : status.kind === "kept" ? tu.leftHintKept(status.source, status.expiry ? formatDate(status.expiry) : "")
                 : tu.leftHintFree
@@ -93,8 +87,7 @@ function AccountUsage({
   const range = periodic && usage.period_start && usage.period_end ? tu.periodRange(formatDate(usage.period_start), periodEnd) : undefined
   const canEndTrial = canEndTrialNow({
     authenticated: Boolean(session?.token),
-    trialing: usage.trialing,
-    subscription: subscription.data ?? undefined,
+    subscription: usage.subscription,
   })
 
   return (
@@ -158,7 +151,7 @@ function AccountUsage({
         open={endTrialOpen}
         onOpenChange={setEndTrialOpen}
         onRefreshed={async () => {
-          await Promise.all([revalidate(), revalidateGrants(), onRefreshSubscription()])
+          await Promise.all([revalidate(), revalidateGrants()])
         }}
       />
     </>
@@ -216,15 +209,12 @@ function DemoUsage() {
 export default function UsagePage() {
   const t = useT()
   const tu = t.usage
-  const { ready, isAuthenticated, session, usageFresh } = useAccount()
+  const { ready, isAuthenticated, usage, usageFresh } = useAccount()
   const { name: plan } = usePlan()
   const [showPricing, setShowPricing] = useState(false)
-  // The subscription says what /usage cannot: a payment due (/usage then says free) or none at all (an administrator's plan).
-  // Kept uncached (fresh per visit) so Stripe/payment state is never stale.
-  const subscription = useAccountResource(session?.token || "", getSubscription)
-  const subscriptionView = { data: subscription.data, settled: Boolean(subscription.data || subscription.error) }
-  const paymentDue = ["past_due", "unpaid", "incomplete", "payment_failed"].includes((subscription.data?.status || "").toLowerCase())
-  const billingActionReady = DEMO_MODE || !isAuthenticated || (usageFresh && subscriptionView.settled)
+  // A payment to make (overdue, or a change not yet paid) is settled in Plan & billing; the state is /usage's `subscription`.
+  const paymentDue = Boolean(paymentAttention(usage?.subscription))
+  const billingActionReady = DEMO_MODE || !isAuthenticated || usageFresh
 
   return (
     <div className="radar-theme min-h-screen bg-radar-bg text-radar-text">
@@ -254,7 +244,7 @@ export default function UsagePage() {
         </header>
 
         <div className="mt-6">
-          {ready && !isAuthenticated && DEMO_MODE ? <DemoUsage /> : <AccountGate text={tu.gate}><AccountUsage subscription={subscriptionView} onRefreshSubscription={subscription.revalidate} /></AccountGate>}
+          {ready && !isAuthenticated && DEMO_MODE ? <DemoUsage /> : <AccountGate text={tu.gate}><AccountUsage /></AccountGate>}
         </div>
       </main>
 
