@@ -206,4 +206,13 @@ export function subscriberNote(subscription: AccountSubscription | null): "chang
   return isOngoingSubscription(subscription) ? "change" : null;
 }
 
+/**
+ * How a "subscribe" button is worded: a free trial for a first subscription, "subscribe again" for an
+ * account that has subscribed before (has_subscribed: no trial then), else plain "subscribe".
+ */
+export function subscribeWording(subscription: Pick<AccountSubscription, "has_subscribed"> | null | undefined, trialDays: number): "trial" | "resubscribe" | "subscribe" {
+  if (hadSubscription(subscription)) return "resubscribe";
+  return trialDays > 0 ? "trial" : "subscribe";
+}
+
 export const formatUSD = (amount: number) => `$${amount.toLocaleString("en-US")}`;

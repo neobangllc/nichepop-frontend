@@ -15,7 +15,7 @@ import { useAccount } from "@/hooks/use-account"
 import { getCapabilities, getSubscription, type CapabilitiesView, type SubscriptionView } from "@/lib/api"
 import { isOngoingSubscription } from "@/lib/billing-state"
 import { DEMO_MODE } from "@/lib/demo"
-import { everyLabel, formatUSD, hadSubscription, isComingSoonPlan, monthlyExample, planAction, planPrice, POPULAR_PLAN, soldPlanName, subscriberNote, unavailableReason, yearlySavingPercent, type PlansView } from "@/lib/plans"
+import { everyLabel, formatUSD, hadSubscription, isComingSoonPlan, monthlyExample, planAction, planPrice, POPULAR_PLAN, soldPlanName, subscribeWording, subscriberNote, unavailableReason, yearlySavingPercent, type PlansView } from "@/lib/plans"
 import { cn } from "@/lib/utils"
 
 export const SALES_EMAIL = "support@nichepop.app"
@@ -171,7 +171,7 @@ function PlanCards({ view }: { view: PlansView }) {
           const blocked = action === "current" ? null : unavailableReason(plan, interval, capabilities)
           const label = comingSoon
             ? (action === "current" ? t.actions.current : t.comingSoon)
-            : action === "subscribe" ? t.trialCta(trialDays) : action === "interval" ? t.actions.interval(isYearly) : t.actions[action]
+            : action === "subscribe" ? (subscribeWording(subscription, trialDays) === "resubscribe" ? t.resubscribe : t.trialCta(trialDays)) : action === "interval" ? t.actions.interval(isYearly) : t.actions[action]
           const every = t.every(everyLabel(plan.monitor_every_seconds))
           const example = monthlyExample(plan, view.costs)
           const exampleLines = [

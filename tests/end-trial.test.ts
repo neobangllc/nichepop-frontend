@@ -11,7 +11,9 @@ import {
   executeEndTrial,
   formatEndTrialAmount,
   isValidEndTrialPreview,
+  planPointsArrived,
   shouldRefreshOnEndTrialError,
+  waitForPlanPoints,
 } from "../lib/end-trial";
 import { billingEn, billingZh } from "../lib/i18n/billing";
 import { accountSubscription } from "./fixtures/subscription";
@@ -364,4 +366,42 @@ test("both core entry points wire EndTrialDialog gated by trialing eligibility",
     assert.match(src, /useEndTrialAvailability/, `${card} should check trialing availability`);
     assert.match(src, /triggerForCredits/, `${card} should show trialing CTA on insufficient credits`);
   }
+});
+
+test("after starting the paid plan, /usage is read again until the plan's points have come (#94 D)", async () => {
+  const before = { credits: { balance: 100, granted_this_period: 0 } };
+  assert.equal(planPointsArrived(before, before), false);
+  assert.equal(planPointsArrived(before, { credits: { balance: 600, granted_this_period: 500 } }), true);
+  assert.equal(planPointsArrived(before, { credits: { balance: 100, granted_this_period: 500 } }), true);
+  assert.equal(planPointsArrived(null, { credits: { balance: 100 } }), false);
+
+  const reads = [before, before, { credits: { balance: 600, granted_this_period: 500 } }];
+  const waited: number[] = [];
+  let loads = 0;
+  const arrived = await waitForPlanPoints({
+    load: async () => reads[Math.min(loads++, reads.length - 1)],
+    before,
+    delays: [0, 1000, 2000, 4000, 8000],
+    current: () => true,
+    sleep: async (ms) => { waited.push(ms); },
+  });
+  assert.equal(arrived, true);
+  assert.equal(loads, 3, "stops reading once the points are there");
+  assert.deepEqual(waited, [0, 1000, 2000]);
+
+  // Never arriving: gives up after the last delay; a failed read is retried.
+  let tries = 0;
+  assert.equal(await waitForPlanPoints({ load: async () => { tries++; if (tries === 1) throw new Error("x"); return before; }, before, delays: [0, 1, 2], current: () => true, sleep: async () => undefined }), false);
+  assert.equal(tries, 3);
+  // Signed out meanwhile: stops without reading.
+  let read = false;
+  assert.equal(await waitForPlanPoints({ load: async () => { read = true; return before; }, before, delays: [0], current: () => false, sleep: async () => undefined }), false);
+  assert.equal(read, false);
+});
+
+test("the pending-payment bar does not claim the charge failed: it may need bank verification (#94 E)", () => {
+  assert.match(billingZh.portal.pendingEndTrial("Starter"), /这次付款还没完成：可能是扣款失败，或需要银行验证/);
+  assert.doesNotMatch(billingZh.portal.pendingEndTrial("Starter"), /换一张卡/);
+  assert.match(billingEn.portal.pendingEndTrial("Starter"), /verify/);
+  assert.equal(billingZh.portal.completePayment, "完成付款");
 });

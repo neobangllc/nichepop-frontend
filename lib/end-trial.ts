@@ -117,3 +117,38 @@ export async function executeEndTrial(deps: {
     return { kind: "error", reason, error };
   }
 }
+
+type PointsSnapshot = { credits: { balance: number; granted_this_period?: number } };
+
+/** Whether the plan's points have come since `before` (GET /usage): the balance or the points granted went up. */
+export function planPointsArrived(before: PointsSnapshot | null | undefined, after: PointsSnapshot): boolean {
+  const granted = after.credits.granted_this_period ?? 0;
+  if (!before) return granted > 0;
+  return after.credits.balance > before.credits.balance || granted > (before.credits.granted_this_period ?? 0);
+}
+
+/**
+ * After a successful "start paid plan now": the points come with Stripe's invoice.paid event, seconds
+ * after the charge. Read GET /usage at each delay (CHECKOUT_REFRESH_DELAYS_MS) until they have come;
+ * true when they did, false when the delays ran out or the session changed.
+ */
+export async function waitForPlanPoints(deps: {
+  load: () => Promise<PointsSnapshot>;
+  before: PointsSnapshot | null | undefined;
+  delays: readonly number[];
+  current: () => boolean;
+  sleep?: (ms: number) => Promise<void>;
+}): Promise<boolean> {
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  for (const delay of deps.delays) {
+    await sleep(delay);
+    if (!deps.current()) return false;
+    try {
+      if (planPointsArrived(deps.before, await deps.load())) return true;
+    } catch {
+      // A failed read is tried again at the next delay.
+    }
+    if (!deps.current()) return false;
+  }
+  return false;
+}

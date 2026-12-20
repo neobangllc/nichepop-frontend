@@ -690,6 +690,7 @@ export const zh: Dictionary = {
     billedMonthlyNote: '按月付费',
     processing: '处理中...',
     trialCta: (days: number) => (days > 0 ? `开启 ${days} 天免费试用` : '订阅'),
+    resubscribe: '重新订阅',
     trialNote: (days: number) =>
       days <= 0
         ? ''

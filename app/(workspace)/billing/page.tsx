@@ -31,7 +31,7 @@ import {
 } from "@/lib/api"
 import { readSession } from "@/lib/auth"
 import { billingPrimaryAction, billingPrimaryText, billingText, subscriptionStatusText, type BillingRequestFailure } from "@/lib/billing-presentation"
-import { CHECKOUT_REFRESH_DELAYS_MS, canSubscription, checkoutReturnStatus, isOngoingSubscription, paymentAttention, subscribedPlan, subscriptionDate } from "@/lib/billing-state"
+import { CHECKOUT_REFRESH_DELAYS_MS, asksForUnpaidInvoices, canSubscription, checkoutReturnStatus, isOngoingSubscription, paymentAttention, subscribedPlan, subscriptionDate } from "@/lib/billing-state"
 import { PORTAL_RETURN_PARAM, cardExpired, isPortalReturn, overdueStep, payInvoiceURL, takePortalOpened } from "@/lib/billing-portal"
 import { readBillingIntent, type BillingIntent } from "@/lib/billing-intent"
 import { isBillingIntentAvailable } from "@/lib/billing-selection"
@@ -765,6 +765,7 @@ export default function BillingPage() {
             revision={historyRevision}
             invoicesEnabled={billingReady}
             unpaidAction={canManageCard ? <PaymentPortalButton key={session.token} token={session.token} tone="link" /> : null}
+            unpaidNotice={membership.fresh && asksForUnpaidInvoices(liveAccount)}
           />
         )}
       </AccountGate>

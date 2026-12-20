@@ -18,12 +18,15 @@ import {
   type EndTrialResult,
 } from "@/lib/api"
 import { readSession } from "@/lib/auth"
+import { getUsage } from "@/lib/account"
+import { CHECKOUT_REFRESH_DELAYS_MS } from "@/lib/billing-state"
 import { ACCOUNT_RESOURCE_ROOT } from "@/lib/data/workspace-cache"
 import {
   canEndTrialNow,
   endTrialErrorReason,
   endTrialNextBillingDate,
   executeEndTrial,
+  waitForPlanPoints,
   formatEndTrialAmount,
   isValidEndTrialPreview,
   shouldRefreshOnEndTrialError,
@@ -220,6 +223,15 @@ function EndTrialDialogBody({
       })
       if (!executed) return
       if (executed.kind === "active") {
+        // The plan's points arrive with Stripe's invoice.paid, seconds later: keep reading /usage until they
+        // have come, then refresh the page's figures (this runs on after the dialog closes).
+        const before = usage
+        void waitForPlanPoints({
+          load: () => getUsage(token),
+          before,
+          delays: CHECKOUT_REFRESH_DELAYS_MS,
+          current: () => readSession()?.token === token,
+        }).then(() => (readSession()?.token === token ? refreshAll() : undefined)).catch(() => undefined)
         toast.success(t.successToast)
         onSuccessRef.current?.(executed.result)
         onOpenChangeRef.current(false)

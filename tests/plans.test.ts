@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { CapabilitiesView, CheckoutPayload, SubscriptionView } from "../lib/api";
 import { DEMO_PLANS } from "../lib/data/plans";
 import { accountSubscription } from "./fixtures/subscription";
-import { everyLabel, examplePoints, hadSubscription, isComingSoonPlan, monthlyExample, planAction, planPrice, readPlans, soldPlanName, subscriberNote, unavailableReason, yearlySavingPercent } from "../lib/plans";
+import { everyLabel, examplePoints, hadSubscription, isComingSoonPlan, monthlyExample, planAction, planPrice, readPlans, soldPlanName, subscribeWording, subscriberNote, unavailableReason, yearlySavingPercent } from "../lib/plans";
 import { en } from "../lib/i18n/en";
 import { zh } from "../lib/i18n/zh";
 import { dailyReportsEn, dailyReportsZh } from "../lib/i18n/daily-reports";
@@ -182,4 +182,14 @@ test("no entry promises a trial it does not start", () => {
   for (const text of texts) assert.doesNotMatch(text, /3[- ]?day|3 天|billed automatically when it ends|试用结束自动扣费/, text);
   for (const text of [en.home.trialNote, en.home.ctaText, dailyReportsEn.freeNote]) assert.match(text, /first subscription/, text);
   for (const text of [zh.home.trialNote, zh.home.ctaText, dailyReportsZh.freeNote]) assert.match(text, /首次订阅/, text);
+});
+
+test("a subscribe button says 'subscribe again' to an account that has subscribed before (#94 C)", () => {
+  assert.equal(subscribeWording(accountSubscription("free", { has_subscribed: true }), 3), "resubscribe");
+  assert.equal(subscribeWording(accountSubscription("free", { has_subscribed: true }), 0), "resubscribe");
+  assert.equal(subscribeWording(accountSubscription("free"), 3), "trial");
+  assert.equal(subscribeWording(null, 3), "trial");
+  assert.equal(subscribeWording(accountSubscription("free"), 0), "subscribe");
+  assert.equal(zh.pricing.resubscribe, "重新订阅");
+  assert.equal(en.pricing.resubscribe, "Subscribe again");
 });

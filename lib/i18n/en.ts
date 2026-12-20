@@ -702,6 +702,7 @@ export const en = {
     billedMonthlyNote: 'Billed monthly',
     processing: 'Processing...',
     trialCta: (days: number) => (days > 0 ? `Start ${days}-day free trial` : 'Subscribe'),
+    resubscribe: 'Subscribe again',
     trialNote: (days: number) =>
       days <= 0
         ? ''
