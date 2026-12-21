@@ -4,7 +4,8 @@
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { AlertTriangle, ArrowLeft, Check, ChevronRight, CircleSlash, Clock, Loader2, Mail, MessageSquare, Pause, Pencil, Play, Plus, RotateCcw, Send, Square, Trash2, Zap } from "lucide-react"
+import { AlertTriangle, ArrowLeft, Bell, Check, ChevronRight, CircleSlash, Clock, Loader2, Mail, MessageSquare, Pause, Pencil, Play, Plus, Rocket, RotateCcw, Send, Square, Trash2, Zap } from "lucide-react"
+import { GrowthMonitorDialog } from "@/components/growth/growth-monitor-dialog"
 import { AccountGate, ApiErrorNotice } from "@/components/account/ui"
 import { EndTrialDialog, useEndTrialAvailability } from "@/components/account/end-trial-dialog"
 import { ReportFrame, formatMoment } from "@/components/daily-reports/report-frame"
@@ -25,6 +26,7 @@ import {
   deleteMonitor,
   getMonitor,
   getRun,
+  isGrowthMonitor,
   isRunning,
   isSettling,
   limitCode,
@@ -501,12 +503,20 @@ function ChannelList({ monitor, chip }: { monitor: ReportMonitor; chip: boolean 
 
 /** One monitor in the list: what it watches, when, where, and its state. What it found is on its own page. */
 function MonitorCard({ monitor }: { monitor: ReportMonitor }) {
-  const t = useT().reportMonitors
+  const dict = useT()
+  const t = dict.reportMonitors
   const locale = useLocale()
   const s = monitor.settings
+  const fromGrowth = isGrowthMonitor(monitor)
   return (
     <Link href={`/monitors/${encodeURIComponent(monitor.id)}`} className={cn(cardStyles, "group flex min-w-0 flex-col p-5 transition-colors hover:border-primary/40")}>
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        {fromGrowth && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-pear px-2 py-0.5 text-[11px] font-semibold text-ink">
+            <Rocket className="h-3 w-3" />
+            {dict.growth.monitorsBadge.label}
+          </span>
+        )}
         <span className="inline-flex items-center gap-1 rounded-md bg-subtle px-1.5 py-0.5 font-medium text-body ring-1 ring-border">
           <Clock className="h-3 w-3" />
           {describeSchedule(s, t.schedule, browserZone())}
@@ -853,9 +863,11 @@ function History({ monitorId, history, runs, onChanged }: { monitorId: string; h
 
 /** /monitors/:id: what the monitor watches and its state, then every run, newest first. */
 export function MonitorPage({ id }: { id: string }) {
-  const t = useT().reportMonitors
+  const dict = useT()
+  const t = dict.reportMonitors
   const locale = useLocale()
   const router = useRouter()
+  const [growthSettingsOpen, setGrowthSettingsOpen] = useState(false)
   const { refresh: refreshAccount } = useAccount()
   const monitor = useReportMonitor(id)
   const list = useReportMonitors()
@@ -955,6 +967,27 @@ export function MonitorPage({ id }: { id: string }) {
             <div className="flex flex-wrap items-center gap-2 text-[11px]">
               <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t.watching}</p>
               <StatusBadge monitor={m} className="font-semibold" />
+              {isGrowthMonitor(m) && (
+                <>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-pear px-2.5 py-0.5 text-[11px] font-semibold text-ink">
+                    <Rocket className="h-3 w-3" />
+                    {dict.growth.monitorsBadge.label}
+                  </span>
+                  <div className="ml-auto flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setGrowthSettingsOpen(true)}
+                      className={cn(buttonStyles.secondary, "h-7 px-2.5 text-xs")}
+                    >
+                      <Bell className="h-3 w-3" />
+                      {dict.growth.monitorsBadge.adjust}
+                    </button>
+                    <Link href="/growth" className={cn(buttonStyles.ghost, "h-7 px-2 text-xs text-sky-ink")}>
+                      {dict.growth.monitorsBadge.openGrowth}
+                    </Link>
+                  </div>
+                </>
+              )}
             </div>
             {m.settings.description && (
               <p className="flex items-start gap-2 text-base leading-relaxed text-foreground">
@@ -974,6 +1007,28 @@ export function MonitorPage({ id }: { id: string }) {
             <MonitorNotes monitor={m} />
             <PlanFacts settings={m.settings} />
           </section>
+          {isGrowthMonitor(m) && (
+            <GrowthMonitorDialog
+              open={growthSettingsOpen}
+              onOpenChange={setGrowthSettingsOpen}
+              monitor={{
+                id: m.id,
+                enabled: m.status === "active",
+                status: m.status,
+                channels: m.settings.channels,
+                time: `${String(m.settings.hour).padStart(2, "0")}:${String(m.settings.minute).padStart(2, "0")}`,
+                hour: m.settings.hour,
+                minute: m.settings.minute,
+                timezone: m.settings.timezone,
+                next_run_at: m.next_run_at,
+              }}
+              stageLabel={dict.growth.monitorsBadge.label}
+              onSaved={() => {
+                onMonitorUpdated(id)
+                void monitor.reload()
+              }}
+            />
+          )}
 
           <section aria-labelledby="monitor-history-title">
             <h2 id="monitor-history-title" className="mb-3 text-xl font-semibold tracking-tight text-foreground">

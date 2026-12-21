@@ -7,6 +7,7 @@ import { monitorManageZh } from './monitors'
 import { channelsZh } from './channels'
 import { dailyReportsZh } from './daily-reports'
 import { reportMonitorsZh } from './report-monitors'
+import { growthZh } from './growth'
 
 const growthWindow: Record<string, string> = { '24h': '24 小时', '48h': '48 小时', '72h': '72 小时', '7d': '7 天', '30d': '30 天' }
 
@@ -58,6 +59,8 @@ export const zh: Dictionary = {
     builtFor: '为想把产品做大的团队打造。',
   },
   appHeader: {
+    growth: 'Growth（今日增长）',
+    growthShort: '今日增长',
     trends: '趋势',
     ask: '问 AI',
     monitors: '监控',
@@ -544,6 +547,18 @@ export const zh: Dictionary = {
           '画出空位',
         ],
       },
+      growth_roadmap: {
+        label: '90 天增长路线图',
+        title: '90 天增长诊断报告',
+        short: '增长路线图',
+        steps: [
+          '扫描搜索基础与域名权重',
+          '抓取竞品近期吐槽帖与替代需求',
+          '筛选低竞争高意向长尾词',
+          '制定 90 天三阶段增长节奏',
+          '生成 Day 1 自带草稿的任务卡',
+        ],
+      },
     },
   },
   tools: {
@@ -919,6 +934,7 @@ export const zh: Dictionary = {
       save: '登录后保存你的设置。',
       ask: '登录后，输入框里的内容还在，再按一次发送即可。注册送 100 点。',
       monitor: '登录后开始这个监控。',
+      growth: '登录后立即分析你的产品网站，生成 90 天增长计划与今日任务卡。',
     },
     expired: {
       title: '登录已过期，请重新登录',
@@ -1041,6 +1057,7 @@ export const zh: Dictionary = {
   channels: channelsZh,
   dailyReports: dailyReportsZh,
   reportMonitors: reportMonitorsZh,
+  growth: growthZh,
   switcher: {
     label: '语言',
   },

@@ -10,7 +10,9 @@ import { usePricing } from "@/components/chat/run-steps"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { usePoints } from "@/components/monitors/use-plan"
 import { PricingModal } from "@/components/pricing-modal"
+import { GrowthRoadmapView } from "@/components/growth/growth-roadmap-view"
 import { ReportView as OneOffReportView } from "@/components/radar/report-view"
+import { readRoadmapReport } from "@/lib/api/growth"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -800,7 +802,29 @@ function OneOff({ report }: { report: OneOffReport }) {
         />
       )}
       {acts.error?.action === "stop" && <Notice notice={{ tone: "bad", text: t.list.stopFailed }} onClose={acts.clearError} />}
-      {report.status === "ready" && report.report ? (
+      {report.status === "ready" && report.kind === "growth_roadmap" ? (
+        <div className={cn(cardStyles, "p-5 sm:p-6")}>
+          <GrowthRoadmapView
+            report={
+              report.roadmap ??
+              readRoadmapReport(report.report ?? report, report.subject) ?? {
+                id: report.id,
+                kind: "growth_roadmap",
+                subject: report.subject,
+                stage: "launch",
+                day: 1,
+                total_days: 90,
+                summary: report.headline ?? "",
+                metrics: [],
+                do_list: [],
+                dont_list: [],
+                phases: [],
+                created_at: report.created_at,
+              }
+            }
+          />
+        </div>
+      ) : report.status === "ready" && report.report ? (
         <div className={cn(cardStyles, "p-5 sm:p-6")}>
           <OneOffReportView report={report.report} />
         </div>

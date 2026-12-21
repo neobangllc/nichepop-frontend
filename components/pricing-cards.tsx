@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import Link from "next/link"
 import { Notice, usePlanName } from "@/components/account/ui"
 import { useT } from "@/components/i18n/locale-provider"
-import { usePlanCheckout } from "@/components/payment/use-plan-checkout"
+import { usePlanCheckout, type CheckoutReturnPaths } from "@/components/payment/use-plan-checkout"
 import { usePlans } from "@/components/payment/use-plans"
 import { useAccount } from "@/hooks/use-account"
 import { getCapabilities, getSubscription, type CapabilitiesView, type SubscriptionView } from "@/lib/api"
@@ -90,9 +90,9 @@ export function PlansError({ onRetry }: { onRetry: () => void }) {
  * without a plan, not something sold (#25, 2026-11-28).
  * Every button buys its plan's billing_plan through components/payment/use-plan-checkout.tsx.
  */
-export function PricingCards() {
+export function PricingCards({ checkoutReturnPaths }: { checkoutReturnPaths?: CheckoutReturnPaths } = {}) {
   const { plans, error, retry } = usePlans()
-  if (plans) return <PlanCards view={plans} />
+  if (plans) return <PlanCards view={plans} checkoutReturnPaths={checkoutReturnPaths} />
   if (error) return <PlansError onRetry={retry} />
   return <LoadingCards />
 }
@@ -132,9 +132,9 @@ function usePurchaseContext() {
   return { capabilities, subscription, scheduled, hadSubscription: hadSubscription(subscription) }
 }
 
-function PlanCards({ view }: { view: PlansView }) {
+function PlanCards({ view, checkoutReturnPaths }: { view: PlansView; checkoutReturnPaths?: CheckoutReturnPaths }) {
   const t = useT().pricing
-  const { isYearly, setIsYearly, loading, processingTier, handleUpgrade, dialogs, notice } = usePlanCheckout()
+  const { isYearly, setIsYearly, loading, processingTier, handleUpgrade, dialogs, notice } = usePlanCheckout(checkoutReturnPaths)
   const { capabilities, subscription, scheduled, hadSubscription: noTrial } = usePurchaseContext()
   const trialDays = noTrial ? 0 : view.trial_days
   const interval = isYearly ? "yearly" : "monthly"

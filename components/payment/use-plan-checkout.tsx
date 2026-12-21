@@ -30,7 +30,12 @@ const RESUME_KEY = "go-modules.pricing-purchase"
 type Feedback = { tone: "info" | "error"; message: string; manage?: boolean }
 type SubscriptionIntent = Extract<BillingIntent, { product: "subscription" }>
 
-export function usePlanCheckout() {
+export type CheckoutReturnPaths = {
+  success: string
+  cancel: string
+}
+
+export function usePlanCheckout(returnPaths?: CheckoutReturnPaths) {
   const locale = useLocale()
   const pick = usePick()
   const t = useT().pricing
@@ -56,7 +61,8 @@ export function usePlanCheckout() {
     setFeedback(null)
     const current = () => mounted.current && readSession()?.token === signedIn.token
     try {
-      const urls = pricingCheckoutURLs(intent, locale)
+      const defaultUrls = pricingCheckoutURLs(intent, locale)
+      const urls = returnPaths ?? defaultUrls
       const result = await preparePricingCheckout(intent, 1, { success: appUrl(urls.success), cancel: appUrl(urls.cancel) }, readReferralCode(), {
         capabilities: getCapabilities,
         account: async () => (await getMembership(signedIn.token)).subscription ?? null,
@@ -83,7 +89,7 @@ export function usePlanCheckout() {
         setProcessingTier(null)
       }
     }
-  }, [locale, pick, t])
+  }, [locale, pick, returnPaths, t])
 
   // Back from Google sign-in on /pricing?product=…: pick up the purchase started before.
   useEffect(() => {

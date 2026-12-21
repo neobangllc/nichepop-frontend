@@ -26,6 +26,9 @@ function LoginPageInner() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const code = searchParams.get("code")
+  const rawNext = searchParams.get("next") || searchParams.get("returnTo") || ""
+  const resolvedNext = rawNext ? resolveOAuthReturnTo(rawNext, "user") : ""
+  const destination = resolvedNext && resolvedNext !== "/account" ? resolvedNext : HOME
   const [exchanging, setExchanging] = useState(Boolean(code))
   const [error, setError] = useState("")
   const [attempt, setAttempt] = useState(0)
@@ -45,7 +48,7 @@ function LoginPageInner() {
       return
     }
     if (!code) {
-      if (readSession()) router.replace(HOME)
+      if (readSession()) router.replace(destination)
       return
     }
 
@@ -74,7 +77,7 @@ function LoginPageInner() {
     return () => {
       cancelled = true
     }
-  }, [attempt, code, router, searchParams, t])
+  }, [attempt, code, destination, router, searchParams, t])
 
   return (
     <div className="radar-theme grid min-h-dvh place-items-center bg-radar-bg px-4 py-12 text-radar-text">
@@ -102,7 +105,7 @@ function LoginPageInner() {
                   )}
                 </div>
               )}
-              <SignInForm onSignedIn={() => router.push(HOME)} />
+              <SignInForm returnTo={destination} onSignedIn={() => router.push(destination)} />
             </>
           )}
         </div>

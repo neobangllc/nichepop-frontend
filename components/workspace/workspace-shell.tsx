@@ -4,7 +4,7 @@
 import { Suspense, useCallback, useEffect, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { AlertCircle, ArrowUpRight, Bell, Bot, Eye, LogIn, Menu, Newspaper, Plus, Sparkles, X } from "lucide-react"
+import { AlertCircle, ArrowUpRight, Bell, Bot, Eye, LogIn, Menu, Newspaper, Plus, Rocket, Sparkles, X } from "lucide-react"
 import { BrandMark } from "@/components/brand-logo"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import LoginDialog from "@/components/LoginDialog"
@@ -29,10 +29,11 @@ import { useGuestChat } from "./guest-chat-provider"
 function useNavItems() {
   const t = useT()
   return [
-    // Trends is hidden (frontend#23): its pages stay in the code, and /trends redirects to Ask AI (next.config.mjs).
-    { label: t.appHeader.ask, href: "/ask", icon: Bot },
-    { label: t.dailyReports.nav, href: "/reports", icon: Newspaper },
-    { label: t.appHeader.monitors, href: "/monitors", icon: Eye },
+    // 4 primary workspace entries: Growth, Ask AI, Reports, Monitors (Trends remains hidden).
+    { label: t.appHeader.growth, shortLabel: t.appHeader.growthShort, href: "/growth", icon: Rocket },
+    { label: t.appHeader.ask, shortLabel: t.appHeader.ask, href: "/ask", icon: Bot },
+    { label: t.dailyReports.nav, shortLabel: t.dailyReports.nav, href: "/reports", icon: Newspaper },
+    { label: t.appHeader.monitors, shortLabel: t.appHeader.monitors, href: "/monitors", icon: Eye },
   ]
 }
 
@@ -246,7 +247,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
 
       <div className="min-w-0 lg:pl-64">{children}</div>
 
-      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-3 border-t border-rule bg-paper/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden" aria-label="NichePop">
+      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-rule bg-paper/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden" aria-label="NichePop">
         {navItems.map((item) => {
           const active = isActive(item.href)
           return (
@@ -259,7 +260,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               <span className={cn("flex h-7 w-12 items-center justify-center rounded-full transition-colors", active && "bg-pear text-ink")}>
                 <item.icon className="h-5 w-5" />
               </span>
-              {item.label}
+              {item.shortLabel}
             </Link>
           )
         })}

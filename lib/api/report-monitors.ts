@@ -173,6 +173,10 @@ export type MonitorRunDetail = MonitorRun & { report?: DailyReport }
 export interface ReportMonitor {
   id: string
   name: string
+  /** Origin tag when created by a workflow such as Growth (`'growth'`). */
+  source?: string
+  /** Optional monitor kind from backend (e.g. `'growth_daily'`). */
+  kind?: string
   settings: MonitorSettings
   status: MonitorStatus
   /** When paused. Another value (older data) is shown as paused without a reason. */
@@ -403,9 +407,13 @@ export function readMonitor(row: ApiMonitor): ReportMonitor {
     return [{ code: str(notice.code)!, ...(from ? { from } : {}), ...(str(notice.at) ? { at: str(notice.at) } : {}) }]
   })
   const last = row.last_run ?? row.last_report
+  const source = str(row.source) ?? str(s.source)
+  const kind = str(row.kind) ?? str(s.kind)
   return {
     id: row.id,
     name: str(row.name) ?? monitorName(settings),
+    ...(source ? { source } : {}),
+    ...(kind ? { kind } : {}),
     settings,
     status: paused ? 'paused' : 'active',
     ...(paused && reason ? { paused_reason: reason } : {}),
@@ -424,6 +432,13 @@ export function readMonitor(row: ApiMonitor): ReportMonitor {
 
 /** The issue a chosen channel has, if any. */
 export const issueOf = (monitor: Pick<ReportMonitor, 'channel_issues'>, channel: string) => monitor.channel_issues.find((i) => i.channel === channel)
+
+/** True when this monitor was created by the Growth 90-day daily task flow. */
+export function isGrowthMonitor(monitor: Pick<ReportMonitor, 'source' | 'kind'>): boolean {
+  const source = (monitor.source ?? '').toLowerCase()
+  const kind = (monitor.kind ?? '').toLowerCase()
+  return source === 'growth' || kind === 'growth' || kind === 'growth_daily'
+}
 
 /* ---------- Demo ---------- */
 

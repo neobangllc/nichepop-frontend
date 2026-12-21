@@ -17,8 +17,9 @@ import type { RadarReport, ReportKind } from '../types'
 import { withLocale } from './agent'
 import { apiClient, errorCode, segment } from './client'
 import type { DailyReport, SectionKey } from './daily-reports'
+import { readRoadmapReport, type GrowthRoadmapReport } from './growth'
 
-export type ReportRowKind = 'daily' | ReportKind
+export type ReportRowKind = 'daily' | ReportKind | 'growth_roadmap'
 /**
  * A report lives from "Generate" until it is deleted (owner's skeleton, 2026-12-09): `generating`
  * (waiting for a slot too, with `queue_position`), then `ready`, `failed`, or `canceled` (stopped by
@@ -90,14 +91,15 @@ export type ReportSnapshot = Pick<ReportRow, 'id' | 'status' | 'queue_position' 
 
 /** GET /reports/:id for a one-off report: `report` is there once the status is `ready`. */
 export interface OneOffReport extends ReportRow {
-  kind: ReportKind
+  kind: ReportKind | 'growth_roadmap'
   subject: string
   report?: RadarReport
+  roadmap?: GrowthRoadmapReport | null
   share_id?: string
   finished_at?: string
 }
 
-export type AnyReport = { kind: 'daily'; daily: DailyReport } | { kind: ReportKind; oneOff: OneOffReport }
+export type AnyReport = { kind: 'daily'; daily: DailyReport } | { kind: ReportKind | 'growth_roadmap'; oneOff: OneOffReport }
 
 const HOUR = 3_600_000
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString()
@@ -157,7 +159,7 @@ function demoRun(row: ReportRow, locale: Locale): ReportRow {
   if (run?.stoppedAt) next = { ...row, status: 'canceled', headline: undefined, queue_position: undefined, failure_code: undefined }
   else if (run?.restartedAt) {
     const ready = Date.now() - run.restartedAt >= DEMO_WRITE_MS
-    const kind = row.kind === 'daily' ? 'product' : row.kind
+    const kind: ReportKind = row.kind === 'daily' || row.kind === 'growth_roadmap' ? 'product' : row.kind
     next = { ...row, status: ready ? 'ready' : 'generating', failure_code: undefined, headline: ready ? reportFor(row.subject ?? '', kind, locale).headline : undefined }
   }
   return { ...next, actions: demoActions(next.status) }
@@ -206,7 +208,7 @@ function demoAny(id: string, locale: Locale): AnyReport | null {
   if (!row || row.kind === 'daily') return null
   const made = demoMade().find((m) => m.id === id)
   const report =
-    row.status !== 'ready'
+    row.status !== 'ready' || row.kind === 'growth_roadmap'
       ? undefined
       : made
         ? { ...reportFor(made.subject, made.kind, made.language), id }
@@ -392,6 +394,11 @@ export function getAnyReport(id: string, locale: Locale = 'en'): Promise<AnyRepo
       try {
         const data = await apiClient.get<(DailyReport & { kind?: 'daily' }) | OneOffReport>(`/reports/${segment(id)}`)
         if (!data.kind || data.kind === 'daily') return { kind: 'daily', daily: data as DailyReport }
+        if (data.kind === 'growth_roadmap') {
+          const oneOff = data as OneOffReport
+          const roadmap = oneOff.roadmap ?? readRoadmapReport(oneOff.report ?? oneOff, oneOff.subject)
+          return { kind: 'growth_roadmap', oneOff: { ...oneOff, roadmap } }
+        }
         return { kind: data.kind, oneOff: data as OneOffReport }
       } catch (error) {
         if ((error instanceof ApiError && error.status === 404) || errorCode(error) === 'NOT_FOUND') return null

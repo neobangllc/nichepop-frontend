@@ -4,6 +4,7 @@ import { useState } from "react"
 import { Sparkles } from "lucide-react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { PricingCards } from "@/components/pricing-cards"
+import type { CheckoutReturnPaths } from "@/components/payment/use-plan-checkout"
 import { Badge } from "@/components/ui/badge"
 import { useT } from "@/components/i18n/locale-provider"
 
@@ -11,9 +12,12 @@ interface PricingModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   feature?: string
+  title?: string
+  description?: string
+  checkoutReturnPaths?: CheckoutReturnPaths
 }
 
-export function PricingModal({ open, onOpenChange, feature }: PricingModalProps) {
+export function PricingModal({ open, onOpenChange, feature, title, description, checkoutReturnPaths }: PricingModalProps) {
   const t = useT().pricingModal
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -26,15 +30,15 @@ export function PricingModal({ open, onOpenChange, feature }: PricingModalProps)
             </Badge>
           </div>
           <DialogTitle className="text-2xl sm:text-3xl font-bold text-center">
-            {t.title}
+            {title ?? t.title}
           </DialogTitle>
           <DialogDescription className="text-center text-base">
-            {feature ? t.withFeature(feature) : t.generic}
+            {description ?? (feature ? t.withFeature(feature) : t.generic)}
           </DialogDescription>
         </DialogHeader>
 
         <div className="mt-4">
-          <PricingCards />
+          <PricingCards checkoutReturnPaths={checkoutReturnPaths} />
         </div>
       </DialogContent>
     </Dialog>

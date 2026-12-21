@@ -5,6 +5,7 @@ import { ArrowRight } from "lucide-react"
 import { Footer } from "@/components/footer"
 import { LocaleProvider } from "@/components/i18n/locale-provider"
 import { AiBox } from "@/components/marketing/ai-box"
+import { GrowthEntryStrip } from "@/components/marketing/growth-entry-strip"
 import { Navbar } from "@/components/navbar"
 import { OrganizationSchema, WebApplicationSchema } from "@/components/seo/structured-data"
 import { getDictionary, localizedHref, type Locale } from "@/lib/i18n"
@@ -64,6 +65,9 @@ export function HomePage({ locale }: { locale: Locale }) {
               </div>
             </div>
           </section>
+
+          {/* Growth 90-day cold-start strip: URL carries through sign-in directly into /growth. */}
+          <GrowthEntryStrip />
 
           {/* What it does: find customers, track mentions, research competitors, growth advice. */}
           <section id="features" className="scroll-mt-24 border-t-2 border-ink bg-pear-soft py-20 sm:py-24" aria-labelledby="features-title">

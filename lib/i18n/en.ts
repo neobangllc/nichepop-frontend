@@ -6,6 +6,7 @@ import { monitorManageEn } from './monitors'
 import { channelsEn } from './channels'
 import { dailyReportsEn } from './daily-reports'
 import { reportMonitorsEn } from './report-monitors'
+import { growthEn } from './growth'
 
 const growthWindow: Record<string, string> = { '24h': '24h', '48h': '48h', '72h': '72h', '7d': '7d', '30d': '30d' }
 
@@ -57,6 +58,8 @@ export const en = {
     builtFor: 'Built for teams growing a product.',
   },
   appHeader: {
+    growth: 'Growth',
+    growthShort: 'Growth',
     trends: 'Trends',
     ask: 'Ask AI',
     monitors: 'Monitors',
@@ -556,6 +559,18 @@ export const en = {
           'Map the openings',
         ],
       },
+      growth_roadmap: {
+        label: '90-day growth roadmap',
+        title: '90-Day Growth Roadmap',
+        short: 'Growth Roadmap',
+        steps: [
+          'Scan search foundation and domain authority',
+          'Fetch recent competitor complaint threads',
+          'Filter low-competition long-tail keywords',
+          'Build your 90-day three-phase roadmap',
+          'Draft ready-to-post Day 1 replies',
+        ],
+      },
     } as Record<string, { label: string; title: string; short: string; steps: string[] }>,
   },
   tools: {
@@ -931,6 +946,7 @@ export const en = {
       save: 'Sign in to save your setup.',
       ask: 'Sign in, then press Send again: what you typed stays in the box. You get 100 points when you sign up.',
       monitor: 'Sign in to start this monitor.',
+      growth: 'Sign in to analyze your site and unlock your 90-day growth plan.',
     } as Record<string, string>,
     expired: {
       title: 'Your sign-in has expired. Please sign in again.',
@@ -1053,6 +1069,7 @@ export const en = {
   channels: channelsEn,
   dailyReports: dailyReportsEn,
   reportMonitors: reportMonitorsEn,
+  growth: growthEn,
   switcher: {
     label: 'Language',
   },
