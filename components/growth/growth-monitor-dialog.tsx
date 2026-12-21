@@ -15,42 +15,34 @@ import {
   parsePushTime,
   updateGrowthMonitor,
   type GrowthMonitorChannel,
-  type GrowthMonitorState,
+  type GrowthMonitorStatus,
 } from "@/lib/api/growth"
 import { cn } from "@/lib/utils"
 import { browserZone } from "@/lib/utils/timezones"
 
 const PUSH_TIME_PRESETS = ["08:00", "09:00", "10:00", "12:00", "18:00", "21:00"] as const
 
-type ChannelPreset = "email" | "feishu" | "both"
-
-function channelsToPreset(channels?: GrowthMonitorChannel[]): ChannelPreset {
-  if (!channels || channels.length === 0) return "email"
-  const hasEmail = channels.includes("email")
-  const hasFeishu = channels.includes("feishu")
-  if (hasEmail && hasFeishu) return "both"
-  return hasFeishu ? "feishu" : "email"
-}
-
-function presetToChannels(preset: ChannelPreset): GrowthMonitorChannel[] {
-  if (preset === "both") return ["email", "feishu"]
-  return [preset]
+function initialChannel(monitor: GrowthMonitorStatus | null): GrowthMonitorChannel {
+  if (monitor?.channel === "email" || monitor?.channel === "feishu" || monitor?.channel === "both") {
+    return monitor.channel
+  }
+  return "email"
 }
 
 interface GrowthMonitorDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  monitor: GrowthMonitorState | null
+  monitor: GrowthMonitorStatus | null
   stageLabel: string
   mixLabel?: string
-  onSaved: (monitor: GrowthMonitorState) => void
+  onSaved: (monitor: GrowthMonitorStatus) => void
 }
 
 /**
- * 1-step Enable / Edit Growth Monitor modal (#112).
- * Auto-applies the stage strategy (zero keyword forms); only confirms channels + daily push time.
- * Smoothly routes HTTP 402 / SUBSCRIPTION_REQUIRED into the existing free-trial checkout with a
- * return callback to /growth?checkout=success&activate_monitor=1.
+ * 1-step Enable / Edit Growth Monitor modal (#112), 1:1 aligned with backend:
+ * - POST /api/v1/growth/monitor/enable -> { channel: "email"|"feishu"|"both", schedule_time, timezone }
+ * - PATCH /api/v1/growth/monitor       -> { channel?, schedule_time?, timezone?, enabled? }
+ * - HTTP 402 / SUBSCRIPTION_REQUIRED   -> routes into free-trial checkout with /growth return callback.
  */
 export function GrowthMonitorDialog({
   open,
@@ -62,10 +54,10 @@ export function GrowthMonitorDialog({
 }: GrowthMonitorDialogProps) {
   const locale = useLocale()
   const t = useT().growth.monitorModal
-  const isEditing = Boolean(monitor && (monitor.enabled || monitor.status === "paused"))
+  const hasExistingMonitor = Boolean(monitor && (monitor.enabled || monitor.monitor_id))
 
-  const [channelPreset, setChannelPreset] = useState<ChannelPreset>(() => channelsToPreset(monitor?.channels))
-  const [pushTime, setPushTime] = useState(() => monitor?.time || "09:00")
+  const [channel, setChannel] = useState<GrowthMonitorChannel>(() => initialChannel(monitor))
+  const [scheduleTime, setScheduleTime] = useState(() => monitor?.schedule_time || "09:00")
   const [busy, setBusy] = useState<"" | "save" | "toggle">("")
   const [error, setError] = useState<unknown>(null)
   const [showPricing, setShowPricing] = useState(false)
@@ -76,53 +68,46 @@ export function GrowthMonitorDialog({
   if (open !== syncedOpen) {
     setSyncedOpen(open)
     if (open) {
-      setChannelPreset(channelsToPreset(monitor?.channels))
-      setPushTime(monitor?.time || "09:00")
+      setChannel(initialChannel(monitor))
+      setScheduleTime(monitor?.schedule_time || "09:00")
       setError(null)
     }
   }
 
-  const strategySummary =
-    monitor?.strategy_summary ||
-    t.strategyDefault(stageLabel, mixLabel || (locale === "zh" ? "社媒截流 + 长尾页" : "Social + Long-Tail SEO"))
+  const strategySummary = t.strategyDefault(
+    stageLabel,
+    mixLabel || (locale === "zh" ? "社媒截流 + 长尾页" : "Social + Long-Tail SEO"),
+  )
 
   const handleSubmit = async () => {
     setBusy("save")
     setError(null)
-    const channels = presetToChannels(channelPreset)
-    const parsed = parsePushTime(pushTime)
+    const parsed = parsePushTime(scheduleTime)
     try {
-      const next = isEditing
+      const next = hasExistingMonitor
         ? await updateGrowthMonitor({
-            channels,
-            time: parsed.time,
-            hour: parsed.hour,
-            minute: parsed.minute,
+            channel,
+            schedule_time: parsed.time,
             timezone,
+            enabled: true,
           })
         : await enableGrowthMonitor({
-            channels,
-            time: parsed.time,
-            hour: parsed.hour,
-            minute: parsed.minute,
+            channel,
+            schedule_time: parsed.time,
             timezone,
-            locale,
           })
-      toast.success(isEditing ? t.savedToast : t.enabledToast(next.time))
+      toast.success(hasExistingMonitor ? t.savedToast : t.enabledToast(next.schedule_time))
       onSaved(next)
       onOpenChange(false)
     } catch (err) {
-      if (!isEditing && isSubscriptionRequired(err)) {
+      if (isSubscriptionRequired(err)) {
         try {
           window.sessionStorage.setItem(
             GROWTH_PENDING_MONITOR_KEY,
             JSON.stringify({
-              channels,
-              time: parsed.time,
-              hour: parsed.hour,
-              minute: parsed.minute,
+              channel,
+              schedule_time: parsed.time,
               timezone,
-              locale,
             }),
           )
         } catch {
@@ -140,12 +125,12 @@ export function GrowthMonitorDialog({
 
   const handleTogglePause = async () => {
     if (!monitor) return
-    const nextStatus = monitor.status === "paused" ? "active" : "paused"
+    const nextEnabled = !monitor.enabled
     setBusy("toggle")
     setError(null)
     try {
-      const next = await updateGrowthMonitor({ status: nextStatus })
-      toast.success(nextStatus === "paused" ? t.pausedToast : t.resumedToast)
+      const next = await updateGrowthMonitor({ enabled: nextEnabled })
+      toast.success(nextEnabled ? t.resumedToast : t.pausedToast)
       onSaved(next)
       onOpenChange(false)
     } catch (err) {
@@ -165,10 +150,10 @@ export function GrowthMonitorDialog({
               Growth Monitor
             </div>
             <DialogTitle className="text-xl font-semibold text-foreground">
-              {isEditing ? t.titleEdit : t.titleEnable}
+              {hasExistingMonitor ? t.titleEdit : t.titleEnable}
             </DialogTitle>
             <DialogDescription className="text-sm text-muted-foreground">
-              {isEditing ? t.subtitleEdit : t.subtitleEnable}
+              {hasExistingMonitor ? t.subtitleEdit : t.subtitleEnable}
             </DialogDescription>
           </DialogHeader>
 
@@ -193,13 +178,13 @@ export function GrowthMonitorDialog({
                     { id: "both", label: t.channelBoth, icon: Bell },
                   ] as const
                 ).map((option) => {
-                  const active = channelPreset === option.id
+                  const active = channel === option.id
                   return (
                     <button
                       key={option.id}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => setChannelPreset(option.id)}
+                      onClick={() => setChannel(option.id)}
                       className={cn(
                         "flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border px-3 py-3 text-xs font-medium transition-colors",
                         active
@@ -228,11 +213,11 @@ export function GrowthMonitorDialog({
                   <button
                     key={preset}
                     type="button"
-                    aria-pressed={pushTime === preset}
-                    onClick={() => setPushTime(preset)}
+                    aria-pressed={scheduleTime === preset}
+                    onClick={() => setScheduleTime(preset)}
                     className={cn(
                       "inline-flex h-9 cursor-pointer items-center gap-1 rounded-full px-3 font-mono text-xs font-medium transition-colors ring-1",
-                      pushTime === preset
+                      scheduleTime === preset
                         ? "bg-foreground text-background ring-foreground"
                         : "bg-raised text-body ring-rule hover:bg-paper-2",
                     )}
@@ -244,8 +229,8 @@ export function GrowthMonitorDialog({
                 <input
                   id="growth-monitor-time"
                   type="time"
-                  value={pushTime}
-                  onChange={(e) => setPushTime(e.target.value || "09:00")}
+                  value={scheduleTime}
+                  onChange={(e) => setScheduleTime(e.target.value || "09:00")}
                   className="h-9 rounded-full border border-rule-strong bg-raised px-3 font-mono text-xs text-foreground outline-none focus:border-sky focus:ring-2 focus:ring-sky/20"
                 />
               </div>
@@ -254,7 +239,7 @@ export function GrowthMonitorDialog({
             {error != null && <ApiErrorNotice error={error} />}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-              {isEditing ? (
+              {hasExistingMonitor ? (
                 <button
                   type="button"
                   disabled={busy !== ""}
@@ -263,12 +248,12 @@ export function GrowthMonitorDialog({
                 >
                   {busy === "toggle" ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : monitor?.status === "paused" ? (
-                    <Play className="h-3.5 w-3.5" />
-                  ) : (
+                  ) : monitor?.enabled ? (
                     <Pause className="h-3.5 w-3.5" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5" />
                   )}
-                  {monitor?.status === "paused" ? t.resumeCta : t.pauseCta}
+                  {monitor?.enabled ? t.pauseCta : t.resumeCta}
                 </button>
               ) : (
                 <span />
@@ -281,7 +266,7 @@ export function GrowthMonitorDialog({
                 className={cn(buttonStyles.primary, "h-10 px-5")}
               >
                 {busy === "save" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Bell className="h-4 w-4" />}
-                {busy === "save" ? (isEditing ? t.saving : t.enabling) : isEditing ? t.saveCta : t.enableCta}
+                {busy === "save" ? (hasExistingMonitor ? t.saving : t.enabling) : hasExistingMonitor ? t.saveCta : t.enableCta}
               </button>
             </div>
           </div>

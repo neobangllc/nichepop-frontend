@@ -6,6 +6,7 @@ import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { AlertTriangle, ArrowLeft, Bell, Check, ChevronRight, CircleSlash, Clock, Loader2, Mail, MessageSquare, Pause, Pencil, Play, Plus, Rocket, RotateCcw, Send, Square, Trash2, Zap } from "lucide-react"
 import { GrowthMonitorDialog } from "@/components/growth/growth-monitor-dialog"
+import { channelsListToMonitorChannel } from "@/lib/api/growth"
 import { AccountGate, ApiErrorNotice } from "@/components/account/ui"
 import { EndTrialDialog, useEndTrialAvailability } from "@/components/account/end-trial-dialog"
 import { ReportFrame, formatMoment } from "@/components/daily-reports/report-frame"
@@ -1012,17 +1013,15 @@ export function MonitorPage({ id }: { id: string }) {
               open={growthSettingsOpen}
               onOpenChange={setGrowthSettingsOpen}
               monitor={{
-                id: m.id,
                 enabled: m.status === "active",
-                status: m.status,
-                channels: m.settings.channels,
-                time: `${String(m.settings.hour).padStart(2, "0")}:${String(m.settings.minute).padStart(2, "0")}`,
-                hour: m.settings.hour,
-                minute: m.settings.minute,
+                monitor_id: m.id,
+                channel: channelsListToMonitorChannel(m.settings.channels),
+                schedule_time: `${String(m.settings.hour).padStart(2, "0")}:${String(m.settings.minute).padStart(2, "0")}`,
                 timezone: m.settings.timezone,
                 next_run_at: m.next_run_at,
+                subscription_required: false,
               }}
-              stageLabel={dict.growth.monitorsBadge.label}
+              stageLabel={(m.stage && dict.growth.stages[m.stage]) || dict.growth.monitorsBadge.label}
               onSaved={() => {
                 onMonitorUpdated(id)
                 void monitor.reload()

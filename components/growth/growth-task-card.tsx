@@ -73,10 +73,14 @@ export function GrowthTaskCard({
   const isSeo = task.type === "seo_page"
   const isBacklink = task.type === "backlink_promo"
 
-  const platformKey = (task.payload.platform ?? "").toLowerCase()
-  const platformLabel = PLATFORM_LABELS[platformKey] || task.payload.platform || ""
+  const platformKey = task.payload.platform.toLowerCase()
+  const platformLabel = PLATFORM_LABELS[platformKey] || task.payload.platform
+  const intentLabel = task.payload.intent_tag
+    ? (t.intentTags[task.payload.intent_tag] ?? task.payload.intent_tag)
+    : ""
   const askHref = `/ask?${new URLSearchParams({ q: buildAskAiPromptForTask(task, profile, locale) }).toString()}`
-  const targetUrl = task.source_url || task.payload.source_url || task.payload.channel_url || ""
+  const socialUrl = task.payload.source_url
+  const submissionUrl = task.payload.submission_url || task.payload.source_url
 
   const handleCopyAndOpen = async (textToCopy: string, urlToOpen: string, successToast: string) => {
     if (textToCopy) {
@@ -139,24 +143,24 @@ export function GrowthTaskCard({
                 {platformLabel}
               </span>
             )}
-            {isSocial && (task.payload.intent_label || task.payload.intent) && (
+            {isSocial && intentLabel && (
               <span className="rounded-full bg-coral-soft px-2 py-0.5 text-[11px] font-semibold text-coral-ink">
-                {task.payload.intent_label || task.payload.intent}
+                {intentLabel}
               </span>
             )}
-            {isSeo && task.payload.search_volume != null && (
+            {isSeo && task.payload.search_volume > 0 && (
               <span className="rounded-full bg-sky-soft px-2 py-0.5 font-mono text-[11px] font-medium text-sky-ink tabular-nums">
                 {tt.volume(task.payload.search_volume)}
               </span>
             )}
-            {isSeo && task.payload.kd != null && (
+            {isSeo && task.payload.difficulty > 0 && (
               <span className="rounded-full bg-mint-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-success tabular-nums">
-                {tt.kd(task.payload.kd)}
+                {tt.kd(task.payload.difficulty)}
               </span>
             )}
-            {isBacklink && task.payload.channel && (
+            {isBacklink && task.payload.channel_name && (
               <span className="rounded-full bg-lavender-soft px-2 py-0.5 text-[11px] font-medium text-lavender-ink">
-                {task.payload.channel}
+                {task.payload.channel_name}
               </span>
             )}
           </div>
@@ -173,7 +177,7 @@ export function GrowthTaskCard({
         </span>
       </button>
 
-      {/* Soft tab-return check-in prompt (visible even if card was collapsed, or right inside expanded card) */}
+      {/* Soft tab-return check-in prompt */}
       {showReturnCheckIn && (
         <div
           role="status"
@@ -213,28 +217,35 @@ export function GrowthTaskCard({
           {/* Social Acquisition Card */}
           {isSocial && (
             <>
-              {(task.payload.post_summary || task.summary || task.payload.post_title) && (
+              {(task.payload.source_summary || task.why) && (
                 <div className="rounded-xl bg-paper-2 p-3.5 text-sm">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                    <span className="font-medium">{tt.originalPost}</span>
-                    {task.payload.author && <span className="font-mono">{task.payload.author}</span>}
-                  </div>
-                  {task.payload.post_title && (
-                    <p className="mt-1 font-medium text-foreground">“{task.payload.post_title}”</p>
+                  {task.payload.source_summary && (
+                    <>
+                      <p className="text-xs font-medium text-muted-foreground">{tt.originalPost}</p>
+                      <p className="mt-1.5 leading-relaxed text-body">{task.payload.source_summary}</p>
+                    </>
                   )}
-                  {(task.payload.post_summary || task.summary) && (
-                    <p className="mt-1.5 leading-relaxed text-body">
-                      {task.payload.post_summary || task.summary}
-                    </p>
-                  )}
-                  {task.payload.why_reply && (
-                    <p className="mt-2 flex items-start gap-1.5 text-xs text-sky-ink">
+                  {task.why && (
+                    <p className={cn("flex items-start gap-1.5 text-xs text-sky-ink", task.payload.source_summary && "mt-2")}>
                       <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                       <span>
-                        <strong className="font-semibold">{tt.whyReply}:</strong> {task.payload.why_reply}
+                        <strong className="font-semibold">{tt.whyReply}:</strong> {task.why}
                       </span>
                     </p>
                   )}
+                </div>
+              )}
+
+              {task.payload.pain_quotes.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold text-muted-foreground">{tt.painQuotes}</p>
+                  <ul className="space-y-1.5">
+                    {task.payload.pain_quotes.map((quote, idx) => (
+                      <li key={`sq-${idx}`} className="rounded-lg border border-rule bg-raised px-3 py-2 text-xs leading-relaxed text-body">
+                        {quote}
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
 
@@ -252,13 +263,13 @@ export function GrowthTaskCard({
                   type="button"
                   disabled={busyAction !== null}
                   onClick={() =>
-                    void handleCopyAndOpen(task.payload.reply_draft || "", targetUrl, tt.copiedToast)
+                    void handleCopyAndOpen(task.payload.reply_draft, socialUrl, tt.copiedToast)
                   }
                   className={cn(buttonStyles.primary, "h-10 px-4")}
                 >
                   <Copy className="h-4 w-4" />
                   {tt.copyAndOpen}
-                  {targetUrl && <ExternalLink className="h-3.5 w-3.5" />}
+                  {socialUrl && <ExternalLink className="h-3.5 w-3.5" />}
                 </button>
 
                 <Link href={askHref} className={cn(buttonStyles.secondary, "h-10")}>
@@ -312,15 +323,17 @@ export function GrowthTaskCard({
                     <p className="mt-0.5 font-medium text-foreground">{task.payload.suggested_title}</p>
                   </div>
                 )}
-                {task.payload.suggested_h1 && (
+                {task.why && (
                   <div className="sm:col-span-2">
-                    <p className="text-xs font-medium text-muted-foreground">{tt.suggestedH1}</p>
-                    <p className="mt-0.5 text-body">{task.payload.suggested_h1}</p>
+                    <p className="flex items-start gap-1.5 text-xs text-sky-ink">
+                      <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{task.why}</span>
+                    </p>
                   </div>
                 )}
               </div>
 
-              {task.payload.pain_quotes && task.payload.pain_quotes.length > 0 && (
+              {task.payload.pain_quotes.length > 0 && (
                 <div className="space-y-2">
                   <p className="text-xs font-semibold text-muted-foreground">{tt.painQuotes}</p>
                   <ul className="space-y-1.5">
@@ -397,10 +410,10 @@ export function GrowthTaskCard({
           {isBacklink && (
             <>
               <div className="grid gap-3 rounded-xl bg-paper-2 p-3.5 text-sm sm:grid-cols-2">
-                {task.payload.channel && (
+                {task.payload.channel_name && (
                   <div>
                     <p className="text-xs font-medium text-muted-foreground">{tt.channel}</p>
-                    <p className="mt-1 font-semibold text-foreground">{task.payload.channel}</p>
+                    <p className="mt-1 font-semibold text-foreground">{task.payload.channel_name}</p>
                   </div>
                 )}
                 {task.payload.expected_benefit && (
@@ -409,13 +422,21 @@ export function GrowthTaskCard({
                     <p className="mt-1 text-body">{task.payload.expected_benefit}</p>
                   </div>
                 )}
+                {task.why && (
+                  <div className="sm:col-span-2">
+                    <p className="flex items-start gap-1.5 text-xs text-sky-ink">
+                      <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{task.why}</span>
+                    </p>
+                  </div>
+                )}
               </div>
 
-              {task.payload.pitch_copy && (
+              {task.payload.promo_copy && (
                 <div className="rounded-xl border border-rule bg-raised p-3.5">
                   <p className="text-xs font-semibold text-muted-foreground">{tt.pitchCopy}</p>
                   <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-foreground">
-                    {task.payload.pitch_copy}
+                    {task.payload.promo_copy}
                   </p>
                 </div>
               )}
@@ -456,13 +477,13 @@ export function GrowthTaskCard({
                   type="button"
                   disabled={busyAction !== null}
                   onClick={() =>
-                    void handleCopyAndOpen(task.payload.pitch_copy || "", targetUrl, tt.pitchCopiedToast)
+                    void handleCopyAndOpen(task.payload.promo_copy, submissionUrl, tt.pitchCopiedToast)
                   }
                   className={cn(buttonStyles.primary, "h-10 px-4")}
                 >
                   <Copy className="h-4 w-4" />
                   {tt.copyPitchAndSubmit}
-                  {targetUrl && <ExternalLink className="h-3.5 w-3.5" />}
+                  {submissionUrl && <ExternalLink className="h-3.5 w-3.5" />}
                 </button>
                 <div className="ml-auto flex flex-wrap items-center gap-2">
                   <button

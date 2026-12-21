@@ -1,18 +1,18 @@
 /**
- * Growth（「今日增长」90 天任务流）独立 API 模块。
+ * Growth（「今日增长」90 天任务流）独立 API 模块 — 1:1 对齐 nichepop-backend `test` 契约。
  *
  * 复用现有 apiClient（自动附加 NEXT_PUBLIC_API_BASE_URL 前缀、Bearer token、
- * 统一响应解包与 401 处理）。所有字段读取与容错均集中于本文件。
+ * 统一响应解包与 401 处理）。所有字段读写均集中于本文件。
  *
- * 对接契约：
- * - GET   /growth/profile
- * - POST  /growth/profile/analyze
- * - PUT   /growth/profile
- * - POST  /growth/diagnose
- * - GET   /growth/workspace
- * - PATCH /growth/tasks/:id
- * - POST  /growth/monitor/enable
- * - PATCH /growth/monitor
+ * 精确接口契约：
+ * - GET   /growth/profile           -> data: { profile: ProductProfile | null }
+ * - POST  /growth/profile/analyze   -> body: { url }, data: { url, name, summary, suggested_competitors, degraded? }
+ * - PUT   /growth/profile           -> body: { url, name, summary, competitors, goal? }, data: { profile }
+ * - POST  /growth/diagnose          -> body: { force_refresh? }, data: { profile, report_id, roadmap, tasks, steps }
+ * - GET   /growth/workspace         -> data: { profile, day_number, stage, stats, latest_report_id, roadmap, today_tasks, weekly_tasks, completed_tasks, monitor }
+ * - PATCH /growth/tasks/:taskID     -> body: { status: "done"|"skipped"|"todo", result_url? }, data: { task, replacement_task, stats }
+ * - POST  /growth/monitor/enable    -> body: { channel: "email"|"feishu"|"both", schedule_time, timezone? }, data: { monitor } (or HTTP 402)
+ * - PATCH /growth/monitor           -> body: { channel?, schedule_time?, timezone?, enabled? }, data: { monitor }
  */
 
 import { ApiError } from '../api'
@@ -20,195 +20,212 @@ import { DEMO_MODE, demoOr } from '../demo'
 import type { Locale } from '../i18n'
 import { apiClient, errorCode, segment } from './client'
 
-export type GrowthStage = 'launch' | 'traction' | 'scale'
+export type GrowthStageCode =
+  | 'stage_1_launch'
+  | 'stage_2_validate'
+  | 'stage_3_expand'
+  | 'stage_4_compete'
+
+export type GrowthGoal = 'first_users' | 'steal_competitors' | 'organic_seo'
 export type GrowthTaskType = 'social_reply' | 'brand_mention' | 'seo_page' | 'backlink_promo'
-export type GrowthTaskStatus = 'pending' | 'completed' | 'skipped'
+export type GrowthTaskStatus = 'todo' | 'done' | 'skipped'
 export type GrowthTaskBucket = 'today' | 'weekly'
-export type GrowthMonitorChannel = 'email' | 'feishu'
+export type GrowthMonitorChannel = 'email' | 'feishu' | 'both'
 
 export interface GrowthProfile {
-  id?: string
+  id: string
+  user_id?: string
   url: string
   domain?: string
-  product_name: string
-  one_liner: string
+  name: string
+  summary: string
   competitors: string[]
-  goal?: string
+  goal?: GrowthGoal | (string & {})
+  current_stage?: GrowthStageCode | (string & {})
+  plan_started_at?: string
+  latest_report_id?: string
+  created_at?: string
   updated_at?: string
 }
 
 export interface GrowthProfileAnalysis {
   url: string
-  domain?: string
-  product_name: string
-  one_liner: string
-  competitors: string[]
-  suggested_goal?: string
+  name: string
+  summary: string
+  suggested_competitors: string[]
+  degraded?: boolean
 }
 
 export interface SaveGrowthProfileInput {
   url: string
-  product_name: string
-  one_liner: string
-  competitors: string[]
-  goal?: string
-  locale?: Locale
-}
-
-export interface GrowthTaskPayload {
-  /** Pre-composed prompt to jump into Ask AI (e.g. rewrite tone / draft SEO outline). */
-  ask_ai_prompt?: string
-  // Social reply / brand mention fields
-  platform?: string
-  intent?: string
-  intent_label?: string
-  author?: string
-  post_title?: string
-  post_summary?: string
-  why_reply?: string
-  source_url?: string
-  reply_draft?: string
-  published_at?: string
-  // SEO long-tail page fields
-  keyword?: string
-  search_volume?: number | null
-  kd?: number | null
-  page_type?: string
-  suggested_title?: string
-  suggested_h1?: string
-  pain_quotes?: string[]
-  // Backlink / promo fields
-  channel?: string
-  channel_url?: string
-  expected_benefit?: string
-  pitch_copy?: string
-}
-
-export interface GrowthTask {
-  id: string
-  type: GrowthTaskType
-  bucket: GrowthTaskBucket
-  day?: number
-  priority?: number
-  title: string
-  summary?: string
-  status: GrowthTaskStatus
-  source_url?: string
-  result_url?: string
-  completed_at?: string
-  payload: GrowthTaskPayload
-}
-
-export interface GrowthRoadmapMetric {
-  label: string
-  value: string
-  note?: string
-  tone?: 'good' | 'warn' | 'bad'
-}
-
-export interface GrowthRoadmapPhase {
-  phase: string
-  days: string
-  focus: string
-  mix?: string
-  goals: string[]
-}
-
-export interface GrowthRoadmapReport {
-  id: string
-  kind: 'growth_roadmap'
-  subject: string
-  stage: GrowthStage | (string & {})
-  stage_label?: string
-  day: number
-  total_days: number
-  mix_label?: string
+  name: string
   summary: string
-  metrics: GrowthRoadmapMetric[]
-  do_list: string[]
-  dont_list: string[]
-  phases: GrowthRoadmapPhase[]
-  share_id?: string
-  created_at?: string
+  competitors: string[]
+  goal?: GrowthGoal | ''
 }
 
-export interface GrowthMonitorState {
-  id?: string
-  enabled: boolean
-  status: 'active' | 'paused' | 'inactive'
-  channels: GrowthMonitorChannel[]
-  time: string
-  hour: number
-  minute: number
-  timezone: string
-  strategy_summary?: string
-  next_run_at?: string | null
-}
-
-export interface GrowthDay2Preview {
-  day: number
-  refresh_time: string
-  summary?: string
-  expected_social_count?: number
-  expected_seo_count?: number
+export interface GrowthStageInfo {
+  code: GrowthStageCode | (string & {})
+  label: string
+  subtitle: string
+  ratio: {
+    social: number
+    seo: number
+  }
+  summary_line: string
 }
 
 export interface GrowthStats {
   completed_tasks: number
-  replied_leads: number
-  published_seo_pages: number
+  replied_posts: number
+  seo_pages_planned: number
+  day1_completed: number
+  day1_total: number
+}
+
+export interface GrowthTaskPayload {
+  platform: string
+  intent_tag: string
+  source_url: string
+  source_summary: string
+  reply_draft: string
+  keyword: string
+  search_volume: number
+  difficulty: number
+  page_type: string
+  suggested_title: string
+  pain_quotes: string[]
+  channel_name: string
+  submission_url: string
+  promo_copy: string
+  expected_benefit: string
+  ask_ai_prompt: string
+}
+
+export interface GrowthTask {
+  id: string
+  product_id?: string
+  stage?: GrowthStageCode | (string & {})
+  scheduled_date?: string
+  bucket: GrowthTaskBucket
+  type: GrowthTaskType
+  title: string
+  why: string
+  status: GrowthTaskStatus
+  dedup_key?: string
+  completed_at: string | null
+  result_url: string
+  payload: GrowthTaskPayload
+}
+
+export interface GrowthRoadmapMetrics {
+  organic_keywords: number
+  monthly_traffic: number
+  social_mentions: number
+  competitor_mentions: number
+  data_source: string
+  collected_at: string
+}
+
+export interface GrowthRoadmapPhase {
+  phase: number
+  days: string
+  title: string
+  focus: string
+  milestones: string[]
+}
+
+export interface GrowthRoadmapActionCard {
+  task_id: string
+  bucket: GrowthTaskBucket | (string & {})
+  type: GrowthTaskType | (string & {})
+  title: string
+  why: string
+}
+
+export interface GrowthRoadmap {
+  id: string
+  kind: 'growth_roadmap'
+  headline: string
+  product_name: string
+  domain: string
+  stage: GrowthStageInfo
+  criteria: string
+  metrics: GrowthRoadmapMetrics
+  do_list: string[]
+  dont_list: string[]
+  phases: GrowthRoadmapPhase[]
+  action_cards: GrowthRoadmapActionCard[]
+  generated_at: string
+}
+
+export interface GrowthDiagnoseStep {
+  key: string
+  label: string
+  status: 'done' | 'degraded' | (string & {})
+  detail: string
+}
+
+export interface GrowthDiagnoseResult {
+  profile: GrowthProfile | null
+  report_id: string
+  roadmap: GrowthRoadmap | null
+  tasks: GrowthTask[]
+  steps: GrowthDiagnoseStep[]
+}
+
+export interface GrowthMonitorStatus {
+  enabled: boolean
+  monitor_id: string
+  channel: GrowthMonitorChannel | ''
+  schedule_time: string
+  timezone?: string
+  next_run_at: string | null
+  subscription_required: boolean
 }
 
 export interface GrowthWorkspace {
   profile: GrowthProfile | null
-  day: number
-  total_days: number
-  stage: GrowthStage | (string & {})
-  stage_label?: string
-  mix_label?: string
+  day_number: number
+  stage: GrowthStageInfo | null
   stats: GrowthStats
+  latest_report_id: string
+  roadmap: GrowthRoadmap | null
   today_tasks: GrowthTask[]
   weekly_tasks: GrowthTask[]
   completed_tasks: GrowthTask[]
-  day2_preview: GrowthDay2Preview
-  monitor: GrowthMonitorState | null
-  report_id?: string
-  roadmap: GrowthRoadmapReport | null
+  monitor: GrowthMonitorStatus
 }
 
 export interface UpdateGrowthTaskInput {
-  status: 'completed' | 'skipped'
+  status: GrowthTaskStatus
   result_url?: string
 }
 
 export interface UpdateGrowthTaskResult {
   task: GrowthTask
   replacement_task: GrowthTask | null
-  stats?: GrowthStats
-  completed_day1?: boolean
+  stats: GrowthStats
 }
 
 export interface EnableGrowthMonitorInput {
-  channels: GrowthMonitorChannel[]
-  time: string
-  hour: number
-  minute: number
-  timezone: string
-  locale?: Locale
+  channel: GrowthMonitorChannel
+  schedule_time: string
+  timezone?: string
 }
 
 export interface UpdateGrowthMonitorInput {
-  channels?: GrowthMonitorChannel[]
-  time?: string
-  hour?: number
-  minute?: number
+  channel?: GrowthMonitorChannel
+  schedule_time?: string
   timezone?: string
-  status?: 'active' | 'paused'
+  enabled?: boolean
 }
 
 /* ---------- Pure helpers ---------- */
 
 export const GROWTH_PENDING_MONITOR_KEY = 'nichepop_growth_pending_monitor'
+
+export const GROWTH_GOALS: readonly GrowthGoal[] = ['first_users', 'steal_competitors', 'organic_seo']
 
 /** Normalizes user-entered website input into a clean https URL or empty string. */
 export function normalizeWebsiteUrl(raw: string): string {
@@ -251,16 +268,37 @@ export function parsePushTime(raw?: string, fallbackHour = 9, fallbackMinute = 0
   return { hour, minute, time: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}` }
 }
 
-/** Returns true when backend refuses enabling Growth Monitor due to missing subscription / trial (402 or SUBSCRIPTION_REQUIRED). */
+/** Converts a list of individual channels (e.g. from Reports Monitors) into the backend channel enum. */
+export function channelsListToMonitorChannel(channels?: readonly string[]): GrowthMonitorChannel {
+  if (!channels || channels.length === 0) return 'email'
+  const hasEmail = channels.includes('email')
+  const hasFeishu = channels.includes('feishu')
+  if (hasEmail && hasFeishu) return 'both'
+  return hasFeishu ? 'feishu' : 'email'
+}
+
+/** Formats stage mix ratio (e.g. `70% 社媒截流 + 30% SEO/长尾页`). */
+export function formatStageMix(stage: GrowthStageInfo | null | undefined, locale: Locale): string {
+  if (!stage?.ratio) return ''
+  const { social, seo } = stage.ratio
+  return locale === 'zh' ? `${social}% 社媒截流 + ${seo}% 长尾页` : `${social}% Social + ${seo}% SEO`
+}
+
+/** Returns true when backend refuses enabling Growth Monitor due to missing subscription / trial (HTTP 402 / SUBSCRIPTION_REQUIRED). */
 export function isSubscriptionRequired(error: unknown): boolean {
   if (!(error instanceof ApiError)) return false
   const code = errorCode(error)
   const reason = error.reason
+  const dataErr = typeof (error.data as { error?: unknown } | null | undefined)?.error === 'string'
+    ? String((error.data as { error?: string }).error)
+    : ''
   return (
     error.status === 402 ||
+    error.code === 402 ||
     code === 'SUBSCRIPTION_REQUIRED' ||
     code === 'PLAN_REQUIRED' ||
     code === 'MONITOR_LIMIT' ||
+    dataErr === 'subscription_required' ||
     reason === 'SUBSCRIPTION_REQUIRED' ||
     reason === 'subscription_required'
   )
@@ -270,366 +308,423 @@ export function isSubscriptionRequired(error: unknown): boolean {
 export function buildAskAiPromptForTask(task: GrowthTask, profile: GrowthProfile | null, locale: Locale): string {
   const custom = task.payload.ask_ai_prompt?.trim()
   if (custom) return custom
-  const product = profile?.product_name || (locale === 'zh' ? '我的产品' : 'my product')
-  const oneLiner = profile?.one_liner ? (locale === 'zh' ? `（${profile.one_liner}）` : ` (${profile.one_liner})`) : ''
+  const product = profile?.name || (locale === 'zh' ? '我的产品' : 'my product')
+  const summary = profile?.summary ? (locale === 'zh' ? `（${profile.summary}）` : ` (${profile.summary})`) : ''
   if (task.type === 'seo_page') {
     const kw = task.payload.keyword || task.title
-    const quotes = (task.payload.pain_quotes ?? []).slice(0, 3).join('；')
+    const quotes = task.payload.pain_quotes.slice(0, 3).join('；')
     return locale === 'zh'
-      ? `请帮我为 ${product}${oneLiner} 写一篇针对长尾关键词「${kw}」的 SEO 页面大纲，页面类型：${task.payload.page_type || '对比落地页'}，建议标题：${task.payload.suggested_title || task.title}${quotes ? `。请结合以下真实用户痛点：${quotes}` : ''}。`
-      : `Write an SEO page outline for ${product}${oneLiner} targeting "${kw}" (page type: ${task.payload.page_type || 'comparison landing page'}, suggested title: ${task.payload.suggested_title || task.title})${quotes ? `. Address these user pain points: ${quotes}` : ''}.`
+      ? `请帮我为 ${product}${summary} 写一篇针对长尾关键词「${kw}」的 SEO 页面大纲，页面类型：${task.payload.page_type || '对比落地页'}，建议标题：${task.payload.suggested_title || task.title}${quotes ? `。请结合以下真实用户痛点：${quotes}` : ''}。`
+      : `Write an SEO page outline for ${product}${summary} targeting "${kw}" (page type: ${task.payload.page_type || 'comparison landing page'}, suggested title: ${task.payload.suggested_title || task.title})${quotes ? `. Address these user pain points: ${quotes}` : ''}.`
   }
   if (task.type === 'backlink_promo') {
     return locale === 'zh'
-      ? `请帮我优化提交到 ${task.payload.channel || '海外产品目录'} 的产品英文简介，突出 ${product}${oneLiner} 的差异化卖点。现有草稿：${task.payload.pitch_copy || task.summary || ''}`
-      : `Polish this product directory pitch for ${product}${oneLiner} on ${task.payload.channel || 'a launch directory'}. Current draft: ${task.payload.pitch_copy || task.summary || ''}`
+      ? `请帮我优化提交到 ${task.payload.channel_name || '海外产品目录'} 的产品英文简介，突出 ${product}${summary} 的差异化卖点。现有草稿：${task.payload.promo_copy || task.why || ''}`
+      : `Polish this product directory pitch for ${product}${summary} on ${task.payload.channel_name || 'a launch directory'}. Current draft: ${task.payload.promo_copy || task.why || ''}`
   }
   return locale === 'zh'
-    ? `请帮我把下面这条针对 ${task.payload.platform || '社媒'} 帖子的回复草稿换 2 种更自然、不带推销感的口吻重写（产品：${product}${oneLiner}）。\n原帖摘要：${task.payload.post_summary || task.summary || task.title}\n当前草稿：${task.payload.reply_draft || ''}`
-    : `Rewrite this ${task.payload.platform || 'social'} reply for ${product}${oneLiner} in 2 more natural, non-salesy tones.\nPost summary: ${task.payload.post_summary || task.summary || task.title}\nCurrent draft: ${task.payload.reply_draft || ''}`
+    ? `请帮我把下面这条针对 ${task.payload.platform || '社媒'} 帖子的回复草稿换 2 种更自然、不带推销感的口吻重写（产品：${product}${summary}）。\n原帖摘要：${task.payload.source_summary || task.why || task.title}\n当前草稿：${task.payload.reply_draft || ''}`
+    : `Rewrite this ${task.payload.platform || 'social'} reply for ${product}${summary} in 2 more natural, non-salesy tones.\nPost summary: ${task.payload.source_summary || task.why || task.title}\nCurrent draft: ${task.payload.reply_draft || ''}`
 }
 
-/* ---------- Defensive response readers ---------- */
+/* ---------- Exact 1:1 Response Readers ---------- */
 
 const asRecord = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' ? (value as Record<string, unknown>) : {})
-const str = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined)
-const num = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
+const str = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
+const optStr = (value: unknown): string | undefined => {
+  const v = str(value)
+  return v ? v : undefined
+}
+const num = (value: unknown, fallback = 0): number => (typeof value === 'number' && Number.isFinite(value) ? value : fallback)
 const strList = (value: unknown): string[] =>
   Array.isArray(value)
     ? value
         .map((item) => {
           if (typeof item === 'string') return item.trim()
           const r = asRecord(item)
-          return str(r.domain) ?? str(r.url) ?? str(r.name) ?? str(r.text) ?? ''
+          return optStr(r.domain) ?? optStr(r.url) ?? optStr(r.name) ?? optStr(r.text) ?? ''
         })
         .filter(Boolean)
     : []
 
 const TASK_TYPES: readonly GrowthTaskType[] = ['social_reply', 'brand_mention', 'seo_page', 'backlink_promo']
-const MONITOR_CHANNELS: readonly GrowthMonitorChannel[] = ['email', 'feishu']
 
 export function readProfile(raw: unknown): GrowthProfile | null {
+  if (!raw || typeof raw !== 'object') return null
   const r = asRecord(raw)
-  const nested = r.profile && typeof r.profile === 'object' ? asRecord(r.profile) : r
-  const url = str(nested.url) ?? str(nested.website) ?? str(nested.site_url) ?? (str(nested.domain) ? `https://${str(nested.domain)}` : undefined)
-  const name = str(nested.product_name) ?? str(nested.name)
+  // Backend wraps GET/PUT /growth/profile in `{ profile: ProductProfile | null }`
+  if ('profile' in r) {
+    if (!r.profile || typeof r.profile !== 'object') return null
+    return readProfile(r.profile)
+  }
+  const url = optStr(r.url) ?? (optStr(r.domain) ? `https://${optStr(r.domain)}` : undefined)
+  const name = optStr(r.name) ?? optStr(r.product_name)
   if (!url && !name) return null
   return {
-    ...(str(nested.id) ? { id: str(nested.id) } : {}),
+    id: str(r.id),
+    ...(optStr(r.user_id) ? { user_id: optStr(r.user_id) } : {}),
     url: url ?? '',
-    domain: str(nested.domain) ?? (url ? extractDomain(url) : undefined),
-    product_name: name ?? extractDomain(url ?? ''),
-    one_liner: str(nested.one_liner) ?? str(nested.positioning) ?? str(nested.description) ?? '',
-    competitors: strList(nested.competitors).map(extractDomain).filter(Boolean).slice(0, 5),
-    ...(str(nested.goal) ? { goal: str(nested.goal) } : {}),
-    ...(str(nested.updated_at) ? { updated_at: str(nested.updated_at) } : {}),
+    ...(optStr(r.domain) ? { domain: optStr(r.domain) } : url ? { domain: extractDomain(url) } : {}),
+    name: name ?? extractDomain(url ?? ''),
+    summary: str(r.summary) || str(r.one_liner),
+    competitors: strList(r.competitors).map(extractDomain).filter(Boolean),
+    ...(optStr(r.goal) ? { goal: optStr(r.goal) } : {}),
+    ...(optStr(r.current_stage) ? { current_stage: optStr(r.current_stage) } : {}),
+    ...(optStr(r.plan_started_at) ? { plan_started_at: optStr(r.plan_started_at) } : {}),
+    ...(optStr(r.latest_report_id) ? { latest_report_id: optStr(r.latest_report_id) } : {}),
+    ...(optStr(r.created_at) ? { created_at: optStr(r.created_at) } : {}),
+    ...(optStr(r.updated_at) ? { updated_at: optStr(r.updated_at) } : {}),
   }
 }
 
 export function readAnalysis(raw: unknown, fallbackUrl: string): GrowthProfileAnalysis {
   const r = asRecord(raw)
-  const nested = r.profile && typeof r.profile === 'object' ? asRecord(r.profile) : r
-  const url = str(nested.url) ?? str(nested.website) ?? fallbackUrl
-  const domain = str(nested.domain) ?? extractDomain(url)
+  const url = optStr(r.url) ?? fallbackUrl
+  const domain = extractDomain(url)
   return {
     url,
-    domain,
-    product_name: str(nested.product_name) ?? str(nested.name) ?? (domain ? domain.split('.')[0].replace(/^./, (c) => c.toUpperCase()) : ''),
-    one_liner: str(nested.one_liner) ?? str(nested.positioning) ?? str(nested.description) ?? '',
-    competitors: strList(nested.competitors).map(extractDomain).filter(Boolean).slice(0, 3),
-    ...(str(nested.suggested_goal) ?? str(nested.goal) ? { suggested_goal: str(nested.suggested_goal) ?? str(nested.goal) } : {}),
+    name: optStr(r.name) ?? optStr(r.product_name) ?? (domain ? domain.split('.')[0].replace(/^./, (c) => c.toUpperCase()) : ''),
+    summary: str(r.summary) || str(r.one_liner),
+    suggested_competitors: strList(r.suggested_competitors ?? r.competitors).map(extractDomain).filter(Boolean).slice(0, 3),
+    ...(r.degraded === true ? { degraded: true } : {}),
+  }
+}
+
+export function readStageInfo(raw: unknown): GrowthStageInfo | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = asRecord(raw)
+  const code = optStr(r.code)
+  const label = optStr(r.label)
+  if (!code && !label) return null
+  const ratioRaw = asRecord(r.ratio)
+  return {
+    code: code ?? 'stage_1_launch',
+    label: label ?? code ?? '起步期',
+    subtitle: str(r.subtitle),
+    ratio: {
+      social: num(ratioRaw.social, 70),
+      seo: num(ratioRaw.seo, 30),
+    },
+    summary_line: str(r.summary_line),
+  }
+}
+
+export function readStats(raw: unknown): GrowthStats {
+  const r = asRecord(raw)
+  return {
+    completed_tasks: num(r.completed_tasks, 0),
+    replied_posts: num(r.replied_posts ?? r.replied_leads, 0),
+    seo_pages_planned: num(r.seo_pages_planned ?? r.published_seo_pages, 0),
+    day1_completed: num(r.day1_completed, 0),
+    day1_total: num(r.day1_total, 0),
   }
 }
 
 export function readTask(raw: unknown, fallbackBucket: GrowthTaskBucket = 'today'): GrowthTask {
   const r = asRecord(raw)
-  const rawPayload = asRecord(r.payload)
-  const rawType = str(r.type) ?? str(r.task_type) ?? 'social_reply'
+  const p = asRecord(r.payload)
+  const rawType = str(r.type) || 'social_reply'
   const type: GrowthTaskType = (TASK_TYPES as readonly string[]).includes(rawType) ? (rawType as GrowthTaskType) : 'social_reply'
-  const rawBucket = str(r.bucket) ?? str(r.scope) ?? str(r.cadence)
-  const bucket: GrowthTaskBucket = rawBucket === 'weekly' || type === 'seo_page' || type === 'backlink_promo' ? (rawBucket === 'today' ? 'today' : 'weekly') : fallbackBucket
+  const rawBucket = str(r.bucket)
+  const bucket: GrowthTaskBucket = rawBucket === 'weekly' ? 'weekly' : rawBucket === 'today' ? 'today' : fallbackBucket
   const rawStatus = str(r.status)
-  const status: GrowthTaskStatus = rawStatus === 'completed' || rawStatus === 'done' ? 'completed' : rawStatus === 'skipped' ? 'skipped' : 'pending'
+  const status: GrowthTaskStatus = rawStatus === 'done' || rawStatus === 'completed' ? 'done' : rawStatus === 'skipped' ? 'skipped' : 'todo'
 
-  const sourceUrl = str(r.source_url) ?? str(rawPayload.source_url) ?? str(rawPayload.post_url) ?? str(rawPayload.channel_url) ?? str(rawPayload.url)
   const payload: GrowthTaskPayload = {
-    ...(str(rawPayload.ask_ai_prompt) ?? str(r.ask_ai_prompt) ? { ask_ai_prompt: str(rawPayload.ask_ai_prompt) ?? str(r.ask_ai_prompt) } : {}),
-    ...(str(rawPayload.platform) ?? str(r.platform) ? { platform: str(rawPayload.platform) ?? str(r.platform) } : {}),
-    ...(str(rawPayload.intent) ?? str(r.intent) ? { intent: str(rawPayload.intent) ?? str(r.intent) } : {}),
-    ...(str(rawPayload.intent_label) ? { intent_label: str(rawPayload.intent_label) } : {}),
-    ...(str(rawPayload.author) ? { author: str(rawPayload.author) } : {}),
-    ...(str(rawPayload.post_title) ? { post_title: str(rawPayload.post_title) } : {}),
-    ...(str(rawPayload.post_summary) ?? str(rawPayload.excerpt) ?? str(r.summary) ? { post_summary: str(rawPayload.post_summary) ?? str(rawPayload.excerpt) ?? str(r.summary) } : {}),
-    ...(str(rawPayload.why_reply) ? { why_reply: str(rawPayload.why_reply) } : {}),
-    ...(sourceUrl ? { source_url: sourceUrl } : {}),
-    ...(str(rawPayload.reply_draft) ?? str(r.reply_draft) ? { reply_draft: str(rawPayload.reply_draft) ?? str(r.reply_draft) } : {}),
-    ...(str(rawPayload.published_at) ? { published_at: str(rawPayload.published_at) } : {}),
-    ...(str(rawPayload.keyword) ?? str(rawPayload.target_keyword) ? { keyword: str(rawPayload.keyword) ?? str(rawPayload.target_keyword) } : {}),
-    ...(num(rawPayload.search_volume) !== undefined || rawPayload.search_volume === null ? { search_volume: num(rawPayload.search_volume) ?? null } : {}),
-    ...(num(rawPayload.kd) !== undefined || rawPayload.kd === null ? { kd: num(rawPayload.kd) ?? null } : {}),
-    ...(str(rawPayload.page_type) ? { page_type: str(rawPayload.page_type) } : {}),
-    ...(str(rawPayload.suggested_title) ?? str(rawPayload.title) ? { suggested_title: str(rawPayload.suggested_title) ?? str(rawPayload.title) } : {}),
-    ...(str(rawPayload.suggested_h1) ?? str(rawPayload.h1) ? { suggested_h1: str(rawPayload.suggested_h1) ?? str(rawPayload.h1) } : {}),
-    ...(Array.isArray(rawPayload.pain_quotes) ? { pain_quotes: strList(rawPayload.pain_quotes) } : {}),
-    ...(str(rawPayload.channel) ? { channel: str(rawPayload.channel) } : {}),
-    ...(str(rawPayload.channel_url) ?? sourceUrl ? { channel_url: str(rawPayload.channel_url) ?? sourceUrl } : {}),
-    ...(str(rawPayload.expected_benefit) ?? str(rawPayload.benefit) ? { expected_benefit: str(rawPayload.expected_benefit) ?? str(rawPayload.benefit) } : {}),
-    ...(str(rawPayload.pitch_copy) ?? str(rawPayload.copy) ?? str(rawPayload.description_copy) ? { pitch_copy: str(rawPayload.pitch_copy) ?? str(rawPayload.copy) ?? str(rawPayload.description_copy) } : {}),
+    platform: str(p.platform),
+    intent_tag: str(p.intent_tag) || str(p.intent),
+    source_url: str(p.source_url) || str(r.source_url),
+    source_summary: str(p.source_summary) || str(p.post_summary),
+    reply_draft: str(p.reply_draft),
+    keyword: str(p.keyword),
+    search_volume: num(p.search_volume, 0),
+    difficulty: num(p.difficulty ?? p.kd, 0),
+    page_type: str(p.page_type),
+    suggested_title: str(p.suggested_title),
+    pain_quotes: strList(p.pain_quotes),
+    channel_name: str(p.channel_name) || str(p.channel),
+    submission_url: str(p.submission_url) || str(p.channel_url),
+    promo_copy: str(p.promo_copy) || str(p.pitch_copy),
+    expected_benefit: str(p.expected_benefit),
+    ask_ai_prompt: str(p.ask_ai_prompt),
   }
 
   return {
     id: String(r.id ?? ''),
-    type,
+    ...(optStr(r.product_id) ? { product_id: optStr(r.product_id) } : {}),
+    ...(optStr(r.stage) ? { stage: optStr(r.stage) } : {}),
+    ...(optStr(r.scheduled_date) ? { scheduled_date: optStr(r.scheduled_date) } : {}),
     bucket,
-    ...(num(r.day) !== undefined ? { day: num(r.day) } : {}),
-    ...(num(r.priority) !== undefined ? { priority: num(r.priority) } : {}),
-    title: str(r.title) ?? payload.post_title ?? payload.keyword ?? payload.channel ?? 'Growth task',
-    ...(str(r.summary) ? { summary: str(r.summary) } : {}),
+    type,
+    title: str(r.title) || payload.keyword || payload.channel_name || 'Growth task',
+    why: str(r.why) || str(r.summary),
     status,
-    ...(sourceUrl ? { source_url: sourceUrl } : {}),
-    ...(str(r.result_url) ? { result_url: str(r.result_url) } : {}),
-    ...(str(r.completed_at) ? { completed_at: str(r.completed_at) } : {}),
+    ...(optStr(r.dedup_key) ? { dedup_key: optStr(r.dedup_key) } : {}),
+    completed_at: optStr(r.completed_at) ?? null,
+    result_url: str(r.result_url),
     payload,
   }
 }
 
-export function readRoadmapReport(raw: unknown, fallbackSubject = ''): GrowthRoadmapReport | null {
+export function readRoadmap(raw: unknown, fallbackSubject = ''): GrowthRoadmap | null {
   if (!raw || typeof raw !== 'object') return null
-  const r = asRecord(raw)
-  const content = r.content && typeof r.content === 'object' ? asRecord(r.content) : r.report && typeof r.report === 'object' ? asRecord(r.report) : r
-  const metricsRaw = Array.isArray(content.metrics) ? content.metrics : Array.isArray(content.criteria) ? content.criteria : []
-  const metrics: GrowthRoadmapMetric[] = metricsRaw
-    .map((m): GrowthRoadmapMetric | null => {
-      const row = asRecord(m)
-      const label = str(row.label) ?? str(row.name)
-      const value = str(row.value) ?? (num(row.value) !== undefined ? String(row.value) : undefined)
-      if (!label || !value) return null
-      const tone = row.tone === 'good' || row.tone === 'warn' || row.tone === 'bad' ? row.tone : undefined
-      return { label, value, ...(str(row.note) ? { note: str(row.note) } : {}), ...(tone ? { tone } : {}) }
-    })
-    .filter((m): m is GrowthRoadmapMetric => m !== null)
+  const outer = asRecord(raw)
+  // Support receiving either the Roadmap directly or an envelope `{ report: Roadmap }`
+  const r = outer.report && typeof outer.report === 'object' ? asRecord(outer.report) : outer
+  const stage = readStageInfo(r.stage) ?? {
+    code: typeof r.stage === 'string' && r.stage ? r.stage : 'stage_1_launch',
+    label: optStr(r.stage_label) ?? '起步期',
+    subtitle: '',
+    ratio: { social: 70, seo: 30 },
+    summary_line: str(r.summary) || str(r.headline),
+  }
 
-  const phasesRaw = Array.isArray(content.phases) ? content.phases : Array.isArray(content.roadmap) ? content.roadmap : []
+  const metricsObj = asRecord(r.metrics)
+  const metrics: GrowthRoadmapMetrics = {
+    organic_keywords: num(metricsObj.organic_keywords, 0),
+    monthly_traffic: num(metricsObj.monthly_traffic, 0),
+    social_mentions: num(metricsObj.social_mentions, 0),
+    competitor_mentions: num(metricsObj.competitor_mentions, 0),
+    data_source: str(metricsObj.data_source),
+    collected_at: str(metricsObj.collected_at),
+  }
+
+  const phasesRaw = Array.isArray(r.phases) ? r.phases : []
   const phases: GrowthRoadmapPhase[] = phasesRaw
-    .map((p): GrowthRoadmapPhase | null => {
-      const row = asRecord(p)
-      const phase = str(row.phase) ?? str(row.title) ?? str(row.name)
-      if (!phase) return null
+    .map((item, idx): GrowthRoadmapPhase | null => {
+      const row = asRecord(item)
+      const title = str(row.title) || (typeof row.phase === 'string' ? row.phase : '')
+      if (!title && !str(row.days)) return null
       return {
-        phase,
-        days: str(row.days) ?? str(row.range) ?? '',
-        focus: str(row.focus) ?? str(row.summary) ?? '',
-        ...(str(row.mix) ? { mix: str(row.mix) } : {}),
-        goals: strList(row.goals ?? row.actions ?? row.milestones),
+        phase: typeof row.phase === 'number' && Number.isFinite(row.phase) ? row.phase : idx + 1,
+        days: str(row.days),
+        title,
+        focus: str(row.focus),
+        milestones: strList(row.milestones ?? row.goals),
       }
     })
-    .filter((p): p is GrowthRoadmapPhase => p !== null)
+    .filter((item): item is GrowthRoadmapPhase => item !== null)
 
-  const doList = strList(content.do_list ?? content.dos ?? content.should_do)
-  const dontList = strList(content.dont_list ?? content.donts ?? content.avoid)
-  const summary = str(content.summary) ?? str(content.headline) ?? str(r.headline) ?? ''
-  if (!summary && metrics.length === 0 && doList.length === 0 && phases.length === 0) return null
+  const cardsRaw = Array.isArray(r.action_cards) ? r.action_cards : []
+  const action_cards: GrowthRoadmapActionCard[] = cardsRaw
+    .map((item): GrowthRoadmapActionCard | null => {
+      const row = asRecord(item)
+      const title = str(row.title)
+      if (!title) return null
+      return {
+        task_id: str(row.task_id),
+        bucket: str(row.bucket) || 'today',
+        type: str(row.type) || 'social_reply',
+        title,
+        why: str(row.why),
+      }
+    })
+    .filter((item): item is GrowthRoadmapActionCard => item !== null)
+
+  const headline = str(r.headline) || str(outer.headline)
+  const criteria = str(r.criteria)
+  const do_list = strList(r.do_list)
+  const dont_list = strList(r.dont_list)
+
+  if (!headline && !criteria && do_list.length === 0 && phases.length === 0) return null
 
   return {
-    id: String(r.id ?? content.id ?? 'growth-roadmap'),
+    id: str(r.id) || str(outer.id) || 'growth-roadmap',
     kind: 'growth_roadmap',
-    subject: str(r.subject) ?? str(content.subject) ?? fallbackSubject,
-    stage: str(content.stage) ?? str(r.stage) ?? 'launch',
-    ...(str(content.stage_label) ?? str(r.stage_label) ? { stage_label: str(content.stage_label) ?? str(r.stage_label) } : {}),
-    day: num(content.day) ?? num(r.day) ?? 1,
-    total_days: num(content.total_days) ?? num(r.total_days) ?? 90,
-    ...(str(content.mix_label) ?? str(r.mix_label) ? { mix_label: str(content.mix_label) ?? str(r.mix_label) } : {}),
-    summary,
+    headline,
+    product_name: str(r.product_name) || str(outer.subject) || fallbackSubject,
+    domain: str(r.domain) || extractDomain(str(outer.subject) || fallbackSubject),
+    stage,
+    criteria,
     metrics,
-    do_list: doList,
-    dont_list: dontList,
+    do_list,
+    dont_list,
     phases,
-    ...(str(r.share_id) ? { share_id: str(r.share_id) } : {}),
-    ...(str(r.created_at) ? { created_at: str(r.created_at) } : {}),
+    action_cards,
+    generated_at: str(r.generated_at) || str(outer.created_at),
   }
 }
 
-export function readMonitorState(raw: unknown): GrowthMonitorState | null {
-  if (!raw || typeof raw !== 'object') return null
-  const r = asRecord(raw)
-  const statusRaw = str(r.status)
-  const enabled = typeof r.enabled === 'boolean' ? r.enabled : statusRaw === 'active' || statusRaw === 'paused'
-  const status: GrowthMonitorState['status'] =
-    statusRaw === 'active' || statusRaw === 'paused' || statusRaw === 'inactive'
-      ? statusRaw
-      : enabled
-        ? 'active'
-        : 'inactive'
-  const channels = (Array.isArray(r.channels) ? r.channels : [])
-    .filter((c): c is GrowthMonitorChannel => typeof c === 'string' && (MONITOR_CHANNELS as readonly string[]).includes(c))
-  const parsedTime = parsePushTime(str(r.time) ?? str(r.push_time), num(r.hour) ?? 9, num(r.minute) ?? 0)
+export function readMonitorStatus(raw: unknown): GrowthMonitorStatus {
+  const outer = asRecord(raw)
+  const r = outer.monitor && typeof outer.monitor === 'object' ? asRecord(outer.monitor) : outer
+  const rawChannel = str(r.channel)
+  const channel: GrowthMonitorStatus['channel'] =
+    rawChannel === 'email' || rawChannel === 'feishu' || rawChannel === 'both' ? rawChannel : ''
+  const scheduleTime = optStr(r.schedule_time) ? parsePushTime(optStr(r.schedule_time)).time : '09:00'
   return {
-    ...(str(r.id) ?? str(r.monitor_id) ? { id: str(r.id) ?? str(r.monitor_id) } : {}),
-    enabled,
-    status,
-    channels: channels.length > 0 ? channels : ['email'],
-    time: parsedTime.time,
-    hour: parsedTime.hour,
-    minute: parsedTime.minute,
-    timezone: str(r.timezone) ?? 'Asia/Shanghai',
-    ...(str(r.strategy_summary) ? { strategy_summary: str(r.strategy_summary) } : {}),
-    next_run_at: str(r.next_run_at) ?? null,
+    enabled: Boolean(r.enabled),
+    monitor_id: str(r.monitor_id),
+    channel,
+    schedule_time: scheduleTime,
+    ...(optStr(r.timezone) ? { timezone: optStr(r.timezone) } : {}),
+    next_run_at: optStr(r.next_run_at) ?? null,
+    subscription_required: Boolean(r.subscription_required),
+  }
+}
+
+export function readDiagnoseResult(raw: unknown): GrowthDiagnoseResult {
+  const r = asRecord(raw)
+  const profile = readProfile(r.profile)
+  const roadmap = readRoadmap(r.roadmap, profile?.name ?? '')
+  const tasks = Array.isArray(r.tasks) ? r.tasks.map((item) => readTask(item)) : []
+  const stepsRaw = Array.isArray(r.steps) ? r.steps : []
+  const steps: GrowthDiagnoseStep[] = stepsRaw
+    .map((item): GrowthDiagnoseStep | null => {
+      const row = asRecord(item)
+      const label = str(row.label)
+      if (!label) return null
+      return {
+        key: str(row.key),
+        label,
+        status: str(row.status) || 'done',
+        detail: str(row.detail),
+      }
+    })
+    .filter((item): item is GrowthDiagnoseStep => item !== null)
+  return {
+    profile,
+    report_id: str(r.report_id) || roadmap?.id || '',
+    roadmap,
+    tasks,
+    steps,
   }
 }
 
 export function readWorkspace(raw: unknown): GrowthWorkspace {
   const r = asRecord(raw)
   const profile = readProfile(r.profile)
-  const plan = asRecord(r.plan)
-  const statsRaw = asRecord(r.stats ?? r.counters ?? r.progress)
-  const todayRaw = Array.isArray(r.today_tasks) ? r.today_tasks : Array.isArray(r.daily_tasks) ? r.daily_tasks : []
+  const roadmap = readRoadmap(r.roadmap, profile?.name ?? '')
+  const stage = readStageInfo(r.stage) ?? roadmap?.stage ?? null
+  const todayRaw = Array.isArray(r.today_tasks) ? r.today_tasks : []
   const weeklyRaw = Array.isArray(r.weekly_tasks) ? r.weekly_tasks : []
   const completedRaw = Array.isArray(r.completed_tasks) ? r.completed_tasks : []
-
-  // If the API returns a single flat `tasks` array, partition it cleanly.
-  const flatRaw = Array.isArray(r.tasks) ? r.tasks : []
-  const parsedToday = todayRaw.map((item) => readTask(item, 'today'))
-  const parsedWeekly = weeklyRaw.map((item) => readTask(item, 'weekly'))
-  const parsedCompleted = completedRaw.map((item) => readTask(item, 'today'))
-
-  if (parsedToday.length === 0 && parsedWeekly.length === 0 && parsedCompleted.length === 0 && flatRaw.length > 0) {
-    for (const item of flatRaw) {
-      const task = readTask(item)
-      if (task.status === 'completed') parsedCompleted.push(task)
-      else if (task.status === 'pending') {
-        if (task.bucket === 'weekly') parsedWeekly.push(task)
-        else parsedToday.push(task)
-      }
-    }
-  }
-
-  const monitor = readMonitorState(r.monitor ?? r.growth_monitor)
-  const previewRaw = asRecord(r.day2_preview ?? r.next_day_preview)
-  const day = num(r.day) ?? num(plan.day) ?? num(plan.current_day) ?? 1
-  const totalDays = num(r.total_days) ?? num(plan.total_days) ?? 90
-  const roadmap = readRoadmapReport(r.roadmap ?? r.diagnosis_report ?? r.report, profile?.product_name ?? '')
-  const reportId = str(r.report_id) ?? str(plan.report_id) ?? roadmap?.id
+  const today_tasks = todayRaw.map((item) => readTask(item, 'today'))
+  const weekly_tasks = weeklyRaw.map((item) => readTask(item, 'weekly'))
+  const completed_tasks = completedRaw.map((item) => readTask(item, 'today'))
 
   return {
     profile,
-    day,
-    total_days: totalDays,
-    stage: str(r.stage) ?? str(plan.stage) ?? roadmap?.stage ?? 'launch',
-    ...(str(r.stage_label) ?? str(plan.stage_label) ?? roadmap?.stage_label ? { stage_label: str(r.stage_label) ?? str(plan.stage_label) ?? roadmap?.stage_label } : {}),
-    ...(str(r.mix_label) ?? str(plan.mix_label) ?? roadmap?.mix_label ? { mix_label: str(r.mix_label) ?? str(plan.mix_label) ?? roadmap?.mix_label } : {}),
-    stats: {
-      completed_tasks: num(statsRaw.completed_tasks) ?? parsedCompleted.length,
-      replied_leads: num(statsRaw.replied_leads) ?? parsedCompleted.filter((t) => t.type === 'social_reply' || t.type === 'brand_mention').length,
-      published_seo_pages: num(statsRaw.published_seo_pages) ?? parsedCompleted.filter((t) => t.type === 'seo_page').length,
-    },
-    today_tasks: parsedToday.filter((t) => t.status === 'pending'),
-    weekly_tasks: parsedWeekly.filter((t) => t.status === 'pending'),
-    completed_tasks: [
-      ...parsedCompleted,
-      ...parsedToday.filter((t) => t.status === 'completed'),
-      ...parsedWeekly.filter((t) => t.status === 'completed'),
-    ].filter((task, idx, arr) => arr.findIndex((other) => other.id === task.id) === idx),
-    day2_preview: {
-      day: num(previewRaw.day) ?? Math.min(totalDays, day + 1),
-      refresh_time: str(previewRaw.refresh_time) ?? monitor?.time ?? '09:00',
-      ...(str(previewRaw.summary) ? { summary: str(previewRaw.summary) } : {}),
-      ...(num(previewRaw.expected_social_count) !== undefined ? { expected_social_count: num(previewRaw.expected_social_count) } : {}),
-      ...(num(previewRaw.expected_seo_count) !== undefined ? { expected_seo_count: num(previewRaw.expected_seo_count) } : {}),
-    },
-    monitor,
-    ...(reportId ? { report_id: reportId } : {}),
+    day_number: num(r.day_number, 1),
+    stage,
+    stats: readStats(r.stats),
+    latest_report_id: str(r.latest_report_id) || profile?.latest_report_id || roadmap?.id || '',
     roadmap,
+    today_tasks,
+    weekly_tasks,
+    completed_tasks,
+    monitor: readMonitorStatus(r.monitor),
   }
 }
 
-/* ---------- Demo data (for DEMO_MODE previews & tests) ---------- */
+/* ---------- Demo data (for DEMO_MODE previews) ---------- */
 
 let demoWorkspaceState: GrowthWorkspace | null = null
 let demoReplacementCounter = 0
 
-function makeDemoRoadmap(profile: GrowthProfile, locale: Locale): GrowthRoadmapReport {
+function makeDemoRoadmap(profile: GrowthProfile, locale: Locale): GrowthRoadmap {
   const zh = locale === 'zh'
-  const product = profile.product_name || 'PagePulse'
+  const product = profile.name || 'PagePulse'
+  const domain = profile.domain || extractDomain(profile.url) || 'pagepulse.dev'
   const comp1 = profile.competitors[0] || 'pingward.com'
-  const comp2 = profile.competitors[1] || 'statuscake.com'
+  const stage: GrowthStageInfo = {
+    code: 'stage_1_launch',
+    label: zh ? '起步期' : 'Launch Stage',
+    subtitle: zh
+      ? '冷启动获客：优先公域高意向求替代/吐槽帖拿首批用户，同步铺设首批低竞争长尾页'
+      : 'Cold start: intercept high-intent alternative/complaint posts first while shipping low-KD comparison pages',
+    ratio: { social: 70, seo: 30 },
+    summary_line: zh
+      ? '当前处于起步期（排名词 0 / 估算月流量 0 / 社媒提及 0），建议 70% 公域社媒高意向互动 + 30% 低竞争长尾页与高质量外链。'
+      : 'Launch Stage (0 ranked keywords / 0 est. monthly traffic / 0 social mentions): focus 70% on high-intent social replies + 30% on low-KD long-tail SEO pages and backlinks.',
+  }
   return {
     id: 'rpt_demo_growth_roadmap',
     kind: 'growth_roadmap',
-    subject: product,
-    stage: 'launch',
-    stage_label: zh ? '起步期' : 'Launch Stage',
-    day: 1,
-    total_days: 90,
-    mix_label: zh ? '70% 社媒截流 + 30% 长尾页' : '70% Social Intercept + 30% Long-Tail SEO',
-    summary: zh
-      ? `${product} 当前处于冷启动起步期（DR 偏低、品牌搜索尚未起量），前 30 天不要死磕高难度行业大词，应把 70% 精力聚焦在截流 ${comp1} / ${comp2} 的近期吐槽与替代需求帖，同时用 30% 精力上线低竞争对比长尾页与首批高权重目录外链。`
-      : `${product} is in the Launch Stage (early domain authority, low brand search). For the first 30 days, skip high-KD head terms—spend 70% of effort intercepting high-intent ${comp1}/${comp2} switching posts and 30% shipping low-KD comparison pages + directory backlinks.`,
-    metrics: [
-      { label: zh ? '当前阶段判据' : 'Current Stage', value: zh ? '起步期 (0→1)' : 'Launch (0→1)', note: zh ? '自然搜索收录 < 20 页，优先快速验证首批付费用户' : '<20 indexed pages; prioritize first paying customers fast', tone: 'warn' },
-      { label: zh ? '近 7 天竞品吐槽帖' : 'Competitor Complaints (7d)', value: zh ? '14 条高意向' : '14 high-intent', note: zh ? `主要集中在 ${comp1} 定价与告警延迟` : `Focused on ${comp1} pricing & alert delays`, tone: 'good' },
-      { label: zh ? '可攻破低难度长尾词' : 'Winnable Long-Tail Keywords', value: zh ? '8 个 (KD < 22)' : '8 terms (KD < 22)', note: zh ? '对比页与替代词商业意图极强' : 'High commercial intent alternative/vs pages', tone: 'good' },
-      { label: zh ? '域名权重 & 外链基础' : 'Domain Authority Base', value: 'DR 11', note: zh ? '建议本周补充 2–3 条高权重目录外链' : 'Add 2–3 high-DR launch directories this week', tone: 'warn' },
-    ],
+    headline: zh
+      ? `${product} 90 天增长诊断：起步期（社媒 70% / SEO 30%）`
+      : `${product} 90-Day Growth Diagnosis: Launch Stage (70% Social / 30% SEO)`,
+    product_name: product,
+    domain,
+    stage,
+    criteria: zh
+      ? '当前暂未检测到有效搜索收录与品牌社媒提及数据，按新站起步期规则自动判定为起步期。'
+      : 'No indexed search traction or brand mentions detected yet — automatically classified into Launch Stage.',
+    metrics: {
+      organic_keywords: 0,
+      monthly_traffic: 0,
+      social_mentions: 0,
+      competitor_mentions: 14,
+      data_source: 'demo',
+      collected_at: new Date().toISOString(),
+    },
     do_list: zh
       ? [
-          `每天回复 2–3 条 Reddit / X 上抱怨 ${comp1} 或求推荐替代工具的真实帖子（先共情再给方案）`,
+          `每天回复 2–3 条 Reddit / X 上抱怨 ${comp1} 或求替代工具的高意向帖（先共情再自然提及方案）`,
           `上线「${product} vs ${comp1}」与「Best ${comp1} Alternative」两张低竞争对比落地页`,
-          '提交到 AlternativeTo、BetaList 等带 Dofollow 外链与精准早期用户的产品目录',
-          '把每条高赞社媒痛点原话直接写成落地页 H2 与 FAQ，提升搜索转化率',
+          '提交到 AlternativeTo、BetaList 等带高权重外链与精准早期用户的目录站',
         ]
       : [
-          `Reply to 2–3 real Reddit / X posts complaining about ${comp1} or asking for alternatives daily`,
-          `Ship "${product} vs ${comp1}" and "Best ${comp1} Alternative" low-KD comparison landing pages`,
-          'Submit to AlternativeTo & BetaList for early high-DR backlinks and qualified early adopters',
-          'Turn real complaint quotes from social threads into your landing page H2s and FAQs',
+          `Reply to 2–3 high-intent Reddit / X threads complaining about ${comp1} or asking for alternatives daily`,
+          `Publish "${product} vs ${comp1}" and "Best ${comp1} Alternative" low-KD comparison pages`,
+          'Submit to AlternativeTo & BetaList for early high-DR backlinks and qualified adopters',
         ],
     dont_list: zh
       ? [
-          '不要在起步期花几周写泛泛的行业科普长文（DR 不足很难排进前 3 页）',
+          '不要在起步期花几周写泛泛的行业科普长文（域名权重不足很难排进前 3 页）',
           '不要在 Reddit / HN 回复里直接甩硬广链接，容易被删帖封号',
-          '不要在没有自然转化验证前盲目烧钱投 Google Ads 大词',
+          '不要在没有自然转化验证前盲目烧钱投高竞争大词广告',
         ]
       : [
           'Do not spend weeks writing broad top-of-funnel blog posts before building domain authority',
-          'Do not drop raw promotional links in Reddit / HN comments without genuine context',
-          'Do not burn budget on competitive Google Ads head terms before validating organic conversion',
+          'Do not drop raw promotional links in Reddit / HN comments without genuine helpful context',
+          'Do not burn paid ad spend on competitive head terms before validating organic conversion',
         ],
     phases: [
       {
-        phase: zh ? '阶段一 · 社媒截流破冰' : 'Phase 1 · Social Intercept',
-        days: 'Day 1–30',
-        focus: zh ? '拿到首批 20–50 个精准试用与种子付费用户' : 'Win your first 20–50 qualified trials & paying users',
-        mix: zh ? '70% 社媒截流 + 30% 长尾页/外链' : '70% Social + 30% SEO/Backlinks',
-        goals: zh
-          ? ['每日完成 2–3 条高意向竞品吐槽/替代帖回复', '上线 4 个竞品对比与痛点长尾落地页', '完成 5 个高质量产品目录提交，将 DR 提升至 20+']
-          : ['Reply to 2–3 high-intent switching/complaint posts daily', 'Publish 4 competitor alternative & pain landing pages', 'Submit to 5 directories to lift DR above 20'],
+        phase: 1,
+        days: 'Day 1-30',
+        title: zh ? '公域冷启动拿首批用户' : 'Public Social Intercept for First Users',
+        focus: zh ? '每天 3 条高意向任务：竞品求替代拦截 + 首批启动目录外链' : '3 high-intent daily tasks: competitor switching replies + launch directory backlinks',
+        milestones: zh
+          ? ['累计回复 40+ 条高意向竞品吐槽/求替代帖', '上线 4 个低竞争对比与痛点长尾页', '拿到首批 20–50 个精准试用用户']
+          : ['Reply to 40+ high-intent switching/complaint posts', 'Ship 4 low-KD alternative & pain landing pages', 'Win first 20–50 qualified trial users'],
       },
       {
-        phase: zh ? '阶段二 · 长尾词复利放量' : 'Phase 2 · Long-Tail Compounding',
-        days: 'Day 31–60',
-        focus: zh ? '把验证过的高转化社媒痛点批量转化为 SEO 资产' : 'Turn validated social pain points into compounding SEO pages',
-        mix: zh ? '50% 社媒截流 + 50% 长尾内容' : '50% Social + 50% SEO',
-        goals: zh
-          ? ['围绕高转化场景扩展 10 个长尾方案页', '追踪品牌提及并收集首批用户案例与背书', '持续盯紧竞品调价/故障窗口第一时间截流']
-          : ['Expand 10 scenario-specific long-tail pages', 'Track brand mentions and turn wins into social proof', 'Intercept competitor pricing/outage windows in real time'],
+        phase: 2,
+        days: 'Day 31-60',
+        title: zh ? '长尾词复利与转化验证' : 'Long-Tail Compounding & Validation',
+        focus: zh ? '把高转化社媒痛点批量沉淀为长尾着陆页与使用场景指南' : 'Turn validated social pain quotes into compounding SEO landing pages',
+        milestones: zh
+          ? ['扩展 10 个细分长尾场景页', '持续追踪品牌提及并沉淀首批用户案例']
+          : ['Expand 10 scenario-specific long-tail pages', 'Track brand mentions and turn wins into case studies'],
       },
       {
-        phase: zh ? '阶段三 · 品牌心智与规模增长' : 'Phase 3 · Brand & Scale',
-        days: 'Day 61–90',
-        focus: zh ? '抢占品类核心词，建立每日自动获客飞轮' : 'Capture category terms and run an automated daily growth flywheel',
-        mix: zh ? '30% 社媒截流 + 70% SEO/生态' : '30% Social + 70% SEO/Ecosystem',
-        goals: zh
-          ? ['冲击品类核心对比词与工具词首页排名', '建立竞品动态 + 品牌舆情自动化监控体系', '复盘 90 天 ROI，锁定最高转化渠道加倍投入']
-          : ['Rank on page 1 for category comparison & tool keywords', 'Run automated competitor & brand mention monitoring', 'Double down on highest-ROI channels from 90-day attribution'],
+        phase: 3,
+        days: 'Day 61-90',
+        title: zh ? '品牌心智与规模放量' : 'Brand Capture & Scale',
+        focus: zh ? '冲击品类核心词首页排名，建立每日自动获客飞轮' : 'Rank on page 1 for category terms with an automated daily growth flywheel',
+        milestones: zh
+          ? ['冲击核心对比词与品类词首页排名', '建立竞品动态 + 品牌舆情自动化监控体系']
+          : ['Rank on page 1 for core comparison keywords', 'Run automated daily competitor & brand monitoring'],
       },
     ],
-    created_at: new Date().toISOString(),
+    action_cards: [
+      {
+        task_id: 'gtask_demo_social_1',
+        bucket: 'today',
+        type: 'social_reply',
+        title: zh ? `在 Reddit 回复寻找「${comp1} 替代品」的高意向帖` : `Reply to high-intent "${comp1} alternative" thread on Reddit`,
+        why: zh ? '明确提出预算与痛点，评论区尚处早期窗口。' : 'Explicit budget & pain point in an early-reply window.',
+      },
+    ],
+    generated_at: new Date().toISOString(),
   }
 }
 
 function makeDemoWorkspace(profile: GrowthProfile, locale: Locale): GrowthWorkspace {
   const zh = locale === 'zh'
-  const product = profile.product_name || 'PagePulse'
+  const product = profile.name || 'PagePulse'
   const domain = profile.domain || extractDomain(profile.url) || 'pagepulse.dev'
   const comp1 = profile.competitors[0] || 'pingward.com'
   const comp2 = profile.competitors[1] || 'statuscake.com'
@@ -637,188 +732,218 @@ function makeDemoWorkspace(profile: GrowthProfile, locale: Locale): GrowthWorksp
   const comp2Name = comp2.split('.')[0].replace(/^./, (c) => c.toUpperCase())
   const roadmap = makeDemoRoadmap(profile, locale)
 
+  const emptyPayload: GrowthTaskPayload = {
+    platform: '',
+    intent_tag: '',
+    source_url: '',
+    source_summary: '',
+    reply_draft: '',
+    keyword: '',
+    search_volume: 0,
+    difficulty: 0,
+    page_type: '',
+    suggested_title: '',
+    pain_quotes: [],
+    channel_name: '',
+    submission_url: '',
+    promo_copy: '',
+    expected_benefit: '',
+    ask_ai_prompt: '',
+  }
+
   return {
     profile,
-    day: 1,
-    total_days: 90,
-    stage: 'launch',
-    stage_label: roadmap.stage_label,
-    mix_label: roadmap.mix_label,
-    stats: { completed_tasks: 0, replied_leads: 0, published_seo_pages: 0 },
+    day_number: 1,
+    stage: roadmap.stage,
+    stats: { completed_tasks: 0, replied_posts: 0, seo_pages_planned: 1, day1_completed: 0, day1_total: 3 },
+    latest_report_id: roadmap.id,
+    roadmap,
     today_tasks: [
       {
         id: 'gtask_demo_social_1',
-        type: 'social_reply',
+        product_id: profile.id,
+        stage: roadmap.stage.code,
         bucket: 'today',
-        day: 1,
-        priority: 1,
+        type: 'social_reply',
         title: zh
-          ? `Reddit r/SaaS：用户吐槽 ${comp1Name} 涨价太狠，正在找轻量替代品`
-          : `Reddit r/SaaS: User frustrated with ${comp1Name} price hike, looking for a lighter alternative`,
-        status: 'pending',
-        source_url: 'https://www.reddit.com/r/SaaS/',
+          ? `在 Reddit 回复寻找「${comp1Name} 替代品」的高意向帖`
+          : `Reply to high-intent "${comp1Name} alternative" post on Reddit`,
+        why: zh ? '明确提出预算与痛点，评论区仅 3 条回复，窗口极佳。' : 'Explicit budget & pain point with only 3 replies so far.',
+        status: 'todo',
+        completed_at: null,
+        result_url: '',
         payload: {
+          ...emptyPayload,
           platform: 'reddit',
-          intent: 'switching',
-          intent_label: zh ? '找替代品 · 高意向' : 'Seeking Alternative · High Intent',
-          author: 'u/indie_shipper',
-          post_title: `${comp1Name} just doubled our bill — any simpler alternative for a small SaaS?`,
-          post_summary: zh
-            ? `发帖人表示团队只有 3 个人，${comp1Name} 续费涨价到 $89/月 且配置繁琐，希望找一个 5 分钟就能上手、支持告警和公开状态页的工具。`
-            : `A 3-person SaaS team says ${comp1Name} renewal jumped to $89/mo with bloated setup. Looking for something simple that sets up in 5 minutes.`,
-          why_reply: zh ? '明确提出预算与痛点，评论区目前仅 3 条回复，窗口极佳。' : 'Explicit budget & pain point with only 3 replies so far.',
+          intent_tag: 'competitor_alternative',
           source_url: 'https://www.reddit.com/r/SaaS/',
-          reply_draft: `Totally feel you on the pricing creep — we hit the same wall when our side project outgrew the basic tier on ${comp1Name}.\n\nIf you just need fast setup without enterprise bloat, happy to share what we built at ${product} (${domain}). It takes ~3 minutes to connect and keeps pricing predictable for small teams. Either way, definitely check whether you actually need multi-region checks before paying for a higher tier!`,
-          published_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
+          source_summary: zh
+            ? `发帖人表示 3 人团队被 ${comp1Name} 涨价到 $89/月且配置繁琐，想找 5 分钟上手的轻量替代方案。`
+            : `A 3-person SaaS team says ${comp1Name} renewal jumped to $89/mo with bloated setup, looking for a 5-minute alternative.`,
+          reply_draft: `Totally feel you on the pricing creep — we hit the same wall when our side project outgrew the basic tier on ${comp1Name}.\n\nIf you just need fast setup without enterprise bloat, happy to share what we built at ${product} (${domain}). It takes ~3 minutes to connect and keeps pricing predictable for small teams.`,
+          pain_quotes: [`"${comp1Name} doubled our bill once we added a third teammate."`],
+          ask_ai_prompt: zh
+            ? `帮我把这条面向 Reddit r/SaaS 寻找 ${comp1Name} 替代品的回复草稿换 2 种更自然的口吻重写，产品是 ${product}（${domain}）。`
+            : `Rewrite this Reddit r/SaaS reply for someone looking for a ${comp1Name} alternative in 2 more natural tones for ${product} (${domain}).`,
         },
       },
       {
         id: 'gtask_demo_social_2',
-        type: 'brand_mention',
+        product_id: profile.id,
+        stage: roadmap.stage.code,
         bucket: 'today',
-        day: 1,
-        priority: 2,
+        type: 'brand_mention',
         title: zh
-          ? `X (Twitter)：独立开发者询问 ${comp2Name} 延迟告警问题，求推荐替代方案`
-          : `X (Twitter): Indie founder asking about ${comp2Name} alert delays & alternatives`,
-        status: 'pending',
-        source_url: 'https://x.com/search?q=alternative',
+          ? `在 X 回复吐槽 ${comp2Name} 告警延迟的独立开发者`
+          : `Reply on X to founder complaining about ${comp2Name} alert delays`,
+        why: zh ? '痛点直击产品核心卖点，作者粉丝多为同类独立开发者。' : 'Direct pain match with high-relevance indie founder audience.',
+        status: 'todo',
+        completed_at: null,
+        result_url: '',
         payload: {
+          ...emptyPayload,
           platform: 'x',
-          intent: 'complaint',
-          intent_label: zh ? '竞品吐槽' : 'Competitor Complaint',
-          author: '@alexbuilds',
-          post_title: `Anyone else seeing 10-min alert delays on ${comp2Name} lately? Need a backup.`,
-          post_summary: zh
-            ? `作者上线新版本期间遇到 10 分钟告警延迟，导致客户先发现故障，正在征集稳定、响应快的替代工具。`
-            : `Founder experienced a 10-minute alert delay during launch and customers noticed first. Asking followers for reliable alternatives.`,
-          why_reply: zh ? '痛点直击产品核心卖点，作者粉丝多为同类独立开发者。' : 'Direct pain match with high-relevance founder audience.',
+          intent_tag: 'pain_point',
           source_url: 'https://x.com/search?q=alternative',
-          reply_draft: `Ouch, finding out from customers first is the worst. We ran into silent delays too and ended up wiring dual-region checks in ${product} (${domain}) specifically to catch sub-minute drops. Happy to set up a free check for you if you want a backup alongside ${comp2Name}.`,
-          published_at: new Date(Date.now() - 5 * 3600_000).toISOString(),
+          source_summary: zh
+            ? `作者上线新版本期间遇到 10 分钟告警延迟导致客户先发现故障，正在征集稳定、响应快的替代工具。`
+            : `Founder saw a 10-minute alert delay during launch and is asking followers for reliable alternatives.`,
+          reply_draft: `Ouch, finding out from customers first is the worst. We wired dual-region checks in ${product} (${domain}) specifically to catch sub-minute drops — happy to set up a free check if you want a backup alongside ${comp2Name}.`,
+          ask_ai_prompt: zh
+            ? `帮我用更克制、真诚的开发者口吻重写这条 X 回复（产品：${product}）。`
+            : `Rewrite this X reply in a concise, genuine founder tone for ${product}.`,
         },
       },
       {
         id: 'gtask_demo_social_3',
-        type: 'social_reply',
+        product_id: profile.id,
+        stage: roadmap.stage.code,
         bucket: 'today',
-        day: 1,
-        priority: 3,
+        type: 'social_reply',
         title: zh
-          ? `Hacker News：Ask HN 讨论小团队最省心的增长与监控工具栈`
-          : `Hacker News: Ask HN thread on lean tooling stacks for small SaaS teams`,
-        status: 'pending',
-        source_url: 'https://news.ycombinator.com/',
+          ? '在 Hacker News 参与小团队轻量工具栈讨论'
+          : 'Join Ask HN thread on lean SaaS tooling stacks',
+        why: zh ? 'HN 精准开发者流量，客观分享实操经验容易收获高质量注册。' : 'High-trust HN developer audience; pragmatic sharing converts well.',
+        status: 'todo',
+        completed_at: null,
+        result_url: '',
         payload: {
+          ...emptyPayload,
           platform: 'hn',
-          intent: 'recommendation',
-          intent_label: zh ? '求推荐' : 'Recommendation',
-          author: 'pg_builder',
-          post_title: 'Ask HN: What lightweight stack do you use for small SaaS ops in 2026?',
-          post_summary: zh
-            ? `楼主征集 5 人以内团队最实用的轻量工具组合，强调不想维护复杂自建脚本。`
-            : `OP asks for practical lightweight tooling for sub-5 person teams without maintaining custom scripts.`,
-          why_reply: zh ? 'HN 精准开发者流量，客观分享实操经验容易收获高质量注册。' : 'High-trust HN developer audience; pragmatic sharing converts well.',
+          intent_tag: 'brand_mention',
           source_url: 'https://news.ycombinator.com/',
-          reply_draft: `For sub-5 person teams, the rule that saved us most time was eliminating self-hosted maintenance wherever a cheap SaaS exists. We built ${product} (${domain}) after our cron scripts silently died twice — keeping setup under 5 minutes made a huge difference. Curious what stack you are running for billing and support too.`,
-          published_at: new Date(Date.now() - 8 * 3600_000).toISOString(),
+          source_summary: zh
+            ? '楼主征集 5 人以内团队最实用的轻量工具组合，强调不想维护复杂自建脚本。'
+            : 'OP asks for practical lightweight tooling for sub-5 person teams without custom maintenance.',
+          reply_draft: `For sub-5 person teams, the rule that saved us most time was replacing flaky self-hosted cron scripts. We built ${product} (${domain}) so setup stays under 5 minutes. Curious what stack you use for billing and support too.`,
         },
       },
     ],
     weekly_tasks: [
       {
         id: 'gtask_demo_seo_1',
-        type: 'seo_page',
+        product_id: profile.id,
+        stage: roadmap.stage.code,
         bucket: 'weekly',
-        day: 1,
-        priority: 4,
+        type: 'seo_page',
         title: zh ? `上线「${comp1Name} Alternative」低竞争对比页` : `Ship "${comp1Name} Alternative" low-KD comparison page`,
-        status: 'pending',
+        why: zh ? '竞品替代词商业意图极强，KD 仅 18，适合起步期快速抢占长尾流量。' : 'High commercial intent keyword with KD 18, ideal for quick Launch-stage wins.',
+        status: 'todo',
+        completed_at: null,
+        result_url: '',
         payload: {
+          ...emptyPayload,
           keyword: `${comp1.split('.')[0]} alternative for small teams`,
           search_volume: 1300,
-          kd: 18,
-          page_type: zh ? '竞品对比落地页 (Alternative Page)' : 'Competitor Alternative Page',
+          difficulty: 18,
+          page_type: zh ? '竞品对比落地页 (Alternative)' : 'Competitor Alternative Page',
           suggested_title: `Best ${comp1Name} Alternative for Small Teams (2026) — ${product}`,
-          suggested_h1: `Looking for a simpler, fairly-priced ${comp1Name} alternative?`,
           pain_quotes: [
             `"${comp1Name} doubled our bill once we added a third teammate." — Reddit r/SaaS`,
             `"Spent 2 hours configuring simple alerts that should take 5 minutes." — X`,
-            `"We just want clear pricing and fast notifications, not an enterprise suite." — HN`,
           ],
         },
       },
       {
         id: 'gtask_demo_backlink_1',
-        type: 'backlink_promo',
+        product_id: profile.id,
+        stage: roadmap.stage.code,
         bucket: 'weekly',
-        day: 1,
-        priority: 5,
+        type: 'backlink_promo',
         title: zh ? `提交 ${product} 到 AlternativeTo 获取首批高权重外链` : `Submit ${product} to AlternativeTo for early high-DR backlink`,
-        status: 'pending',
-        source_url: 'https://alternativeto.net/',
+        why: zh ? '快速补充高权重目录外链并承接竞品替代搜索流量。' : 'Fast high-DR directory backlink plus qualified alternative search traffic.',
+        status: 'todo',
+        completed_at: null,
+        result_url: '',
         payload: {
-          channel: 'AlternativeTo',
-          channel_url: 'https://alternativeto.net/',
+          ...emptyPayload,
+          channel_name: 'AlternativeTo',
+          submission_url: 'https://alternativeto.net/',
+          source_url: 'https://alternativeto.net/',
           expected_benefit: zh ? 'DR 80 权威目录外链 + 竞品替代精准搜索流量' : 'DR 80 directory backlink + high-intent alternative traffic',
-          pitch_copy: `${product} (${domain}) is a lightweight, fast-setup alternative to ${comp1Name} and ${comp2Name}. ${profile.one_liner || 'Built for indie founders and lean teams who want reliable results without enterprise pricing.'}`,
+          promo_copy: `${product} (${domain}) is a lightweight, fast-setup alternative to ${comp1Name} and ${comp2Name}. ${profile.summary || 'Built for lean teams who want reliable results without enterprise pricing.'}`,
         },
       },
     ],
     completed_tasks: [],
-    day2_preview: {
-      day: 2,
-      refresh_time: '09:00',
-      summary: zh ? '预计 2 条新竞品吐槽帖 + 1 个长尾页选题' : 'Est. 2 new competitor complaint threads + 1 long-tail SEO topic',
-      expected_social_count: 2,
-      expected_seo_count: 1,
+    monitor: {
+      enabled: false,
+      monitor_id: '',
+      channel: '',
+      schedule_time: '09:00',
+      timezone: 'Asia/Shanghai',
+      next_run_at: null,
+      subscription_required: false,
     },
-    monitor: null,
-    report_id: roadmap.id,
-    roadmap,
   }
 }
 
 function makeDemoReplacement(locale: Locale, profile: GrowthProfile | null): GrowthTask {
   demoReplacementCounter += 1
   const zh = locale === 'zh'
-  const product = profile?.product_name || 'PagePulse'
+  const product = profile?.name || 'PagePulse'
   const domain = profile?.domain || 'pagepulse.dev'
   const comp = profile?.competitors[0] || 'pingward.com'
   const compName = comp.split('.')[0].replace(/^./, (c) => c.toUpperCase())
   return {
     id: `gtask_demo_replace_${demoReplacementCounter}`,
-    type: 'social_reply',
     bucket: 'today',
-    day: 1,
-    priority: 10 + demoReplacementCounter,
+    type: 'social_reply',
     title: zh
-      ? `Reddit r/Entrepreneur：新补位潜客帖 — 寻找比 ${compName} 更易用的方案`
-      : `Reddit r/Entrepreneur: Replacement lead — looking for an easier alternative to ${compName}`,
-    status: 'pending',
-    source_url: 'https://www.reddit.com/r/Entrepreneur/',
+      ? `Reddit r/Entrepreneur：补位潜客帖 — 寻找比 ${compName} 更易用的方案`
+      : `Reddit r/Entrepreneur: Replacement lead — easier alternative to ${compName}`,
+    why: zh ? '刚发布 3 小时内，尚未出现竞品官方回复。' : 'Posted under 3h ago with no competing vendor replies yet.',
+    status: 'todo',
+    completed_at: null,
+    result_url: '',
     payload: {
       platform: 'reddit',
-      intent: 'recommendation',
-      intent_label: zh ? '求推荐 · 补位任务' : 'Recommendation · Replacement',
-      author: 'u/lean_founder_26',
-      post_title: `What are you using instead of ${compName}? Setup feels way too heavy`,
-      post_summary: zh
-        ? `新抓取的高意向帖：创业者反映 ${compName} 学习成本太高，希望找一个开箱即用的替代产品。`
-        : `Fresh lead: founder says ${compName} has too much setup friction and wants an out-of-the-box alternative.`,
-      why_reply: zh ? '刚发布 3 小时内，尚未出现竞品官方回复。' : 'Posted under 3h ago with no competing vendor replies yet.',
+      intent_tag: 'competitor_alternative',
       source_url: 'https://www.reddit.com/r/Entrepreneur/',
-      reply_draft: `We heard this exact frustration from a few founders switching off ${compName}. If you want something lightweight that works out of the box, take a look at ${product} (${domain}) — happy to share how we keep onboarding under 3 minutes.`,
-      published_at: new Date(Date.now() - 3 * 3600_000).toISOString(),
+      source_summary: zh
+        ? `创业者反映 ${compName} 学习成本太高，希望找一个开箱即用的替代产品。`
+        : `Founder says ${compName} has too much setup friction and wants an out-of-the-box alternative.`,
+      reply_draft: `We heard this exact frustration from a few founders switching off ${compName}. If you want something lightweight that works out of the box, take a look at ${product} (${domain}).`,
+      keyword: '',
+      search_volume: 0,
+      difficulty: 0,
+      page_type: '',
+      suggested_title: '',
+      pain_quotes: [],
+      channel_name: '',
+      submission_url: '',
+      promo_copy: '',
+      expected_benefit: '',
+      ask_ai_prompt: '',
     },
   }
 }
 
-/* ---------- API Calls ---------- */
+/* ---------- API Calls (1:1 with backend test @ c9d7270) ---------- */
 
 const isNotFound = (error: unknown) => (error instanceof ApiError && error.status === 404) || errorCode(error) === 'NOT_FOUND'
 
-/** GET /growth/profile */
+/** GET /growth/profile -> data: { profile: ProductProfile | null } */
 export function getGrowthProfile(): Promise<GrowthProfile | null> {
   return demoOr(
     () => demoWorkspaceState?.profile ?? null,
@@ -833,7 +958,7 @@ export function getGrowthProfile(): Promise<GrowthProfile | null> {
   )
 }
 
-/** POST /growth/profile/analyze */
+/** POST /growth/profile/analyze -> body: { url } -> data: { url, name, summary, suggested_competitors, degraded? } */
 export async function analyzeGrowthProfile(url: string, locale: Locale = 'zh'): Promise<GrowthProfileAnalysis> {
   const normalized = normalizeWebsiteUrl(url) || url.trim()
   if (DEMO_MODE) {
@@ -842,29 +967,27 @@ export async function analyzeGrowthProfile(url: string, locale: Locale = 'zh'): 
     const brand = domain.split('.')[0].replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
     return {
       url: normalized,
-      domain,
-      product_name: brand,
-      one_liner:
+      name: brand,
+      summary:
         locale === 'zh'
           ? `面向独立开发者与小团队的 ${brand}，帮你更快解决核心工作流痛点`
           : `${brand} helps indie founders and lean teams streamline their core workflow fast`,
-      competitors: ['pingward.com', 'statuscake.com', 'betterstack.com'],
-      suggested_goal: locale === 'zh' ? '90 天内拿到首批 100 个自然增长付费用户' : 'Acquire first 100 organic paying customers in 90 days',
+      suggested_competitors: ['pingward.com', 'statuscake.com', 'betterstack.com'],
+      degraded: false,
     }
   }
-  const data = await apiClient.post<unknown>('/growth/profile/analyze', { url: normalized, locale })
+  const data = await apiClient.post<unknown>('/growth/profile/analyze', { url: normalized })
   return readAnalysis(data, normalized)
 }
 
-/** PUT /growth/profile */
+/** PUT /growth/profile -> body: { url, name, summary, competitors, goal? } -> data: { profile } */
 export async function saveGrowthProfile(input: SaveGrowthProfileInput): Promise<GrowthProfile> {
   const payload = {
     url: normalizeWebsiteUrl(input.url) || input.url.trim(),
-    product_name: input.product_name.trim(),
-    one_liner: input.one_liner.trim(),
+    name: input.name.trim(),
+    summary: input.summary.trim(),
     competitors: input.competitors.map(extractDomain).filter(Boolean).slice(0, 5),
-    ...(input.goal?.trim() ? { goal: input.goal.trim() } : {}),
-    ...(input.locale ? { locale: input.locale } : {}),
+    ...(input.goal ? { goal: input.goal } : {}),
   }
   if (DEMO_MODE) {
     await new Promise((resolve) => setTimeout(resolve, 300))
@@ -878,39 +1001,51 @@ export async function saveGrowthProfile(input: SaveGrowthProfileInput): Promise<
     return saved
   }
   const data = await apiClient.put<unknown>('/growth/profile', payload)
-  return readProfile(data) ?? { ...payload, domain: extractDomain(payload.url) }
+  return readProfile(data) ?? { id: '', ...payload, domain: extractDomain(payload.url) }
 }
 
-/** POST /growth/diagnose */
-export async function diagnoseGrowth(input: { profile_id?: string; locale?: Locale } = {}): Promise<GrowthWorkspace> {
+/** POST /growth/diagnose -> body: { force_refresh? } -> data: { profile, report_id, roadmap, tasks, steps } */
+export async function diagnoseGrowth(input: { force_refresh?: boolean; locale?: Locale } = {}): Promise<GrowthDiagnoseResult> {
   const locale = input.locale ?? 'zh'
   if (DEMO_MODE) {
-    await new Promise((resolve) => setTimeout(resolve, 1800))
+    await new Promise((resolve) => setTimeout(resolve, 1600))
     const profile = demoWorkspaceState?.profile ?? {
       id: 'gprof_demo_1',
       url: 'https://pagepulse.dev',
       domain: 'pagepulse.dev',
-      product_name: 'PagePulse',
-      one_liner: locale === 'zh' ? '面向独立开发者的轻量可用性监控与状态页' : 'Lightweight uptime monitoring and status pages for indie founders',
+      name: 'PagePulse',
+      summary: locale === 'zh' ? '面向独立开发者的轻量可用性监控与状态页' : 'Lightweight uptime monitoring and status pages',
       competitors: ['pingward.com', 'statuscake.com'],
+      goal: 'first_users',
     }
     demoWorkspaceState = makeDemoWorkspace(profile, locale)
-    return demoWorkspaceState
+    return {
+      profile,
+      report_id: demoWorkspaceState.latest_report_id,
+      roadmap: demoWorkspaceState.roadmap,
+      tasks: [...demoWorkspaceState.today_tasks, ...demoWorkspaceState.weekly_tasks],
+      steps: [
+        { key: 'profile_context', label: locale === 'zh' ? '读取产品档案' : 'Read product profile', status: 'done', detail: profile.name },
+        { key: 'seo_metrics', label: locale === 'zh' ? '检索搜索收录与流量' : 'Scan SEO foundation', status: 'done', detail: '' },
+        { key: 'social_signals', label: locale === 'zh' ? '检索 3 类公域社媒信号' : 'Fetch social signals', status: 'done', detail: '' },
+        { key: 'stage_classify', label: locale === 'zh' ? '90 天阶段判定' : 'Classify 90-day stage', status: 'done', detail: '' },
+        { key: 'tasks_init', label: locale === 'zh' ? '初始化 Day 1 与本周任务' : 'Initialize Day 1 tasks', status: 'done', detail: '' },
+      ],
+    }
   }
   const data = await apiClient.post<unknown>('/growth/diagnose', {
-    ...(input.profile_id ? { profile_id: input.profile_id } : {}),
-    ...(input.locale ? { locale: input.locale } : {}),
+    force_refresh: Boolean(input.force_refresh),
   })
-  return readWorkspace(data)
+  return readDiagnoseResult(data)
 }
 
-/** GET /growth/workspace */
-export function getGrowthWorkspace(locale: Locale = 'zh'): Promise<GrowthWorkspace | null> {
+/** GET /growth/workspace -> full GrowthWorkspace */
+export function getGrowthWorkspace(): Promise<GrowthWorkspace | null> {
   return demoOr(
     () => demoWorkspaceState,
     async () => {
       try {
-        const data = await apiClient.get<unknown>('/growth/workspace', { locale })
+        const data = await apiClient.get<unknown>('/growth/workspace')
         const workspace = readWorkspace(data)
         return workspace.profile ? workspace : null
       } catch (error) {
@@ -921,7 +1056,7 @@ export function getGrowthWorkspace(locale: Locale = 'zh'): Promise<GrowthWorkspa
   )
 }
 
-/** PATCH /growth/tasks/:id */
+/** PATCH /growth/tasks/:taskID -> body: { status: "done"|"skipped"|"todo", result_url? } -> data: { task, replacement_task, stats } */
 export async function updateGrowthTask(id: string, input: UpdateGrowthTaskInput, locale: Locale = 'zh'): Promise<UpdateGrowthTaskResult> {
   const body = {
     status: input.status,
@@ -936,8 +1071,8 @@ export async function updateGrowthTask(id: string, input: UpdateGrowthTaskInput,
     const updated: GrowthTask = {
       ...found,
       status: input.status,
-      ...(body.result_url ? { result_url: body.result_url } : {}),
-      ...(input.status === 'completed' ? { completed_at: new Date().toISOString() } : {}),
+      result_url: body.result_url ?? found.result_url,
+      completed_at: input.status === 'done' ? new Date().toISOString() : null,
     }
     let replacement: GrowthTask | null = null
     if (input.status === 'skipped') {
@@ -947,14 +1082,16 @@ export async function updateGrowthTask(id: string, input: UpdateGrowthTaskInput,
         today_tasks: demoWorkspaceState.today_tasks.map((t) => (t.id === id ? replacement! : t)),
         weekly_tasks: demoWorkspaceState.weekly_tasks.filter((t) => t.id !== id),
       }
-    } else {
+    } else if (input.status === 'done') {
       const nextToday = demoWorkspaceState.today_tasks.filter((t) => t.id !== id)
       const nextWeekly = demoWorkspaceState.weekly_tasks.filter((t) => t.id !== id)
       const nextCompleted = [updated, ...demoWorkspaceState.completed_tasks]
       const nextStats: GrowthStats = {
         completed_tasks: demoWorkspaceState.stats.completed_tasks + 1,
-        replied_leads: demoWorkspaceState.stats.replied_leads + (found.type === 'social_reply' || found.type === 'brand_mention' ? 1 : 0),
-        published_seo_pages: demoWorkspaceState.stats.published_seo_pages + (found.type === 'seo_page' ? 1 : 0),
+        replied_posts: demoWorkspaceState.stats.replied_posts + (found.type === 'social_reply' || found.type === 'brand_mention' ? 1 : 0),
+        seo_pages_planned: demoWorkspaceState.stats.seo_pages_planned,
+        day1_completed: demoWorkspaceState.stats.day1_completed + (found.bucket === 'today' ? 1 : 0),
+        day1_total: demoWorkspaceState.stats.day1_total,
       }
       demoWorkspaceState = {
         ...demoWorkspaceState,
@@ -968,130 +1105,77 @@ export async function updateGrowthTask(id: string, input: UpdateGrowthTaskInput,
       task: updated,
       replacement_task: replacement,
       stats: demoWorkspaceState.stats,
-      completed_day1: demoWorkspaceState.day === 1 && demoWorkspaceState.today_tasks.length === 0,
     }
   }
   const data = await apiClient.patch<unknown>(`/growth/tasks/${segment(id)}`, body)
   const r = asRecord(data)
   const task = readTask(r.task ?? r)
   const replacement = r.replacement_task && typeof r.replacement_task === 'object' ? readTask(r.replacement_task, task.bucket) : null
-  const statsRaw = r.stats && typeof r.stats === 'object' ? asRecord(r.stats) : null
   return {
     task,
     replacement_task: replacement,
-    ...(statsRaw
-      ? {
-          stats: {
-            completed_tasks: num(statsRaw.completed_tasks) ?? 0,
-            replied_leads: num(statsRaw.replied_leads) ?? 0,
-            published_seo_pages: num(statsRaw.published_seo_pages) ?? 0,
-          },
-        }
-      : {}),
-    ...(typeof r.completed_day1 === 'boolean' ? { completed_day1: r.completed_day1 } : {}),
+    stats: readStats(r.stats),
   }
 }
 
-/** POST /growth/monitor/enable */
-export async function enableGrowthMonitor(input: EnableGrowthMonitorInput): Promise<GrowthMonitorState> {
-  const parsed = parsePushTime(input.time, input.hour, input.minute)
+/** POST /growth/monitor/enable -> body: { channel, schedule_time, timezone? } -> data: { monitor } */
+export async function enableGrowthMonitor(input: EnableGrowthMonitorInput): Promise<GrowthMonitorStatus> {
+  const parsed = parsePushTime(input.schedule_time)
   const payload = {
-    channels: input.channels,
-    time: parsed.time,
-    hour: parsed.hour,
-    minute: parsed.minute,
-    timezone: input.timezone,
-    ...(input.locale ? { locale: input.locale } : {}),
+    channel: input.channel,
+    schedule_time: parsed.time,
+    ...(input.timezone ? { timezone: input.timezone } : {}),
   }
   if (DEMO_MODE) {
     await new Promise((resolve) => setTimeout(resolve, 400))
-    const monitor: GrowthMonitorState = {
-      id: 'gmon_demo_1',
+    const monitor: GrowthMonitorStatus = {
       enabled: true,
-      status: 'active',
-      channels: payload.channels,
-      time: parsed.time,
-      hour: parsed.hour,
-      minute: parsed.minute,
-      timezone: payload.timezone,
+      monitor_id: 'rcfg_demo_growth_1',
+      channel: payload.channel,
+      schedule_time: parsed.time,
+      timezone: payload.timezone ?? 'Asia/Shanghai',
       next_run_at: new Date(Date.now() + 18 * 3600_000).toISOString(),
+      subscription_required: false,
     }
-    if (demoWorkspaceState) {
-      demoWorkspaceState = {
-        ...demoWorkspaceState,
-        monitor,
-        day2_preview: { ...demoWorkspaceState.day2_preview, refresh_time: parsed.time },
-      }
-    }
+    if (demoWorkspaceState) demoWorkspaceState = { ...demoWorkspaceState, monitor }
     return monitor
   }
   const data = await apiClient.post<unknown>('/growth/monitor/enable', payload)
-  const r = asRecord(data)
-  return (
-    readMonitorState(r.monitor ?? r) ?? {
-      enabled: true,
-      status: 'active',
-      channels: payload.channels,
-      time: parsed.time,
-      hour: parsed.hour,
-      minute: parsed.minute,
-      timezone: payload.timezone,
-      next_run_at: null,
-    }
-  )
+  return readMonitorStatus(data)
 }
 
-/** PATCH /growth/monitor */
-export async function updateGrowthMonitor(input: UpdateGrowthMonitorInput): Promise<GrowthMonitorState> {
-  const parsed = input.time !== undefined || input.hour !== undefined ? parsePushTime(input.time, input.hour ?? 9, input.minute ?? 0) : null
+/** PATCH /growth/monitor -> body: { channel?, schedule_time?, timezone?, enabled? } -> data: { monitor } */
+export async function updateGrowthMonitor(input: UpdateGrowthMonitorInput): Promise<GrowthMonitorStatus> {
+  const parsed = input.schedule_time !== undefined ? parsePushTime(input.schedule_time) : null
   const payload = {
-    ...(input.channels ? { channels: input.channels } : {}),
-    ...(parsed ? { time: parsed.time, hour: parsed.hour, minute: parsed.minute } : {}),
+    ...(input.channel ? { channel: input.channel } : {}),
+    ...(parsed ? { schedule_time: parsed.time } : {}),
     ...(input.timezone ? { timezone: input.timezone } : {}),
-    ...(input.status ? { status: input.status } : {}),
+    ...(typeof input.enabled === 'boolean' ? { enabled: input.enabled } : {}),
   }
   if (DEMO_MODE) {
     await new Promise((resolve) => setTimeout(resolve, 300))
     const current = demoWorkspaceState?.monitor ?? {
-      id: 'gmon_demo_1',
       enabled: true,
-      status: 'active' as const,
-      channels: ['email' as GrowthMonitorChannel],
-      time: '09:00',
-      hour: 9,
-      minute: 0,
+      monitor_id: 'rcfg_demo_growth_1',
+      channel: 'email' as GrowthMonitorChannel,
+      schedule_time: '09:00',
       timezone: 'Asia/Shanghai',
+      next_run_at: null,
+      subscription_required: false,
     }
-    const next: GrowthMonitorState = {
+    const next: GrowthMonitorStatus = {
       ...current,
-      ...(payload.channels ? { channels: payload.channels } : {}),
-      ...(parsed ? { time: parsed.time, hour: parsed.hour, minute: parsed.minute } : {}),
+      ...(payload.channel ? { channel: payload.channel } : {}),
+      ...(parsed ? { schedule_time: parsed.time } : {}),
       ...(payload.timezone ? { timezone: payload.timezone } : {}),
-      ...(payload.status ? { status: payload.status, enabled: payload.status === 'active' } : {}),
+      ...(typeof payload.enabled === 'boolean' ? { enabled: payload.enabled } : {}),
     }
-    if (demoWorkspaceState) {
-      demoWorkspaceState = {
-        ...demoWorkspaceState,
-        monitor: next,
-        day2_preview: { ...demoWorkspaceState.day2_preview, refresh_time: next.time },
-      }
-    }
+    if (demoWorkspaceState) demoWorkspaceState = { ...demoWorkspaceState, monitor: next }
     return next
   }
   const data = await apiClient.patch<unknown>('/growth/monitor', payload)
-  const r = asRecord(data)
-  return (
-    readMonitorState(r.monitor ?? r) ?? {
-      enabled: payload.status !== 'paused',
-      status: payload.status ?? 'active',
-      channels: payload.channels ?? ['email'],
-      time: parsed?.time ?? '09:00',
-      hour: parsed?.hour ?? 9,
-      minute: parsed?.minute ?? 0,
-      timezone: payload.timezone ?? 'Asia/Shanghai',
-      next_run_at: null,
-    }
-  )
+  return readMonitorStatus(data)
 }
 
 /** Resets in-memory demo workspace state (for tests). */

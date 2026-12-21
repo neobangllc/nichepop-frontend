@@ -241,7 +241,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     (response.ok ? "request failed" : `http ${response.status}`);
   const bodyCode = typeof envelope?.code === "number" ? envelope.code : response.status;
 
-  if (!response.ok || bodyCode !== 200) {
+  if (!response.ok || (bodyCode !== 200 && bodyCode !== 0)) {
     const error = new ApiError(message, response.status, bodyCode, envelope?.data, response.headers.get("x-request-id") || "");
     if ((response.status === 401 || bodyCode === 401) && options.authToken && !options.keepSessionOn401) {
       clearSessionIfToken(options.authToken);

@@ -11,9 +11,25 @@ export const growthEn = {
   gateSignIn: 'Sign in & start analyzing',
 
   stages: {
-    launch: 'Launch Stage',
-    traction: 'Traction Stage',
-    scale: 'Scale Stage',
+    stage_1_launch: 'Launch Stage',
+    stage_2_validate: 'Validation Stage',
+    stage_3_expand: 'Expansion Stage',
+    stage_4_compete: 'Competition Stage',
+  } as Record<string, string>,
+
+  goals: {
+    first_users: 'Win first paying users',
+    steal_competitors: 'Intercept competitor churn',
+    organic_seo: 'Grow organic SEO traffic',
+  } as Record<string, string>,
+
+  intentTags: {
+    competitor_alternative: 'Seeking Alternative',
+    pain_point: 'Pain Point',
+    brand_mention: 'Brand Mention',
+    recommendation: 'Asking for Recommendation',
+    complaint: 'Competitor Complaint',
+    switching: 'Switching Tool',
   } as Record<string, string>,
 
   landing: {
@@ -35,6 +51,7 @@ export const growthEn = {
     analyzing: 'Scanning your website…',
     invalidUrl: 'Please enter a valid product website (e.g. yourproduct.com).',
     analyzeFailed: 'Could not automatically read this website. You can retry or fill in your product profile below.',
+    degradedNote: 'Some site metadata could not be fetched directly—please double-check the name, summary, and competitors below.',
     fillManually: 'Fill in manually',
     retry: 'Try again',
 
@@ -49,12 +66,10 @@ export const growthEn = {
     competitorsLabel: 'Competitor domains (1–3)',
     competitorsPlaceholder: 'Add competitor domain, e.g. pingward.com',
     addCompetitor: 'Add',
-    goalLabel: '90-day goal (optional)',
-    goalPlaceholder: 'e.g. Reach first 100 organic paying users',
-    goalPresets: ['First 100 paying users', 'Grow organic SEO traffic', 'Intercept competitor churn'],
+    goalLabel: '90-day focus (optional)',
     backToUrl: 'Change URL',
     generateCta: 'Generate my 90-day growth plan',
-    saveProfileCta: 'Save & refresh plan',
+    saveProfileCta: 'Save & re-diagnose plan',
     saveOnlyCta: 'Save changes',
     saving: 'Saving…',
     cancel: 'Cancel',
@@ -80,7 +95,7 @@ export const growthEn = {
     stats: {
       completed: 'Completed tasks',
       replied: 'Replied leads',
-      seoPages: 'SEO pages shipped',
+      seoPages: 'SEO pages planned',
     },
   },
 
@@ -105,7 +120,7 @@ export const growthEn = {
     expand: 'Expand',
     collapse: 'Collapse',
     originalPost: 'Original post summary',
-    whyReply: 'Why reply',
+    whyReply: 'Why it matters',
     replyDraft: 'Natural reply draft',
     copyAndOpen: 'Copy draft & open post',
     copiedToast: 'Reply draft copied — opening original post…',
@@ -125,7 +140,6 @@ export const growthEn = {
     kd: (k: number) => `KD ${k}`,
     pageType: 'Suggested page type',
     suggestedTitle: 'Suggested Title',
-    suggestedH1: 'Suggested H1',
     painQuotes: 'Real user pain quotes from social',
     aiOutline: 'Let AI write outline',
     channel: 'Target channel',
@@ -190,10 +204,18 @@ export const growthEn = {
 
   roadmap: {
     badge: '90-Day Growth Diagnosis',
-    criteriaTitle: 'Diagnostic Criteria & Baseline',
+    criteriaTitle: 'Stage Classification & Baseline',
+    metricsLabels: {
+      organic_keywords: 'Ranked Keywords',
+      monthly_traffic: 'Est. Monthly Traffic',
+      social_mentions: 'Brand Mentions',
+      competitor_mentions: 'Competitor Mentions',
+    },
+    dataSourceNote: (source: string) => `Data source: ${source}`,
     doTitle: 'Do Now (High Leverage)',
     dontTitle: 'Avoid for Now (Low ROI)',
     phasesTitle: '90-Day Three-Phase Rhythm',
+    actionCardsTitle: 'Initial Action Cards',
     share: 'Share report',
     sharing: 'Creating link…',
     shareCopied: 'Share link copied!',
@@ -201,6 +223,8 @@ export const growthEn = {
     enableMonitorCta: 'Enable daily Growth Monitor',
     monitorActiveNote: (time: string) => `Daily Growth Monitor is active · Delivers at ${time}`,
     openFullPage: 'Open in Reports',
+    sharedCtaTitle: 'Want a custom 90-day growth plan for your product?',
+    sharedCtaButton: 'Generate my 90-day plan free',
   },
 
   monitorsBadge: {
@@ -223,9 +247,25 @@ export const growthZh: GrowthDictionary = {
   gateSignIn: '登录并开始分析',
 
   stages: {
-    launch: '起步期',
-    traction: '增长期',
-    scale: '扩张期',
+    stage_1_launch: '起步期',
+    stage_2_validate: '验证期',
+    stage_3_expand: '扩张期',
+    stage_4_compete: '竞争期',
+  },
+
+  goals: {
+    first_users: '拿首批付费用户',
+    steal_competitors: '截流竞品流失用户',
+    organic_seo: '拉升自然 SEO 流量',
+  },
+
+  intentTags: {
+    competitor_alternative: '求替代品',
+    pain_point: '痛点吐槽',
+    brand_mention: '品牌提及',
+    recommendation: '求推荐',
+    complaint: '竞品吐槽',
+    switching: '准备切换',
   },
 
   landing: {
@@ -247,6 +287,7 @@ export const growthZh: GrowthDictionary = {
     analyzing: '正在抓取网站信息…',
     invalidUrl: '请输入有效的产品网址（例如 yourproduct.com）。',
     analyzeFailed: '暂时没能自动读取这个网站。可以重试，或直接在下方手动填写产品信息。',
+    degradedNote: '该网站部分信息未能直接抓取，已生成默认草稿，请在下方核对产品名、定位和竞品域名。',
     fillManually: '手动填写档案',
     retry: '重试',
 
@@ -262,11 +303,9 @@ export const growthZh: GrowthDictionary = {
     competitorsPlaceholder: '输入竞品域名后回车，例如 pingward.com',
     addCompetitor: '添加',
     goalLabel: '90 天增长目标（选填）',
-    goalPlaceholder: '例如：拿到前 100 个自然增长付费用户',
-    goalPresets: ['拿到首批 100 个付费用户', '拉升自然搜索流量', '截流竞品流失客户'],
     backToUrl: '重输网址',
     generateCta: '生成我的 90 天增长计划',
-    saveProfileCta: '保存并刷新计划',
+    saveProfileCta: '保存并重新诊断',
     saveOnlyCta: '保存修改',
     saving: '正在保存…',
     cancel: '取消',
@@ -292,7 +331,7 @@ export const growthZh: GrowthDictionary = {
     stats: {
       completed: '已完成任务',
       replied: '已回复潜客帖',
-      seoPages: '已布局长尾页',
+      seoPages: '已规划长尾页',
     },
   },
 
@@ -317,7 +356,7 @@ export const growthZh: GrowthDictionary = {
     expand: '展开',
     collapse: '收起',
     originalPost: '原帖摘要',
-    whyReply: '为什么值得回',
+    whyReply: '推荐原因',
     replyDraft: '自然回复草稿',
     copyAndOpen: '复制草稿并打开原帖',
     copiedToast: '已复制回复草稿，正在打开原帖…',
@@ -337,7 +376,6 @@ export const growthZh: GrowthDictionary = {
     kd: (k: number) => `难度 KD ${k}`,
     pageType: '建议页面类型',
     suggestedTitle: '建议 Title',
-    suggestedH1: '建议 H1',
     painQuotes: '从社媒提取的用户痛点原话',
     aiOutline: '让 AI 写大纲',
     channel: '目标渠道',
@@ -402,10 +440,18 @@ export const growthZh: GrowthDictionary = {
 
   roadmap: {
     badge: '90 天增长诊断报告',
-    criteriaTitle: '量化诊断判据',
+    criteriaTitle: '阶段判定依据与基线数据',
+    metricsLabels: {
+      organic_keywords: '自然排名词',
+      monthly_traffic: '估算月流量',
+      social_mentions: '品牌社媒提及',
+      competitor_mentions: '竞品社媒提及',
+    },
+    dataSourceNote: (source: string) => `数据来源：${source}`,
     doTitle: '本阶段该做（红榜）',
     dontTitle: '本阶段别做（黑榜）',
     phasesTitle: '90 天三阶段节奏卡',
+    actionCardsTitle: '首批落地行动卡',
     share: '分享报告',
     sharing: '生成链接…',
     shareCopied: '分享链接已复制！',
@@ -413,6 +459,8 @@ export const growthZh: GrowthDictionary = {
     enableMonitorCta: '开启每日 Growth Monitor',
     monitorActiveNote: (time: string) => `每日 Growth Monitor 已开启 · 明天 ${time} 推送`,
     openFullPage: '在报告页打开',
+    sharedCtaTitle: '也想为你的产品生成专属 90 天增长计划？',
+    sharedCtaButton: '免费生成我的 90 天计划',
   },
 
   monitorsBadge: {

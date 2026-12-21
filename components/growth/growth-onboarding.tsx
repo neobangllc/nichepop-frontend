@@ -1,21 +1,27 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { ArrowLeft, ArrowRight, Check, Globe, Loader2, Plus, Sparkles, X } from "lucide-react"
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, Globe, Loader2, Plus, Sparkles, X } from "lucide-react"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { buttonStyles, cardStyles, inputStyles } from "@/components/radar/ui"
 import {
   analyzeGrowthProfile,
   diagnoseGrowth,
   extractDomain,
+  getGrowthWorkspace,
+  GROWTH_GOALS,
   normalizeWebsiteUrl,
   saveGrowthProfile,
+  type GrowthGoal,
   type GrowthProfile,
   type GrowthWorkspace,
 } from "@/lib/api/growth"
 import { cn } from "@/lib/utils"
 
 type Step = "url" | "confirm" | "generating"
+
+const isGrowthGoal = (value: string | undefined): value is GrowthGoal =>
+  Boolean(value && (GROWTH_GOALS as readonly string[]).includes(value))
 
 interface GrowthOnboardingProps {
   /** Pre-filled website URL carried from homepage or query string (?url=...). */
@@ -40,15 +46,17 @@ export function GrowthOnboarding({
   onProfileSavedOnly,
 }: GrowthOnboardingProps) {
   const locale = useLocale()
-  const t = useT().growth.onboarding
+  const dict = useT().growth
+  const t = dict.onboarding
 
   const [step, setStep] = useState<Step>(mode === "edit" ? "confirm" : "url")
   const [url, setUrl] = useState(initialProfile?.url || initialUrl)
-  const [productName, setProductName] = useState(initialProfile?.product_name || "")
-  const [oneLiner, setOneLiner] = useState(initialProfile?.one_liner || "")
+  const [name, setName] = useState(initialProfile?.name || "")
+  const [summary, setSummary] = useState(initialProfile?.summary || "")
   const [competitors, setCompetitors] = useState<string[]>(initialProfile?.competitors ?? [])
   const [competitorInput, setCompetitorInput] = useState("")
-  const [goal, setGoal] = useState(initialProfile?.goal || "")
+  const [goal, setGoal] = useState<GrowthGoal | "">(isGrowthGoal(initialProfile?.goal) ? initialProfile.goal : "")
+  const [degraded, setDegraded] = useState(false)
 
   const [analyzing, setAnalyzing] = useState(false)
   const [savingOnly, setSavingOnly] = useState(false)
@@ -74,15 +82,16 @@ export function GrowthOnboarding({
         return
       }
       setError("")
+      setDegraded(false)
       setAnalyzing(true)
       try {
         const result = await analyzeGrowthProfile(normalized, locale)
         if (!mounted.current) return
         setUrl(result.url || normalized)
-        setProductName(result.product_name)
-        setOneLiner(result.one_liner)
-        setCompetitors(result.competitors.slice(0, 3))
-        if (result.suggested_goal && !goal) setGoal(result.suggested_goal)
+        setName(result.name)
+        setSummary(result.summary)
+        setCompetitors(result.suggested_competitors.slice(0, 3))
+        setDegraded(Boolean(result.degraded))
         setStep("confirm")
       } catch {
         if (!mounted.current) return
@@ -91,7 +100,7 @@ export function GrowthOnboarding({
         if (mounted.current) setAnalyzing(false)
       }
     },
-    [goal, locale, t.analyzeFailed, t.invalidUrl],
+    [locale, t.analyzeFailed, t.invalidUrl],
   )
 
   // Auto-analyze when user came from landing page (?url=...) without making them re-enter or click twice.
@@ -142,7 +151,7 @@ export function GrowthOnboarding({
   }
 
   const submitGenerate = async () => {
-    if (!productName.trim() || !oneLiner.trim()) {
+    if (!name.trim() || !summary.trim()) {
       setError(t.requiredFields)
       return
     }
@@ -153,17 +162,48 @@ export function GrowthOnboarding({
     try {
       const saved = await saveGrowthProfile({
         url: normalizeWebsiteUrl(url) || url.trim(),
-        product_name: productName.trim(),
-        one_liner: oneLiner.trim(),
+        name: name.trim(),
+        summary: summary.trim(),
         competitors,
-        goal: goal.trim() || undefined,
-        locale,
+        goal: goal || undefined,
       })
-      const workspace = await diagnoseGrowth({ profile_id: saved.id, locale })
+      const diagnosed = await diagnoseGrowth({ force_refresh: mode === "edit", locale })
+      // Refresh authoritative workspace state immediately after diagnose.
+      let workspace: GrowthWorkspace | null = null
+      try {
+        workspace = await getGrowthWorkspace()
+      } catch {
+        workspace = null
+      }
       if (!mounted.current) return
+      const finalWorkspace: GrowthWorkspace = workspace ?? {
+        profile: diagnosed.profile ?? saved,
+        day_number: 1,
+        stage: diagnosed.roadmap?.stage ?? null,
+        stats: {
+          completed_tasks: 0,
+          replied_posts: 0,
+          seo_pages_planned: diagnosed.tasks.filter((item) => item.type === "seo_page").length,
+          day1_completed: 0,
+          day1_total: diagnosed.tasks.filter((item) => item.bucket === "today").length,
+        },
+        latest_report_id: diagnosed.report_id,
+        roadmap: diagnosed.roadmap,
+        today_tasks: diagnosed.tasks.filter((item) => item.bucket === "today" && item.status === "todo"),
+        weekly_tasks: diagnosed.tasks.filter((item) => item.bucket === "weekly" && item.status === "todo"),
+        completed_tasks: diagnosed.tasks.filter((item) => item.status === "done"),
+        monitor: {
+          enabled: false,
+          monitor_id: "",
+          channel: "",
+          schedule_time: "09:00",
+          next_run_at: null,
+          subscription_required: false,
+        },
+      }
       setActiveProgressStep(t.steps.length)
       setProgressPct(100)
-      onCompleted(workspace)
+      onCompleted(finalWorkspace)
     } catch {
       if (!mounted.current) return
       setStep("confirm")
@@ -172,7 +212,7 @@ export function GrowthOnboarding({
   }
 
   const submitSaveOnly = async () => {
-    if (!productName.trim() || !oneLiner.trim()) {
+    if (!name.trim() || !summary.trim()) {
       setError(t.requiredFields)
       return
     }
@@ -181,11 +221,10 @@ export function GrowthOnboarding({
     try {
       const saved = await saveGrowthProfile({
         url: normalizeWebsiteUrl(url) || url.trim(),
-        product_name: productName.trim(),
-        one_liner: oneLiner.trim(),
+        name: name.trim(),
+        summary: summary.trim(),
         competitors,
-        goal: goal.trim() || undefined,
-        locale,
+        goal: goal || undefined,
       })
       if (!mounted.current) return
       onProfileSavedOnly?.(saved)
@@ -213,7 +252,7 @@ export function GrowthOnboarding({
         {/* Visual progress bar */}
         <div className="mt-6">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span className="font-medium text-foreground">{productName || extractDomain(url)}</span>
+            <span className="font-medium text-foreground">{name || extractDomain(url)}</span>
             <span className="font-mono tabular-nums">{progressPct}%</span>
           </div>
           <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-paper-2 ring-1 ring-rule">
@@ -332,9 +371,9 @@ export function GrowthOnboarding({
                   type="button"
                   onClick={() => {
                     setError("")
-                    if (!productName && url.trim()) {
+                    if (!name && url.trim()) {
                       const d = extractDomain(url)
-                      setProductName(d ? d.split(".")[0].replace(/^./, (c) => c.toUpperCase()) : "")
+                      setName(d ? d.split(".")[0].replace(/^./, (c) => c.toUpperCase()) : "")
                     }
                     setStep("confirm")
                   }}
@@ -377,6 +416,13 @@ export function GrowthOnboarding({
         )}
       </div>
 
+      {degraded && (
+        <div role="status" className="mt-4 flex items-start gap-2 rounded-xl border border-warning/30 bg-warning-soft px-3.5 py-2.5 text-xs leading-relaxed text-body">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
+          <span>{t.degradedNote}</span>
+        </div>
+      )}
+
       <form
         className="mt-5 space-y-4"
         onSubmit={(e) => {
@@ -392,8 +438,8 @@ export function GrowthOnboarding({
             <input
               id="growth-product-name"
               type="text"
-              value={productName}
-              onChange={(e) => setProductName(e.target.value)}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
               placeholder={t.productNamePlaceholder}
               className={inputStyles}
             />
@@ -420,8 +466,8 @@ export function GrowthOnboarding({
           <input
             id="growth-one-liner"
             type="text"
-            value={oneLiner}
-            onChange={(e) => setOneLiner(e.target.value)}
+            value={summary}
+            onChange={(e) => setSummary(e.target.value)}
             placeholder={t.oneLinerPlaceholder}
             className={inputStyles}
           />
@@ -479,35 +525,29 @@ export function GrowthOnboarding({
           )}
         </div>
 
-        {/* Optional goal */}
+        {/* Optional goal (exact backend enum: first_users | steal_competitors | organic_seo) */}
         <div>
-          <label htmlFor="growth-goal" className="mb-1.5 block text-sm font-medium text-foreground">
-            {t.goalLabel}
-          </label>
-          <input
-            id="growth-goal"
-            type="text"
-            value={goal}
-            onChange={(e) => setGoal(e.target.value)}
-            placeholder={t.goalPlaceholder}
-            className={inputStyles}
-          />
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {t.goalPresets.map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                onClick={() => setGoal(preset)}
-                className={cn(
-                  "cursor-pointer rounded-full px-2.5 py-1 text-xs transition-colors ring-1",
-                  goal === preset
-                    ? "bg-sky-soft font-medium text-sky-ink ring-sky/40"
-                    : "bg-raised text-body ring-rule hover:bg-paper-2",
-                )}
-              >
-                {preset}
-              </button>
-            ))}
+          <p className="mb-2 text-sm font-medium text-foreground">{t.goalLabel}</p>
+          <div className="flex flex-wrap gap-2">
+            {GROWTH_GOALS.map((goalKey) => {
+              const selected = goal === goalKey
+              return (
+                <button
+                  key={goalKey}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setGoal((prev) => (prev === goalKey ? "" : goalKey))}
+                  className={cn(
+                    "cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ring-1",
+                    selected
+                      ? "bg-sky-soft text-sky-ink ring-sky/50"
+                      : "bg-raised text-body ring-rule hover:bg-paper-2",
+                  )}
+                >
+                  {dict.goals[goalKey] ?? goalKey}
+                </button>
+              )
+            })}
           </div>
         </div>
 

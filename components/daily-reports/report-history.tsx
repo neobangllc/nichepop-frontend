@@ -12,7 +12,7 @@ import { usePoints } from "@/components/monitors/use-plan"
 import { PricingModal } from "@/components/pricing-modal"
 import { GrowthRoadmapView } from "@/components/growth/growth-roadmap-view"
 import { ReportView as OneOffReportView } from "@/components/radar/report-view"
-import { readRoadmapReport } from "@/lib/api/growth"
+import { readRoadmap } from "@/lib/api/growth"
 import { buttonStyles, cardStyles } from "@/components/radar/ui"
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -807,19 +807,33 @@ function OneOff({ report }: { report: OneOffReport }) {
           <GrowthRoadmapView
             report={
               report.roadmap ??
-              readRoadmapReport(report.report ?? report, report.subject) ?? {
+              readRoadmap(report.report ?? report, report.subject) ?? {
                 id: report.id,
                 kind: "growth_roadmap",
-                subject: report.subject,
-                stage: "launch",
-                day: 1,
-                total_days: 90,
-                summary: report.headline ?? "",
-                metrics: [],
+                headline: report.headline ?? report.subject,
+                product_name: report.subject,
+                domain: report.subject,
+                stage: {
+                  code: "stage_1_launch",
+                  label: dict.growth.stages.stage_1_launch,
+                  subtitle: "",
+                  ratio: { social: 70, seo: 30 },
+                  summary_line: report.headline ?? "",
+                },
+                criteria: "",
+                metrics: {
+                  organic_keywords: 0,
+                  monthly_traffic: 0,
+                  social_mentions: 0,
+                  competitor_mentions: 0,
+                  data_source: "",
+                  collected_at: "",
+                },
                 do_list: [],
                 dont_list: [],
                 phases: [],
-                created_at: report.created_at,
+                action_cards: [],
+                generated_at: report.created_at,
               }
             }
           />

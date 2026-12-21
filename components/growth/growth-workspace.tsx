@@ -31,14 +31,16 @@ import { ErrorState, LoadingState } from "@/components/workspace/resource-states
 import { useAccount } from "@/hooks/use-account"
 import {
   enableGrowthMonitor,
+  formatStageMix,
   getGrowthWorkspace,
   GROWTH_PENDING_MONITOR_KEY,
   normalizeWebsiteUrl,
   parsePushTime,
   updateGrowthTask,
   type EnableGrowthMonitorInput,
-  type GrowthMonitorState,
+  type GrowthMonitorStatus,
   type GrowthProfile,
+  type GrowthRoadmap,
   type GrowthTask,
   type GrowthWorkspace,
 } from "@/lib/api/growth"
@@ -109,7 +111,7 @@ function GrowthWorkspaceInner() {
   useEffect(() => {
     if (!ready || !signedIn) return
     let cancelled = false
-    getGrowthWorkspace(locale)
+    getGrowthWorkspace()
       .then((data) => {
         if (cancelled) return
         setWorkspace(data)
@@ -131,7 +133,7 @@ function GrowthWorkspaceInner() {
     return () => {
       cancelled = true
     }
-  }, [ready, signedIn, locale, reloadTick])
+  }, [ready, signedIn, reloadTick])
 
   // Track tab visibility / window focus to show gentle check-in prompt after outbound post open.
   useEffect(() => {
@@ -170,19 +172,16 @@ function GrowthWorkspaceInner() {
     } catch {
       saved = null
     }
-    const parsed = parsePushTime(saved?.time, saved?.hour ?? 9, saved?.minute ?? 0)
+    const parsed = parsePushTime(saved?.schedule_time)
     const input: EnableGrowthMonitorInput = {
-      channels: saved?.channels && saved.channels.length > 0 ? saved.channels : ["email"],
-      time: parsed.time,
-      hour: parsed.hour,
-      minute: parsed.minute,
+      channel: saved?.channel === "email" || saved?.channel === "feishu" || saved?.channel === "both" ? saved.channel : "email",
+      schedule_time: parsed.time,
       timezone: saved?.timezone || browserZone(),
-      locale,
     }
 
     // Retry briefly in case Stripe webhook is still finalizing subscription state.
     const delays = [0, 2000, 3500]
-    let activated: GrowthMonitorState | null = null
+    let activated: GrowthMonitorStatus | null = null
     for (const delay of delays) {
       if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay))
       await refreshAccount().catch(() => undefined)
@@ -201,21 +200,13 @@ function GrowthWorkspaceInner() {
       } catch {
         // Ignore storage error.
       }
-      setWorkspace((prev) =>
-        prev
-          ? {
-              ...prev,
-              monitor: activated,
-              day2_preview: { ...prev.day2_preview, refresh_time: activated.time },
-            }
-          : prev,
-      )
-      toast.success(t.monitorModal.activatedAfterCheckout(activated.time))
+      setWorkspace((prev) => (prev ? { ...prev, monitor: activated } : prev))
+      toast.success(t.monitorModal.activatedAfterCheckout(activated.schedule_time))
       router.replace("/growth", { scroll: false })
     } else {
       setActivationError(true)
     }
-  }, [locale, refreshAccount, router, t.monitorModal])
+  }, [refreshAccount, router, t.monitorModal])
 
   // Auto-activate Growth Monitor when returning from Stripe free-trial checkout.
   useEffect(() => {
@@ -251,7 +242,7 @@ function GrowthWorkspaceInner() {
     if (!workspace) return
     setBusyTask({ id: taskId, action: "complete" })
     try {
-      const result = await updateGrowthTask(taskId, { status: "completed", result_url: resultUrl }, locale)
+      const result = await updateGrowthTask(taskId, { status: "done", result_url: resultUrl }, locale)
       handleDismissReturnCheckIn(taskId)
       toast.success(t.task.completedToast)
       const matched =
@@ -261,7 +252,7 @@ function GrowthWorkspaceInner() {
         ? {
             ...matched,
             ...result.task,
-            status: "completed",
+            status: "done",
             result_url: resultUrl || result.task.result_url,
             completed_at: result.task.completed_at || new Date().toISOString(),
           }
@@ -269,19 +260,12 @@ function GrowthWorkspaceInner() {
       const nextToday = workspace.today_tasks.filter((item) => item.id !== taskId)
       const nextWeekly = workspace.weekly_tasks.filter((item) => item.id !== taskId)
       const nextCompleted = [doneTask, ...workspace.completed_tasks.filter((item) => item.id !== taskId)]
-      const nextStats = result.stats ?? {
-        completed_tasks: workspace.stats.completed_tasks + 1,
-        replied_leads:
-          workspace.stats.replied_leads +
-          (doneTask.type === "social_reply" || doneTask.type === "brand_mention" ? 1 : 0),
-        published_seo_pages: workspace.stats.published_seo_pages + (doneTask.type === "seo_page" ? 1 : 0),
-      }
       setWorkspace({
         ...workspace,
         today_tasks: nextToday,
         weekly_tasks: nextWeekly,
         completed_tasks: nextCompleted,
-        stats: nextStats,
+        stats: result.stats,
       })
       if (expandedTaskId === taskId) {
         setExpandedTaskId(nextToday[0]?.id ?? nextWeekly[0]?.id ?? null)
@@ -316,6 +300,7 @@ function GrowthWorkspaceInner() {
         ...workspace,
         today_tasks: nextToday,
         weekly_tasks: nextWeekly,
+        stats: result.stats,
       })
       if (expandedTaskId === taskId) {
         setExpandedTaskId(replacement?.id ?? nextToday[0]?.id ?? nextWeekly[0]?.id ?? null)
@@ -342,19 +327,10 @@ function GrowthWorkspaceInner() {
     toast.success(dict.dailyReports.settings.saved)
   }
 
-  const handleMonitorSaved = (monitor: GrowthMonitorState) => {
-    setWorkspace((prev) =>
-      prev
-        ? {
-            ...prev,
-            monitor,
-            day2_preview: { ...prev.day2_preview, refresh_time: monitor.time },
-          }
-        : prev,
-    )
+  const handleMonitorSaved = (monitor: GrowthMonitorStatus) => {
+    setWorkspace((prev) => (prev ? { ...prev, monitor } : prev))
   }
 
-  // Signed-out gate — carries ?url=... smoothly through OAuth and email login without re-entry.
   if (!ready) {
     return (
       <div className="min-h-dvh">
@@ -422,7 +398,7 @@ function GrowthWorkspaceInner() {
     return (
       <div className="min-h-dvh">
         <main className="mx-auto max-w-4xl px-4 pb-24 pt-8 sm:px-8">
-          <ErrorState error={error} onRetry={() => void loadWorkspace()} />
+          <ErrorState error={error} onRetry={loadWorkspace} />
         </main>
       </div>
     )
@@ -444,32 +420,55 @@ function GrowthWorkspaceInner() {
   }
 
   // Flow 2: Onboarded 90-Day Task Workbench
-  const stageLabel = workspace.stage_label || t.stages[workspace.stage] || workspace.stage
-  const progressPct = Math.min(100, Math.max(1, Math.round((workspace.day / Math.max(1, workspace.total_days)) * 100)))
-  const monitorActive = Boolean(workspace.monitor?.enabled && workspace.monitor.status === "active")
-  const monitorPaused = Boolean(workspace.monitor && workspace.monitor.status === "paused")
-  const refreshTime = workspace.monitor?.time || workspace.day2_preview.refresh_time || "09:00"
+  const stageCode = workspace.stage?.code || workspace.profile.current_stage || "stage_1_launch"
+  const stageLabel = workspace.stage?.label || t.stages[stageCode] || stageCode
+  const mixLabel = formatStageMix(workspace.stage, locale)
+  const dayNumber = Math.max(1, Math.min(90, workspace.day_number || 1))
+  const progressPct = Math.min(100, Math.max(1, Math.round((dayNumber / 90) * 100)))
+  const monitorActive = workspace.monitor.enabled
+  const monitorPaused = !workspace.monitor.enabled && Boolean(workspace.monitor.monitor_id)
+  const refreshTime = workspace.monitor.schedule_time || "09:00"
+  const nextDay = Math.min(90, dayNumber + 1)
   const todayCleared = workspace.today_tasks.length === 0
-  const showDay1Celebration = todayCleared && !monitorActive && workspace.stats.completed_tasks > 0
+  const day1Done =
+    (workspace.stats.day1_total > 0 && workspace.stats.day1_completed >= workspace.stats.day1_total) ||
+    (todayCleared && workspace.stats.completed_tasks > 0)
+  const showDay1Celebration = day1Done && !monitorActive
 
-  const channelNamesText = (workspace.monitor?.channels ?? ["email"])
-    .map((ch) => dict.reportMonitors.channelNames[ch] ?? ch)
-    .join(locale === "zh" ? " + " : " & ")
+  const channelNamesText =
+    workspace.monitor.channel === "both"
+      ? t.monitorModal.channelBoth
+      : workspace.monitor.channel === "feishu"
+        ? t.monitorModal.channelFeishu
+        : t.monitorModal.channelEmail
 
-  const fallbackRoadmap = workspace.roadmap ?? {
-    id: workspace.report_id || "growth-roadmap",
-    kind: "growth_roadmap" as const,
-    subject: workspace.profile.product_name,
-    stage: workspace.stage,
-    stage_label: stageLabel,
-    day: workspace.day,
-    total_days: workspace.total_days,
-    mix_label: workspace.mix_label,
-    summary: workspace.profile.one_liner,
-    metrics: [],
+  const fallbackRoadmap: GrowthRoadmap = workspace.roadmap ?? {
+    id: workspace.latest_report_id || "growth-roadmap",
+    kind: "growth_roadmap",
+    headline: `${workspace.profile.name} · ${stageLabel}`,
+    product_name: workspace.profile.name,
+    domain: workspace.profile.domain || "",
+    stage: workspace.stage ?? {
+      code: stageCode,
+      label: stageLabel,
+      subtitle: workspace.profile.summary,
+      ratio: { social: 70, seo: 30 },
+      summary_line: workspace.profile.summary,
+    },
+    criteria: "",
+    metrics: {
+      organic_keywords: 0,
+      monthly_traffic: 0,
+      social_mentions: 0,
+      competitor_mentions: 0,
+      data_source: "",
+      collected_at: "",
+    },
     do_list: [],
     dont_list: [],
     phases: [],
+    action_cards: [],
+    generated_at: "",
   }
 
   return (
@@ -505,13 +504,13 @@ function GrowthWorkspaceInner() {
                 {stageLabel}
               </span>
               <span className="font-mono font-semibold text-foreground tabular-nums">
-                {t.header.dayProgress(workspace.day, workspace.total_days)}
+                {t.header.dayProgress(dayNumber, 90)}
               </span>
-              {workspace.mix_label && (
+              {mixLabel && (
                 <>
                   <span className="text-muted-foreground">·</span>
                   <span className="truncate font-medium text-body group-hover:text-foreground">
-                    {workspace.mix_label}
+                    {mixLabel}
                   </span>
                 </>
               )}
@@ -538,7 +537,7 @@ function GrowthWorkspaceInner() {
                 type="button"
                 onClick={() => setMonitorDialogOpen(true)}
                 className={cn(
-                  monitorActive ? buttonStyles.secondary : buttonStyles.secondary,
+                  buttonStyles.secondary,
                   "h-9 px-3 text-xs",
                   monitorActive && "border-mint/70 bg-mint-soft/50 text-success",
                 )}
@@ -549,12 +548,18 @@ function GrowthWorkspaceInner() {
             </div>
           </div>
 
+          {workspace.stage?.summary_line && (
+            <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+              {workspace.stage.summary_line}
+            </p>
+          )}
+
           {/* 90-day progress bar */}
           <div className="mt-4">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span className="font-medium text-foreground">{workspace.profile.product_name}</span>
+              <span className="font-medium text-foreground">{workspace.profile.name}</span>
               <span className="font-mono tabular-nums">
-                {t.header.dayProgress(workspace.day, workspace.total_days)} ({progressPct}%)
+                {t.header.dayProgress(dayNumber, 90)} ({progressPct}%)
               </span>
             </div>
             <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-paper-2 ring-1 ring-rule">
@@ -576,13 +581,13 @@ function GrowthWorkspaceInner() {
             <div className="rounded-xl bg-paper-2 px-3 py-2.5 sm:px-4">
               <p className="text-[11px] font-medium text-muted-foreground sm:text-xs">{t.header.stats.replied}</p>
               <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-foreground sm:text-2xl">
-                {workspace.stats.replied_leads}
+                {workspace.stats.replied_posts}
               </p>
             </div>
             <div className="rounded-xl bg-paper-2 px-3 py-2.5 sm:px-4">
               <p className="text-[11px] font-medium text-muted-foreground sm:text-xs">{t.header.stats.seoPages}</p>
               <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-foreground sm:text-2xl">
-                {workspace.stats.published_seo_pages}
+                {workspace.stats.seo_pages_planned}
               </p>
             </div>
           </div>
@@ -663,13 +668,9 @@ function GrowthWorkspaceInner() {
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     {t.day2.activeBadge(refreshTime)}
                   </span>
-                  <span className="font-mono text-xs text-muted-foreground">
-                    Day {workspace.day2_preview.day}
-                  </span>
+                  <span className="font-mono text-xs text-muted-foreground">Day {nextDay}</span>
                 </div>
-                <p className="mt-1.5 text-sm text-foreground">
-                  {workspace.day2_preview.summary || t.day2.lockedFallbackSummary}
-                </p>
+                <p className="mt-1.5 text-sm text-foreground">{t.day2.lockedFallbackSummary}</p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   {t.day2.activeSubtitle(channelNamesText)}
                 </p>
@@ -691,7 +692,7 @@ function GrowthWorkspaceInner() {
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="text-sm font-semibold text-foreground">
-                      {t.day2.lockedTitle(workspace.day2_preview.day, refreshTime)}
+                      {t.day2.lockedTitle(nextDay, refreshTime)}
                     </p>
                     {monitorPaused && (
                       <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
@@ -700,7 +701,7 @@ function GrowthWorkspaceInner() {
                     )}
                   </div>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    （{workspace.day2_preview.summary || t.day2.lockedFallbackSummary}）
+                    （{t.day2.lockedFallbackSummary}）
                   </p>
                 </div>
               </div>
@@ -809,8 +810,13 @@ function GrowthWorkspaceInner() {
           </DialogHeader>
           <GrowthRoadmapView
             report={fallbackRoadmap}
+            dayNumber={dayNumber}
             monitor={workspace.monitor}
-            reportHref={workspace.report_id && !workspace.report_id.startsWith("growth-roadmap") ? `/reports/${encodeURIComponent(workspace.report_id)}` : undefined}
+            reportHref={
+              workspace.latest_report_id && !workspace.latest_report_id.startsWith("growth-roadmap")
+                ? `/reports/${encodeURIComponent(workspace.latest_report_id)}`
+                : undefined
+            }
             onEnableMonitor={() => {
               setReportOpen(false)
               setMonitorDialogOpen(true)
@@ -841,7 +847,7 @@ function GrowthWorkspaceInner() {
         onOpenChange={setMonitorDialogOpen}
         monitor={workspace.monitor}
         stageLabel={stageLabel}
-        mixLabel={workspace.mix_label}
+        mixLabel={mixLabel}
         onSaved={handleMonitorSaved}
       />
     </div>

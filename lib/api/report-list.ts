@@ -17,7 +17,7 @@ import type { RadarReport, ReportKind } from '../types'
 import { withLocale } from './agent'
 import { apiClient, errorCode, segment } from './client'
 import type { DailyReport, SectionKey } from './daily-reports'
-import { readRoadmapReport, type GrowthRoadmapReport } from './growth'
+import { readRoadmap, type GrowthRoadmap } from './growth'
 
 export type ReportRowKind = 'daily' | ReportKind | 'growth_roadmap'
 /**
@@ -94,7 +94,7 @@ export interface OneOffReport extends ReportRow {
   kind: ReportKind | 'growth_roadmap'
   subject: string
   report?: RadarReport
-  roadmap?: GrowthRoadmapReport | null
+  roadmap?: GrowthRoadmap | null
   share_id?: string
   finished_at?: string
 }
@@ -396,7 +396,7 @@ export function getAnyReport(id: string, locale: Locale = 'en'): Promise<AnyRepo
         if (!data.kind || data.kind === 'daily') return { kind: 'daily', daily: data as DailyReport }
         if (data.kind === 'growth_roadmap') {
           const oneOff = data as OneOffReport
-          const roadmap = oneOff.roadmap ?? readRoadmapReport(oneOff.report ?? oneOff, oneOff.subject)
+          const roadmap = oneOff.roadmap ?? readRoadmap(oneOff.report ?? oneOff, oneOff.subject)
           return { kind: 'growth_roadmap', oneOff: { ...oneOff, roadmap } }
         }
         return { kind: data.kind, oneOff: data as OneOffReport }

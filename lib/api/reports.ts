@@ -12,6 +12,7 @@ import type { Locale } from '../i18n'
 import type { RadarReport, ReportKind } from '../types'
 import { followStream, withLocale, type SentMessage, type StreamOptions } from './agent'
 import { apiClient, segment } from './client'
+import type { GrowthRoadmap } from './growth'
 
 /** GET /agent/platform/reports/:id: one of the reader's reports. */
 export interface SavedReport {
@@ -27,12 +28,12 @@ export interface SavedReport {
   created_at: string
 }
 
-/** GET /shared-reports/:shareId: the trimmed report, and how many items of each list were left out. */
+/** GET /shared-reports/:shareId: the trimmed report (or full growth_roadmap), and how many items were left out. */
 export interface SharedReport {
-  kind?: ReportKind
+  kind?: ReportKind | 'growth_roadmap'
   subject?: string
   language?: string
-  report: RadarReport
+  report: RadarReport | GrowthRoadmap
   hidden?: Record<string, number>
   created_at?: string
 }
@@ -71,7 +72,11 @@ export function getReport(id: string): Promise<SavedReport> {
 export function shareReport(id: string): Promise<ReportShare> {
   return demoOr(
     () => ({ share_id: id, path: `/r/${id}` }),
-    () => apiClient.post<ReportShare>(`/agent/platform/reports/${segment(id)}/share`),
+    async () => {
+      const res = await apiClient.post<{ share_id?: string; path?: string }>(`/agent/platform/reports/${segment(id)}/share`)
+      const shareId = res.share_id || ''
+      return { share_id: shareId, path: res.path || (shareId ? `/r/${shareId}` : '') }
+    },
   )
 }
 
@@ -83,7 +88,7 @@ export function unshareReport(id: string): Promise<void> {
 
 /** A shared report for /r/[id], read on the server without a session; null when it is not (or no longer) shared. */
 export function getSharedReport(shareId: string, locale: Locale): Promise<SharedReport | null> {
-  return demoOr(
+  return demoOr<SharedReport | null>(
     () => {
       const report = findReport(shareId, locale)
       return report ? { report } : null

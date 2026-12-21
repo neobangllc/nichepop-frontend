@@ -173,10 +173,12 @@ export type MonitorRunDetail = MonitorRun & { report?: DailyReport }
 export interface ReportMonitor {
   id: string
   name: string
-  /** Origin tag when created by a workflow such as Growth (`'growth'`). */
+  /** Origin tag when created by a workflow such as Growth (`'growth'`, read from settings.source). */
   source?: string
   /** Optional monitor kind from backend (e.g. `'growth_daily'`). */
   kind?: string
+  /** Optional Growth stage code from backend (`settings.stage`, e.g. `'stage_1_launch'`). */
+  stage?: string
   settings: MonitorSettings
   status: MonitorStatus
   /** When paused. Another value (older data) is shown as paused without a reason. */
@@ -409,11 +411,13 @@ export function readMonitor(row: ApiMonitor): ReportMonitor {
   const last = row.last_run ?? row.last_report
   const source = str(row.source) ?? str(s.source)
   const kind = str(row.kind) ?? str(s.kind)
+  const stage = str(row.stage) ?? str(s.stage)
   return {
     id: row.id,
     name: str(row.name) ?? monitorName(settings),
     ...(source ? { source } : {}),
     ...(kind ? { kind } : {}),
+    ...(stage ? { stage } : {}),
     settings,
     status: paused ? 'paused' : 'active',
     ...(paused && reason ? { paused_reason: reason } : {}),
