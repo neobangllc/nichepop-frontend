@@ -60,3 +60,18 @@ test("no ledger row reads 积分 on NichePop's pages", () => {
     assert.doesNotMatch(creditNote(row, "zh"), /积分/, JSON.stringify(row));
   }
 });
+
+test("the backend's generated English reasons never show on the Chinese page (batch 12-23 D)", () => {
+  const row = (source: string, kind: string, reason: string) => ({ source, kind, reason, source_id: "", actor_id: undefined });
+  const opening = row("opening", "opening", "Initial account balance");
+  assert.equal(creditSource(opening).zh, "期初余额");
+  assert.equal(creditNote(opening, "zh"), "开始记录点数明细时的余额");
+  assert.equal(creditNote(opening, "en"), "Balance when the points history began");
+  const adjustment = row("adjustment", "consume", "Credit adjustment");
+  assert.deepEqual(creditSource(adjustment), { en: "Points adjustment", zh: "点数调整" });
+  assert.equal(creditNote(adjustment, "zh"), "");
+  const archived = row("signup", "grant", "Archived grant included in migrated balance");
+  assert.equal(creditNote(archived, "zh"), "已计入迁移时结转的余额");
+  // An administrator's own words still show as written.
+  assert.equal(creditNote({ ...row("admin_grant", "grant", "补偿 12 月故障"), actor_id: "admin" }, "zh"), "补偿 12 月故障");
+});

@@ -237,6 +237,8 @@ const SOURCES: Record<string, Copy> = {
   report: { en: "Report", zh: "报告" },
   monitor_run: { en: "Monitor run", zh: "监控运行" },
   ask: { en: "Ask AI", zh: "问 AI" },
+  // Backend user/credits_repository.go SetCredits: a balance set by hand.
+  adjustment: { en: "Points adjustment", zh: "点数调整" },
 }
 
 const PLAN_CHARGES = ["report", "monitor_run", "ask"]
@@ -281,6 +283,12 @@ const POINTS_RETURNED: Copy = { en: "Points returned", zh: "点数退回" }
 // reason "Unused credits expired") says points, and its note is ours in the page's language, never the backend's English.
 const POINTS_EXPIRED: Copy = { en: "Points expired", zh: "点数到期" }
 const POINTS_EXPIRED_NOTE: Copy = { en: "Unused points reached their expiry date", zh: "未用完的点数已到期清零" }
+/** The backend's own English reasons and what the page says instead ("" when the source's name already says it). */
+const GENERATED_NOTES: Record<string, Copy> = {
+  "Initial account balance": { en: "Balance when the points history began", zh: "开始记录点数明细时的余额" },
+  "Credit adjustment": { en: "", zh: "" },
+  "Archived grant included in migrated balance": { en: "Included in the balance carried over", zh: "已计入迁移时结转的余额" },
+}
 const isExpiry = (row: Pick<CreditTransaction, "kind">) => row.kind === "expire" || row.kind === "expiry"
 
 function agentChargeName(charge: NonNullable<ReturnType<typeof agentCharge>>): Copy {
@@ -354,6 +362,10 @@ export function creditNote(row: Row & Pick<CreditTransaction, "reason">, locale:
     if (known) return at >= 0 ? `${known} · ${charged.slice(at + 3).trim()}` : known
     return charged
   }
+  // Wording the backend generates itself (user/repository.go, credits_repository.go) reads in the page's language;
+  // an administrator's own reason still shows as written.
+  const generated = Object.prototype.hasOwnProperty.call(GENERATED_NOTES, row.reason.trim()) ? GENERATED_NOTES[row.reason.trim()] : undefined
+  if (generated) return generated[locale]
   return creditDescription(row)
 }
 
