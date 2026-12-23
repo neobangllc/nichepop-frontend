@@ -7,8 +7,9 @@ import { applyRunEvent, newRun, savedReply, type ChatMessage, type ReplyMessage,
 
 /**
  * The one conversation a signed-out reader has in Ask AI (2026-12-15, task #44): the same Ask AI as a
- * signed-in reader's (the same lookups, steps, sources, report and monitor cards), with 3 free answers.
- * It lives in this browser until an account signs in here and takes it in (`saveGuestChat`).
+ * signed-in reader's (the same lookups, steps, sources, report and monitor cards), with 1 free answer
+ * per browser (2026-12-23, task #104; 3 before). It lives in this browser until an account signs in here
+ * and takes it in (`saveGuestChat`).
  *
  * - `history` holds only answers the server gave a receipt for, in the order they were answered: it is
  *   what the next question sends as context and what the import carries (`payload` exactly as received).
@@ -27,7 +28,15 @@ const GUEST_EVENT = 'nichepop.guest-chat-change'
 export const GUEST_IMPORTED_EVENT = 'nichepop.guest-chat-imported'
 
 /** How many free questions a guest has before asking any (the server says how many are left after). */
-export const GUEST_FREE_QUESTIONS = 3
+export const GUEST_FREE_QUESTIONS = 1
+
+/**
+ * This browser has had its free question counted (2026-12-23, task #104): one per browser, ever. Written
+ * when an answer is counted (or the server says none are left), and never removed by this app: not on
+ * sign-in, sign-out, import (`forgetGuestChat`) or an expired credential. With it and no guest conversation
+ * here, Ask AI takes no new credential and says the free question is used.
+ */
+export const GUEST_USED_KEY = 'nichepop.guest-used.v1'
 
 /** A cut-off answer: what it had written, and the lookups and sources it showed. */
 export type GuestIncomplete = GuestQuestion & { partial: string; steps?: RunStep[]; sources?: string[] }
@@ -93,6 +102,38 @@ function readLocal<T>(key: string): T | null {
 export function readGuestChat(): GuestChat | null {
   const chat = readLocal<GuestChat>(GUEST_CHAT_KEY)
   return chat?.session?.guest_token && Array.isArray(chat.history) ? chat : null
+}
+
+/** Whether this browser's one free question has been counted. */
+export function guestUsed(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return window.localStorage.getItem(GUEST_USED_KEY) !== null
+  } catch {
+    return false
+  }
+}
+
+function markGuestUsed() {
+  if (guestUsed()) return
+  try {
+    window.localStorage.setItem(GUEST_USED_KEY, new Date().toISOString())
+  } catch {
+    // Storage full or blocked: the server still counts.
+  }
+  window.dispatchEvent(new Event(GUEST_EVENT))
+}
+
+/**
+ * A conversation from before task #104 (3 per credential then) carries no mark: one whose free questions were
+ * counted (none left, or 2 of 3 left) is marked when it is seen, so that importing it and signing out does
+ * not give this browser a new free question. One left with answers is not marked: today that is a free answer
+ * only (an account question, task #46); a pre-#104 credential that had used 2 of 3 is missed this way.
+ */
+function adoptEarlierGuestUse(chat: GuestChat | null) {
+  if (!chat?.history.length) return
+  // 0: none left (now or then); 2: one of the old 3 counted. 3 (only free answers then) and 1 are not marked.
+  if (chat.exhausted || chat.session.remaining <= 0 || chat.session.remaining === 2) markGuestUsed()
 }
 
 export function readGuestToken(): string | undefined {
@@ -176,10 +217,15 @@ export function guestChatTitle(chat: GuestChat | null | undefined): string {
   return (typeof first.question === 'string' ? first.question : first.question.content).replace(/\s+/g, ' ').trim()
 }
 
-/** Free questions left: 3 before the first is asked, then what the server last said. */
-export function guestRemaining(chat: GuestChat | null | undefined): number {
-  if (chat?.exhausted) return 0
-  return Math.max(0, chat?.session.remaining ?? GUEST_FREE_QUESTIONS)
+/**
+ * Free questions left: 1 before the first is asked, then what the server last said (never more than 1:
+ * a credential from before task #104 may still say 2). None once this browser's free question was counted
+ * (task #104): signed in and out, imported, expired, or a conversation from before the change.
+ */
+export function guestRemaining(chat: GuestChat | null | undefined, used: boolean = guestUsed()): number {
+  // Marked: used up, with or without a conversation here (the server counts this one as used too).
+  if (chat?.exhausted || used) return 0
+  return Math.max(0, Math.min(GUEST_FREE_QUESTIONS, chat?.session.remaining ?? GUEST_FREE_QUESTIONS))
 }
 
 /**
@@ -203,7 +249,7 @@ function forgetGuestChat() {
 
 export function subscribeGuestChat(change: () => void) {
   const storage = (event: StorageEvent) => {
-    if (event.key === GUEST_CHAT_KEY || event.key === null) change()
+    if (event.key === GUEST_CHAT_KEY || event.key === GUEST_USED_KEY || event.key === null) change()
   }
   window.addEventListener('storage', storage)
   window.addEventListener(GUEST_EVENT, change)
@@ -231,18 +277,20 @@ export function guestImportable(chat: GuestChat | null | undefined, userId: stri
 /**
  * Whether guests can ask at all, found when Ask AI opens (2026-12-15 joint run, item 4): a browser without
  * a usable guest credential gets one now (the one its first question would have got); 503 GUEST_UNAVAILABLE
- * means guest questions are off. A browser that already has one is not asked again.
+ * means guest questions are off. A browser that already has one is not asked again, nor one whose free
+ * question was already counted (task #104): its count shows as used up.
  */
 export function checkGuestAvailable(): Promise<'available' | 'unavailable' | 'daily' | 'unknown'> {
   const usable = () => {
     const chat = readGuestChat()
     return Boolean(chat && (Date.parse(chat.session.expires_at) > Date.now() || guestEntries(chat).length))
   }
+  adoptEarlierGuestUse(readGuestChat())
   // Answered from what is here, without waiting for the lock (an answer may be streaming under it for minutes).
-  if (usable()) return Promise.resolve('available')
+  if (usable() || guestUsed()) return Promise.resolve('available')
   return withGuestChatLock(async () => {
     if (readSession()) return 'unknown'
-    if (usable()) return 'available'
+    if (usable() || guestUsed()) return 'available'
     try {
       const session = await createGuestSession()
       if (readSession()) return 'unknown'
@@ -357,8 +405,9 @@ async function askLocked(
     if (!previous) {
       if (retry && (current?.pending?.request_id !== id || isAnswered(current, id))) return false
       if (!retry && blockingPending(current)) throw new GuestAskError('GUEST_PENDING')
-      // The fourth question is not sent: the reader is asked to sign in (2026-12-15, rule 6).
-      if (!retry && current && guestRemaining(current) <= 0) throw new GuestAskError('GUEST_EXHAUSTED', 0)
+      // Past the free question it is not sent: the reader is asked to sign in (2026-12-15, rule 6). With
+      // no conversation here too, once this browser's free question was counted (task #104).
+      if (!retry && guestRemaining(current) <= 0) throw new GuestAskError('GUEST_EXHAUSTED', 0)
     }
     const chat = current ?? { session: await createGuestSession(), history: [] }
     if (readSession() && !forImport) return false
@@ -422,9 +471,15 @@ async function askLocked(
         session: { ...chat.session, remaining },
       })
       // Counted against the free questions: a free answer (an account question, task #46) is not.
-      return remaining < chat.session.remaining
+      const counted = remaining < chat.session.remaining
+      if (counted || remaining <= 0) markGuestUsed()
+      return counted
     } catch (error) {
       const problem = error instanceof GuestAskError ? error : undefined
+      // None left, or an answer counted whose text is lost: this browser's free question is used (task #104).
+      // A cut-off answer (GUEST_ANSWER_INCOMPLETE / FAILED) is not counted and leaves no mark.
+      if (problem && (problem.code === 'GUEST_EXHAUSTED' || problem.code === 'GUEST_REPLAY_UNAVAILABLE'
+        || (problem.remaining === 0 && problem.code !== 'GUEST_ANSWER_INCOMPLETE' && problem.code !== 'GUEST_ANSWER_FAILED'))) markGuestUsed()
       const flags = {
         exhausted: problem?.code === 'GUEST_EXHAUSTED' || chat.exhausted,
         expired: problem?.code === 'GUEST_INVALID' || chat.expired,
@@ -475,6 +530,7 @@ async function askLocked(
 export function saveGuestChat(session: AuthSession, refresh: () => Promise<unknown>): Promise<string | null> {
   return withGuestChatLock(async () => {
     let chat = readGuestChat()
+    adoptEarlierGuestUse(chat)
     if (!chat || !guestImportable(chat, session.user.id) || readSession()?.token !== session.token) return null
 
     // An answer still on its way (a reload, or the tab closed and opened again, then signing in at once):

@@ -276,7 +276,7 @@ export const zh: Dictionary = {
     guest: {
       inputInvalid: "问题太长，请缩短后再试。",
       remaining: (n: number) => `免费提问还剩 ${n} 次`,
-      exhausted: "3 次免费提问已用完，登录后可继续。",
+      exhausted: "1 次免费提问已用完，登录后可继续。",
       expired: "免费提问已过期，登录后可继续。",
       signIn: "登录",
       signUpOrIn: "注册或登录",
@@ -913,7 +913,8 @@ export const zh: Dictionary = {
     subtitle: '选择登录方式',
     reasons: {
       guest: "注册或登录后，这段对话会自动存进你的账号。",
-      guestExhausted: "3 次免费提问已用完。注册或登录后，输入框里的问题还在，这段对话也会存进你的账号。",
+      guestUsed: "1 次免费提问已用完。注册或登录后可以继续问 AI，输入框里的问题还在。",
+      guestExhausted: "1 次免费提问已用完。注册或登录后，输入框里的问题还在，这段对话也会存进你的账号。",
       guestCard: "注册或登录后才能生成报告或创建监控。这段对话和卡片会存进你的账号，卡片上改过的内容也在，再点一次即可。",
       guestNewChat: "未登录只能有一个对话。注册或登录后可以新建对话，现有对话会存进你的账号。",
       save: '登录后保存你的设置。',

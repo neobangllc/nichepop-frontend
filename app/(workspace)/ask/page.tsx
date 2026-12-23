@@ -107,7 +107,7 @@ function ChatWorkspace() {
   const pricing = usePricing()
   const guest = useGuestChat()
   const guestMode = ready && !isAuthenticated && !DEMO_MODE
-  // Why the sign-in dialog is open for a guest ("guest", "guestExhausted", "ask"); null when it is closed.
+  // Why the sign-in dialog is open for a guest ("guest", "guestExhausted", "guestUsed", "ask"); null when it is closed.
   const [guestLogin, setGuestLogin] = useState<string | null>(null)
   const [guestError, setGuestError] = useState<GuestAskError>()
 
@@ -557,6 +557,9 @@ function ChatWorkspace() {
    * Asks as a guest, or asks again (`retry`): a question left pending, or one whose answer was cut off
    * (`incomplete`: it stays where it is, and the box is left as it is).
    */
+  // Used up with no conversation here (signed in and out after the free question, task #104): the dialog
+  // does not speak of a conversation to save.
+  const exhaustedReason = guest.chat?.history.length ? "guestExhausted" : "guestUsed"
   const sendGuest = async (question: GuestQuestion, retry = false, incomplete = false) => {
     if (guest.sending) return
     // Counted in characters as the backend counts them (#266), not UTF-8 bytes: 4000 Chinese characters go.
@@ -566,7 +569,7 @@ function ChatWorkspace() {
     }
     // The fourth question (2026-12-15, rule 6): the sign-in dialog, and the question stays in the box.
     if (!retry && (guest.remaining <= 0 || guest.chat?.expired)) {
-      setGuestLogin(guest.chat?.expired ? "guest" : "guestExhausted")
+      setGuestLogin(guest.chat?.expired ? "guest" : exhaustedReason)
       return
     }
     setGuestError(undefined)
@@ -582,7 +585,7 @@ function ChatWorkspace() {
       const problem = error instanceof GuestAskError ? error : new GuestAskError("GUEST_FAILED")
       // Cut off midway: what was written stays in the conversation, marked, with Retry; nothing else to say.
       if (problem.code === "GUEST_ANSWER_INCOMPLETE") return
-      if (problem.code === "GUEST_EXHAUSTED") setGuestLogin("guestExhausted")
+      if (problem.code === "GUEST_EXHAUSTED") setGuestLogin(exhaustedReason)
       else if (problem.code === "GUEST_SIGNUP_REQUIRED") setGuestLogin("guest")
       setGuestError(problem)
       if (!incomplete) setDraft((current) => current || question.content)
@@ -947,7 +950,7 @@ function ChatWorkspace() {
           <p className="mb-1.5 flex flex-wrap items-center gap-x-2 px-1 text-xs text-muted-foreground" role="status">
             <span>{guestOff ? ta.guest.unavailable : guestExpired ? ta.guest.expired : guestUsedUp ? ta.guest.exhausted : ta.guest.remaining(guest.remaining)}</span>
             {(guestUsedUp || guestOff) && (
-              <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => setGuestLogin(guestOff ? "ask" : guestExpired ? "guest" : "guestExhausted")}>
+              <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => setGuestLogin(guestOff ? "ask" : guestExpired ? "guest" : exhaustedReason)}>
                 {ta.guest.signIn}
               </button>
             )}
