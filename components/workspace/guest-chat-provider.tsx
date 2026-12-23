@@ -9,7 +9,7 @@ import { readSession } from "@/lib/auth"
 import { chatListKey } from "@/lib/data/chat-list"
 import type { ChatMessage } from "@/lib/data/chat"
 import {
-  GUEST_CHAT_KEY, GUEST_IMPORTED_EVENT, blockingPending, checkGuestAvailable, guestImportable, guestChatTitle, guestEntries, guestMessages, guestMonitorSettings, guestRemaining,
+  GUEST_CHAT_KEY, GUEST_IMPORTED_EVENT, blockingPending, checkGuestAvailable, guestImportable, guestChatTitle, guestEntries, guestMessages, guestMonitorSettings, guestRemaining, guestUsed,
   incompleteReplies, readGuestChat, saveGuestChat, submitGuestQuestion, subscribeGuestChat, type GuestChat,
 } from "@/lib/data/guest-chat"
 import { DEMO_MODE } from "@/lib/demo"
@@ -18,6 +18,8 @@ function useGuestChatState() {
   const { session, ready, isAuthenticated } = useAccount()
   const client = useQueryClient()
   const [chat, setChat] = useState<GuestChat | null>(null)
+  // This browser's one free question was counted (task #104): kept apart from the conversation, which goes on import.
+  const [used, setUsed] = useState(false)
   const [asked, setAsked] = useState<GuestQuestion>()
   // The conversation while an answer streams in (its reply, steps and cards as they come).
   const [live, setLive] = useState<ChatMessage[] | null>(null)
@@ -33,7 +35,10 @@ function useGuestChatState() {
 
   useEffect(() => {
     if (DEMO_MODE) return
-    const sync = () => setChat(readGuestChat())
+    const sync = () => {
+      setChat(readGuestChat())
+      setUsed(guestUsed())
+    }
     sync()
     return subscribeGuestChat(sync)
   }, [])
@@ -136,7 +141,7 @@ function useGuestChatState() {
     incomplete,
     monitorSettings: (cardId: string) => guestMonitorSettings(chat, cardId),
     title: guestChatTitle(chat) || asked?.content.trim() || "",
-    remaining: guestRemaining(chat),
+    remaining: guestRemaining(chat, used),
     blockingPending: blockingPending(chat),
     /** The guest conversation has a question in it, shown in the sidebar (as a guest, or while it is being taken in). */
     visible: (guest || importing) && (entries.length > 0 || Boolean(asked)),
