@@ -317,7 +317,7 @@ test("end-trial copy is complete in both English and Chinese", () => {
   assert.equal(billingEn.endTrial.triggerForCredits, "Start paid plan now for full credits");
   assert.equal(billingZh.endTrial.triggerForCredits, "立即开始付费获取满额点数");
   assert.equal(billingEn.endTrial.completePayment, "Complete payment");
-  assert.equal(billingZh.endTrial.completePayment, "去完成付款");
+  assert.equal(billingZh.endTrial.completePayment, "完成付款");
   assert.match(billingZh.endTrial.creditsNote(500), /500/);
   assert.match(billingEn.endTrial.creditsNote(500), /500/);
   assert.ok(billingZh.endTrial.errors.subscription_not_trialing.length > 0);

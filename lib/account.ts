@@ -277,6 +277,11 @@ export function agentCharge(row: Row): { kind: "ask" } | { kind: "report"; subje
 
 const ASK: Copy = { en: "Ask AI", zh: "问 AI" }
 const POINTS_RETURNED: Copy = { en: "Points returned", zh: "点数退回" }
+// Batch 12-23 D: the expiry row (backend user/credits_repository.go: source "expiry", kind "expire",
+// reason "Unused credits expired") says points, and its note is ours in the page's language, never the backend's English.
+const POINTS_EXPIRED: Copy = { en: "Points expired", zh: "点数到期" }
+const POINTS_EXPIRED_NOTE: Copy = { en: "Unused points reached their expiry date", zh: "未用完的点数已到期清零" }
+const isExpiry = (row: Pick<CreditTransaction, "kind">) => row.kind === "expire" || row.kind === "expiry"
 
 function agentChargeName(charge: NonNullable<ReturnType<typeof agentCharge>>): Copy {
   if (charge.kind === "ask") return ASK
@@ -288,6 +293,7 @@ export function creditSource(row: Row): Copy {
   const charge = agentCharge(row)
   if (charge) return row.kind === "refund" ? POINTS_RETURNED : agentChargeName(charge)
   if (row.kind === "refund") return POINTS_RETURNED
+  if (isExpiry(row)) return POINTS_EXPIRED
   if (row.kind === "consume" || row.kind === "grant") {
     const own = Object.prototype.hasOwnProperty.call(SOURCES, row.source) ? SOURCES[row.source] : null
     if (own && !row.actor_id) return own
@@ -331,6 +337,7 @@ export function creditNote(row: Row & Pick<CreditTransaction, "reason">, locale:
   // A run's charge says everything in its name; a return of one says what it returned.
   const charge = agentCharge(row)
   if (charge) return row.kind === "refund" ? agentChargeName(charge)[locale] : ""
+  if (isExpiry(row)) return POINTS_EXPIRED_NOTE[locale]
   // An administrator's plan grant may carry the administrator as actor; the backend's own wording still never shows.
   if (PLAN_GRANTS.includes(row.source) && row.kind !== "refund" && (!row.actor_id || row.source === "manual_plan_credits" || /^(Plan|Trial|Monthly) credits\b/.test(row.reason.trim()))) return planGrantNote(row, locale)
   // Charges for a report or a monitor run read "Monitor run · <name>" in English: the source already says what, so the name is the note.

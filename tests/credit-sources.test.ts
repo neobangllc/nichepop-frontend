@@ -38,3 +38,25 @@ test("a return is noted in the page's language: what was charged, and for what",
   // Something the page does not know is shown as it came, without the "refund ·".
   assert.equal(creditNote(refund("refund · Export note 3"), "zh"), "Export note 3");
 });
+
+test("the expiry row says points and explains itself in the page's language (batch 12-23 D)", () => {
+  // As backend user/credits_repository.go writes it.
+  const row = { source: "expiry", kind: "expire", actor_id: undefined, source_id: "42", reason: "Unused credits expired" };
+  assert.deepEqual(creditSource(row), { en: "Points expired", zh: "点数到期" });
+  assert.equal(creditNote(row, "zh"), "未用完的点数已到期清零");
+  assert.equal(creditNote(row, "en"), "Unused points reached their expiry date");
+  assert.doesNotMatch(creditNote(row, "zh"), /Unused credits expired/);
+  assert.deepEqual(creditSource({ ...row, kind: "expiry" }), { en: "Points expired", zh: "点数到期" });
+});
+
+test("no ledger row reads 积分 on NichePop's pages", () => {
+  const rows = [
+    { source: "expiry", kind: "expire" }, { source: "expiry", kind: "expiry" }, { source: "monitor_run", kind: "refund" },
+    { source: "admin_grant", kind: "grant", actor_id: "admin" }, { source: "signup", kind: "grant" }, { source: "stripe", kind: "grant" },
+    { source: "plan_credits", kind: "grant" }, { source: "trial_credits", kind: "grant" }, { source: "opening", kind: "opening" },
+  ].map((row) => ({ actor_id: undefined, source_id: "", reason: "", ...row }));
+  for (const row of rows) {
+    assert.doesNotMatch(creditSource(row).zh, /积分/, JSON.stringify(row));
+    assert.doesNotMatch(creditNote(row, "zh"), /积分/, JSON.stringify(row));
+  }
+});
