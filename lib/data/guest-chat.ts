@@ -132,7 +132,8 @@ function markGuestUsed() {
  */
 function adoptEarlierGuestUse(chat: GuestChat | null) {
   if (!chat?.history.length) return
-  if (chat.exhausted || chat.session.remaining !== GUEST_FREE_QUESTIONS) markGuestUsed()
+  // 0: none left (now or then); 2: one of the old 3 counted. 3 (only free answers then) and 1 are not marked.
+  if (chat.exhausted || chat.session.remaining <= 0 || chat.session.remaining === 2) markGuestUsed()
 }
 
 export function readGuestToken(): string | undefined {

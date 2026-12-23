@@ -563,6 +563,10 @@ test('task #104: a conversation asked before this change (no mark) is marked whe
   window.localStorage.setItem('nichepop.guest-chat.v1', JSON.stringify({ session: { ...credential, remaining: 1 }, history: [turn] }))
   assert.equal(await checkGuestAvailable(), 'available')
   assert.equal(guestUsed(), false)
+  // Only free answers under the old 3 (3 left): not marked either.
+  window.localStorage.setItem('nichepop.guest-chat.v1', JSON.stringify({ session: { ...credential, remaining: 3 }, history: [turn] }))
+  assert.equal(await checkGuestAvailable(), 'available')
+  assert.equal(guestUsed(), false)
   window.localStorage.setItem('nichepop.guest-chat.v1', JSON.stringify({ session: { ...credential, remaining: 0 }, history: [turn] }))
   assert.equal(await checkGuestAvailable(), 'available')
   assert.equal(guestUsed(), true)
