@@ -91,6 +91,20 @@ test("the start-paid-plan dialog says a failed charge leaves the trial as it is 
   assert.match(billingZh.endTrial.paymentFailedBody, /试用照常进行/);
 });
 
+test("a failed start-paid-plan charge points at the Complete payment button the pages have (batch 12-23 C)", () => {
+  for (const [dict, done] of [[billingZh, "这次付款没完成"], [billingEn, "This payment isn’t finished"]] as const) {
+    // The dialog's button and the billing page's banner carry the same words, and the copy names them.
+    assert.equal(dict.endTrial.completePayment, dict.portal.completePayment);
+    assert.ok(dict.endTrial.paymentFailedBody.includes(dict.portal.completePayment), dict.endTrial.paymentFailedBody);
+    assert.equal(dict.endTrial.paymentFailedTitle, done);
+    assert.equal(dict.endTrial.paymentFailedTitle, dict.portal.pendingTitle);
+    // No "try again": the page offers no second "Start paid plan now" while the payment is pending.
+    assert.doesNotMatch(dict.endTrial.paymentFailedBody, /重试|try again/i);
+  }
+  assert.match(billingZh.endTrial.paymentFailedBody, /换一张卡/);
+  assert.match(billingEn.endTrial.paymentFailedBody, /another card/);
+});
+
 test("the portal comes back to /billing marked as a return", () => {
   assert.equal(portalReturnURL("https://nichepop.app"), "https://nichepop.app/billing?portal=return");
   assert.equal(portalReturnURL("http://localhost:3000/"), "http://localhost:3000/billing?portal=return");
