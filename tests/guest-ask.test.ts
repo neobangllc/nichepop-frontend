@@ -106,6 +106,9 @@ function setUp(t: TestContext, limit = 1): Server {
   return server
 }
 
+// Several counted answers in one conversation (a server allowing more than 1, as before task #104): the
+// mark the first one wrote is taken away so the next can be asked.
+const forgetMark = () => window.localStorage.removeItem(GUEST_USED_KEY)
 const send = (number: number, retry = false, seen: ChatMessage[][] = []) => submitGuestQuestion(question(number), retry, () => {}, (messages) => seen.push(messages))
 
 test('task #104: one free question, counted by the server; the second asks to sign in without a request', async (t) => {
@@ -135,6 +138,7 @@ test('steps, sources and the queue stream as a signed-in reply; the payload is k
   // Shown after a reload from the payload: its steps and sources.
   const reply = guestMessages(chat).find((m) => m.id === 'guest-request-1')
   assert.ok(reply?.role === 'ai' && reply.type === 'text' && reply.status === 'done' && reply.steps.length === 1 && reply.sources[0] === 'https://example.test/a')
+  forgetMark()
   await send(2)
   assert.equal(server.requests.at(-1)?.history[0].payload, payloadOf('request-1'))
 })
@@ -177,6 +181,7 @@ test('a failure before any text hands the question back; a dropped connection an
   assert.deepEqual(guestEntries(readGuestChat()).map((e) => e.kind), ['answered'])
   // Offline for longer than it keeps trying: not marked incomplete (the server may have written it), still pending.
   server.next.set('request-3', Array(100_000).fill('drop'))
+  forgetMark()
   await assert.rejects(send(3), (error) => error instanceof StreamLostError)
   assert.deepEqual(readGuestChat()?.pending, question(3))
   assert.equal(readGuestChat()?.incomplete, undefined)
@@ -238,10 +243,12 @@ test('cards come as a signed-in reply’s; what the reader set when clicking one
     { type: 'report_offer', index: 0, message_id: 'offer-request-1', subject: 'PagePulse Pro' },
     { type: 'monitor_offer', index: 0, message_id: 'monitor-request-1', monitor: { name: 'PagePulse', frequency: 'daily' } },
   ])
+  forgetMark()
   await send(2)
   assert.equal(server.requests.at(-1)?.history[0].card_edits?.length, 2)
   // Clicked while the answer is still coming in (before run.completed): what it says is kept too.
   server.next.set('request-3', ['cards'])
+  forgetMark()
   let clicked = false
   await submitGuestQuestion(question(3), false, () => {}, (messages) => {
     const card = messages.find((m) => m.role === 'ai' && m.type === 'offer' && m.id.startsWith('guest-request-3'))
@@ -570,4 +577,18 @@ test('task #104: a conversation asked before this change (no mark) is marked whe
   window.localStorage.setItem('nichepop.guest-chat.v1', JSON.stringify({ session: { ...credential, remaining: 0 }, history: [turn] }))
   assert.equal(await checkGuestAvailable(), 'available')
   assert.equal(guestUsed(), true)
+})
+
+test('task #104: marked with the conversation still here (asked before the change, 2 of 3 left): shown used up, nothing sent', async (t) => {
+  const server = setUp(t)
+  const turn = { request_id: 'old-1', content: 'Old question', answer: 'Old answer', receipt: 'r-old' }
+  window.localStorage.setItem('nichepop.guest-chat.v1', JSON.stringify({ session: { ...credential, remaining: 2 }, history: [turn] }))
+  assert.equal(await checkGuestAvailable(), 'available')
+  assert.equal(guestUsed(), true)
+  // Not 「还剩 1 次」: used up at once, as the server counts it.
+  assert.equal(guestRemaining(readGuestChat()), 0)
+  assert.equal(guestRemaining(readGuestChat(), true), 0)
+  await assert.rejects(send(2), (error) => error instanceof GuestAskError && error.code === 'GUEST_EXHAUSTED')
+  assert.equal(server.requests.length, 0)
+  assert.equal(server.sessions, 0)
 })

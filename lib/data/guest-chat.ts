@@ -220,11 +220,11 @@ export function guestChatTitle(chat: GuestChat | null | undefined): string {
 /**
  * Free questions left: 1 before the first is asked, then what the server last said (never more than 1:
  * a credential from before task #104 may still say 2). None once this browser's free question was counted
- * and there is no conversation with answers here (signed in and out, imported, or expired, task #104).
+ * (task #104): signed in and out, imported, expired, or a conversation from before the change.
  */
 export function guestRemaining(chat: GuestChat | null | undefined, used: boolean = guestUsed()): number {
-  if (chat?.exhausted) return 0
-  if (used && !chat?.history.length) return 0
+  // Marked: used up, with or without a conversation here (the server counts this one as used too).
+  if (chat?.exhausted || used) return 0
   return Math.max(0, Math.min(GUEST_FREE_QUESTIONS, chat?.session.remaining ?? GUEST_FREE_QUESTIONS))
 }
 
