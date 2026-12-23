@@ -124,6 +124,17 @@ function markGuestUsed() {
   window.dispatchEvent(new Event(GUEST_EVENT))
 }
 
+/**
+ * A conversation from before task #104 (3 per credential then) carries no mark: one whose free questions were
+ * counted (none left, or 2 of 3 left) is marked when it is seen, so that importing it and signing out does
+ * not give this browser a new free question. One left with answers is not marked: today that is a free answer
+ * only (an account question, task #46); a pre-#104 credential that had used 2 of 3 is missed this way.
+ */
+function adoptEarlierGuestUse(chat: GuestChat | null) {
+  if (!chat?.history.length) return
+  if (chat.exhausted || chat.session.remaining !== GUEST_FREE_QUESTIONS) markGuestUsed()
+}
+
 export function readGuestToken(): string | undefined {
   return readGuestChat()?.session.guest_token
 }
@@ -273,6 +284,7 @@ export function checkGuestAvailable(): Promise<'available' | 'unavailable' | 'da
     const chat = readGuestChat()
     return Boolean(chat && (Date.parse(chat.session.expires_at) > Date.now() || guestEntries(chat).length))
   }
+  adoptEarlierGuestUse(readGuestChat())
   // Answered from what is here, without waiting for the lock (an answer may be streaming under it for minutes).
   if (usable() || guestUsed()) return Promise.resolve('available')
   return withGuestChatLock(async () => {
@@ -517,6 +529,7 @@ async function askLocked(
 export function saveGuestChat(session: AuthSession, refresh: () => Promise<unknown>): Promise<string | null> {
   return withGuestChatLock(async () => {
     let chat = readGuestChat()
+    adoptEarlierGuestUse(chat)
     if (!chat || !guestImportable(chat, session.user.id) || readSession()?.token !== session.token) return null
 
     // An answer still on its way (a reload, or the tab closed and opened again, then signing in at once):

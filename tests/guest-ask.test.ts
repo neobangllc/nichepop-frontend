@@ -543,3 +543,27 @@ test('task #104: the words say 1 free question; with no conversation here the di
   const provider = readFileSync(join(process.cwd(), 'components/workspace/guest-chat-provider.tsx'), 'utf8')
   assert.match(provider, /remaining: guestRemaining\(chat, used\)/)
 })
+
+test('task #104: a conversation asked before this change (no mark) is marked when seen, so importing it and signing out gives nothing new', async (t) => {
+  const server = setUp(t)
+  const turn = { request_id: 'old-1', content: 'Old question', answer: 'Old answer', receipt: 'r-old' }
+  // Asked once under the old 3: 2 left, no mark.
+  window.localStorage.setItem('nichepop.guest-chat.v1', JSON.stringify({ session: { ...credential, remaining: 2 }, history: [turn] }))
+  assert.equal(guestUsed(), false)
+  writeSession(existing)
+  assert.equal(await saveGuestChat(existing, async () => undefined), credential.conversation_id)
+  assert.equal(readGuestChat(), null)
+  assert.equal(guestUsed(), true)
+  writeSession(null)
+  assert.equal(await checkGuestAvailable(), 'available')
+  assert.equal(server.sessions, 0)
+  assert.equal(guestRemaining(readGuestChat()), 0)
+  // Opening Ask AI with such a conversation marks it too; a free answer only (1 left) does not.
+  window.localStorage.removeItem(GUEST_USED_KEY)
+  window.localStorage.setItem('nichepop.guest-chat.v1', JSON.stringify({ session: { ...credential, remaining: 1 }, history: [turn] }))
+  assert.equal(await checkGuestAvailable(), 'available')
+  assert.equal(guestUsed(), false)
+  window.localStorage.setItem('nichepop.guest-chat.v1', JSON.stringify({ session: { ...credential, remaining: 0 }, history: [turn] }))
+  assert.equal(await checkGuestAvailable(), 'available')
+  assert.equal(guestUsed(), true)
+})
