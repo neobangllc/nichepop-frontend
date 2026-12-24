@@ -54,13 +54,50 @@ export interface ConfirmedSubject {
   compare_with?: string[]
 }
 
+/**
+ * A site the backend offers when the name does not match one (owner 2026-12-24: 「ins」, 「notoin」, 「ig」):
+ * 400 `SUBJECT_UNCLEAR` with `data.candidates`. Picking one puts its `domain` in the box; nothing is sent.
+ */
+export interface SubjectCandidate {
+  name: string
+  domain: string
+}
+
+/** The usable candidates in a 400's `data.candidates`: a domain is needed; the name falls back to it; each domain once. */
+export function readCandidates(raw: unknown): SubjectCandidate[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: SubjectCandidate[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const { name, domain } = item as { name?: unknown; domain?: unknown }
+    const site = typeof domain === 'string' ? domain.trim() : ''
+    if (!site || seen.has(site.toLowerCase())) continue
+    seen.add(site.toLowerCase())
+    const label = typeof name === 'string' ? name.trim() : ''
+    out.push({ name: label || site, domain: site })
+  }
+  return out
+}
+
+/** How a candidate reads on its button: 「Instagram · instagram.com」, or the domain alone when the name adds nothing. */
+export const candidateLabel = (candidate: SubjectCandidate) =>
+  candidate.name.toLowerCase() === candidate.domain.toLowerCase() ? candidate.domain : `${candidate.name} · ${candidate.domain}`
+
+/**
+ * What is left of a refusal once the reader changes the description: what was said about that
+ * description (its reason, its candidates, a question about it) goes; anything else stays.
+ */
+export const failureAfterEdit = (failure: NewReportError | null): NewReportError | null =>
+  failure?.code === 'INVALID' || failure?.code === 'CONFIRM_SUBJECT' || failure?.code === 'ASK_SITE' ? null : failure
+
 /** Why a new report did not start. */
 export type NewReportError =
   /**
    * 400: the backend cannot tell who to analyse (or the text is empty / too long). `message`: its reason,
    * written for the reader (`data.message`), shown as it is; absent, the page's own words.
    */
-  | { code: 'INVALID'; message?: string }
+  | { code: 'INVALID'; message?: string; candidates?: SubjectCandidate[] }
   /** 402: `need` points, `balance` left. */
   | { code: 'INSUFFICIENT_CREDITS'; need?: number; balance?: number }
   /** 409: a reply or a report of this account is still being written. */
@@ -152,8 +189,14 @@ export function newReportError(error: unknown): NewReportError {
   }
   // A description the backend cannot use: a 400, with its reason for the reader when it gives one.
   if (error instanceof ApiError && error.status === 400) {
-    const message = (error.data as { message?: unknown } | null)?.message
-    return typeof message === 'string' && message.trim() ? { code: 'INVALID', message: message.trim() } : { code: 'INVALID' }
+    const data = error.data as { message?: unknown; candidates?: unknown } | null
+    const message = data?.message
+    const candidates = readCandidates(data?.candidates)
+    return {
+      code: 'INVALID',
+      ...(typeof message === 'string' && message.trim() ? { message: message.trim() } : {}),
+      ...(candidates.length ? { candidates } : {}),
+    }
   }
   return { code: 'generic' }
 }

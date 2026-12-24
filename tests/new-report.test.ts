@@ -391,7 +391,8 @@ test("the new report dialog: a question to confirm shows its two choices in plac
   // A confirmed send that failed is tried again with what was confirmed; a new description drops it.
   assert.match(dialog, /const submit = async \(confirm: ConfirmedSubject \| undefined = confirmed\.current\) => \{\s*if \(sending\.current\) return\s*confirmed\.current = confirm/);
   assert.match(dialog, /setProblem\(null\)\s*confirmed\.current = undefined/);
-  assert.match(dialog, /if \(failure\?\.code === "INVALID" \|\| failure\?\.code === "CONFIRM_SUBJECT" \|\| failure\?\.code === "ASK_SITE"\) setFailure\(null\)/);
+  // Changing the description drops a refusal about it (failureAfterEdit: INVALID, CONFIRM_SUBJECT, ASK_SITE).
+  assert.match(dialog, /setFailure\(failureAfterEdit\)/);
   const { zh } = await import("../lib/i18n/zh");
   assert.deepEqual([zh.dailyReports.create.confirmYes, zh.dailyReports.create.confirmOther], ["是，生成", "换一个"]);
 });
@@ -484,7 +485,7 @@ test("the new report dialog, task #46 D: 「没找到网站」 shows in red unde
   assert.equal(en.dailyReports.create.askSite(), "Its website couldn't be found. Add its address to the description, or say what it does.");
   assert.match(dialog, /if \(reason\.code === "INVALID" \|\| reason\.code === "ASK_SITE"\) setTimeout\(\(\) => input\.current\?\.focus\(\), 0\)/);
   // Changing the description takes the line away.
-  assert.match(dialog, /if \(failure\?\.code === "INVALID" \|\| failure\?\.code === "CONFIRM_SUBJECT" \|\| failure\?\.code === "ASK_SITE"\) setFailure\(null\)/);
+  assert.match(dialog, /setFailure\(failureAfterEdit\)/);
   // Nothing of the answer box is left, and nothing is sent besides the description.
   for (const gone of ["earlier", "asked:", "answerBox", "editDescription", "siteYours", "siteAnswer", "siteSend", "new-report-site-answer"]) assert.ok(!dialog.includes(gone), gone);
   assert.match(dialog, /const key = text\.trim\(\)/);

@@ -178,6 +178,7 @@ export const dailyReportsEn = {
     confirmFallback: 'Is this who the report should be about?',
     confirmYes: 'Yes, write it',
     confirmOther: 'Something else',
+    candidates: 'Sites to pick from',
     /** After 「换一个」 when the backend gave no `ask_who`. */
     askWho: 'Which product, or which kind of product, should the report be about? For example notion.com or AI note-taking apps.',
     retry: 'Try again',
@@ -438,6 +439,7 @@ export const dailyReportsZh: DailyReportsDictionary = {
     confirmFallback: '是要分析这个吗？',
     confirmYes: '是，生成',
     confirmOther: '换一个',
+    candidates: '可选的网站',
     /** 「换一个」之后，后端没给 `ask_who` 时用。 */
     askWho: '想看哪个产品，或者哪一类产品？比如 notion.com 或 AI 笔记工具。',
     retry: '再试一次',

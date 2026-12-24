@@ -8,11 +8,13 @@ import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { usePoints } from "@/components/monitors/use-plan"
 import { buttonStyles } from "@/components/radar/ui"
 import { Textarea } from "@/components/ui/textarea"
+import { SubjectCandidates } from "@/components/daily-reports/subject-candidates"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { createReport, type OneOffReport } from "@/lib/api/report-list"
 import {
   DESCRIPTION_MAX,
   canAfford,
+  failureAfterEdit,
   newReportError,
   newRequestId,
   reportPrice,
@@ -21,6 +23,7 @@ import {
   NewReportTimeout,
   type ConfirmedSubject,
   type NewReportError,
+  type SubjectCandidate,
 } from "@/lib/data/new-report"
 import { heldPoints } from "@/lib/data/run-error"
 import { cn } from "@/lib/utils"
@@ -188,6 +191,18 @@ export function NewReportDialog({
       input.current?.select()
     }, 0)
   }
+  // A site the backend offered (owner 2026-12-24): its address replaces the description, the reason and
+  // the candidates go, and nothing is sent until the reader clicks 「生成报告」.
+  // Sites to pick from (400 SUBJECT_UNCLEAR with candidates): the backend's line asks which one, so it is
+  // not written in red, and the buttons show under it.
+  const offered = failure?.code === "INVALID" && failure.candidates?.length ? failure.candidates : null
+  const pickCandidate = (candidate: SubjectCandidate) => {
+    setDescription(candidate.domain)
+    setProblem(null)
+    confirmed.current = undefined
+    setFailure(failureAfterEdit)
+    setTimeout(() => input.current?.focus(), 0)
+  }
   // Over the limit: said as soon as it is (a long paste is kept whole, never cut), and it cannot be sent.
   const length = charCount(description)
   const tooLong = length > DESCRIPTION_MAX
@@ -231,7 +246,7 @@ export function NewReportDialog({
                 setDescription(e.target.value)
                 setProblem(null)
                 confirmed.current = undefined
-                if (failure?.code === "INVALID" || failure?.code === "CONFIRM_SUBJECT" || failure?.code === "ASK_SITE") setFailure(null)
+                setFailure(failureAfterEdit)
               }}
               onKeyDown={(e) => {
                 // Enter starts it, as a one-line box would; Shift+Enter breaks the line.
@@ -242,12 +257,13 @@ export function NewReportDialog({
               }}
               placeholder={t.placeholder}
               aria-invalid={Boolean(fieldError)}
-              aria-describedby="new-report-description-note"
+              aria-describedby={offered ? "new-report-description-note new-report-candidates" : "new-report-description-note"}
               className="max-h-[min(12rem,30dvh)] min-h-20 resize-none overflow-y-auto bg-card"
             />
-            <p id="new-report-description-note" className={cn("mt-1.5 text-xs", fieldError ? "text-destructive" : "text-muted-foreground")}>
+            <p id="new-report-description-note" className={cn("mt-1.5 text-xs", offered ? "text-foreground" : fieldError ? "text-destructive" : "text-muted-foreground")}>
               {fieldError ?? askWho ?? t.hint}
             </p>
+            {offered && <SubjectCandidates id="new-report-candidates" label={t.candidates} candidates={offered} onPick={pickCandidate} />}
           </div>
 
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border bg-subtle px-3 py-2.5 text-xs text-muted-foreground">
