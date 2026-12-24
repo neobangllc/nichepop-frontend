@@ -381,7 +381,8 @@ async function takeGuestSession(): Promise<GuestSession> {
     try {
       return await createGuestSession()
     } catch (error) {
-      const serverDown = error instanceof GuestAskError && (error.status ?? 0) >= 500 && error.code !== 'GUEST_UNAVAILABLE'
+      // A 5xx, or a reply whose JSON body is cut or broken (a proxy's error page).
+      const serverDown = (error instanceof GuestAskError && (error.status ?? 0) >= 500 && error.code !== 'GUEST_UNAVAILABLE') || error instanceof SyntaxError
       if (!connectionLost(error) && !serverDown) throw error
       // Only the kind of failure: never the credential.
       console.info(`Guest credential not taken: ${error instanceof GuestAskError ? `HTTP ${error.status}` : (error as Error).name}`)
@@ -528,7 +529,9 @@ async function askLocked(
       // None left, or an answer counted whose text is lost: this browser's free question is used (task #104).
       // A cut-off answer (GUEST_ANSWER_INCOMPLETE / FAILED) is not counted and leaves no mark.
       if (problem && (problem.code === 'GUEST_EXHAUSTED' || problem.code === 'GUEST_REPLAY_UNAVAILABLE'
-        || (problem.remaining === 0 && problem.code !== 'GUEST_ANSWER_INCOMPLETE' && problem.code !== 'GUEST_ANSWER_FAILED'))) markGuestUsed()
+        || (problem.remaining === 0 && problem.code !== 'GUEST_ANSWER_INCOMPLETE' && problem.code !== 'GUEST_ANSWER_FAILED'
+          // A dead credential says nothing about this browser: whatever it says is left, it is replaced, not counted (12-25).
+          && !deadCredential(problem)))) markGuestUsed()
       const flags = {
         exhausted: problem?.code === 'GUEST_EXHAUSTED' || chat.exhausted,
         expired: problem?.code === 'GUEST_INVALID' || chat.expired,

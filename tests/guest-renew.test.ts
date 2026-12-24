@@ -80,8 +80,14 @@ function setUp(t: TestContext, stored?: GuestSession): Api {
 
 const imported = () => envelope({ error: 'GUEST_ALREADY_IMPORTED' }, 409, 'GUEST_ALREADY_IMPORTED')
 const signupRequired = () => envelope({ error: 'GUEST_SIGNUP_REQUIRED' }, 403, 'GUEST_SIGNUP_REQUIRED')
+// The same refusals saying none are left on that credential: still not this browser's free question.
+const importedNoneLeft = () => envelope({ error: 'GUEST_ALREADY_IMPORTED', remaining: 0 }, 409, 'GUEST_ALREADY_IMPORTED')
+const signupRequiredNoneLeft = () => envelope({ error: 'GUEST_SIGNUP_REQUIRED', remaining: 0 }, 403, 'GUEST_SIGNUP_REQUIRED')
 
-for (const [name, refusal] of [['409 GUEST_ALREADY_IMPORTED', imported], ['403 GUEST_SIGNUP_REQUIRED', signupRequired]] as const) {
+for (const [name, refusal] of [
+  ['409 GUEST_ALREADY_IMPORTED', imported], ['403 GUEST_SIGNUP_REQUIRED', signupRequired],
+  ['409 GUEST_ALREADY_IMPORTED with remaining 0', importedNoneLeft], ['403 GUEST_SIGNUP_REQUIRED with remaining 0', signupRequiredNoneLeft],
+] as const) {
   test(`${name} on a credential kept here, no mark: a new credential, the question sent again once, unseen`, async (t) => {
     const api = setUp(t, old)
     api.refuse.set('old-token', refusal)
@@ -144,9 +150,12 @@ test('taking a credential on send: a lost connection, a timeout or a 5xx is trie
   const api = setUp(t)
   const timeout = new Error('timed out')
   timeout.name = 'TimeoutError'
-  api.sessions = [new TypeError('Failed to fetch'), timeout, () => new Response('Bad gateway', { status: 502 })]
+  api.sessions = [new TypeError('Failed to fetch'), timeout, () => new Response('Bad gateway', { status: 502 }),
+    () => new Response('<html>', { status: 502, headers: { 'Content-Type': 'application/json' } })]
+  guestTiming.sessionTries = 5
+  t.after(() => { guestTiming.sessionTries = 4 })
   assert.equal(await submitGuestQuestion(asked, false, () => {}, () => {}), true)
-  assert.equal(api.sessionCalls, 4)
+  assert.equal(api.sessionCalls, 5)
   assert.deepEqual(api.requests.map((r) => r.token), ['new-token'])
 })
 
