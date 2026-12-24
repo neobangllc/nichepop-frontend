@@ -191,7 +191,7 @@ function ImportPermissions({ guide }: { guide: Resource<FeishuSetupGuide> }) {
               <tbody className="divide-y divide-border">
                 {permissions.map((p) => (
                   <tr key={p.scope} className="align-top">
-                    <td className="px-3 py-2 text-foreground">{p.name}</td>
+                    <td className="px-3 py-2 text-foreground">{t.permissionName[p.scope] ?? p.name}</td>
                     <td className="px-3 py-2 font-mono text-[11px] text-foreground">{p.scope}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-body">{p.optional ? t.optional : t.required}</td>
                     <td className="px-3 py-2 text-body">{t.permissionWhy[p.scope] ?? p.why}</td>

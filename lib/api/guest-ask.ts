@@ -56,11 +56,12 @@ export class GuestAskError extends Error {
   }
 }
 
-function guestError(code: unknown, remaining?: unknown, retryAfterSeconds?: unknown) {
+function guestError(code: unknown, remaining?: unknown, retryAfterSeconds?: unknown, status?: number) {
   return new GuestAskError(
     typeof code === 'string' && code.startsWith('GUEST_') ? code : 'GUEST_FAILED',
     typeof remaining === 'number' ? remaining : undefined,
     typeof retryAfterSeconds === 'number' && retryAfterSeconds > 0 ? retryAfterSeconds : undefined,
+    status,
   )
 }
 
@@ -74,7 +75,8 @@ export async function createGuestSession(): Promise<GuestSession> {
   } catch (error) {
     if (!(error instanceof ApiError)) throw error
     const data = error.data as { error?: unknown; remaining?: unknown; retry_after_seconds?: unknown } | null
-    throw guestError(data?.error ?? error.message, data?.remaining, data?.retry_after_seconds)
+    // With its HTTP status: a proxy's 502/503 before the server is tried again (task #104 follow-up, 12-25).
+    throw guestError(data?.error ?? error.message, data?.remaining, data?.retry_after_seconds, error.status)
   }
 }
 
@@ -147,7 +149,7 @@ export async function askAsGuest(
       const envelope = await response.json().catch(() => null)
       const code = envelope?.data?.error ?? envelope?.msg
       if (typeof code !== 'string' || !code.startsWith('GUEST_')) throw new StreamLostError()
-      throw guestError(code, envelope?.data?.remaining, envelope?.data?.retry_after_seconds)
+      throw guestError(code, envelope?.data?.remaining, envelope?.data?.retry_after_seconds, response.status)
     }
     if (!response.body) throw new StreamLostError()
     touch()

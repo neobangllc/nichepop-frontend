@@ -9,7 +9,7 @@ import { readSession } from "@/lib/auth"
 import { chatListKey } from "@/lib/data/chat-list"
 import type { ChatMessage } from "@/lib/data/chat"
 import {
-  GUEST_CHAT_KEY, GUEST_IMPORTED_EVENT, blockingPending, checkGuestAvailable, guestImportable, guestChatTitle, guestEntries, guestMessages, guestMonitorSettings, guestRemaining, guestUsed,
+  GUEST_CHAT_KEY, GUEST_IMPORTED_EVENT, blockingPending, checkGuestAvailable, dropEmptyGuestChat, guestImportable, guestChatTitle, guestEntries, guestMessages, guestMonitorSettings, guestRemaining, guestUsed,
   incompleteReplies, readGuestChat, saveGuestChat, submitGuestQuestion, subscribeGuestChat, type GuestChat,
 } from "@/lib/data/guest-chat"
 import { DEMO_MODE } from "@/lib/demo"
@@ -114,6 +114,13 @@ function useGuestChatState() {
     attemptedImport.current = importKey
     void save()
   }, [importKey, save])
+
+  // Signed in with a guest credential here and nothing in its conversation to take in (12-24 report): the
+  // credential goes, so a later sign-out takes a new one (the used mark is not touched).
+  const emptyGuestChat = Boolean(session && chat && !chat.history.length && !chat.pending)
+  useEffect(() => {
+    if (emptyGuestChat) void dropEmptyGuestChat()
+  }, [emptyGuestChat])
 
   useEffect(() => {
     if (!importKey || !session) return
