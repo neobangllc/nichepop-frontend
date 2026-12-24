@@ -288,6 +288,7 @@ export const en = {
       writing: "The answer is still being written. You can ask again once it’s done.",
       incomplete: "Answer incomplete",
       failed: "No answer came back. Please try again.",
+      offline: "Can’t reach the server. Check your connection and try again.",
       busy: "The previous question is still being answered. Try again in a moment.",
       rateLimited: (seconds?: number) => seconds
         ? `Too many requests. Try again in about ${seconds >= 3600 ? `${Math.ceil(seconds / 3600)} hr` : `${Math.ceil(seconds / 60)} min`}.`
