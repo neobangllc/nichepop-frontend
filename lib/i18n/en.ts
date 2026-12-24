@@ -284,8 +284,8 @@ export const en = {
     guest: {
       inputInvalid: "This question is too long. Shorten it and try again.",
       remaining: (n: number) => `${n} free ${n === 1 ? "question" : "questions"} left`,
-      exhausted: "You’ve used your 3 free questions. Sign in to continue.",
-      expired: "Your free questions have expired. Sign in to continue.",
+      exhausted: "You’ve used your free question. Sign in to continue.",
+      expired: "Your free question has expired. Sign in to continue.",
       signIn: "Sign in",
       signUpOrIn: "Sign up or sign in",
       writing: "The answer is still being written. You can ask again once it’s done.",
@@ -940,7 +940,8 @@ export const en = {
     subtitle: 'Choose how you want to sign in',
     reasons: {
       guest: "Sign up or sign in, and this conversation is saved to your account.",
-      guestExhausted: "You’ve used your 3 free questions. Sign up or sign in: your question stays in the box, and this conversation is saved to your account.",
+      guestUsed: "You’ve used your free question. Sign up or sign in to keep using Ask AI: your question stays in the box.",
+      guestExhausted: "You’ve used your free question. Sign up or sign in: your question stays in the box, and this conversation is saved to your account.",
       guestCard: "Sign up or sign in to create reports and monitors. This conversation and its cards, with your changes, are saved to your account: click again there.",
       guestNewChat: "Signed out, you have one conversation. Sign up or sign in to start another; this one is saved to your account.",
       save: 'Sign in to save your setup.',
