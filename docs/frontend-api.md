@@ -441,6 +441,7 @@
 
 - `description`：弹窗里唯一的输入框「描述想看什么」，用户原样写的话（前端去掉首尾空白，最长 2000 字，和后端 `maxReportDescription` 一致、按字符数算；2026-12-15 前是 200 字，而且粘贴超过 250 字会被悄悄截掉）。**不再带 `kind`**：后端自己判断要分析谁、用哪种写法（说的是一个具体产品且能确定网站 → 产品报告写法；一类产品、几个产品对比、或确定不了网站 → 赛道报告写法），并把原始描述存在报告记录上。后端仍兼容带 `kind` + `subject` 的旧请求。
 - 看不出要分析谁：400，`data` 带 `{ "code": "SUBJECT_UNCLEAR", "message": "看不出要分析谁。写清楚产品名、网址或一类产品，比如 notion.com 或 AI 笔记工具。" }`（`message` 按请求的 `locale` 写，给用户看）。前端把 `message` 原样显示在输入框下面；没有 `message` 时用自己的这句话。
+  - **名字和网站对不上时给候选（owner 2026-12-24）**：用户写的是缩写（ins）、错字（notoin）、极短名（ig）时，后端不直接生成，同一个 400 `SUBJECT_UNCLEAR` 的 `data` 多带 `candidates`（2–3 个，每项 `{ "name": "Instagram", "domain": "instagram.com" }`），`message` 是问用户选哪个的那句话。前端在输入框下面显示 `message`，下面一排小按钮「Instagram · instagram.com」（`name` 为空或和 `domain` 一样时只写 `domain`；没有 `domain` 的项丢掉）。点一个：输入框换成它的 `domain`，`message` 和候选收起，**不自动提交**，用户再点「生成报告」照常只带 `description` 发。用户改输入框时候选也收起。没有 `candidates`（或为空）时和原来一样只显示 `message`。只有报告页弹窗这样做；网页报告模式（`quick_replies`）、飞书不受影响。
 - **要先确认对象（2026-12-14 第 12 条，后端定的接口；2026-12-15 第 15 条起，只写产品名而搜到网站的不再走这一步，直接 202）**：409，不生成、不扣点，`data` 为
   `{ "code": "CONFIRM_SUBJECT", "message": "是要分析 Statusly（statusly.io）吗？", "kind": "product", "subject": "statusly.io", "description": "看看 Statusly", "options": ["是，生成", "换一个"], "ask_who": "想看哪个产品，或者哪一类产品？比如 notion.com 或 AI 笔记工具。" }`
   （`message`、`options`、`ask_who` 按 `locale` 写；第 9 条那种从上文取对象的确认以前回 400 `SUBJECT_UNCLEAR`，现在也是这个 409）。要不要确认完全由后端判断，前端不判断。弹窗里在输入框下面显示 `message` 和两个按钮（文字用 `options`，没有时用自己的「是，生成」「换一个」），原来的「生成报告」按钮先收起：
@@ -469,7 +470,7 @@
 
 | 状态 | `data.code` | 前端显示 |
 |---|---|---|
-| 400 | `SUBJECT_UNCLEAR`（带 `message`；旧后端可能不带 code） | 输入框下面显示 `message`；没有时写"看不出要分析谁。写清楚产品名、网址或一类产品，比如 notion.com 或 AI 笔记工具。" |
+| 400 | `SUBJECT_UNCLEAR`（带 `message`，可带 `candidates`；旧后端可能不带 code） | 输入框下面显示 `message`；没有时写"看不出要分析谁。写清楚产品名、网址或一类产品，比如 notion.com 或 AI 笔记工具。"带 `candidates` 时下面一排可点的候选网站，点了把 `domain` 填进输入框，见上 |
 | 409 | `ASK_SITE`（带 `message`、`product`、`description`，2026-12-15 第 14 条） | 输入框下面红字写前端自己的一句（带 `product`），用户改描述再发整段（任务 #46 D），见上 |
 | 409 | `CONFIRM_SUBJECT`（带 `message`、`kind`、`subject`、`description`、`compare_with`、`options`、`ask_who`，2026-12-14 第 12 条、12-15 第 14 条） | 输入框下面显示 `message`（没有时写"是要分析这个吗？"）和「是，生成」「换一个」，见上 |
 | 503 | `MODEL_UNAVAILABLE`（读描述的模型暂时失败） | "出错了，请稍后再试"（可再试一次，同一个 `request_id`） |
