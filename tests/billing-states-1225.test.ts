@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accountPlanRestriction, billingButtons, billingFailureText, billingPrimaryAction, cancelFailure, subscriptionStatusText, type BillingButton } from "../lib/billing-presentation";
+import { accountPlanRestriction, billingButtons, billingFailureText, billingPrimaryAction, cancelFailure, subscriptionStatusText, subscriptionTag, type BillingButton } from "../lib/billing-presentation";
 import { asksForUnpaidInvoices, paymentAttention, pendingPaymentNote, subscriptionLine, type AccountSubscription } from "../lib/billing-state";
 import { billingEn, billingZh } from "../lib/i18n/billing";
 import { planPointsStatus } from "../lib/account";
@@ -155,4 +155,24 @@ test("the cancel 409 reaches the page through ApiError.reason", () => {
   const error = new ApiError("conflict", 409, 409, { reason: "subscription_change_pending" });
   assert.equal(cancelFailure(error.reason)?.reason, "cancel_payment_changed");
   assert.equal(cancelFailure(new ApiError("x", 500, 500, {}).reason), null);
+});
+
+test("an administrator's plan over an ended or free subscription shows no stage tag (integration 12-25)", () => {
+  const granted = accountSubscription("ended", { plan: null, entitled_plan: "pro", has_subscribed: true, actions: ["subscribe"] });
+  assert.equal(subscriptionTag(granted), null);
+  assert.equal(subscriptionTag(accountSubscription("free", { entitled_plan: "pro" })), null);
+  // "Subscribe again" stays.
+  assert.deepEqual(billingButtons(granted), ["resubscribe"]);
+  // Without a granted plan the stage still shows.
+  assert.equal(subscriptionTag(accountSubscription("ended"))?.zh, "已结束");
+  assert.equal(subscriptionTag(accountSubscription("free")), null);
+  assert.equal(subscriptionTag(accountSubscription("trialing"))?.zh, "试用中");
+  assert.equal(subscriptionTag(accountSubscription("past_due"))?.zh, "逾期");
+  assert.equal(subscriptionTag(null), null);
+});
+
+test("past_due's cancel_now button says End subscription", () => {
+  assert.equal(billingZh.endSubscription, "结束订阅");
+  assert.equal(billingEn.endSubscription, "End subscription");
+  assert.deepEqual(billingButtons(accountSubscription("past_due")), ["cancel_now", "update_payment_and_pay"]);
 });

@@ -182,6 +182,17 @@ export function subscriptionStatusText(state: SubscriptionState): Text | null {
   } as Record<SubscriptionState, Text | null>)[state] ?? null;
 }
 
+/**
+ * The tag beside the plan name. An administrator's plan over a free or ended subscription gets none: the
+ * plan shown (entitled_plan) is still valid, and "Ended" beside it would read as that plan having ended.
+ */
+export function subscriptionTag(subscription: AccountSubscription | null | undefined): Text | null {
+  if (!subscription) return null;
+  const entitled = (subscription.entitled_plan || "").trim().toLowerCase();
+  if ((subscription.state === "free" || subscription.state === "ended") && entitled && entitled !== "free") return null;
+  return subscriptionStatusText(subscription.state);
+}
+
 export function changeDialogTitle(choice: SubscriptionPlanAction, name?: string): Text {
   if (choice === "keep") return name ? { en: `Keep ${name}?`, zh: `保留 ${name}？` } : cancelPlanChangeText.title;
   return choice === "upgrade" ? { en: "Upgrade plan", zh: "升级套餐" }

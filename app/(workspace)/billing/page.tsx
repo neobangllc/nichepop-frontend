@@ -30,7 +30,7 @@ import {
   type SubscriptionView,
 } from "@/lib/api"
 import { readSession } from "@/lib/auth"
-import { billingButtons, billingPrimaryAction, cancelFailure, billingPrimaryText, billingText, subscriptionStatusText, type BillingRequestFailure } from "@/lib/billing-presentation"
+import { billingButtons, billingPrimaryAction, cancelFailure, subscriptionTag, billingPrimaryText, billingText, type BillingRequestFailure } from "@/lib/billing-presentation"
 import { CHECKOUT_REFRESH_DELAYS_MS, asksForUnpaidInvoices, canSubscription, checkoutReturnStatus, isOngoingSubscription, paymentAttention, pendingPaymentNote, subscribedPlan, subscriptionDate, subscriptionLine } from "@/lib/billing-state"
 import { PORTAL_RETURN_PARAM, cardExpired, isPortalReturn, overdueStep, payInvoiceURL, takePortalOpened } from "@/lib/billing-portal"
 import { readBillingIntent, type BillingIntent } from "@/lib/billing-intent"
@@ -508,7 +508,7 @@ export default function BillingPage() {
   // Stripe's hosted invoice page: the unpaid invoice can be paid there directly.
   const dueInvoiceURL = attention ? payInvoiceURL(liveAccount, subscription) : null
   const card = subscription?.payment_method?.last4 ? subscription.payment_method : null
-  const statusTag = account ? subscriptionStatusText(account.state) : null
+  const statusTag = subscriptionTag(account)
   const accountDate = subscriptionDate(account)
   const shownPlan = account?.entitled_plan || membership.data?.plan
   const intervalPrefix = account?.interval ? `${intervalName(account.interval)} · ` : ""
@@ -675,7 +675,7 @@ export default function BillingPage() {
                 aria-controls="cancel-renewal-confirmation"
                 onClick={() => setCancelConfirmOpen((value) => !value)}
               >
-                {t.cancelSubscription}
+                {cancelKind === "now" ? t.endSubscription : t.cancelSubscription}
               </button>
             )}
           </div>

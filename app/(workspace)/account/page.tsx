@@ -9,7 +9,7 @@ import { usePageReturn } from "@/components/use-page-return"
 import { useAccount } from "@/hooks/use-account"
 import { useAccountResource } from "@/hooks/use-account-resource"
 import { getMembership } from "@/lib/api"
-import { subscriptionStatusText } from "@/lib/billing-presentation"
+import { subscriptionTag } from "@/lib/billing-presentation"
 import { subscribedPlan, subscriptionLine } from "@/lib/billing-state"
 import { cn } from "@/lib/utils"
 
@@ -29,7 +29,7 @@ export default function AccountProfilePage() {
   const subscription = membership.data?.subscription ?? null
   const shownPlan = subscription?.entitled_plan || membership.data?.plan
   const paid = Boolean(shownPlan && shownPlan !== "free")
-  const tag = subscription ? subscriptionStatusText(subscription.state) : null
+  const tag = subscriptionTag(subscription)
   const stage = subscriptionLine(subscription)
   // A plan we granted without a subscription (an administrator's; the subscription itself may be free or ended) still says until when.
   const granted = paid && (!subscription || subscription.state === "free" || subscription.state === "ended") && membership.data?.valid_until ? t.until(formatDate(membership.data.valid_until)) : ""

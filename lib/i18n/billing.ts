@@ -45,6 +45,8 @@ export const billingEn = {
   resumeTrial: 'Resume subscription',
   renewing: 'Renewing…',
   cancelSubscription: 'Cancel subscription',
+  // Overdue: cancel_now ends it right away.
+  endSubscription: 'End subscription',
   cancelConfirmTitle: 'Cancel your next renewal?',
   cancelConfirmUntil: (date: string) => `Your plan stays available until ${date}. It will not renew after that date.`,
   cancelConfirmNoDate: 'Your plan stays available until the end of the current paid period and will not renew. The exact end date appears once billing is refreshed.',
@@ -261,6 +263,7 @@ export const billingZh: BillingDictionary = {
   resumeTrial: '恢复订阅',
   renewing: '恢复中…',
   cancelSubscription: '取消订阅',
+  endSubscription: '结束订阅',
   cancelConfirmTitle: '确认取消后续续费？',
   cancelConfirmUntil: (date: string) => `当前套餐可以用到 ${date}，之后不再自动续费。`,
   cancelConfirmNoDate: '当前已付费周期内仍可使用，周期结束后不再续费。刷新账单后可以看到具体结束日期。',
