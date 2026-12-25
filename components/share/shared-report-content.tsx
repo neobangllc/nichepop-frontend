@@ -6,7 +6,7 @@ import { ArrowRight, Loader2 } from "lucide-react"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
 import { ReportView } from "@/components/radar/report-view"
 import { getFullSharedReport } from "@/lib/api/reports"
-import { endSharePending } from "@/lib/share-gate"
+import { endSharePending, loadFullReport, takeOverSharePending } from "@/lib/share-gate"
 import type { RadarReport } from "@/lib/types"
 
 interface SharedReportBodyProps {
@@ -53,8 +53,9 @@ interface SharedReportContentProps {
 /**
  * /r/:id body. The server renders the trimmed copy; a signed-in reader then asks for the whole
  * report and, when it comes, sees it without the locked notes or the sign-up call. Signed out, a
- * stale session (401), a link turned off (404) or a failed request keep the trimmed copy. The
- * loading line shows only while <html> carries the mark from lib/share-gate.ts.
+ * stale session (401), a link turned off (404), a failed request or one slower than
+ * SHARE_FULL_TIMEOUT_MS keep the trimmed copy. The loading line shows only while <html> carries the
+ * mark from lib/share-gate.ts, and this component removes it once the request is over.
  */
 export function SharedReportContent({ shareId, report }: SharedReportContentProps) {
   const t = useT().share
@@ -63,17 +64,19 @@ export function SharedReportContent({ shareId, report }: SharedReportContentProp
   const [settled, setSettled] = useState(false)
 
   useEffect(() => {
+    // From here the page, not the head script's 2-second fallback, decides when to show the report:
+    // a slow full report keeps the loading line (up to SHARE_FULL_TIMEOUT_MS) instead of flashing the trimmed copy.
+    takeOverSharePending()
     let live = true
-    getFullSharedReport(shareId, locale)
-      .then((shared) => {
-        if (live && shared?.report) setFull(shared.report)
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (live) setSettled(true)
-      })
+    const request = loadFullReport((signal) => getFullSharedReport(shareId, locale, signal))
+    request.done.then((report) => {
+      if (!live) return
+      if (report) setFull(report)
+      setSettled(true)
+    })
     return () => {
       live = false
+      request.cancel()
     }
   }, [shareId, locale])
 

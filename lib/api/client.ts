@@ -22,8 +22,9 @@ export class ApiClient {
     return apiRequest<T>(endpoint, { method, authToken: readSession()?.token, json: data, ...(signal ? { signal } : {}) });
   }
 
-  get<T>(endpoint: string, params?: object): Promise<T> {
-    return this.request<T>(withQuery(endpoint, params), 'GET');
+  /** `signal`: aborting it drops the request. */
+  get<T>(endpoint: string, params?: object, options: { signal?: AbortSignal } = {}): Promise<T> {
+    return this.request<T>(withQuery(endpoint, params), 'GET', undefined, options.signal);
   }
 
   /** `signal`: aborting it drops the request (the server sees the connection close). */

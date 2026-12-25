@@ -119,7 +119,7 @@ function runHeadScript(pathname: string, session: string | null) {
   const timers: { fn: () => void; ms: number }[] = [];
   const storage = new MemoryStorage();
   if (session !== null) storage.setItem(SESSION_KEY, session);
-  vm.runInNewContext(sharePendingScript, {
+  const ctx: Record<string, unknown> = {
     location: { pathname },
     localStorage: storage,
     document: {
@@ -131,8 +131,10 @@ function runHeadScript(pathname: string, session: string | null) {
     setTimeout: (fn: () => void, ms: number) => timers.push({ fn, ms }),
     JSON,
     Date,
-  });
-  return { pending: () => attrs.has(SHARE_PENDING_ATTR), timers, SHARE_PENDING_MS };
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(sharePendingScript, ctx);
+  return { pending: () => attrs.has(SHARE_PENDING_ATTR), timers, SHARE_PENDING_MS, ctx };
 }
 
 test("the head script holds the page only for a signed-in reader on a shared report, and lets go after the fallback", () => {
@@ -150,6 +152,76 @@ test("the head script holds the page only for a signed-in reader on a shared rep
   assert.equal(runHeadScript("/r/abc", JSON.stringify({ token: "t", expires_at: "2999-01-01T00:00:00Z" })).pending(), false, "no user id is not a session");
   assert.equal(runHeadScript("/reports/abc", validSession()).pending(), false, "other pages are untouched");
   assert.equal(runHeadScript("/r/abc/extra", validSession()).pending(), false);
+});
+
+test("once the page script runs it cancels the head script's 2-second fallback, so a slow full report keeps the loading line", () => {
+  const { takeOverSharePending, SHARE_PENDING_TIMER } = require("../lib/share-gate") as typeof import("../lib/share-gate");
+  const head = runHeadScript("/r/abc", validSession());
+  assert.equal(head.pending(), true);
+  const timerId = head.ctx[SHARE_PENDING_TIMER];
+  assert.equal(timerId, 1, "the script keeps its fallback timer where the page can find it");
+
+  const cleared: unknown[] = [];
+  const originalClear = globalThis.clearTimeout;
+  globalThis.clearTimeout = ((id: unknown) => cleared.push(id)) as typeof clearTimeout;
+  Object.defineProperty(globalThis, "window", { configurable: true, value: head.ctx });
+  try {
+    takeOverSharePending();
+  } finally {
+    globalThis.clearTimeout = originalClear;
+  }
+  assert.deepEqual(cleared, [timerId]);
+  assert.equal(SHARE_PENDING_TIMER in head.ctx, false);
+  assert.equal(head.pending(), true, "still loading: the page removes the mark when its request is over");
+  // Without a page script the fallback still shows the trimmed copy.
+  const noPage = runHeadScript("/r/abc", validSession());
+  noPage.timers[0].fn();
+  assert.equal(noPage.pending(), false);
+});
+
+test("the page waits for a full report slower than 2 seconds, and gives up only after its own timeout", async () => {
+  const { loadFullReport, SHARE_FULL_TIMEOUT_MS, SHARE_PENDING_MS } = require("../lib/share-gate") as typeof import("../lib/share-gate");
+  assert.ok(SHARE_FULL_TIMEOUT_MS >= 8000 && SHARE_FULL_TIMEOUT_MS > SHARE_PENDING_MS);
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // Slow but within the timeout (scaled down): the full report wins.
+  const slow = loadFullReport(async () => {
+    await wait(60);
+    return { report: "full" };
+  }, 300);
+  assert.equal(await slow.done, "full");
+
+  // Slower than the timeout: the request is aborted and the page shows the trimmed copy.
+  let seen: AbortSignal | undefined;
+  const hung = loadFullReport((signal) => {
+    seen = signal;
+    return new Promise(() => undefined);
+  }, 40);
+  assert.equal(await hung.done, null);
+  assert.equal(seen?.aborted, true);
+
+  // No full report (signed out, 401, 404) or a failure: the trimmed copy.
+  assert.equal(await loadFullReport(async () => null, 300).done, null);
+  assert.equal(await loadFullReport(async () => Promise.reject(new TypeError("fetch failed")), 300).done, null);
+
+  // The page went away: the request is dropped.
+  let dropped: AbortSignal | undefined;
+  const gone = loadFullReport((signal) => {
+    dropped = signal;
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted"))));
+  }, 300);
+  gone.cancel();
+  assert.equal(dropped?.aborted, true);
+  assert.equal(await gone.done, null);
+});
+
+test("the full request passes the abort signal to fetch", async () => {
+  const reports = loadReports();
+  installWindow(validSession());
+  const calls = recordFetch(() => jsonResponse(200, { code: 200, data: { report: { id: "rep1" } } }));
+  const controller = new AbortController();
+  await reports.getFullSharedReport("abc", "en", controller.signal);
+  assert.equal(calls[0].init?.signal, controller.signal);
 });
 
 const market: MarketReport = {
