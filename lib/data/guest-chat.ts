@@ -1,4 +1,4 @@
-import { createGuestSession, askAsGuest, GUEST_DAILY_LIMIT, GuestAskError, importGuestChat, type GuestCardEdit, type GuestQuestion, type GuestSession, type GuestTurn } from '../api/guest-ask'
+import { GUEST_CONNECT_MS, createGuestSession, askAsGuest, GUEST_DAILY_LIMIT, GuestAskError, importGuestChat, type GuestCardEdit, type GuestQuestion, type GuestSession, type GuestTurn } from '../api/guest-ask'
 import type { RunEvent } from '../api/agent'
 import type { MonitorSettings } from '../api/report-monitors'
 import { StreamLostError } from '../api/run-stream'
@@ -356,10 +356,35 @@ function cardsByTurn(messages: ChatMessage[]): Record<string, CardMessage[]> {
 
 /**
  * Waits while an answer is fetched again (2026-12-15): GUEST_BUSY means the server is still writing it,
- * asked again every few seconds; a lost connection is retried a few times. Tests make them instant.
+ * asked again every few seconds. A question that never got through is tried `sessionTries` times (1, 2,
+ * 4 seconds apart), then said as 「连不上服务器」; one whose connection went after it got through is
+ * tried again for `lostLimitMs` (a minute, 12-25 owner: no longer 15 minutes). Tests make them instant.
  */
-export const guestTiming = { busyPollMs: 3000, busyLimitMs: 15 * 60_000, lostLimitMs: 15 * 60_000, lostBackoffMs: 1000, sessionTries: 4 }
+export const guestTiming = {
+  busyPollMs: 3000, busyLimitMs: 15 * 60_000, lostLimitMs: 60_000, lostBackoffMs: 1000, sessionTries: 4, unreachedLimitMs: 7000,
+  // How long a try may wait for the server's headers while nothing of this send has got through: a network
+  // that drops packets says 「连不上服务器」 within seconds, not after 15 per try. A slow server is not lost
+  // by it: the same request ID sent again finds its answer (GUEST_BUSY while it is written).
+  firstConnectMs: 5000,
+}
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+/** The browser knows it has no network (false is sure; true says nothing). */
+const offlineNow = () => typeof navigator !== 'undefined' && navigator.onLine === false
+
+/** Waits `ms`, or less: the network coming back (the window's `online`) ends the wait at once (12-25). */
+function sleepUntilOnline(ms: number): Promise<void> {
+  const target = typeof window !== 'undefined' && typeof window.addEventListener === 'function' ? window : undefined
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      target?.removeEventListener('online', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    target?.addEventListener('online', done)
+  })
+}
 
 /** The connection, not the answer, failed: the server goes on and keeps the answer for the same request ID. */
 const connectionLost = (error: unknown) =>
@@ -372,12 +397,21 @@ const connectionLost = (error: unknown) =>
 export const GUEST_OFFLINE = 'GUEST_OFFLINE'
 
 /**
+ * The connection went after the question got through, and the network did not come back within
+ * `lostLimitMs` (12-25): the server goes on and keeps the answer; it stays pending, fetched again with
+ * the same request ID after a reload. Said as 「网络已断开，联网后刷新页面可以看到回答。」.
+ */
+export const GUEST_DISCONNECTED = 'GUEST_DISCONNECTED'
+
+/**
  * A credential for this question's first send, taken when there is none here. A lost connection, a timeout
  * or a 5xx (not 503 GUEST_UNAVAILABLE, which means guest questions are off) is tried again as a lost
  * answer stream is (1, 2, 4 seconds…), a few times, then rejects with GUEST_OFFLINE (12-25, owner).
  */
 async function takeGuestSession(): Promise<GuestSession> {
+  const began = Date.now()
   for (let tries = 1; ; tries++) {
+    if (offlineNow()) throw new GuestAskError(GUEST_OFFLINE)
     try {
       return await createGuestSession()
     } catch (error) {
@@ -386,7 +420,7 @@ async function takeGuestSession(): Promise<GuestSession> {
       if (!connectionLost(error) && !serverDown) throw error
       // Only the kind of failure: never the credential.
       console.info(`Guest credential not taken: ${error instanceof GuestAskError ? `HTTP ${error.status}` : (error as Error).name}`)
-      if (tries >= guestTiming.sessionTries) throw new GuestAskError(GUEST_OFFLINE)
+      if (tries >= guestTiming.sessionTries || Date.now() - began >= guestTiming.unreachedLimitMs) throw new GuestAskError(GUEST_OFFLINE)
       await sleep(Math.min(8 * guestTiming.lostBackoffMs, guestTiming.lostBackoffMs * 2 ** (tries - 1)))
     }
   }
@@ -416,10 +450,11 @@ export function submitGuestQuestion(
   retry: boolean,
   onStart: (question: GuestQuestion) => void,
   onMessages: (messages: ChatMessage[]) => void,
+  onReconnecting: (reconnecting: boolean) => void = () => undefined,
 ): Promise<boolean> {
   return withGuestChatLock(async () => {
     try {
-      return await askLocked(question, retry, onStart, onMessages)
+      return await askLocked(question, retry, onStart, onMessages, false, onReconnecting)
     } catch (error) {
       // A new question refused because the credential kept here is dead (409 GUEST_ALREADY_IMPORTED or 403
       // GUEST_SIGNUP_REQUIRED: e.g. an unused credential bound to an account at sign-up, 12-24 report). The
@@ -429,7 +464,7 @@ export function submitGuestQuestion(
       if (retry || !deadCredential(error) || readSession()) throw error
       if (guestUsed()) throw new GuestAskError('GUEST_EXHAUSTED', 0)
       forgetGuestChat()
-      return askLocked({ ...question, request_id: newRequestId() }, false, onStart, onMessages)
+      return askLocked({ ...question, request_id: newRequestId() }, false, onStart, onMessages, false, onReconnecting)
     }
   })
 }
@@ -445,6 +480,7 @@ async function askLocked(
   onStart: (question: GuestQuestion) => void,
   onMessages: (messages: ChatMessage[]) => void,
   forImport = false,
+  onReconnecting: (reconnecting: boolean) => void = () => undefined,
 ): Promise<boolean> {
   {
     if (readSession() && !forImport) return false
@@ -471,14 +507,28 @@ async function askLocked(
     const replyOf = () => messages.find((m): m is ReplyMessage => m.id === replyId && m.role === 'ai' && m.type === 'text')
     // Written while this was running (a card clicked meanwhile): kept, not overwritten with the copy read before.
     const latest = () => readGuestChat()?.edits ?? chat.edits
+    let reconnecting = false
+    const showReconnecting = (value: boolean) => {
+      if (value === reconnecting) return
+      reconnecting = value
+      onReconnecting(value)
+    }
     try {
       const began = Date.now()
       let lost = 0
       let attempt = 0
+      // Whether the server has answered any request of this send (12-25): until it has, the question may
+      // never have got through, and a failure is said as 「连不上服务器」 within a few seconds.
+      let reached = false
+      let unreached = 0
+      // When the connection went after it got through: tried again for a minute from then.
+      let lostSince: number | undefined
       let result: Awaited<ReturnType<typeof askAsGuest>>
       while (true) {
         let first = true
         try {
+          // The browser knows it has no network: not tried, said now.
+          if (offlineNow()) throw new TypeError('offline')
           result = await askAsGuest(chat.session, question, sentHistory({ ...chat, edits: latest() }), (event: RunEvent) => {
             // Fetched again: the stream starts over, so what showed before is replaced, not added to.
             if (first && attempt > 0) messages = withStartedReply(messages, id)
@@ -490,25 +540,42 @@ async function askLocked(
               if (stored?.session.guest_token === chat.session.guest_token) writeGuestChat({ ...stored, cards: { ...stored.cards, ...cardsByTurn(messages) } })
             }
             onMessages(messages)
-          })
+          }, undefined, () => {
+            reached = true
+            showReconnecting(false)
+          }, reached ? GUEST_CONNECT_MS : guestTiming.firstConnectMs)
           break
         } catch (error) {
           // The server already has this question (a retry, or a later attempt): BUSY is it still writing.
           const resumable = retry || attempt > 0
           if (error instanceof GuestAskError && error.code === 'GUEST_BUSY' && resumable && Date.now() - began < guestTiming.busyLimitMs) {
+            // The network is there: a later loss gets its own minute.
+            lostSince = undefined
+            lost = 0
             attempt++
             await sleep(guestTiming.busyPollMs)
             continue
           }
-          // Offline or cut off: tried again (1, 2, 4, then every 8 seconds) for as long as the server keeps
-          // the answer for us to fetch, not given up after a few tries.
-          if (connectionLost(error) && Date.now() - began < guestTiming.lostLimitMs) {
-            lost++
+          if (!connectionLost(error)) throw error
+          const backoff = (n: number) => Math.min(8 * guestTiming.lostBackoffMs, guestTiming.lostBackoffMs * 2 ** (n - 1))
+          if (!reached) {
+            // Never got through: 1, 2, 4 seconds, then 「连不上服务器」 (at once when the browser knows it is
+            // offline; after about 7 seconds when each try hangs until its connect timeout).
+            unreached++
+            if (offlineNow() || unreached >= guestTiming.sessionTries || Date.now() - began >= guestTiming.unreachedLimitMs) throw new GuestAskError(GUEST_OFFLINE)
             attempt++
-            await sleep(Math.min(8 * guestTiming.lostBackoffMs, guestTiming.lostBackoffMs * 2 ** (lost - 1)))
+            await sleep(backoff(unreached))
             continue
           }
-          throw error
+          // Got through, then the connection went: 「正在重新连接…」, tried again (1, 2, 4, then every 8
+          // seconds, at once when the network comes back) for a minute, then given up.
+          lostSince ??= Date.now()
+          if (Date.now() - lostSince >= guestTiming.lostLimitMs) throw new GuestAskError(GUEST_DISCONNECTED)
+          showReconnecting(true)
+          lost++
+          attempt++
+          await sleepUntilOnline(Math.min(backoff(lost), Math.max(0, lostSince + guestTiming.lostLimitMs - Date.now())))
+          continue
         }
       }
       const { turn, remaining } = result
@@ -539,13 +606,15 @@ async function askLocked(
         edits: latest(),
       }
       const reply = replyOf()
+      // Not reached, or the connection went and did not come back (12-25: GUEST_OFFLINE, GUEST_DISCONNECTED).
+      const unreachable = connectionLost(error) || problem?.code === GUEST_OFFLINE || problem?.code === GUEST_DISCONNECTED
       // Still not reached after all that: not a failure of the answer, which the server may have written.
       // It stays pending, fetched again by itself after a reload or with Retry; never marked incomplete.
-      if (connectionLost(error) && !previous) {
+      if (unreachable && !previous) {
         writeGuestChat({ ...chat, ...flags, order, pending: question })
         throw error
       }
-      if (reply?.text.trim() && !connectionLost(error)) {
+      if (reply?.text.trim() && !unreachable) {
         // Cut off after some text (2026-12-15, rule 2): what was written stays, marked, to retry; it costs nothing.
         const cut: GuestIncomplete = { ...question, partial: reply.text, steps: reply.steps, sources: reply.sources }
         writeGuestChat({
@@ -557,6 +626,8 @@ async function askLocked(
       if (previous) {
         // A retry of a cut-off answer that wrote nothing: the earlier text stays, still to retry.
         writeGuestChat({ ...chat, ...flags, order, pending: undefined })
+        // Nothing pending to fetch after a reload: said as 「连不上服务器」, retried from the cut-off answer.
+        if (problem?.code === GUEST_DISCONNECTED) throw new GuestAskError(GUEST_OFFLINE)
         throw error
       }
       if (problem && problem.code !== 'GUEST_BUSY'
@@ -568,6 +639,8 @@ async function askLocked(
         writeGuestChat({ ...chat, ...flags, order, pending: question })
       }
       throw error
+    } finally {
+      showReconnecting(false)
     }
   }
 }

@@ -292,6 +292,8 @@ export const en = {
       incomplete: "Answer incomplete",
       failed: "No answer came back. Please try again.",
       offline: "Can’t reach the server. Check your connection and try again.",
+      reconnecting: "Connection lost. Reconnecting…",
+      disconnected: "Connection lost. Reload the page once you’re back online to see the answer.",
       busy: "The previous question is still being answered. Try again in a moment.",
       rateLimited: (seconds?: number) => seconds
         ? `Too many requests. Try again in about ${seconds >= 3600 ? `${Math.ceil(seconds / 3600)} hr` : `${Math.ceil(seconds / 60)} min`}.`
