@@ -136,6 +136,62 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
+/**
+ * `text` with its event or callback identifier as a chip and a copy button beside it, to paste into the
+ * search of Feishu's "Add Events" / "Add Callback" (owner 12-25). Only the identifier is copied: it is
+ * the same in Chinese and English consoles, unlike the display name.
+ */
+function WithCopyName({ text, name }: { text: string; name: string }) {
+  const at = text.indexOf(name)
+  if (at < 0) return <>{text}</>
+  // The bracket or quote on each side stays on the chip's line.
+  const end = at + name.length
+  return (
+    <>
+      {text.slice(0, Math.max(0, at - 1))}
+      <span className="whitespace-nowrap">
+        {text.slice(Math.max(0, at - 1), at)}
+        <CopyName name={name} />
+        {text.slice(end, end + 1)}
+      </span>
+      {text.slice(end + 1)}
+    </>
+  )
+}
+
+/** An identifier in a mono chip, with a small copy button and a short "Copied". */
+function CopyName({ name }: { name: string }) {
+  const t = useT().channels.feishu
+  const [copied, setCopied] = useState<"" | "ok" | "failed">("")
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(""), copied === "ok" ? 2000 : 4000)
+    return () => clearTimeout(timer)
+  }, [copied])
+  return (
+    <span className="inline-flex items-center gap-0.5 align-baseline">
+      <code className="rounded bg-paper-2 px-1 py-px font-mono text-[12px] text-foreground">{name}</code>
+      <button
+        type="button"
+        onClick={async () => setCopied((await copyText(name)) ? "ok" : "failed")}
+        aria-label={t.copyName(name)}
+        title={t.copyName(name)}
+        data-copy-name={name}
+        className={cn(
+          "inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1 align-middle transition-colors hover:bg-paper-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          copied === "ok" ? "text-success" : "text-ink-3 hover:text-foreground",
+        )}
+      >
+        {copied === "ok" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+        {copied === "ok" && <span className="text-xs font-medium">{t.copied}</span>}
+      </button>
+      <span role="status" className="text-xs text-destructive empty:hidden">
+        {copied === "failed" ? t.copyFailed : ""}
+      </span>
+    </span>
+  )
+}
+
 /** The guide's content did not load: say so where it is missing, with a retry. */
 function GuideFailed({ guide }: { guide: Resource<FeishuSetupGuide> }) {
   const t = useT().channels.feishu
@@ -489,7 +545,7 @@ function StepCard({ step, index, appId, plain = false, alone = false, review = f
           {t.eventsParts.map((part) => (
             <li key={part.where}>
               <span className="font-semibold text-foreground">{part.where}</span>
-              {part.text}
+              <WithCopyName text={part.text} name={part.copy} />
             </li>
           ))}
         </ul>

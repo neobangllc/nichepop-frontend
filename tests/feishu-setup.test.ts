@@ -412,8 +412,8 @@ test("screen 2's events step: Feishu's two pages, each what to choose and add (b
   const f = channelsZh.feishu;
   assert.equal(f.steps.events.text, "在应用的「事件与回调」页，分两处设置：");
   assert.deepEqual(f.eventsParts.map((p) => p.where + p.text), [
-    "「事件配置」：订阅方式选「使用长连接接收事件」并保存，再点「添加事件」，添加「接收消息 v2.0」。",
-    "「回调配置」：订阅方式选「使用长连接接收回调」并保存，再点「添加回调」，添加「卡片回传交互」（不要选名称带「旧」的）。",
+    "「事件配置」：订阅方式选「使用长连接接收事件」并保存，再点「添加事件」，添加「接收消息 v2.0」（im.message.receive_v1）。",
+    "「回调配置」：订阅方式选「使用长连接接收回调」并保存，再点「添加回调」，添加「卡片回传交互」（card.action.trigger），不要选名称带「旧」的。",
   ]);
   assert.equal(f.eventsConfirm, "飞书不提供此项检查，选好群后在群里 @机器人 发一句，收到后自动打勾。");
   assert.equal(channelsEn.feishu.eventsParts.length, 2);
