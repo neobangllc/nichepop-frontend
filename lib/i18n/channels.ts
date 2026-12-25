@@ -99,9 +99,11 @@ export const channelsEn = {
     eventsConfirm: 'Feishu offers no check for this. Once a group is picked, @ the bot there with a message; it is ticked when the message arrives.',
     /** The events step's two places in Feishu's console (batch 12-18 rule 4). */
     eventsParts: [
-      { where: 'Event Configuration', text: ': for the subscription mode choose “Receive events through persistent connection” and save, then click “Add Events” and add “Message received v2.0” (im.message.receive_v1).' },
-      { where: 'Callback Configuration', text: ': for the subscription mode choose “Receive callbacks through persistent connection” and save, then click “Add Callback” and add the card callback “card.action.trigger”. Do not pick the one whose name has “old”.' },
-    ] as { where: string; text: string }[],
+      { where: 'Event Configuration', text: ': for the subscription mode choose “Receive events through persistent connection” and save, then click “Add Events” and add “Message received v2.0” (im.message.receive_v1).', copy: 'im.message.receive_v1' },
+      { where: 'Callback Configuration', text: ': for the subscription mode choose “Receive callbacks through persistent connection” and save, then click “Add Callback” and add the card callback “card.action.trigger”. Do not pick the one whose name has “old”.', copy: 'card.action.trigger' },
+    ] as { where: string; text: string; copy: string }[],
+    /** The copy button beside an event's or callback's identifier (owner 12-25). */
+    copyName: (name: string) => `Copy ${name}`,
     noChatsYet: 'The bot is not in any group yet. Add it to a group in Feishu, then refresh.',
     credentialsLink: 'Credentials & Basic Info',
     permissionsLink: 'Open Permissions & Scopes',
@@ -364,9 +366,10 @@ export const channelsZh: typeof channelsEn = {
     awaitExample: '@NichePop 你好',
     eventsConfirm: '飞书不提供此项检查，选好群后在群里 @机器人 发一句，收到后自动打勾。',
     eventsParts: [
-      { where: '「事件配置」', text: '：订阅方式选「使用长连接接收事件」并保存，再点「添加事件」，添加「接收消息 v2.0」。' },
-      { where: '「回调配置」', text: '：订阅方式选「使用长连接接收回调」并保存，再点「添加回调」，添加「卡片回传交互」（不要选名称带「旧」的）。' },
+      { where: '「事件配置」', text: '：订阅方式选「使用长连接接收事件」并保存，再点「添加事件」，添加「接收消息 v2.0」（im.message.receive_v1）。', copy: 'im.message.receive_v1' },
+      { where: '「回调配置」', text: '：订阅方式选「使用长连接接收回调」并保存，再点「添加回调」，添加「卡片回传交互」（card.action.trigger），不要选名称带「旧」的。', copy: 'card.action.trigger' },
     ],
+    copyName: (name: string) => `复制 ${name}`,
     noChatsYet: '机器人还不在任何群里。在飞书里把它拉进群，再点刷新。',
     credentialsLink: '凭证与基础信息',
     permissionsLink: '打开「权限管理」',
