@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button"
 import { Toggle } from "@/components/ui/toggle"
 import { BOX_MODES, isModeCard, modeOfTurn, modeOnLoad, toggleMode, type AskMode } from "@/lib/data/ask-modes"
 import { CHAT_LINK_EVENT, pinChat } from "@/lib/data/chat-url"
-import { GUEST_IMPORTED_EVENT, keepGuestCardEdit } from "@/lib/data/guest-chat"
+import { GUEST_IMPORTED_EVENT, GUEST_OFFLINE, keepGuestCardEdit } from "@/lib/data/guest-chat"
 import { RunCard, RunNotices, RunSteps, RunWaiting, usePricing } from "@/components/chat/run-steps"
 import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnostics"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
@@ -774,6 +774,8 @@ function ChatWorkspace() {
     : guestDaily ? ta.guest.dailyLimit
     : guestErrorCode === "GUEST_RATE_LIMITED" ? ta.guest.rateLimited(guestError?.retryAfterSeconds)
     : guestErrorCode === "GUEST_SIGNUP_REQUIRED" ? ta.guest.linked
+    // No credential could be taken when it was sent (12-25): the network, not the answer.
+    : guestErrorCode === GUEST_OFFLINE ? ta.guest.offline
     : guestErrorCode === "GUEST_EXHAUSTED" || guestErrorCode === "GUEST_INVALID" || guestErrorCode === "GUEST_UNAVAILABLE" ? null
     : guestError || guest.blockingPending ? ta.guest.failed
     : null

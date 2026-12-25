@@ -595,8 +595,11 @@ export function MonitorsPage() {
   const dict = useT()
   const t = dict.reportMonitors
   const list = useReportMonitors()
-  // With no monitors, the empty card holds the one "New monitor" (#57).
+  const { isAuthenticated } = useAccount()
+  // With no monitors, the empty card holds the one "New monitor" (#57). Signed out, the page asks the
+  // reader to sign in and has no "New monitor" (owner 12-25), as Reports has no "New report".
   const empty = list.data?.monitors.length === 0
+  const canCreate = DEMO_MODE || isAuthenticated
   return (
     <div className="radar-theme min-h-screen bg-radar-bg text-radar-text">
       <main className="mx-auto max-w-6xl px-4 pb-24 pt-10 sm:px-6">
@@ -605,7 +608,7 @@ export function MonitorsPage() {
             <h1 className="text-3xl font-semibold tracking-tight text-foreground">{t.title}</h1>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{t.intro}</p>
           </div>
-          {!empty && (
+          {canCreate && !empty && (
             <NewMonitorLink limits={list.fresh ? list.data?.limits : undefined} className={cn(buttonStyles.primary, "h-10 shrink-0")}>
               <Plus className="h-4 w-4" />
               {t.newMonitor}
@@ -1195,6 +1198,9 @@ function NewMonitor() {
   // Only freshly fetched backend limits may gate /monitors/new; cached limits are display-only.
   const limits = list.fresh ? list.data?.limits : undefined
   const full = monitorRoom(limits) !== "room"
+  // Created, on the way to its page (owner 12-25): the count it just used is not shown as "no room left"
+  // meanwhile, which flashed the limit card before the monitor's page opened when it took the last one.
+  const [leaving, setLeaving] = useState(false)
   // Limits that do not come in time do not keep the reader out: the form shows, and the save is checked (#60 follow-up).
   const [waitedOut, setWaitedOut] = useState(limitsJustTimedOut)
   useEffect(() => {
@@ -1208,7 +1214,7 @@ function NewMonitor() {
         <BackLink href="/monitors">{t.back}</BackLink>
         {!limits && !waitedOut && !list.settled && !list.error ? (
           <LoadingState />
-        ) : full && limits ? (
+        ) : full && limits && !leaving ? (
           <MonitorLimitPanel limits={limits} />
         ) : (
           <MonitorForm
@@ -1223,6 +1229,8 @@ function NewMonitor() {
             onSubmit={async (settings) => {
               const offerMessageId = link.offerMessageId
               const created = await createMonitor(settings, { offerMessageId })
+              // Before the cache counts it: the form stays until the monitor's page opens.
+              setLeaving(true)
               onMonitorCreated(created)
               // The card it came from shows this monitor now, as the backend will say when the chat is read again (rule 1).
               if (offerMessageId) {

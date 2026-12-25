@@ -358,12 +358,48 @@ function cardsByTurn(messages: ChatMessage[]): Record<string, CardMessage[]> {
  * Waits while an answer is fetched again (2026-12-15): GUEST_BUSY means the server is still writing it,
  * asked again every few seconds; a lost connection is retried a few times. Tests make them instant.
  */
-export const guestTiming = { busyPollMs: 3000, busyLimitMs: 15 * 60_000, lostLimitMs: 15 * 60_000, lostBackoffMs: 1000 }
+export const guestTiming = { busyPollMs: 3000, busyLimitMs: 15 * 60_000, lostLimitMs: 15 * 60_000, lostBackoffMs: 1000, sessionTries: 4 }
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 /** The connection, not the answer, failed: the server goes on and keeps the answer for the same request ID. */
 const connectionLost = (error: unknown) =>
   error instanceof StreamLostError || error instanceof TypeError || (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError'))
+
+/**
+ * Could not reach the server to take a guest credential when a question was sent (12-25): the connection,
+ * a timeout or a 5xx, still so after a few tries. Said as 「连不上服务器」, not as a failed answer.
+ */
+export const GUEST_OFFLINE = 'GUEST_OFFLINE'
+
+/**
+ * A credential for this question's first send, taken when there is none here. A lost connection, a timeout
+ * or a 5xx (not 503 GUEST_UNAVAILABLE, which means guest questions are off) is tried again as a lost
+ * answer stream is (1, 2, 4 seconds…), a few times, then rejects with GUEST_OFFLINE (12-25, owner).
+ */
+async function takeGuestSession(): Promise<GuestSession> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await createGuestSession()
+    } catch (error) {
+      // A 5xx, or a reply whose JSON body is cut or broken (a proxy's error page).
+      const serverDown = (error instanceof GuestAskError && (error.status ?? 0) >= 500 && error.code !== 'GUEST_UNAVAILABLE') || error instanceof SyntaxError
+      if (!connectionLost(error) && !serverDown) throw error
+      // Only the kind of failure: never the credential.
+      console.info(`Guest credential not taken: ${error instanceof GuestAskError ? `HTTP ${error.status}` : (error as Error).name}`)
+      if (tries >= guestTiming.sessionTries) throw new GuestAskError(GUEST_OFFLINE)
+      await sleep(Math.min(8 * guestTiming.lostBackoffMs, guestTiming.lostBackoffMs * 2 ** (tries - 1)))
+    }
+  }
+}
+
+/** The credential this browser kept was taken into an account (or bound to one at sign-up): nothing can be asked with it. */
+const deadCredential = (error: unknown) =>
+  error instanceof GuestAskError && (error.code === 'GUEST_ALREADY_IMPORTED' || error.code === 'GUEST_SIGNUP_REQUIRED')
+
+const newRequestId = () =>
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`
 
 /**
  * Asks `question` as a guest, or asks it again (`retry`): a question still pending (after a reload it is
@@ -381,7 +417,21 @@ export function submitGuestQuestion(
   onStart: (question: GuestQuestion) => void,
   onMessages: (messages: ChatMessage[]) => void,
 ): Promise<boolean> {
-  return withGuestChatLock(() => askLocked(question, retry, onStart, onMessages))
+  return withGuestChatLock(async () => {
+    try {
+      return await askLocked(question, retry, onStart, onMessages)
+    } catch (error) {
+      // A new question refused because the credential kept here is dead (409 GUEST_ALREADY_IMPORTED or 403
+      // GUEST_SIGNUP_REQUIRED: e.g. an unused credential bound to an account at sign-up, 12-24 report). The
+      // free question is this browser's, not the credential's (owner, 12-23/12-25): unused (no mark), the old
+      // credential goes, a new one is taken and the question is sent again once, unseen by the reader. Used
+      // (marked): as used up, so the sign-in dialog opens and the question goes back to the box.
+      if (retry || !deadCredential(error) || readSession()) throw error
+      if (guestUsed()) throw new GuestAskError('GUEST_EXHAUSTED', 0)
+      forgetGuestChat()
+      return askLocked({ ...question, request_id: newRequestId() }, false, onStart, onMessages)
+    }
+  })
 }
 
 /**
@@ -409,7 +459,7 @@ async function askLocked(
       // no conversation here too, once this browser's free question was counted (task #104).
       if (!retry && guestRemaining(current) <= 0) throw new GuestAskError('GUEST_EXHAUSTED', 0)
     }
-    const chat = current ?? { session: await createGuestSession(), history: [] }
+    const chat = current ?? { session: await takeGuestSession(), history: [] }
     if (readSession() && !forImport) return false
     onStart(question)
     const order = orderOf(chat).includes(id) ? orderOf(chat) : [...orderOf(chat), id]
@@ -479,7 +529,9 @@ async function askLocked(
       // None left, or an answer counted whose text is lost: this browser's free question is used (task #104).
       // A cut-off answer (GUEST_ANSWER_INCOMPLETE / FAILED) is not counted and leaves no mark.
       if (problem && (problem.code === 'GUEST_EXHAUSTED' || problem.code === 'GUEST_REPLAY_UNAVAILABLE'
-        || (problem.remaining === 0 && problem.code !== 'GUEST_ANSWER_INCOMPLETE' && problem.code !== 'GUEST_ANSWER_FAILED'))) markGuestUsed()
+        || (problem.remaining === 0 && problem.code !== 'GUEST_ANSWER_INCOMPLETE' && problem.code !== 'GUEST_ANSWER_FAILED'
+          // A dead credential says nothing about this browser: whatever it says is left, it is replaced, not counted (12-25).
+          && !deadCredential(problem)))) markGuestUsed()
       const flags = {
         exhausted: problem?.code === 'GUEST_EXHAUSTED' || chat.exhausted,
         expired: problem?.code === 'GUEST_INVALID' || chat.expired,
@@ -518,6 +570,19 @@ async function askLocked(
       throw error
     }
   }
+}
+
+/**
+ * Signed in with a guest conversation here that has nothing to take in (no answer, no question on its way,
+ * 12-24 report): its credential goes, so that signing out later takes a new one rather than one the server
+ * may have bound to this account at sign-up. The used mark stays as it is.
+ */
+export function dropEmptyGuestChat(): Promise<void> {
+  return withGuestChatLock(async () => {
+    const chat = readGuestChat()
+    if (!readSession() || !chat || chat.history.length || chat.pending) return
+    forgetGuestChat()
+  })
 }
 
 /**
