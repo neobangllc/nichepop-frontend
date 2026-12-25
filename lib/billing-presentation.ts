@@ -1,5 +1,5 @@
 import type { SubscriptionPreview, SubscriptionView } from "./api";
-import { canSubscription, isOngoingSubscription, subscriptionUpgradeAction, type AccountSubscription, type SubscriptionState } from "./billing-state";
+import { canSubscription, isOngoingSubscription, paymentAttention, subscriptionUpgradeAction, type AccountSubscription, type SubscriptionState } from "./billing-state";
 import { subscriptionChangeBlocker, type SubscriptionPlanAction, type SubscriptionSelection } from "./subscription-change";
 import type { RequestFailure } from "./request-state";
 
@@ -40,7 +40,7 @@ export function subscriptionRestrictionText(blocker: ReturnType<typeof subscript
 
 /** Subscribed before and ended since: buying again is "subscribe again", with no trial. */
 export function isEndedSubscription(subscription: AccountSubscription | null | undefined): boolean {
-  return Boolean(subscription && subscription.state === "free" && subscription.has_subscribed);
+  return subscription?.state === "ended";
 }
 
 export function lifetimePurchaseAction(subscription: AccountSubscription | null | undefined): "owned" | "buy" {
@@ -88,7 +88,7 @@ export function accountPlanIntent(selection: SubscriptionSelection, subscription
 export function accountPlanRestriction(subscription: AccountSubscription | null | undefined): "overdue" | "payment" | "cancellation" | null {
   if (!subscription) return null;
   if (subscription.state === "past_due") return "overdue";
-  if (subscription.pending_payment) return "payment";
+  if (subscription.pending_payment && isOngoingSubscription(subscription)) return "payment";
   if (isOngoingSubscription(subscription) && !canSubscription(subscription, "change_plan") && canSubscription(subscription, "resume")) return "cancellation";
   return null;
 }
@@ -128,7 +128,7 @@ export function pricingPlanPresentation(selection: SubscriptionSelection, name: 
 export function billingPrimaryAction(subscription: AccountSubscription | null | undefined): "loading" | "lifetime" | "change" | "upgrade" | "resubscribe" | null {
   const action = subscriptionUpgradeAction(subscription);
   if (action === "loading" || action === "lifetime" || action === "change" || action === null) return action;
-  return subscription?.has_subscribed ? "resubscribe" : "upgrade";
+  return isEndedSubscription(subscription) ? "resubscribe" : "upgrade";
 }
 
 export function billingPrimaryText(action: NonNullable<ReturnType<typeof billingPrimaryAction>>): Text {
@@ -141,16 +141,56 @@ export function billingPrimaryText(action: NonNullable<ReturnType<typeof billing
   }[action];
 }
 
-/** The state's tag; none for the free plan. */
+/**
+ * The buttons the billing page shows for the subscription, in order, from the backend's actions alone
+ * (owner 12-25: no second filter here). The plan button is the primary action's; "Complete payment" sits
+ * in the pending-payment box and "Update card and pay" in the overdue box; "Manage payment method" is
+ * the payment method card's (and the pending box's).
+ */
+export type BillingButton = "start_paid_now" | "change_plan" | "subscribe" | "resubscribe" | "resume" | "cancel" | "cancel_now" | "complete_payment" | "update_payment_and_pay" | "manage_payment_method";
+
+export function billingButtons(subscription: AccountSubscription | null | undefined): BillingButton[] {
+  if (!subscription) return [];
+  const can = (action: Parameters<typeof canSubscription>[1]) => canSubscription(subscription, action);
+  const lifetime = (subscription.entitled_plan || "").trim().toLowerCase() === "lifetime";
+  const buttons: BillingButton[] = [];
+  if (can("start_paid_now")) buttons.push("start_paid_now");
+  const primary = billingPrimaryAction(subscription);
+  if (primary === "change") buttons.push("change_plan");
+  else if (primary === "upgrade") buttons.push("subscribe");
+  else if (primary === "resubscribe") buttons.push("resubscribe");
+  if (!lifetime && can("resume")) buttons.push("resume");
+  if (!lifetime && can("cancel_now")) buttons.push("cancel_now");
+  else if (!lifetime && can("cancel")) buttons.push("cancel");
+  if (paymentAttention(subscription) === "pending" && can("complete_payment")) buttons.push("complete_payment");
+  if (paymentAttention(subscription) === "overdue" && can("update_payment_and_pay")) buttons.push("update_payment_and_pay");
+  if (can("manage_payment_method")) buttons.push("manage_payment_method");
+  return buttons;
+}
+
+/**
+ * The stage's tag, and only the stage (owner 12-25): a cancellation or a pending payment is said in its
+ * own line. None for free: the plan name beside it already says Free.
+ */
 export function subscriptionStatusText(state: SubscriptionState): Text | null {
   return ({
     free: null,
     trialing: { en: "Trial", zh: "试用中" },
-    trial_canceled: { en: "Trial canceled", zh: "已取消试用" },
     active: { en: "Active", zh: "生效中" },
-    active_canceled: { en: "Renewal canceled", zh: "已取消续费" },
-    past_due: { en: "Payment failed", zh: "付款未成功" },
+    past_due: { en: "Past due", zh: "逾期" },
+    ended: { en: "Ended", zh: "已结束" },
   } as Record<SubscriptionState, Text | null>)[state] ?? null;
+}
+
+/**
+ * The tag beside the plan name. An administrator's plan over a free or ended subscription gets none: the
+ * plan shown (entitled_plan) is still valid, and "Ended" beside it would read as that plan having ended.
+ */
+export function subscriptionTag(subscription: AccountSubscription | null | undefined): Text | null {
+  if (!subscription) return null;
+  const entitled = (subscription.entitled_plan || "").trim().toLowerCase();
+  if ((subscription.state === "free" || subscription.state === "ended") && entitled && entitled !== "free") return null;
+  return subscriptionStatusText(subscription.state);
 }
 
 export function changeDialogTitle(choice: SubscriptionPlanAction, name?: string): Text {
@@ -207,8 +247,18 @@ export function changeResultText(result: Pick<SubscriptionView, "pending_payment
   return { state: "updated" as const, title: { en: "Plan updated", zh: "套餐已更新" }, body: { en: "Your plan change has taken effect.", zh: "套餐变更已生效。" } };
 }
 
+/**
+ * Cancelling refused with 409 subscription_change_pending (go-modules#80, owner 12-25): the pending invoice
+ * was paid, or the subscription changed, while the backend voided it. Said as "the payment status just changed".
+ */
+export function cancelFailure(reason: string | undefined): BillingRequestFailure | null {
+  return reason === "subscription_change_pending" ? { kind: "unknown", title: "", message: "", reason: "cancel_payment_changed", retryable: true } : null;
+}
+
 /** Never echo provider messages or infrastructure instructions into billing UI. */
 export function billingFailureText(kind: RequestFailure["kind"], reason = ""): { title: Text; message: Text } {
+  // Cancelling while a payment was pending, and it was paid (or the subscription changed) meanwhile (owner 12-25): the page reloads it.
+  if (reason === "cancel_payment_changed") return { title: { en: "The payment status just changed", zh: "付款状态刚刚变了" }, message: { en: "We’ve refreshed your subscription. Check it, then try again.", zh: "已刷新订阅，请核对后再试。" } };
   if (reason === "subscription_change_pending") return { title: { en: "Subscription changed", zh: "订阅状态已变化" }, message: { en: "Check the latest billing status before trying another change.", zh: "请先查看最新账单状态，再进行其他变更。" } };
   if (kind === "auth") return { title: { en: "Sign in again", zh: "请重新登录" }, message: { en: "Your session has expired. Sign in to continue.", zh: "登录已失效，请重新登录后继续。" } };
   if (kind === "network") return { title: { en: "Connection interrupted", zh: "连接中断" }, message: { en: "Check your connection and try again.", zh: "请检查网络连接后重试。" } };

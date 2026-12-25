@@ -9,8 +9,8 @@ import { usePageReturn } from "@/components/use-page-return"
 import { useAccount } from "@/hooks/use-account"
 import { useAccountResource } from "@/hooks/use-account-resource"
 import { getMembership } from "@/lib/api"
-import { subscriptionStatusText } from "@/lib/billing-presentation"
-import { subscribedPlan, subscriptionDate } from "@/lib/billing-state"
+import { subscriptionTag } from "@/lib/billing-presentation"
+import { subscribedPlan, subscriptionLine } from "@/lib/billing-state"
 import { cn } from "@/lib/utils"
 
 /** Who is signed in and on which plan (GET /account/membership), and sign-out. */
@@ -29,19 +29,17 @@ export default function AccountProfilePage() {
   const subscription = membership.data?.subscription ?? null
   const shownPlan = subscription?.entitled_plan || membership.data?.plan
   const paid = Boolean(shownPlan && shownPlan !== "free")
-  const tag = subscription ? subscriptionStatusText(subscription.state) : null
-  const date = subscriptionDate(subscription)
-  // A plan we granted without a subscription (an administrator's) still says until when.
-  const granted = paid && (!subscription || subscription.state === "free") && membership.data?.valid_until ? t.until(formatDate(membership.data.valid_until)) : ""
-  const line = !subscription ? granted
-    : subscription.state === "free" ? granted
+  const tag = subscriptionTag(subscription)
+  const stage = subscriptionLine(subscription)
+  // A plan we granted without a subscription (an administrator's; the subscription itself may be free or ended) still says until when.
+  const granted = paid && (!subscription || subscription.state === "free" || subscription.state === "ended") && membership.data?.valid_until ? t.until(formatDate(membership.data.valid_until)) : ""
+  const line = !subscription || subscription.state === "free" || subscription.state === "ended" ? granted
     : subscription.state === "past_due" ? tb.portal.overdueStatus(planName(subscribedPlan(subscription)))
-      : !date ? ""
-        : subscription.state === "trialing" ? tb.state.trialing(formatDate(date))
-          : subscription.state === "trial_canceled" ? tb.state.trialCanceled(formatDate(date))
-            : subscription.state === "active" ? tb.state.active(formatDate(date))
-              : subscription.state === "active_canceled" ? tb.state.activeCanceled(formatDate(date))
-                : ""
+      : !stage ? ""
+        : stage.kind === "trial" ? tb.state.trialing(formatDate(stage.date))
+          : stage.kind === "trial_canceled" ? tb.state.trialCanceled(formatDate(stage.date))
+            : stage.kind === "renews" ? tb.state.active(formatDate(stage.date))
+              : tb.state.canceled(formatDate(stage.date))
 
   return (
     <AccountPage title={t.title} intro={t.intro}>

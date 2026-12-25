@@ -33,7 +33,7 @@ function fixture(account: AccountSubscription | null = accountSubscription("free
   const deps = { capabilities: async () => capabilities, account: async () => account, subscription: async () => details, create: async (payload: CheckoutPayload) => { payloads.push(payload); return { checkout_url: "https://checkout.stripe.com/c/pay/cs_test_not-a-real-session" }; }, current: () => true };
   return { deps, payloads };
 }
-const pro = (state: Parameters<typeof accountSubscription>[0], extra: Partial<AccountSubscription> = {}) => accountSubscription(state, { plan: "pro", entitled_plan: state === "past_due" || state === "free" ? "free" : "pro", ...extra });
+const pro = (state: Parameters<typeof accountSubscription>[0], extra: Parameters<typeof accountSubscription>[1] = {}) => accountSubscription(state, { plan: "pro", entitled_plan: state === "past_due" || state === "free" ? "free" : "pro", ...extra });
 test("pricing starts the selected checkout directly and returns to the localized pricing page", async () => {
  const { deps, payloads } = fixture();
  const result = await preparePricingCheckout(intent, 1, urls, "invite-example", deps);
@@ -78,7 +78,7 @@ test("restrictions from the state send other plans to billing; the current plan 
  assert.equal(result.kind,"manage");
  if (result.kind === "manage") assert.equal(result.restriction,"payment");
  assert.equal((await preparePricingCheckout({...intent,interval:"monthly"},1,urls,"",f.deps)).kind,"current");
- f = fixture(pro("active_canceled"));
+ f = fixture(pro("active", { canceled: true }));
  result = await preparePricingCheckout(intent,1,urls,"",f.deps);
  assert.equal(result.kind,"manage");
  if (result.kind === "manage") assert.equal(result.restriction,"cancellation");

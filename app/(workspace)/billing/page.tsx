@@ -30,8 +30,8 @@ import {
   type SubscriptionView,
 } from "@/lib/api"
 import { readSession } from "@/lib/auth"
-import { billingPrimaryAction, billingPrimaryText, billingText, subscriptionStatusText, type BillingRequestFailure } from "@/lib/billing-presentation"
-import { CHECKOUT_REFRESH_DELAYS_MS, asksForUnpaidInvoices, canSubscription, checkoutReturnStatus, isOngoingSubscription, paymentAttention, subscribedPlan, subscriptionDate } from "@/lib/billing-state"
+import { billingButtons, billingPrimaryAction, cancelFailure, subscriptionTag, billingPrimaryText, billingText, type BillingRequestFailure } from "@/lib/billing-presentation"
+import { CHECKOUT_REFRESH_DELAYS_MS, asksForUnpaidInvoices, canSubscription, checkoutReturnStatus, isOngoingSubscription, paymentAttention, pendingPaymentNote, subscribedPlan, subscriptionDate, subscriptionLine } from "@/lib/billing-state"
 import { PORTAL_RETURN_PARAM, cardExpired, isPortalReturn, overdueStep, payInvoiceURL, takePortalOpened } from "@/lib/billing-portal"
 import { readBillingIntent, type BillingIntent } from "@/lib/billing-intent"
 import { isBillingIntentAvailable } from "@/lib/billing-selection"
@@ -381,7 +381,10 @@ export default function BillingPage() {
       await loadBillingState(requestToken, true)
     } catch (err) {
       if (canCommitAction(requestToken, actionGeneration)) {
-        handleActionError(err, "Subscription cancellation")
+        // 409 subscription_change_pending: the pending invoice was paid or the subscription changed while cancelling (go-modules#80).
+        const conflict = err instanceof ApiError ? cancelFailure(err.reason) : null
+        if (conflict) setActionFailure(conflict)
+        else handleActionError(err, "Subscription cancellation")
         await loadBillingState(requestToken, true)
       }
     } finally {
@@ -431,7 +434,7 @@ export default function BillingPage() {
     try {
       await reactivateSubscription(requestToken)
       if (!canCommitAction(requestToken, actionGeneration)) return
-      setStatus(state === "trial_canceled" ? t.trialResumed : t.renewed)
+      setStatus(state === "trialing" ? t.trialResumed : t.renewed)
       await loadBillingState(requestToken, true)
     } catch (err) {
       if (canCommitAction(requestToken, actionGeneration)) handleActionError(err, "Subscription reactivation")
@@ -505,18 +508,27 @@ export default function BillingPage() {
   // Stripe's hosted invoice page: the unpaid invoice can be paid there directly.
   const dueInvoiceURL = attention ? payInvoiceURL(liveAccount, subscription) : null
   const card = subscription?.payment_method?.last4 ? subscription.payment_method : null
-  const statusTag = account ? subscriptionStatusText(account.state) : null
+  const statusTag = subscriptionTag(account)
   const accountDate = subscriptionDate(account)
   const shownPlan = account?.entitled_plan || membership.data?.plan
   const intervalPrefix = account?.interval ? `${intervalName(account.interval)} · ` : ""
-  const stateLine = !account || !accountDate && state !== "past_due" ? ""
-    : state === "trialing" ? `${intervalPrefix}${t.state.trialing(formatDate(accountDate))}`
-      : state === "trial_canceled" ? t.state.trialCanceled(formatDate(accountDate))
-        : state === "active" ? `${intervalPrefix}${t.state.active(formatDate(accountDate))}`
-          : state === "active_canceled" ? `${intervalPrefix}${t.state.activeCanceled(formatDate(accountDate))}`
-            : ""
+  // The tag says the stage only; a cancellation is said here (owner 12-25).
+  const stage = subscriptionLine(account)
+  const stateLine = !stage ? ""
+    : stage.kind === "trial" ? `${intervalPrefix}${t.state.trialing(formatDate(stage.date))}`
+      : stage.kind === "trial_canceled" ? t.state.trialCanceled(formatDate(stage.date))
+        : stage.kind === "renews" ? `${intervalPrefix}${t.state.active(formatDate(stage.date))}`
+          : `${intervalPrefix}${t.state.canceled(formatDate(stage.date))}`
   const pendingDate = pending?.expires_at ? formatDate(pending.expires_at) : ""
-  const cancelKind = can("cancel_now") ? "now" : can("cancel") ? "end" : null
+  // A trial's "start paid plan now" not paid: what happens at the trial's end, and how to start now instead.
+  const pendingNote = pendingPaymentNote(liveAccount)
+  const pendingText = !pendingNote ? ""
+    : pendingNote.kind === "trial" ? tp.pendingTrial(formatDate(pendingNote.date))
+      : pendingNote.kind === "trial_canceled" ? tp.pendingTrialCanceled(formatDate(pendingNote.date))
+        : pendingNote.kind === "end_trial" ? tp.pendingEndTrial(duePlan) : tp.pendingChange
+  // The buttons follow the backend's actions only (owner 12-25).
+  const shown = membership.fresh ? billingButtons(liveAccount) : []
+  const cancelKind = shown.includes("cancel_now") ? "now" : shown.includes("cancel") ? "end" : null
 
   return (
     <AccountPage title={t.title} intro={t.intro}>
@@ -577,14 +589,14 @@ export default function BillingPage() {
           </section>
         )}
         {attention === "pending" && pending && (
-          <section id="payment-attention" aria-labelledby="payment-attention-title" data-attention="pending" className="rounded-xl border border-warning/40 bg-paper-2 px-4 py-4 text-sm">
+          <section id="payment-attention" aria-labelledby="payment-attention-title" data-attention="pending" className="rounded-xl border border-warning/40 bg-warning-soft px-4 py-4 text-sm">
             <h2 id="payment-attention-title" className="text-base font-semibold text-foreground">{tp.pendingTitle}</h2>
             <p className="mt-1 text-body">
-              {pending.reason === "end_trial" ? tp.pendingEndTrial(duePlan) : tp.pendingChange}
+              {pendingText}
               {pendingDate && ` ${tp.pendingUntil(pendingDate)}`}
             </p>
             <div className="mt-3 flex flex-wrap items-start gap-2">
-              {portalReady && can("complete_payment") && (dueInvoiceURL ? (
+              {portalReady && shown.includes("complete_payment") && (dueInvoiceURL ? (
                 <a className={buttonStyles.primary} href={dueInvoiceURL} target="_blank" rel="noopener noreferrer">
                   {tp.completePayment} <span aria-hidden="true">↗</span><span className="sr-only"> {tp.newTab}</span>
                 </a>
@@ -648,9 +660,9 @@ export default function BillingPage() {
               </button>
             )}
             {primaryPlanControl()}
-            {!hasLifetime && can("resume") && (
+            {!hasLifetime && shown.includes("resume") && (
               <button type="button" className={buttonStyles.secondary} disabled={baseActionDisabled} onClick={() => void handleReactivate()}>
-                {busy === "reactivate" ? t.renewing : state === "trial_canceled" ? t.resumeTrial : t.renew}
+                {busy === "reactivate" ? t.renewing : state === "trialing" ? t.resumeTrial : t.renew}
               </button>
             )}
             {!hasLifetime && cancelKind && (
@@ -663,7 +675,7 @@ export default function BillingPage() {
                 aria-controls="cancel-renewal-confirmation"
                 onClick={() => setCancelConfirmOpen((value) => !value)}
               >
-                {t.cancelSubscription}
+                {cancelKind === "now" ? t.endSubscription : t.cancelSubscription}
               </button>
             )}
           </div>
@@ -683,6 +695,7 @@ export default function BillingPage() {
                       : accountDate ? t.cancelConfirmUntil(formatDate(accountDate)) : t.cancelConfirmNoDate}
                   </p>
                   {subscription?.scheduled_change && <p className="text-body">{t.cancelConfirmScheduled}</p>}
+                  {liveAccount?.pending_payment && <p className="text-body">{t.cancelConfirmPending}</p>}
                   <p className="text-body">{t.cancelConfirmPoints}</p>
                 </>
               )}

@@ -166,11 +166,29 @@ test("lost cancellation response can be retried without a duplicate write", asyn
   assert.equal(cancels, 1);
 });
 
-test("pending payment and stale sessions cannot trigger cancellation writes", async () => {
+test("a pending payment does not block cancelling: the backend voids it first (owner 12-25)", async () => {
+  const pending = { ...pro, pending_payment: { amount_due: 4500, currency: "usd" } };
+  let snapshot: SubscriptionView = pending;
+  const calls: string[] = [];
+  const result = await cancelRenewalForSubscription({
+    load: async () => { calls.push("read"); return snapshot; },
+    removeSchedule: async () => { calls.push("remove schedule"); },
+    cancel: async () => { calls.push("cancel"); snapshot = canceled; },
+    current: () => true,
+  });
+  assert.deepEqual(calls, ["read", "cancel", "read"]);
+  assert.equal(result?.state, "canceled");
+  // The invoice was paid meanwhile: the backend refuses, and the error reaches the page (which reloads and says so).
+  await assert.rejects(cancelRenewalForSubscription({
+    load: async () => pending, removeSchedule: async () => {}, current: () => true,
+    cancel: async () => { throw Object.assign(new Error("conflict"), { status: 409 }); },
+  }), /conflict/);
+});
+
+test("stale sessions cannot trigger cancellation writes", async () => {
   let writes = 0;
   const write = async () => { writes++; };
-  const deps = { load: async () => ({ ...scheduled, pending_payment: { amount_due: 4500, currency: "usd" } }), removeSchedule: write, cancel: write, current: () => true };
-  assert.equal((await cancelRenewalForSubscription(deps))?.state, "blocked");
+  const deps = { load: async () => scheduled, removeSchedule: write, cancel: write, current: () => true };
   assert.equal(await cancelRenewalForSubscription({ ...deps, load: async () => scheduled, current: () => false }), null);
   let current = true;
   assert.equal(await cancelRenewalForSubscription({ ...deps, load: async () => scheduled,

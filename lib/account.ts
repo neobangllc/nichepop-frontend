@@ -2,7 +2,7 @@
 // have. Requests go through the template's apiRequest, so a 401 signs the
 // browser out like every other call.
 import { apiRequest } from "./api";
-import { isTrialSubscription, type AccountSubscription } from "./billing-state";
+import { isCanceledSubscription, isTrialSubscription, type AccountSubscription } from "./billing-state";
 import { creditDescription, creditSourceName } from "./customer-records";
 import type { CreditTransaction } from "./operations-api";
 
@@ -154,7 +154,7 @@ export function planPointsStatus(
   const state = subscription?.state ?? "free"
   const isLifetime = (subscription?.entitled_plan || "").trim().toLowerCase() === "lifetime"
   const { monthly } = usage.credits
-  if (isTrialSubscription(subscription)) return { kind: "trial", monthly, canceling: state === "trial_canceled" }
+  if (isTrialSubscription(subscription)) return { kind: "trial", monthly, canceling: isCanceledSubscription(subscription) }
   if (state === "past_due") return { kind: "payment_due" }
   if (monthly <= 0) {
     // No plan: say what is still held, not "none". Nothing left to use: whatever was granted is spent.
@@ -174,11 +174,11 @@ export function planPointsStatus(
   if (!held?.known && (usage.credits.granted_this_period ?? monthly) <= 0) return { kind: "awaiting", monthly, sure: false }
   if (isLifetime) return { kind: "lifetime", monthly, end: usage.period_end }
   // A plan with no subscription behind it: an administrator's.
-  if (!subscription || (state !== "active" && state !== "active_canceled")) return { kind: "granted", monthly, end: usage.period_end }
-  const canceling = state === "active_canceled"
+  if (!subscription || state !== "active") return { kind: "granted", monthly, end: usage.period_end }
+  const canceling = isCanceledSubscription(subscription)
   const yearly = subscription.interval === "yearly"
   // A yearly plan set to cancel keeps getting its months until the year ends; in its last month nothing follows.
-  const endsAt = Date.parse(subscription.period_end || "")
+  const endsAt = Date.parse(subscription.cancel_at || subscription.period_end || "")
   const lastMonth = !Number.isNaN(endsAt) && Date.parse(usage.period_end) >= endsAt - 86_400_000
   const renewal = canceling && (!yearly || lastMonth) ? "canceling"
     : yearly ? "yearly"

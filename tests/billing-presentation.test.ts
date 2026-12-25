@@ -12,11 +12,13 @@ test("billing primary actions follow the subscription state's actions", () => {
   const cases: [Parameters<typeof billingPrimaryAction>[0], ReturnType<typeof billingPrimaryAction>][] = [
     [null, "loading"],
     [accountSubscription("free"), "upgrade"],
-    [accountSubscription("free", { has_subscribed: true }), "resubscribe"],
+    [accountSubscription("ended"), "resubscribe"],
+    // Owner 12-25: "free" is never subscribed; an administrator's grant may leave has_subscribed alone.
+    [accountSubscription("free", { has_subscribed: true }), "upgrade"],
     [accountSubscription("trialing"), "change"],
     [accountSubscription("active"), "change"],
-    [accountSubscription("trial_canceled"), null],
-    [accountSubscription("active_canceled"), null],
+    [accountSubscription("trialing", { canceled: true }), null],
+    [accountSubscription("active", { canceled: true }), null],
     // Overdue: pay or end the subscription; no plan change.
     [accountSubscription("past_due"), null],
     [accountSubscription("active", { pending_payment: { reason: "change_plan", expires_at: null, amount: 100, currency: "usd" }, actions: ["complete_payment", "manage_payment_method"] }), null],
@@ -39,7 +41,7 @@ test("pricing distinguishes resubscription from renewal recovery and exact billi
   assert.equal(accountPlanIntent({ plan: "starter", interval: "monthly" }, active), "downgrade");
   assert.equal(accountPlanIntent({ plan: "premium", interval: "monthly" }, active), "upgrade");
   // Renewal canceled: resume in billing first.
-  assert.equal(accountPlanIntent({ plan: "premium", interval: "monthly" }, accountSubscription("active_canceled", { plan: "pro" })), "manage");
+  assert.equal(accountPlanIntent({ plan: "premium", interval: "monthly" }, accountSubscription("active", { canceled: true, plan: "pro" })), "manage");
 });
 
 test("an overdue subscription is no plan's current one (#94)", () => {
@@ -59,8 +61,8 @@ test("restrictions read the state: pending payment, renewal canceled, or none", 
   assert.equal(accountPlanRestriction(pending), "payment");
   // A pending payment does not change the current plan.
   assert.equal(accountPlanIntent({ plan: "starter", interval: "monthly" }, pending), "current");
-  assert.equal(accountPlanRestriction(accountSubscription("active_canceled")), "cancellation");
-  assert.equal(accountPlanRestriction(accountSubscription("trial_canceled")), "cancellation");
+  assert.equal(accountPlanRestriction(accountSubscription("active", { canceled: true })), "cancellation");
+  assert.equal(accountPlanRestriction(accountSubscription("trialing", { canceled: true })), "cancellation");
   assert.equal(accountPlanRestriction(accountSubscription("active")), null);
   assert.equal(accountPlanRestriction(accountSubscription("free")), null);
   assert.equal(accountPlanRestriction(null), null);
@@ -73,9 +75,11 @@ test("each restriction gives a localized next step, without claiming payment suc
   assert.equal(subscriptionRestrictionText(null), null);
   assert.equal(subscriptionChangeBlocker({ ...pro, status: "past_due", cancel_at_period_end: true }), "payment");
   assert.equal(subscriptionStatusText("free"), null);
-  assert.equal(subscriptionStatusText("past_due")?.zh, "付款未成功");
-  assert.equal(subscriptionStatusText("trial_canceled")?.zh, "已取消试用");
-  assert.equal(subscriptionStatusText("active_canceled")?.en, "Renewal canceled");
+  // The tag says the stage only (owner 12-25).
+  assert.deepEqual(subscriptionStatusText("trialing"), { en: "Trial", zh: "试用中" });
+  assert.deepEqual(subscriptionStatusText("active"), { en: "Active", zh: "生效中" });
+  assert.deepEqual(subscriptionStatusText("past_due"), { en: "Past due", zh: "逾期" });
+  assert.deepEqual(subscriptionStatusText("ended"), { en: "Ended", zh: "已结束" });
   assert.ok(!billingText.checkoutChecking.en.includes("completed"));
   assert.ok(!billingText.checkoutWaiting.en.includes("successful"));
 });
@@ -138,7 +142,7 @@ test("browsing another interval does not relabel it as the scheduled purchase", 
   assert.equal(pricingPlanPresentation({ plan: "starter", interval: "yearly" }, "Starter", subscription, scheduledYearly).note?.zh, "下个计费周期生效");
 });
 test("ended subscriptions do not claim a plan is current; buttons by state", () => {
-  const ended = accountSubscription("free", { has_subscribed: true });
+  const ended = accountSubscription("ended");
   const card = pricingPlanPresentation({ plan: "starter", interval: "monthly" }, "Starter", ended);
   assert.equal(card.current, false);
   assert.equal(card.badge, null);
@@ -183,7 +187,7 @@ test("billing failures explain user actions instead of infrastructure details", 
 
 test("Lifetime is available at full price alongside a recurring subscription", () => {
   assert.equal(lifetimePurchaseAction(accountSubscription("free", { entitled_plan: "lifetime" })), "owned");
-  for (const state of ["free", "trialing", "active", "active_canceled", "past_due"] as const) {
+  for (const state of ["free", "trialing", "active", "past_due", "ended"] as const) {
     assert.equal(lifetimePurchaseAction(accountSubscription(state)), "buy", state);
   }
   assert.equal(lifetimePurchaseAction(null), "buy");

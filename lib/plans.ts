@@ -160,8 +160,8 @@ export function unavailableReason(plan: Pick<SoldPlan, "billing_plan" | "monthly
  * no free trial. Unknown (signed out, not loaded) reads false: the pages then word the trial as for a
  * first subscription only.
  */
-export function hadSubscription(subscription: Pick<AccountSubscription, "has_subscribed"> | null | undefined): boolean {
-  return Boolean(subscription?.has_subscribed);
+export function hadSubscription(subscription: Pick<AccountSubscription, "has_subscribed"> & Partial<Pick<AccountSubscription, "state">> | null | undefined): boolean {
+  return Boolean(subscription?.has_subscribed || subscription?.state === "ended");
 }
 
 /**
@@ -210,7 +210,7 @@ export function subscriberNote(subscription: AccountSubscription | null): "chang
  * How a "subscribe" button is worded: a free trial for a first subscription, "subscribe again" for an
  * account that has subscribed before (has_subscribed: no trial then), else plain "subscribe".
  */
-export function subscribeWording(subscription: Pick<AccountSubscription, "has_subscribed"> | null | undefined, trialDays: number): "trial" | "resubscribe" | "subscribe" {
+export function subscribeWording(subscription: Pick<AccountSubscription, "has_subscribed"> & Partial<Pick<AccountSubscription, "state">> | null | undefined, trialDays: number): "trial" | "resubscribe" | "subscribe" {
   if (hadSubscription(subscription)) return "resubscribe";
   return trialDays > 0 ? "trial" : "subscribe";
 }
