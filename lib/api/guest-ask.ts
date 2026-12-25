@@ -98,6 +98,12 @@ const GUEST_RUN_EVENTS = new Set<string>([
 export const GUEST_IDLE_MS = 60_000
 
 /**
+ * How long the server may take to answer a question at all (its response headers): it says
+ * `: connected` at once, so a request still unanswered after this never got through (12-25).
+ */
+export const GUEST_CONNECT_MS = 15_000
+
+/**
  * The stream's bytes as they come, the watchdog `touch`ed on each (keep-alive comments included). `cut`
  * ends it as lost, even when the connection itself never says so.
  */
@@ -121,18 +127,26 @@ export async function askAsGuest(
   history: GuestTurn[],
   onEvent: (event: RunEvent) => void,
   idleMs = GUEST_IDLE_MS,
+  /** Called once the server has answered this request (its headers, or a GUEST_ refusal): it got through (12-25). */
+  onResponse: () => void = () => undefined,
+  connectMs = GUEST_CONNECT_MS,
 ): Promise<{ turn: GuestTurn; remaining: number }> {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   let cut = () => undefined as void
+  let answered = false
+  const lose = () => {
+    controller.abort(new StreamLostError())
+    cut()
+  }
   const touch = () => {
     clearTimeout(timer)
-    timer = setTimeout(() => {
-      controller.abort(new StreamLostError())
-      cut()
-    }, idleMs)
+    timer = setTimeout(lose, answered ? idleMs : Math.min(idleMs, connectMs))
   }
   touch()
+  // The browser says the network went: lost now, not after a minute of silence (12-25).
+  const offline = typeof window !== 'undefined' && typeof window.addEventListener === 'function' ? window : undefined
+  offline?.addEventListener('offline', lose)
   try {
     const response = await fetch(apiUrl('/agent/guest/messages'), {
       method: 'POST',
@@ -148,9 +162,13 @@ export async function askAsGuest(
     if (!response.ok) {
       const envelope = await response.json().catch(() => null)
       const code = envelope?.data?.error ?? envelope?.msg
+      // Not the server's own words (a proxy's error page): not taken as having got through.
       if (typeof code !== 'string' || !code.startsWith('GUEST_')) throw new StreamLostError()
+      onResponse()
       throw guestError(code, envelope?.data?.remaining, envelope?.data?.retry_after_seconds, response.status)
     }
+    answered = true
+    onResponse()
     if (!response.body) throw new StreamLostError()
     touch()
     const stream = watched(response.body, touch)
@@ -198,6 +216,7 @@ export async function askAsGuest(
     throw error
   } finally {
     clearTimeout(timer)
+    offline?.removeEventListener('offline', lose)
   }
 }
 

@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button"
 import { Toggle } from "@/components/ui/toggle"
 import { BOX_MODES, isModeCard, modeOfTurn, modeOnLoad, toggleMode, type AskMode } from "@/lib/data/ask-modes"
 import { CHAT_LINK_EVENT, pinChat } from "@/lib/data/chat-url"
-import { GUEST_IMPORTED_EVENT, GUEST_OFFLINE, keepGuestCardEdit } from "@/lib/data/guest-chat"
+import { GUEST_DISCONNECTED, GUEST_IMPORTED_EVENT, GUEST_OFFLINE, keepGuestCardEdit, readGuestChat } from "@/lib/data/guest-chat"
 import { RunCard, RunNotices, RunSteps, RunWaiting, usePricing } from "@/components/chat/run-steps"
 import { CopyDiagnostics, diagnosticsOf } from "@/components/workspace/diagnostics"
 import { useLocale, useT } from "@/components/i18n/locale-provider"
@@ -588,7 +588,11 @@ function ChatWorkspace() {
       if (problem.code === "GUEST_EXHAUSTED") setGuestLogin(exhaustedReason)
       else if (problem.code === "GUEST_SIGNUP_REQUIRED") setGuestLogin("guest")
       setGuestError(problem)
-      if (!incomplete) setDraft((current) => current || question.content)
+      // Kept in the conversation with Retry (the same request ID) when the network failed: not also put
+      // back in the box, where it could only be refused as pending (12-25).
+      const keptPending = (problem.code === GUEST_OFFLINE || problem.code === GUEST_DISCONNECTED) && readGuestChat()?.pending?.request_id === question.request_id
+      if (keptPending) resumed.current.add(question.request_id)
+      if (!incomplete && !keptPending) setDraft((current) => current || question.content)
     }
   }
 
@@ -767,7 +771,8 @@ function ChatWorkspace() {
   // Today's free questions on the site all used (task #46): known when Ask AI opened, or from a question just sent.
   const guestDaily = guest.dailyLimit || guestErrorCode === GUEST_DAILY_LIMIT
   // Under the box: only what went wrong (never the count again), or that an answer is being written.
-  const guestNotice = guest.sending ? ta.guest.writing
+  // The connection went after the question got through (12-25): not 「回答还在生成」 while it is picked up again.
+  const guestNotice = guest.sending ? (guest.reconnecting ? ta.guest.reconnecting : ta.guest.writing)
     : guestErrorCode === "GUEST_BUSY" || guestErrorCode === "GUEST_PENDING" ? ta.guest.busy
     : guestErrorCode === "GUEST_INPUT_INVALID" ? ta.guest.inputInvalid
     : guestErrorCode === "GUEST_REPLAY_UNAVAILABLE" ? ta.guest.replayUnavailable
@@ -776,12 +781,18 @@ function ChatWorkspace() {
     : guestErrorCode === "GUEST_SIGNUP_REQUIRED" ? ta.guest.linked
     // No credential could be taken when it was sent (12-25): the network, not the answer.
     : guestErrorCode === GUEST_OFFLINE ? ta.guest.offline
+    // Got through, then the network went and did not come back within a minute: a reload fetches the answer (12-25).
+    : guestErrorCode === GUEST_DISCONNECTED ? ta.guest.disconnected
     : guestErrorCode === "GUEST_EXHAUSTED" || guestErrorCode === "GUEST_INVALID" || guestErrorCode === "GUEST_UNAVAILABLE" ? null
     : guestError || guest.blockingPending ? ta.guest.failed
     : null
+  // The network, not the answer: said where it is seen, in the error colour (12-25, owner).
+  const guestNoticeNetwork = !guest.sending && (guestErrorCode === GUEST_OFFLINE || guestErrorCode === GUEST_DISCONNECTED)
   const guestAskBusy = guestMode && mode === "ask" && (guest.sending || Boolean(guest.blockingPending))
   // Reloaded (or come back) while an answer was on its way: fetched again with the same request ID, once
   // per visit (2026-12-15); the server goes on writing it meanwhile. A failure is handled as a send's.
+  // Pending questions fetched again by themselves this visit (once each), and ones left pending here because
+  // the network failed (12-25): those wait for Retry or a reload, not sent again at once behind the message.
   const resumed = useRef(new Set<string>())
   const waiting = guest.chat?.pending
   useEffect(() => {
@@ -1027,7 +1038,10 @@ function ChatWorkspace() {
           <p className="mt-1.5 px-1 text-[11px] text-muted-foreground" role="status">{ta.errors.SIGNED_OUT as string}</p>
         ) : guestMode && mode === "ask" ? (
           guestNotice && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 px-1 text-xs text-muted-foreground" role="status">
+            <div
+              className={`mt-1.5 flex flex-wrap items-center gap-x-2 px-1 text-xs ${guestNoticeNetwork ? "font-medium text-destructive" : guest.reconnecting ? "font-medium text-body" : "text-muted-foreground"}`}
+              role={guestNoticeNetwork ? "alert" : "status"}
+            >
               <span>{guestNotice}</span>
               {guest.blockingPending && !guest.sending && (
                 <button type="button" className="font-medium text-primary hover:text-primary-hover" onClick={() => guest.blockingPending && void sendGuest(guest.blockingPending, true)}>{ta.retry}</button>

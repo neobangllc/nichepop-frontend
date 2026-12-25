@@ -284,6 +284,8 @@ export const zh: Dictionary = {
       incomplete: "回答未写完",
       failed: "没能收到回答，请重试。",
       offline: "连不上服务器，请检查网络后重试。",
+      reconnecting: "网络已断开，正在重新连接…",
+      disconnected: "网络已断开，联网后刷新页面可以看到回答。",
       busy: "上一个问题仍在处理，请稍后重试。",
       rateLimited: (seconds?: number) => seconds
         ? `请求过于频繁，请约 ${seconds >= 3600 ? `${Math.ceil(seconds / 3600)} 小时` : `${Math.ceil(seconds / 60)} 分钟`}后重试。`

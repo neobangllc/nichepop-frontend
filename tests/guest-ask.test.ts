@@ -10,7 +10,7 @@ import { StreamLostError } from '../lib/api/run-stream'
 import { readSession, writeSession, type AuthSession } from '../lib/auth'
 import type { ChatMessage } from '../lib/data/chat'
 import {
-  GUEST_FREE_QUESTIONS, GUEST_USED_KEY, blockingPending, checkGuestAvailable, guestUsed, commitGuestAwareSignIn, guestChatTitle, guestEntries, guestMessages, guestMonitorSettings, guestRemaining, guestTiming,
+  GUEST_DISCONNECTED, GUEST_FREE_QUESTIONS, GUEST_USED_KEY, blockingPending, checkGuestAvailable, guestUsed, commitGuestAwareSignIn, guestChatTitle, guestEntries, guestMessages, guestMonitorSettings, guestRemaining, guestTiming,
   incompleteReplies, keepGuestCardEdit, readGuestChat, saveGuestChat, sentHistory, submitGuestQuestion, subscribeGuestChat,
 } from '../lib/data/guest-chat'
 
@@ -182,7 +182,7 @@ test('a failure before any text hands the question back; a dropped connection an
   // Offline for longer than it keeps trying: not marked incomplete (the server may have written it), still pending.
   server.next.set('request-3', Array(100_000).fill('drop'))
   forgetMark()
-  await assert.rejects(send(3), (error) => error instanceof StreamLostError)
+  await assert.rejects(send(3), (error) => error instanceof GuestAskError && error.code === GUEST_DISCONNECTED)
   assert.deepEqual(readGuestChat()?.pending, question(3))
   assert.equal(readGuestChat()?.incomplete, undefined)
   assert.deepEqual(blockingPending(readGuestChat()), question(3))
@@ -432,11 +432,11 @@ test('task #46: the site\'s free questions for today all used: its own words wit
   assert.match(page, /\{guestMode && !lapsed && mode === "ask" && !guest\.checking && !guestDaily && \(/)
   // An answer that comes after all (a new day) takes back what Ask AI knew when it opened.
   const provider = readFileSync(join(process.cwd(), 'components/workspace/guest-chat-provider.tsx'), 'utf8')
-  assert.match(provider, /const counted = await submitGuestQuestion\(question, retry, setAsked, setLive\)[\s\S]{0,300}?if \(counted\) setAvailability\(\(state\) => \(state === "daily" \? "available" : state\)\)/)
+  assert.match(provider, /const counted = await submitGuestQuestion\(question, retry, setAsked, setLive, setReconnecting\)[\s\S]{0,300}?if \(counted\) setAvailability\(\(state\) => \(state === "daily" \? "available" : state\)\)/)
   // A daily limit from a question sent is kept the same way, until a counted answer.
   assert.match(provider, /if \(error instanceof GuestAskError && error\.code === GUEST_DAILY_LIMIT\) setAvailability\("daily"\)/)
   assert.match(provider, /dailyLimit: guest && availability === "daily"/)
-  assert.match(page, /if \(!incomplete\) setDraft\(\(current\) => current \|\| question\.content\)/)
+  assert.match(page, /if \(!incomplete && !keptPending\) setDraft\(\(current\) => current \|\| question\.content\)/)
 })
 
 test('task #104: a new browser that never asked takes a credential when Ask AI opens and has 1 free question', async (t) => {

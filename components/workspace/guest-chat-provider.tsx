@@ -24,6 +24,8 @@ function useGuestChatState() {
   // The conversation while an answer streams in (its reply, steps and cards as they come).
   const [live, setLive] = useState<ChatMessage[] | null>(null)
   const [sending, setSending] = useState(false)
+  // The connection went after the question got through: being picked up again (12-25).
+  const [reconnecting, setReconnecting] = useState(false)
   const inFlight = useRef(false)
   const [importState, setImportState] = useState<{ key: string; failed: boolean }>()
   const attemptedImport = useRef("")
@@ -50,7 +52,7 @@ function useGuestChatState() {
     inFlight.current = true
     setSending(true)
     try {
-      const counted = await submitGuestQuestion(question, retry, setAsked, setLive)
+      const counted = await submitGuestQuestion(question, retry, setAsked, setLive, setReconnecting)
       // A counted answer: today's free questions on the site were not all used after all (a new day). An
       // account question's fixed answer is free and says nothing about them (task #46 joint run, item 4).
       if (counted) setAvailability((state) => (state === "daily" ? "available" : state))
@@ -61,6 +63,7 @@ function useGuestChatState() {
     } finally {
       inFlight.current = false
       setSending(false)
+      setReconnecting(false)
       setAsked(undefined)
       setLive(null)
     }
@@ -160,6 +163,8 @@ function useGuestChatState() {
     /** Whether guests can ask is not known yet: the count waits for it. */
     checking: guest && availability === null,
     asked, sending, send, save,
+    /** While sending: the connection went and is being picked up again (「正在重新连接…」, 12-25). */
+    reconnecting: sending && reconnecting,
     importing,
     importFailed: importState?.key === importKey && importState?.failed,
   }
