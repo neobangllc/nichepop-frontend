@@ -110,19 +110,22 @@ type CancellationResult = {
   subscription: SubscriptionView;
 };
 
-/** Stop renewal only after explicit confirmation, clearing a conflicting future plan first. */
+/**
+ * Stop renewal only after explicit confirmation, clearing a conflicting future plan first. A pending
+ * payment does not stop it (owner 12-25): the backend voids that invoice first, then cancels at the
+ * period's end, and answers with a conflict if the invoice was paid meanwhile.
+ */
 export async function cancelRenewalForSubscription(deps: ScheduleDependencies & { cancel: () => Promise<unknown> }): Promise<CancellationResult | null> {
   let latest = await deps.load();
   if (!deps.current()) return null;
   if (subscriptionRenewalAction(latest) === "renew") return { state: "canceled", subscription: latest };
   if (!subscriptionRenewalAction(latest)) return { state: "ended", subscription: latest };
-  if (latest.pending_payment) return { state: "blocked", subscription: latest };
   if (latest.scheduled_change) {
     await deps.removeSchedule();
     if (!deps.current()) return null;
     latest = await deps.load();
     if (!deps.current()) return null;
-    if (latest.pending_payment || latest.scheduled_change) return { state: "blocked", subscription: latest };
+    if (latest.scheduled_change) return { state: "blocked", subscription: latest };
     if (subscriptionRenewalAction(latest) === "renew") return { state: "canceled", subscription: latest };
     if (!subscriptionRenewalAction(latest)) return { state: "ended", subscription: latest };
   }

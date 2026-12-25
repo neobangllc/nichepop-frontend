@@ -155,16 +155,18 @@ test("preview validation and formatting convert minor currency units accurately"
 test("end-trial entry is shown ONLY when signed in and the state offers start_paid_now", () => {
   assert.equal(canEndTrialNow({ authenticated: true, subscription: accountSubscription("trialing") }), true);
   // A canceled trial can still start paying now (billing-states contract).
-  assert.equal(canEndTrialNow({ authenticated: true, subscription: accountSubscription("trial_canceled") }), true);
+  assert.equal(canEndTrialNow({ authenticated: true, subscription: accountSubscription("trialing", { canceled: true }) }), true);
   assert.equal(canEndTrialNow({ authenticated: false, subscription: accountSubscription("trialing") }), false);
   for (const subscription of [
     null,
     undefined,
     accountSubscription("free"),
     accountSubscription("active"),
-    accountSubscription("active_canceled"),
+    accountSubscription("active", { canceled: true }),
     accountSubscription("past_due"),
-    accountSubscription("trialing", { pending_payment: { reason: "end_trial", expires_at: null, amount: 4900, currency: "usd" }, actions: ["start_paid_now", "complete_payment", "manage_payment_method"] }),
+    // A pending payment: the backend leaves start_paid_now out (owner 12-25), "Complete payment" takes its place.
+    accountSubscription("trialing", { pending_payment: { reason: "end_trial", expires_at: null, amount: 4900, currency: "usd" } }),
+    accountSubscription("trialing", { canceled: true, pending_payment: { reason: "end_trial", expires_at: null, amount: 4900, currency: "usd" } }),
   ]) {
     assert.equal(canEndTrialNow({ authenticated: true, subscription }), false, JSON.stringify(subscription));
   }

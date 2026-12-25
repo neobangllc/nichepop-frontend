@@ -141,9 +141,9 @@ test("a reader with an ongoing subscription changes it: the buttons say so, neve
     assert.equal(subscriberNote(sub(state)), "change", state);
   }
   // Renewal canceled: the current plan stays current, the others go through Plan & billing (resume first).
-  for (const state of ["trial_canceled", "active_canceled"] as const) {
-    assert.equal(planAction("pro", "monthly", sub(state)), "current", state);
-    assert.equal(planAction("premium", "monthly", sub(state)), "manage", state);
+  for (const state of ["trialing", "active"] as const) {
+    assert.equal(planAction("pro", "monthly", sub(state, { canceled: true })), "current", state);
+    assert.equal(planAction("premium", "monthly", sub(state, { canceled: true })), "manage", state);
   }
   // Overdue (#94): on the free plan until paid, so no plan is current and every plan says to pay first.
   const overdue = sub("past_due");
