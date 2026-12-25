@@ -9,6 +9,7 @@ import { AccountProvider } from "@/hooks/use-account"
 import { SessionExpiredDialog } from "@/components/auth/session-expired-dialog"
 import { Toaster } from "@/components/ui/sonner"
 import { getSiteUrl } from "@/lib/seo/site-url"
+import { sharePendingScript } from "@/lib/share-gate"
 import "./globals.css"
 
 // Hum type: Plus Jakarta Sans for display + body, JetBrains Mono for labels.
@@ -109,10 +110,13 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="en" className={`${jakarta.variable} ${jetbrainsMono.variable}`}>
+    // suppressHydrationWarning: the shared-report script below may mark <html> before React hydrates it.
+    <html lang="en" className={`${jakarta.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover" />
+        {/* Signed-in readers of /r/:id wait for the full report instead of seeing the trimmed one first (lib/share-gate.ts). */}
+        <script dangerouslySetInnerHTML={{ __html: sharePendingScript }} />
       </head>
       <body className="font-sans antialiased">
         <AccountProvider>

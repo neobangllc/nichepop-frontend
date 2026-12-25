@@ -589,3 +589,12 @@
     }
   }
 }
+
+/* Shared report (/r/:id): while a signed-in reader's full report loads, show the loading line instead
+   of the trimmed copy (lib/share-gate.ts). Without the mark the loading line never shows. */
+html:not([data-share-pending]) [data-share-loading] {
+  display: none;
+}
+html[data-share-pending] [data-share-content] {
+  display: none;
+}
