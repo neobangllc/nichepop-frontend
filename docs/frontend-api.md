@@ -392,6 +392,8 @@
 | POST | `/reports/:id/stop` | 停止排队中、生成中的报告（报告页的行、详情页，对话里的卡片） | **新增**（2026-12-09 骨架） |
 | GET | `/agent/platform/runs/:run_id/events` | 对话里跟一份生成中报告的查询步骤（只显示进度；失败原因不再从这里读） | 已有 |
 | POST / DELETE | `/agent/platform/reports/:id/share` | 分享、取消分享 | 已有 |
+| GET | `/shared-reports/:share_id` | 分享页 `/r/:share_id`：未登录也能读，裁剪过的报告 | 已有 |
+| GET | `/agent/platform/shared-reports/:share_id/full` | 分享页：已登录（任何账号）读全文 | **新增**（owner 12-25） |
 
 ### `GET /reports`
 
@@ -428,6 +430,15 @@
 - 这个地址也要能读监控某次运行的六节结果（见 3.4），飞书卡片上的"看全文"链接指向的是它。
 - `requested_by`（列表和详情都有，2026-12-10）：群里要的报告带 `{ channel: "feishu", name }`，见 1 节"来自飞书"。
 - 群里发过的报告卡片链接是分享链接（`/r/<share_id>`，后端发卡片时自动开分享），所以这些报告在报告页会显示已分享；网页上取消分享后群里的链接打不开。前端不用另做。
+
+### 分享页 `/r/:share_id`（owner 12-25：登录后显示全文）
+
+- `GET /shared-reports/:share_id`（公开，不要登录，不变）：返回 `SharedReportView` `{ kind, subject, language, report, hidden, created_at }`，`report` 是后端裁剪过的（`reports.Crop`），`hidden` 是各列表被裁掉的条数。页面服务端渲染用它，爬虫和未登录访客看到的就是这一份，下面接「注册后可见」提示和「免费开始」引导。
+- `GET /agent/platform/shared-reports/:share_id/full`（**新增**，要登录，挂在 RequireUser 的平台路由组，按用户限频）：结构和公开接口一样，但 `report` 是完整内容（不裁剪），`hidden` 是空对象 `{}`。任何登录账号都能读，不要求是报告的主人。
+  - token 格式不对、不存在、已取消分享：**404**（和公开接口一致）。未登录或凭证失效：**401**。
+- 前端（`components/share/shared-report-content.tsx`）：浏览器里有登录凭证才调新接口（没有凭证不发请求）；拿到就换成全文，去掉「注册后可见」提示和「免费开始」引导。401、404、网络错误、5xx 都照旧显示裁剪版。
+- 防闪：`<head>` 里的内联脚本（`lib/share-gate.ts`）在页面画出来之前同步读 localStorage 的登录凭证，有凭证就先显示「正在读取完整报告…」。页面脚本跑起来后接管：拿到全文、请求失败或等满 10 秒才显示内容（慢网也不会先闪裁剪版）；脚本自己的 2 秒兜底只在页面脚本没跑起来时生效。没有凭证（未登录访客、爬虫）完全不受影响。
+- 页面顶部原来那行「分享的报告 · 由 NichePop 的 AI 分析师生成」去掉了（登录与否都没有）。
 
 ### `POST /reports`（报告页「新建报告」，前端 #55）
 

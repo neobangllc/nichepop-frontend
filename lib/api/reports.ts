@@ -11,6 +11,7 @@ import { findReport } from '../data/reports'
 import type { Locale } from '../i18n'
 import type { RadarReport, ReportKind } from '../types'
 import { followStream, withLocale, type SentMessage, type StreamOptions } from './agent'
+import { readSession } from '../auth'
 import { apiClient, segment } from './client'
 
 /** GET /agent/platform/reports/:id: one of the reader's reports. */
@@ -93,6 +94,30 @@ export function getSharedReport(shareId: string, locale: Locale): Promise<Shared
         return await apiRequest<SharedReport>(`/shared-reports/${segment(shareId)}`)
       } catch (error) {
         if (error instanceof ApiError && error.status === 404) return null
+        throw error
+      }
+    },
+  )
+}
+
+/**
+ * GET /agent/platform/shared-reports/:shareId/full: the whole shared report, for a reader who is
+ * signed in with any account. Null without a session (no request is made) and when the API answers
+ * 401 or 404 (link unknown or turned off); other failures throw, as does aborting `signal`. Either way
+ * the page keeps the trimmed copy.
+ */
+export function getFullSharedReport(shareId: string, locale: Locale, signal?: AbortSignal): Promise<SharedReport | null> {
+  if (!readSession()) return Promise.resolve(null)
+  return demoOr(
+    () => {
+      const report = findReport(shareId, locale)
+      return report ? { report } : null
+    },
+    async () => {
+      try {
+        return await apiClient.get<SharedReport>(`/agent/platform/shared-reports/${segment(shareId)}/full`, undefined, { signal })
+      } catch (error) {
+        if (error instanceof ApiError && (error.status === 404 || error.status === 401)) return null
         throw error
       }
     },
