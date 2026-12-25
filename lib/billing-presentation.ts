@@ -88,7 +88,7 @@ export function accountPlanIntent(selection: SubscriptionSelection, subscription
 export function accountPlanRestriction(subscription: AccountSubscription | null | undefined): "overdue" | "payment" | "cancellation" | null {
   if (!subscription) return null;
   if (subscription.state === "past_due") return "overdue";
-  if (subscription.pending_payment) return "payment";
+  if (subscription.pending_payment && isOngoingSubscription(subscription)) return "payment";
   if (isOngoingSubscription(subscription) && !canSubscription(subscription, "change_plan") && canSubscription(subscription, "resume")) return "cancellation";
   return null;
 }

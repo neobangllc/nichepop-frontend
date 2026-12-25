@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { billingButtons, billingFailureText, billingPrimaryAction, cancelFailure, subscriptionStatusText, type BillingButton } from "../lib/billing-presentation";
+import { accountPlanRestriction, billingButtons, billingFailureText, billingPrimaryAction, cancelFailure, subscriptionStatusText, type BillingButton } from "../lib/billing-presentation";
 import { asksForUnpaidInvoices, paymentAttention, pendingPaymentNote, subscriptionLine, type AccountSubscription } from "../lib/billing-state";
 import { billingEn, billingZh } from "../lib/i18n/billing";
+import { planPointsStatus } from "../lib/account";
+import { ApiError } from "../lib/api";
+import { initialBillingSection } from "../lib/billing-selection";
+import { planAction, subscribeWording, subscriberNote } from "../lib/plans";
 import { accountSubscription, contractActions, pendingPayment, PERIOD_END, TRIAL_END } from "./fixtures/subscription";
 
 /**
@@ -124,4 +128,31 @@ test("cancelling gets 409 subscription_change_pending: the payment status just c
   assert.equal(copy.title.en, "The payment status just changed");
   assert.equal(cancelFailure("something_else"), null);
   assert.equal(cancelFailure(undefined), null);
+});
+
+test("ended across the other pages: pricing cards, opening section, points, restriction", () => {
+  const ended = accountSubscription("ended", { has_subscribed: false });
+  // Pricing cards: buy again, worded "subscribe again" (no trial), never "current".
+  assert.equal(planAction("starter", "monthly", ended), "subscribe");
+  assert.equal(subscribeWording(ended, 7), "resubscribe");
+  assert.equal(subscriberNote(ended), null);
+  // Billing opens the plans; buying goes to checkout, not the change dialog.
+  assert.equal(initialBillingSection(null, ended), "plans");
+  // Points: no plan points promised.
+  const points = planPointsStatus({ subscription: ended, period_end: "2027-01-01T00:00:00Z", credits: { balance: 0, monthly: 0, used_this_period: 0, granted_this_period: 0 } } as never);
+  assert.deepEqual(points, { kind: "free" });
+  // A stray pending payment on an ended subscription asks for nothing.
+  assert.equal(accountPlanRestriction(accountSubscription("ended", { pending_payment: pendingPayment() })), null);
+});
+
+test("a trial whose pending payment is a plan change keeps the plan-change wording", () => {
+  assert.deepEqual(pendingPaymentNote(accountSubscription("trialing", { pending_payment: pendingPayment("change_plan") })), { kind: "change_plan" });
+  assert.ok(billingEn.portal.pendingTrialCanceled("Dec 23").includes("won’t be charged"));
+  assert.ok(billingEn.state.trialCanceled("Dec 23").startsWith("Canceled."));
+});
+
+test("the cancel 409 reaches the page through ApiError.reason", () => {
+  const error = new ApiError("conflict", 409, 409, { reason: "subscription_change_pending" });
+  assert.equal(cancelFailure(error.reason)?.reason, "cancel_payment_changed");
+  assert.equal(cancelFailure(new ApiError("x", 500, 500, {}).reason), null);
 });

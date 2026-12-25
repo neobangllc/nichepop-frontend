@@ -867,7 +867,7 @@ subscription: {
   1. 终身版 → `[]`。
   2. 阶段给基本按钮：`trialing` → `start_paid_now`、`change_plan`、`manage_payment_method`；`active` → `change_plan`、`manage_payment_method`；`past_due` → `update_payment_and_pay`、`cancel_now`；`free`、`ended` → `subscribe`（`ended` 重新订阅不再给试用）。
   3. 续费（只 `trialing` / `active`）：`cancel_at` 为 null → 加 `cancel`；非空 → 加 `resume`，并去掉 `change_plan`。
-  4. 待付款（`pending_payment` 非空）：加 `complete_payment`；去掉 `start_paid_now`、`change_plan`、`resume`；保留 `cancel`、`manage_payment_method`。有待付款时点「取消订阅」，后端先作废那张账单、确认没被付清再到期取消；刚好被付清时返回冲突（409 `subscription_change_pending`），前端提示「订阅状态已变化」并重读。
+  4. 待付款（`pending_payment` 非空）：加 `complete_payment`；去掉 `start_paid_now`、`change_plan`、`resume`；保留 `cancel`、`manage_payment_method`。有待付款时点「取消订阅」，后端先作废那张账单、确认没被付清再到期取消；刚好被付清或订阅已变时返回 409 `subscription_change_pending`（go-modules#80），前端提示「付款状态刚刚变了 · 已刷新订阅，请核对后再试。」（英文 "The payment status just changed · We’ve refreshed your subscription. Check it, then try again."）并重读订阅、用量和账单。
 - **页面按钮只看 `actions`**（`lib/billing-state.ts` 的 `subscriptionActions` / `canSubscription`，账单页的按钮列表 `lib/billing-presentation.ts` 的 `billingButtons`）。前端不再按 `state` 或 `pending_payment` 自己过滤。
 - **套餐名读 `entitled_plan`**：账户页、订阅与账单页「当前套餐」、左下角、`usePlan()`。past_due、ended 时一般是「免费版」。
 - **`GET /stripe/subscription` 只取 `subscription` 里没有的明细**：银行卡（尾号、有效期）、已预约的下期变更 `scheduled_change`、「更改套餐」弹窗里的费用预览与提交前复核；「付这笔账单 / 完成付款」的链接先用 `subscription.pay_url`，为空时退回 `pending_payment.invoice_url`、`open_invoice.hosted_invoice_url`（只放行 `https://invoice.stripe.com`）。任何「状态、套餐、能点什么」都不从它推。
