@@ -24,7 +24,9 @@ test("the plan button follows the actions the backend offers", () => {
   assert.equal(subscriptionUpgradeAction(accountSubscription("free", { has_subscribed: true })), "pricing");
   for (const state of ["trialing", "active"] as const) assert.equal(subscriptionUpgradeAction(accountSubscription(state)), "change", state);
   // Overdue and canceled renewals change nothing until paid or resumed.
-  for (const state of ["past_due", "trial_canceled", "active_canceled"] as const) assert.equal(subscriptionUpgradeAction(accountSubscription(state)), null, state);
+  assert.equal(subscriptionUpgradeAction(accountSubscription("past_due")), null);
+  for (const state of ["trialing", "active"] as const) assert.equal(subscriptionUpgradeAction(accountSubscription(state, { canceled: true })), null, state);
+  assert.equal(subscriptionUpgradeAction(accountSubscription("ended")), "pricing");
 });
 
 test("lifetime disables upgrades; an unknown state waits", () => {
@@ -33,12 +35,13 @@ test("lifetime disables upgrades; an unknown state waits", () => {
   assert.equal(subscriptionUpgradeAction(undefined), "loading");
 });
 
-test("a pending payment leaves only finishing it or changing the card", () => {
+test("a pending payment shows the backend's actions as they are, cancel included (owner 12-25)", () => {
   const pending = accountSubscription("trialing", {
     pending_payment: { reason: "end_trial", expires_at: null, amount: 4900, currency: "usd" },
-    actions: ["start_paid_now", "change_plan", "cancel", "complete_payment", "manage_payment_method"],
   });
-  assert.deepEqual(subscriptionActions(pending), ["complete_payment", "manage_payment_method"]);
+  assert.deepEqual(subscriptionActions(pending), ["manage_payment_method", "cancel", "complete_payment"]);
+  // No second filter on the frontend: whatever the backend sends is what shows.
+  assert.deepEqual(subscriptionActions({ ...pending, actions: ["change_plan", "complete_payment"] }), ["change_plan", "complete_payment"]);
   assert.equal(canSubscription(pending, "start_paid_now"), false);
   assert.equal(subscriptionUpgradeAction(pending), null);
   assert.equal(paymentAttention(pending), "pending");
@@ -57,14 +60,15 @@ test("past_due asks for payment and is not an ongoing subscription", () => {
 });
 
 test("state helpers", () => {
-  for (const state of ["trialing", "trial_canceled", "active", "active_canceled"] as const) assert.equal(isOngoingSubscription(accountSubscription(state)), true, state);
+  for (const canceled of [false, true]) for (const state of ["trialing", "active"] as const) assert.equal(isOngoingSubscription(accountSubscription(state, { canceled })), true, state);
   assert.equal(isOngoingSubscription(accountSubscription("free")), false);
+  assert.equal(isOngoingSubscription(accountSubscription("ended")), false);
   assert.equal(isOngoingSubscription(null), false);
-  assert.equal(isCanceledSubscription(accountSubscription("trial_canceled")), true);
-  assert.equal(isCanceledSubscription(accountSubscription("active_canceled")), true);
+  assert.equal(isCanceledSubscription(accountSubscription("trialing", { canceled: true })), true);
+  assert.equal(isCanceledSubscription(accountSubscription("active", { canceled: true })), true);
   assert.equal(isCanceledSubscription(accountSubscription("active")), false);
   assert.equal(subscriptionDate(accountSubscription("trialing")), "2026-12-23T08:16:00Z");
-  assert.equal(subscriptionDate(accountSubscription("active_canceled")), "2027-01-20T08:19:00Z");
+  assert.equal(subscriptionDate(accountSubscription("active", { canceled: true })), "2027-01-20T08:19:00Z");
   assert.equal(subscriptionDate(accountSubscription("free")), null);
   assert.equal(paymentAttention(accountSubscription("active")), null);
   assert.equal(paymentAttention(null), null);
@@ -110,9 +114,11 @@ test("payment links accept only Stripe hosted invoices", () => {
   assert.equal(stripeInvoiceURL("https://user:pass@invoice.stripe.com/test"), null);
 });
 
-test("an ended subscription (state free) no longer points at unpaid invoices (#94 A)", () => {
-  assert.equal(asksForUnpaidInvoices(accountSubscription("free", { has_subscribed: true })), false);
+test("an ended subscription no longer points at unpaid invoices (#94 A, owner 12-08)", () => {
+  assert.equal(asksForUnpaidInvoices(accountSubscription("ended")), false);
+  assert.equal(asksForUnpaidInvoices(accountSubscription("ended", { pay_url: "https://invoice.stripe.com/i/old" })), false);
   assert.equal(asksForUnpaidInvoices(accountSubscription("free")), false);
   assert.equal(asksForUnpaidInvoices(null), false);
-  for (const state of ["past_due", "active", "trialing", "active_canceled"] as const) assert.equal(asksForUnpaidInvoices(accountSubscription(state)), true, state);
+  for (const state of ["past_due", "active", "trialing"] as const) assert.equal(asksForUnpaidInvoices(accountSubscription(state)), true, state);
+  assert.equal(asksForUnpaidInvoices(accountSubscription("active", { canceled: true })), true);
 });

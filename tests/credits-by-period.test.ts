@@ -56,7 +56,7 @@ const usage = (over: Partial<Omit<Usage, "credits">> & { credits?: Partial<Usage
 test("a plan or a trial counts by billing period; without one, by calendar month", () => {
   assert.equal(hasPlanPeriod(usage()), true);
   assert.equal(hasPlanPeriod(usage({ subscription: accountSubscription("trialing"), credits: { monthly: 0 } })), true);
-  assert.equal(hasPlanPeriod(usage({ subscription: accountSubscription("trial_canceled"), credits: { monthly: 0 } })), true);
+  assert.equal(hasPlanPeriod(usage({ subscription: accountSubscription("trialing", { canceled: true }), credits: { monthly: 0 } })), true);
   assert.equal(hasPlanPeriod(usage({ credits: { monthly: 0 } })), false);
 });
 
@@ -86,9 +86,9 @@ test("the plan points status follows the subscription state and the grants", () 
   const on = (subscription: Usage["subscription"], over: Parameters<typeof usage>[0] = {}) => usage({ ...over, subscription });
   assert.deepEqual(planPointsStatus(on(active), planHeld), { kind: "period", monthly: 2000, end: "2027-01-15T08:00:00Z", renewal: "monthly" });
   assert.equal(renewal(planPointsStatus(on({ ...active, interval: "yearly", period_end: "2027-12-15T08:00:00Z" }), planHeld)), "yearly");
-  assert.equal(renewal(planPointsStatus(on({ ...active, state: "active_canceled" }), planHeld)), "canceling");
+  assert.equal(renewal(planPointsStatus(on({ ...active, cancel_at: active.period_end }), planHeld)), "canceling");
   // Yearly months keep coming after a cancel at period end (the year was paid), except in its last month.
-  const yearlyCanceling = (end: string) => renewal(planPointsStatus(on({ ...active, state: "active_canceled", interval: "yearly", period_end: end }), planHeld));
+  const yearlyCanceling = (end: string) => renewal(planPointsStatus(on({ ...active, cancel_at: end, interval: "yearly", period_end: end }), planHeld));
   assert.equal(yearlyCanceling("2027-08-15T08:00:00Z"), "yearly");
   assert.equal(yearlyCanceling("2027-01-15T08:00:00Z"), "canceling");
   // A change scheduled for the period end (Stripe's detail): the next payment brings the new plan's points.
@@ -115,7 +115,7 @@ test("the plan points status follows the subscription state and the grants", () 
 
   // A trial (also one set to cancel) has only its trial points; a failed "start paid now" leaves it a trial.
   assert.deepEqual(planPointsStatus(on(accountSubscription("trialing")), onlyTrial), { kind: "trial", monthly: 2000, canceling: false });
-  assert.deepEqual(planPointsStatus(on(accountSubscription("trial_canceled")), onlyTrial), { kind: "trial", monthly: 2000, canceling: true });
+  assert.deepEqual(planPointsStatus(on(accountSubscription("trialing", { canceled: true })), onlyTrial), { kind: "trial", monthly: 2000, canceling: true });
   assert.deepEqual(planPointsStatus(on(accountSubscription("trialing", { pending_payment: { reason: "end_trial", expires_at: null, amount: 4900, currency: "usd" } })), onlyTrial), { kind: "trial", monthly: 2000, canceling: false });
 
   // Overdue: /usage says free, the state says why.
