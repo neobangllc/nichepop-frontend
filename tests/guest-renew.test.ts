@@ -125,7 +125,7 @@ test('a dead credential with the mark already written: used up, the sign-in dial
   // The page opens the sign-in dialog for GUEST_EXHAUSTED and puts the question back in the box.
   const page = readFileSync(join(process.cwd(), 'app/(workspace)/ask/page.tsx'), 'utf8')
   assert.match(page, /if \(problem\.code === "GUEST_EXHAUSTED"\) setGuestLogin\(exhaustedReason\)/)
-  assert.match(page, /if \(!incomplete\) setDraft\(\(current\) => current \|\| question\.content\)/)
+  assert.match(page, /if \(!incomplete && !keptPending\) setDraft\(\(current\) => current \|\| question\.content\)/)
 })
 
 test('sent again once only: refused again with the new credential, the error comes through', async (t) => {
