@@ -655,7 +655,7 @@ export const zh: Dictionary = {
     markdown: { target: '目标关键词', secondary: '次要关键词', outline: '大纲' },
   },
   share: {
-    badge: '分享的报告 · 由 NichePop 的 AI 分析师生成',
+    loading: '正在读取完整报告…',
     cta: {
       keyword: '给你的词也做一份价值报告',
       idea: '判断一下你自己的想法',

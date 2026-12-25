@@ -7,7 +7,7 @@ import { Footer } from "@/components/footer"
 import { GrowthRoadmapView } from "@/components/growth/growth-roadmap-view"
 import { LocaleProvider } from "@/components/i18n/locale-provider"
 import { Navbar } from "@/components/navbar"
-import { ReportView } from "@/components/radar/report-view"
+import { SharedReportContent } from "@/components/share/shared-report-content"
 import { readRoadmap } from "@/lib/api/growth"
 import { getSharedReport } from "@/lib/api/reports"
 import { PUBLIC_DELAY_HOURS } from "@/lib/data/radar"
@@ -79,41 +79,40 @@ export default async function SharedReportPage({ params, searchParams }: { param
   if (isGrowth && !roadmap) notFound()
 
   const radarReport = !isGrowth ? (shared.report as RadarReport) : null
-  const cta = isGrowth ? dict.growth.roadmap.sharedCtaTitle : t.cta[radarReport!.kind]
-  const ctaButton = isGrowth ? dict.growth.roadmap.sharedCtaButton : t.tryFree
-  // Keyword readers often want the same word checked; growth roadmap readers go straight to /growth.
-  const ctaHref = isGrowth
-    ? "/growth"
-    : radarReport!.kind === "keyword"
-      ? `/ask?q=${encodeURIComponent(radarReport!.query)}`
-      : "/ask"
 
   return (
     <LocaleProvider locale={locale}>
       <div className="min-h-screen bg-subtle">
         <Navbar />
         <main className="mx-auto max-w-3xl px-4 pb-20 pt-28 sm:px-6">
-          <p className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-3 py-1 text-xs text-muted-foreground">
-            <Sparkles className="h-3.5 w-3.5 text-primary" />
-            {isGrowth ? dict.growth.roadmap.badge : t.badge}
-          </p>
-          <div className="rounded-2xl border border-border bg-background p-5 shadow-sm sm:p-8">
-            {roadmap ? <GrowthRoadmapView report={roadmap} hideMonitorCta /> : <ReportView report={radarReport!} shared />}
-          </div>
+          {roadmap ? (
+            <>
+              <p className="mb-4 inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-3 py-1 text-xs text-muted-foreground">
+                <Sparkles className="h-3.5 w-3.5 text-primary" />
+                {dict.growth.roadmap.badge}
+              </p>
+              <div className="rounded-2xl border border-border bg-background p-5 shadow-sm sm:p-8">
+                <GrowthRoadmapView report={roadmap} hideMonitorCta />
+              </div>
 
-          <div className="mt-6 flex flex-col gap-4 rounded-2xl bg-foreground px-6 py-7 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-lg font-semibold text-white">{cta}</p>
-              <p className="mt-1 text-sm text-white/70">{t.ctaText}</p>
-            </div>
-            <Link
-              href={ctaHref}
-              className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-semibold text-white transition-colors hover:bg-primary-hover"
-            >
-              {ctaButton}
-              <ArrowRight className="h-4 w-4" />
-            </Link>
-          </div>
+              <div className="mt-6 flex flex-col gap-4 rounded-2xl bg-foreground px-6 py-7 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-lg font-semibold text-white">{dict.growth.roadmap.sharedCtaTitle}</p>
+                  <p className="mt-1 text-sm text-white/70">{t.ctaText}</p>
+                </div>
+                <Link
+                  href="/growth"
+                  className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-primary px-4 text-sm font-semibold text-white transition-colors hover:bg-primary-hover"
+                >
+                  {dict.growth.roadmap.sharedCtaButton}
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+              </div>
+            </>
+          ) : (
+            /* key: another link starts over, never showing the previous link's full report. */
+            <SharedReportContent key={`${id}:${locale}`} shareId={id} report={radarReport!} />
+          )}
         </main>
         <Footer />
       </div>
